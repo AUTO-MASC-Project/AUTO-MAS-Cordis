@@ -109,20 +109,20 @@ const detailHref = (id: string) => `/history/run/${encodeURIComponent(id)}`
       <el-alert v-if="error" :title="error" type="error" :closable="false" class="management-error" />
       <div ref="listPane" class="history-table-scroll">
         <table v-if="groups.size" class="history-table" aria-label="运行记录">
-          <thead><tr><th scope="col">运行名称</th><th scope="col">状态</th><th scope="col">开始时间</th><th scope="col">操作</th></tr></thead>
+          <thead><tr><th scope="col">运行名称</th><th scope="col">状态</th><th scope="col">开始时间</th></tr></thead>
           <tbody v-for="[day, dayRuns] in groups" :key="day">
             <tr class="history-day">
-              <th scope="rowgroup" colspan="4"><time v-if="day" :datetime="day">{{ day }}</time><span v-else>日期未知</span></th>
+              <th scope="rowgroup" colspan="3"><time v-if="day" :datetime="day">{{ day }}</time><span v-else>日期未知</span></th>
             </tr>
-            <tr v-for="run in dayRuns" :key="run.id" :class="{ 'history-current': selected?.id === run.id }">
+            <tr v-for="run in dayRuns" :key="run.id" class="history-record" :class="{ 'history-current': selected?.id === run.id }"
+              @click="selectedId = run.id">
               <th scope="row">
-                <button type="button" class="history-run-name" :aria-pressed="selected?.id === run.id" @click="selectedId = run.id">
+                <button type="button" class="history-run-name" :aria-pressed="selected?.id === run.id" aria-controls="history-preview">
                   {{ run.name }}
                 </button>
               </th>
               <td><el-tag size="small" :type="runStatuses[run.status]?.type ?? 'info'">{{ runStatuses[run.status]?.label ?? run.status }}</el-tag></td>
               <td class="history-date"><time :datetime="run.started">{{ formatRunTime(run.started) }}</time></td>
-              <td class="history-actions"><el-button tag="a" size="small" :href="detailHref(run.id)">查看详情</el-button></td>
             </tr>
           </tbody>
         </table>
@@ -135,10 +135,17 @@ const detailHref = (id: string) => `/history/run/${encodeURIComponent(id)}`
       </nav>
     </section>
 
-    <section v-if="selected" class="management-panel history-log-panel" aria-label="任务日志" :aria-busy="logsLoading && !lines.length">
-      <header class="management-heading"><h2>任务日志</h2></header>
+    <section v-if="selected" id="history-preview" class="management-panel history-log-panel" aria-label="任务日志" :aria-busy="logsLoading && !lines.length">
+      <header class="management-heading">
+        <h2>任务日志</h2>
+        <el-button tag="a" size="small" :href="detailHref(selected.id)">查看详情</el-button>
+      </header>
       <div class="history-preview-meta">
-        <strong>{{ selected.name }}</strong>
+        <div class="history-preview-title">
+          <strong>{{ selected.name }}</strong>
+          <el-tag size="small" :type="runStatuses[selected.status]?.type ?? 'info'">{{ runStatuses[selected.status]?.label ?? selected.status }}</el-tag>
+        </div>
+        <span>开始时间 <time :datetime="selected.started">{{ formatRunDate(selected.started) }}</time></span>
         <span v-if="selected.finished">结束时间 <time :datetime="selected.finished">{{ formatRunDate(selected.finished) }}</time></span>
         <p v-if="selected.error" class="history-run-error">{{ selected.error }}</p>
       </div>
@@ -177,7 +184,8 @@ const detailHref = (id: string) => `/history/run/${encodeURIComponent(id)}`
 .history-table thead th { padding-block: 9px; font-weight: 600; white-space: nowrap; }
 .history-day { background: var(--mas-subtle); color: var(--muted); }
 .history-day th { padding-block: 7px; font-variant-numeric: tabular-nums; }
-.history-current { background: var(--mas-hover); }
+.history-record { cursor: pointer; }
+.history-record:hover, .history-current { background: var(--mas-hover); }
 .history-run-name {
   padding: 4px 0;
   border: none;
@@ -191,7 +199,7 @@ const detailHref = (id: string) => `/history/run/${encodeURIComponent(id)}`
 }
 .history-run-name:hover, .history-run-name[aria-pressed='true'] { color: var(--el-color-primary); }
 .history-date { color: var(--muted); white-space: nowrap; }
-.history-actions { white-space: nowrap; }
+.history-preview-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .history-preview-meta { display: grid; gap: 7px; overflow: auto; max-block-size: 32%; padding: 0 18px 13px; font-size: 13px; overflow-wrap: anywhere; }
 .history-preview-meta > span { color: var(--muted); }
 .history-run-error { color: var(--mas-danger); }
