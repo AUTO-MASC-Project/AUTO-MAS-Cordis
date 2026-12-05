@@ -354,6 +354,7 @@ export class WorkflowEngine {
         } else step.input = binding ? binding.value : decodeNodeModuleInput(config.nodeInput)
         target = { ...target, adapterConfig: { ...target.adapterConfig as object | undefined, nodeInput: encodeWorkflowValue(step.input) } }
       }
+      if (this.runner.pauseState) await this.runner.waitForResume(signal)
       signal.throwIfAborted()
       const task = this.database
         ? await this.runner.startAsync({ ...target, workflow }, () => !this.closing && !signal.aborted)

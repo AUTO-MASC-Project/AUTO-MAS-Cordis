@@ -61,7 +61,16 @@ const outputLoading = ref(false)
 const followLogs = ref(true)
 const outputMode = ref<'logs' | 'timeline'>('logs')
 const finished = computed(() => state.value.rows.filter(row => row.status !== 'pending' && row.status !== 'running').length)
+const pauseLabel = computed(() => {
+  const phase = targets.value.pause?.phase
+  return phase ? { pausing: '正在停止脚本', paused: '已暂停', finishing: '正在收尾' }[phase] : ''
+})
+function resultLabel(result?: TaskResult, enabled = true) {
+  if (result?.id && result.id === targets.value.pause?.runId) return pauseLabel.value
+  return statusLabel[result?.status ?? (enabled ? 'idle' : 'disabled')]
+}
 const runLabel = computed(() => {
+  if (targets.value.pause) return '调度已锁定'
   if (state.value.connecting) return '等待桌面分身登录'
   if (state.value.stopping) return '正在停止'
   if (state.value.running) return '执行中'
@@ -81,7 +90,8 @@ watch(() => props.refresh, async (_, __, onCleanup) => {
     if (request.signal.aborted) return
     targets.value = data
     targetsError.value = ''
-    if (!selection.value) {
+    if (data.pause && choices.value.selections.has(data.pause.queueId)) selectedKey.value = data.pause.queueId
+    else if (!selection.value) {
       const available = choices.value.selections
       selectedKey.value = data.running.find(key => available.has(key)) ?? available.keys().next().value ?? ''
     }
@@ -225,6 +235,18 @@ async function runAction(kind: 'start' | 'stop') {
   }
 }
 
+async function togglePause() {
+  const held = targets.value.pause
+  const id = held?.queueId ?? selectedKey.value
+  const runId = held?.runId ?? state.value.pausableRunId
+  if (!id || !runId || actionPending.value) return
+  actionPending.value = true
+  actionError.value = ''
+  try { await act(held ? 'queues.resume' : 'queues.pause', { id, runId }) }
+  catch (error) { actionError.value = errorMessage(error) }
+  finally { actionPending.value = false; stateVersion.value++; emit('changed') }
+}
+
 async function cancelDesktopStart() {
   const target = selection.value?.target
   if (!target) return
@@ -262,6 +284,11 @@ function dateLabel(value: string, timeOnly = false) {
 <template>
   <section class="scheduler-workbench" aria-label="调度工作台">
     <el-alert v-if="targetsError || stateError || actionError" :title="actionError || targetsError || stateError" type="error" :closable="false" show-icon />
+    <div v-if="targets.pause" class="workbench-toolbar" role="status" data-mas-surface="card">
+      <strong>{{ pauseLabel }}</strong>
+      <span v-if="targets.pause.phase === 'paused'">游戏和模拟器已保留。取消暂停后将执行本次收尾，再继续调度。</span>
+      <el-button v-if="targets.pause.phase === 'paused'" :loading="actionPending" @click="togglePause">取消暂停</el-button>
+    </div>
     <div v-if="targetsLoading" class="workbench-empty" data-mas-surface="panel" role="status">正在读取运行目标…</div>
     <div v-else-if="!selection" class="workbench-empty" data-mas-surface="panel">
       <Collection aria-hidden="true" />
@@ -277,9 +304,9 @@ function dateLabel(value: string, timeOnly = false) {
         <div class="target-control">
           <label for="scheduler-target">运行目标</label>
           <ElCascader id="scheduler-target" v-model="selectedKey" :options="choices.options" :props="{ emitPath: false }"
-            filterable :disabled="actionPending" aria-label="运行目标" popper-class="scheduler-target-menu" />
+            filterable :disabled="actionPending || !!targets.pause" aria-label="运行目标" popper-class="scheduler-target-menu" />
         </div>
-        <el-button class="scope-button" :icon="Operation" :disabled="state.running || actionPending" @click="openScope">
+        <el-button class="scope-button" :icon="Operation" :disabled="state.running || actionPending || !!targets.pause" @click="openScope">
           本次执行范围 <strong>{{ count }} / {{ available }}</strong>
         </el-button>
         <div class="toolbar-status" role="status" :class="{ 'toolbar-live': state.running }">
@@ -287,14 +314,15 @@ function dateLabel(value: string, timeOnly = false) {
           <time v-if="state.started" :datetime="state.started">{{ dateLabel(state.started) }}</time>
           <span v-if="triggerText" class="run-trigger">{{ triggerText }}</span>
         </div>
-        <div v-if="state.connecting" class="run-action">
+        <div v-if="!targets.pause && state.connecting" class="run-action">
           <el-button v-if="!actionPending" type="primary" @click="connectDesktopStart">连接分身</el-button>
           <el-button type="danger" plain @click="cancelDesktopStart">取消等待</el-button>
         </div>
-        <el-button v-else-if="state.running" class="run-action" type="danger" plain :icon="VideoPause" :loading="actionPending" :disabled="state.stopping" @click="runAction('stop')">
-          停止执行
-        </el-button>
-        <el-button v-else class="run-action" type="primary" :icon="VideoPlay" :loading="actionPending" :disabled="!count || stateLoading" @click="runAction('start')">
+        <div v-else-if="!targets.pause && state.running" class="run-action">
+          <el-button :icon="VideoPause" :disabled="!state.pausableRunId || state.stopping || actionPending" @click="togglePause">暂停</el-button>
+          <el-button type="danger" plain :loading="actionPending" :disabled="state.stopping" @click="runAction('stop')">停止执行</el-button>
+        </div>
+        <el-button v-else-if="!targets.pause" class="run-action" type="primary" :icon="VideoPlay" :loading="actionPending" :disabled="!count || stateLoading" @click="runAction('start')">
           开始执行
         </el-button>
       </div>
@@ -325,7 +353,7 @@ function dateLabel(value: string, timeOnly = false) {
                       <small v-else-if="account.result?.status === 'running' && account.result.stage">{{ stageLabel[account.result.stage] ?? account.result.stage }}</small>
                     </span>
                     <span class="status-pill" :class="`status-${account.result?.status ?? (account.enabled === false ? 'disabled' : 'idle')}`">
-                      {{ statusLabel[account.result?.status ?? (account.enabled === false ? 'disabled' : 'idle')] }}
+                      {{ resultLabel(account.result, account.enabled !== false) }}
                     </span>
                   </component>
                 </li>
@@ -355,7 +383,7 @@ function dateLabel(value: string, timeOnly = false) {
           </div>
           <div v-if="currentRun" class="console-current">
             <span>{{ runName(currentRun) }}</span>
-            <span class="console-run-state" :class="`console-${currentRun.status}`">{{ statusLabel[currentRun.status] }}</span>
+            <span class="console-run-state" :class="`console-${currentRun.status}`">{{ resultLabel(currentRun) }}</span>
           </div>
           <div class="console-body" :tabindex="outputMode === 'timeline' ? 0 : undefined" :aria-label="outputMode === 'logs' ? '任务日志' : '执行阶段'">
             <p v-if="outputError" class="console-empty console-error" role="alert">{{ outputError }}</p>

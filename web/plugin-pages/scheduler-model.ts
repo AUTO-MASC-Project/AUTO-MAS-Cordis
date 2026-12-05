@@ -7,7 +7,8 @@ export type Script = { id: string; name: string; adapter?: string; enabled?: boo
 export type QueueItem = { id: string; scriptId: string; weekdays?: number[] }
 export type Queue = { id: string; name: string; items: QueueItem[] }
 export type ScopeItem = Script & { itemId: string; weekdays?: number[]; position?: number }
-export type Targets = { queues: Queue[]; scripts: Script[]; running: string[]; desktopEnabled?: boolean }
+type PauseState = { queueId: string; runId: string; phase: 'pausing' | 'paused' | 'finishing' }
+export type Targets = { queues: Queue[]; scripts: Script[]; running: string[]; desktopEnabled?: boolean; pause?: PauseState }
 export type Scope = { startAtItemId?: string; executionTarget?: 'main' | 'desktop-session'; items: Record<string, boolean>; accounts: Record<string, string[]> }
 export type RunStatus = 'running' | 'success' | 'error' | 'cancelled' | 'skipped' | 'blocked' | 'pending'
 type QueueTrigger = 'manual' | 'startup' | 'daily' | 'interval'
@@ -22,7 +23,7 @@ export type TaskResult = {
   stage?: string
   error?: string
 }
-export type RunState = { running: boolean; connecting?: boolean; stopping?: boolean; started?: string; finished?: string; triggers?: QueueTrigger[]; rows: TaskResult[] }
+export type RunState = { running: boolean; pausableRunId?: string; connecting?: boolean; stopping?: boolean; started?: string; finished?: string; triggers?: QueueTrigger[]; rows: TaskResult[] }
 export type PreflightRow = Pick<TaskResult, 'scriptId' | 'accountId' | 'name' | 'accountName'> & {
   itemId: string
   status: 'ready' | 'blocked' | 'skipped'

@@ -9,6 +9,7 @@ export function manualScriptQueue(script: Pick<Script, 'id' | 'name'>): Queue {
 }
 
 export function startManualRun(ctx: Context, engine: Scheduler, queue: Queue, scope: RunScope, mayStart?: () => boolean) {
+  if (engine.pauseState) throw new Error('调度已锁定，请先取消暂停并等待任务收尾')
   const start = () => engine.start(queue, scope, mayStart)
   if (queue.executionTarget !== 'desktop-session') return start()
   if (mayStart?.() === false) throw new Error('当前账号没有立即运行此托管的权限')

@@ -118,7 +118,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
       const [accounts, queues, scripts] = await Promise.all([database.list<Account>('accounts'),
         database.list<Queue>('queues'), database.list<Script>('scripts')])
       return {
-        running: engine.activeIds(),
+        running: engine.activeIds(), pause: engine.pauseState,
         desktopEnabled: process.platform === 'win32' && !!desktop(),
         queues: queues.map(queue => ({ id: queue.id, name: queue.name, mode: queue.mode, enabled: queue.enabled,
           items: queueItems(queue), scriptIds: queueItems(queue).map(item => item.scriptId) })),
@@ -135,7 +135,8 @@ export function runPages(ctx: Context, engine: Scheduler) {
         ...row, name: (await database.get<Script>('scripts', row.scriptId))?.name ?? row.scriptId,
         accountName: row.accountId ? (await database.get<Account>('accounts', row.accountId))?.name : undefined,
       })))
-      return { ...progress, connecting: desktop()?.waiting(queue.id) ?? false, rows }
+      const pausableRunId = rows.find(row => row.status === 'running' && row.id && runner.canPause?.(row.id))?.id
+      return { ...progress, pausableRunId, connecting: desktop()?.waiting(queue.id) ?? false, rows }
     },
     'queues.scripts': async () => (await database.list<Script>('scripts', { fields: ['name'] }))
       .map(script => ({ label: script.name, value: script.id })),
@@ -158,6 +159,8 @@ export function runPages(ctx: Context, engine: Scheduler) {
       if (!queue) throw new Error('队列不存在')
       return engine.start(queue)
     },
+    'queues.pause': input => engine.pause(optionalText(input.id), optionalText(input.runId)),
+    'queues.resume': input => runner.resumeScript(optionalText(input.id), optionalText(input.runId)),
     'queues.stop': input => {
       const id = optionalText(input.id)
       if (!engine.running(id) && desktop()?.cancelWaiting(id)) return

@@ -19,7 +19,7 @@ type PlannedScript = { item: QueueItem; name: string; targets: Script[]; issue?:
 type PreparedQueue = { plan: PlannedScript[]; tasks: Array<{ script: Script; result: QueueResult }>; results: QueueResult[] }
 type PreflightStatus = 'ready' | 'blocked' | 'skipped'
 type PreflightRow = { itemId: string; scriptId: string; name: string; status: PreflightStatus; statusLabel: string; reason: string; accountId?: string; accountName?: string }
-export type QueueResult = { itemId?: string; scriptId: string; status: string; id?: string; error?: string; stage?: string; accountId?: string }
+export type QueueResult = { itemId?: string; scriptId: string; status: string; id?: string; error?: string; stage?: string; accountId?: string; paused?: boolean }
 type QueueProgress = { started: string; finished?: string; triggers?: QueueRunTrigger[]; results: QueueResult[] }
 type ScheduleState = Row & { startupDay?: string; dailySlots?: string[]; intervalStarted?: number; intervalResetAt?: number; started?: number; slot?: string }
 
@@ -204,6 +204,7 @@ export class Scheduler {
   private dispatch(queue: Queue, scope: RunScope, { now, triggers, reserve }: DispatchContext = { now: new Date(), triggers: ['manual'] },
     mayStart?: () => boolean, prepared?: PreparedQueue): Promise<void> {
     if (this.closing) throw new Error('调度正在退出')
+    if (this.runner.pauseState) throw new Error('调度已锁定，请先取消暂停并等待任务收尾')
     if (this.runner.startsPaused) throw new Error('插件正在热重载，请稍后运行队列')
     if (this.unavailable(queue.id)) throw new Error('队列已在运行')
     const { plan, tasks, results } = prepared ?? this.prepare(queue, scope, now, triggers)
@@ -221,6 +222,7 @@ export class Scheduler {
     })
     const execute = checked.then(async () => {
       for (const { script, result } of tasks) {
+        if (this.runner.pauseState) await this.runner.waitForResume(controller.signal)
         if (this.closing || controller.signal.aborted || mayStart?.() === false) break
         try {
           const task = this.database
@@ -232,8 +234,10 @@ export class Scheduler {
           if (controller.signal.aborted) stop()
           let run
           try { run = await task.done } finally { controller.signal.removeEventListener('abort', stop) }
-          const failedStage = run.stages?.find(stage => stage.status === 'failed' || stage.status === 'cancelled')
+          const cleanupFailure = result.paused && run.stages?.find(stage => stage.stage === 'finish-task' && stage.status === 'failed')
+          const failedStage = cleanupFailure || run.stages?.find(stage => stage.status === 'failed' || stage.status === 'cancelled')
           Object.assign(result, { status: run.status, error: run.error, stage: failedStage?.stage })
+          if (cleanupFailure) break
         } catch (error) {
           Object.assign(result, { status: controller.signal.aborted ? 'cancelled' : 'skipped',
             error: error instanceof Error ? error.message : String(error), stage: 'start' })
@@ -307,7 +311,20 @@ export class Scheduler {
 
   private unavailable(id: string): boolean { return this.running(id) || this.reserving.has(id) }
 
+  get pauseState() { return this.runner.pauseState }
+
+  pause(id: string, runId: string) {
+    const queue = this.active.get(id)
+    const result = queue?.progress.results.find(row => row.id === runId && row.status === 'running')
+    if (!queue || queue.controller.signal.aborted || !result) {
+      throw new Error('此脚本已不在当前队列中运行')
+    }
+    this.runner.pauseScript(id, runId)
+    result.paused = true
+  }
+
   stop(id: string): void {
+    if (this.pauseState?.queueId === id) throw new Error('请先取消暂停并等待任务收尾')
     const queue = this.active.get(id)
     if (!queue) throw new Error('队列当前未在运行')
     queue.controller.abort()
@@ -514,6 +531,7 @@ export class Scheduler {
 
   async close(): Promise<void> {
     this.closing = true
+    if (this.pauseState && this.active.has(this.pauseState.queueId)) this.runner.releasePause()
     for (const cancel of this.pendingStartups.values()) cancel()
     this.pendingStartups.clear()
     const queues = [...this.active.values()]

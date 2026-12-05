@@ -121,7 +121,11 @@ function canonicalPath(path: string) {
   return process.platform === 'win32' ? result.toLowerCase() : result
 }
 
+export type RunPause = { queueId: string; runId: string; phase: 'pausing' | 'paused' | 'finishing' }
+
 export class Runner {
+  private readonly executingScripts = new Set<string>()
+  private hold?: { state: RunPause; gate: ReturnType<typeof Promise.withResolvers<void>>; done: Promise<Run> }
   private active = new Map<string, { controller: AbortController; done: Promise<Run>; snapshot: Run }>()
   private claimed = new Set<string>()
   private accepting = true
@@ -216,6 +220,7 @@ export class Runner {
 
   private startRun(input: Script, database?: MasDatabase, mayStart?: () => boolean) {
     if (!this.accepting) throw new Error('执行服务正在退出')
+    if (this.hold) throw new Error('调度已锁定，请先取消暂停并等待任务收尾')
     if (this.startsPaused) throw new Error('插件正在热重载，请稍后启动任务')
     const script = this.lifecycle.snapshot?.(input) ?? structuredClone(input)
     if (script.enabled === false) throw new Error('该托管已停用')
@@ -250,6 +255,7 @@ export class Runner {
       released = true
       keys.forEach(key => this.claimed.delete(key))
       this.active.delete(run.id)
+      if (this.hold?.state.runId === run.id) { this.hold = undefined; this.changed() }
     }
     const ready = database ? database.put('runs', run).then(async () => {
       try {
@@ -334,6 +340,8 @@ export class Runner {
       await this.lifecycle.before?.(script, options)
       signal.throwIfAborted()
       invoked = true
+      this.executingScripts.add(run.id)
+      this.changed()
       const adapterOptions: RunOptions = { ...options, started, output: value => {
         const encoded = JSON.stringify(value)
         if (encoded === undefined || Buffer.byteLength(encoded) > 64 * 1024) throw new Error('运行结果必须是 64 KiB 以内的 JSON')
@@ -347,12 +355,21 @@ export class Runner {
       report('complete-script', 'completed')
     } catch (error) {
       run.error = error instanceof Error ? error.message : String(error)
-      outcome = signal.aborted && signal.reason?.message === '用户停止任务' ? 'cancelled' : 'error'
+      outcome = signal.aborted && (this.hold?.state.runId === run.id || signal.reason?.message === '用户停止任务') ? 'cancelled' : 'error'
       report(progress.phase, outcome === 'cancelled' ? 'cancelled' : 'failed', run.error)
       if (progress.phase === 'prepare-game') report('start-script', 'skipped')
       if (progress.phase !== 'complete-script') report('complete-script', 'skipped')
     } finally {
       acceptsStart = false
+      this.executingScripts.delete(run.id)
+      const hold = this.hold
+      if (hold?.state.runId === run.id) {
+        if (hold.state.phase === 'pausing') hold.state.phase = 'paused'
+        this.changed()
+        await hold.gate.promise
+        // The script signal was cancelled. Cleanup gets its own lifetime.
+        options.signal = new AbortController().signal
+      }
       const failures: string[] = []
       try {
         report('finish-task', 'started')
@@ -367,7 +384,7 @@ export class Runner {
         const message = failures.join('。')
         log(`运行收尾失败: ${message}`)
         report('finish-task', 'failed', message)
-        if (outcome === 'success') {
+        if (outcome === 'success' || hold?.state.runId === run.id) {
           outcome = 'error'
           run.error = message
         }
@@ -402,7 +419,48 @@ export class Runner {
     return (await this.listAsync()).map(({ logs, stages, output, ...summary }) => summary)
   }
 
+  get pauseState() { return this.hold?.state }
+
+  canPause(id: string) {
+    const task = this.active.get(id)
+    return !this.hold && !!task && !task.controller.signal.aborted && this.executingScripts.has(id)
+  }
+
+  pauseScript(queueId: string, runId: string) {
+    if (!this.canPause(runId)) throw new Error('当前脚本不处于可暂停的执行阶段')
+    const task = this.active.get(runId)!
+    this.hold = { state: { queueId, runId, phase: 'pausing' }, gate: Promise.withResolvers<void>(), done: task.done }
+    task.controller.abort(new Error('用户暂停任务'))
+    this.changed()
+  }
+
+  resumeScript(queueId: string, runId: string) {
+    const state = this.pauseState
+    if (!state || state.queueId !== queueId || state.runId !== runId || state.phase !== 'paused') {
+      throw new Error('此任务当前未处于已暂停状态')
+    }
+    this.releasePause()
+  }
+
+  releasePause() {
+    if (!this.hold) return
+    this.hold.state.phase = 'finishing'
+    this.hold.gate.resolve()
+    this.changed()
+  }
+
+  async waitForResume(signal: AbortSignal) {
+    while (this.hold && !signal.aborted) {
+      const cancelled = Promise.withResolvers<void>()
+      const stop = () => cancelled.resolve()
+      signal.addEventListener('abort', stop, { once: true })
+      try { await Promise.race([this.hold.done.catch(() => {}), cancelled.promise]) }
+      finally { signal.removeEventListener('abort', stop) }
+    }
+  }
+
   stop(id: string): void {
+    if (this.hold?.state.runId === id) throw new Error('请先取消暂停并等待任务收尾')
     const task = this.active.get(id)
     if (!task) throw new Error('任务当前未在运行')
     task.controller.abort(new Error('用户停止任务'))
@@ -410,7 +468,7 @@ export class Runner {
 
   busy(): boolean { return this.active.size > 0 || this.claimed.size > 0 }
 
-  get startsPaused(): boolean { return this.startPauses.size > 0 || this.lifecycle.startsPaused?.() === true }
+  get startsPaused(): boolean { return !!this.hold || this.startPauses.size > 0 || this.lifecycle.startsPaused?.() === true }
 
   pauseStarts(): () => void {
     const pause = Symbol()
@@ -420,6 +478,7 @@ export class Runner {
 
   async close(): Promise<void> {
     this.accepting = false
+    this.releasePause()
     const active = [...this.active.values()]
     for (const task of active) task.controller.abort(new Error('用户停止任务'))
     await Promise.allSettled(active.map(task => task.done))
