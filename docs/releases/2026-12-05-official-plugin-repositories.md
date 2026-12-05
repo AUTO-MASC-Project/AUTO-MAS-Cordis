@@ -111,13 +111,13 @@
 
 桌面候选使用 Runtime 0.11.0 和桌面插件 0.2.3，锁定拆仓后的同一组 npm 归档。[桌面候选提交](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/commit/772eac10e68944dde318ee526bf3f13b704ffbda)
 
-Windows x64 已在独立环境完成全新安装和从公开版 1.0.3 覆盖升级。升级后可以离线启动，并保留外观设置。Windows 便携版也已实测启动。[Windows 安装与升级验收](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/actions/runs/47426533799)
+Windows x64 已在独立环境完成全新安装和从公开版 1.0.3 覆盖升级。升级后可以离线启动，并保留外观设置。Windows 便携版也已实测启动。[Windows 安装与升级验收](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop/actions/runs/47426533799)
 
 | Windows 交付文件 | SHA-256 |
 | --- | --- |
 | `AUTO-MASC-1.0.4-win-x64-setup.exe` | `c2a07735c4a91bc6828c4116c9b6265eae565411d90fa856039ad8e97d99ba45` |
 | `AUTO-MASC-1.0.4-win-x64-portable.exe` | `b2d4b944d650590ad087cb5345687175e0a9457562e4f07099e13f9fc4453cce` |
 
-GitHub Actions 已生成并上传 Windows x64 安装包和便携版、Linux x64 AppImage、macOS Intel 与 Apple Silicon 两种 DMG。Apple Silicon 作业使用相同提交与候选归档重跑，通过生成、产物核对和上传。Linux 与 macOS 的验证范围为构建和产物检查。[四平台构建与归档](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/actions/runs/47426305977)
+GitHub Actions 已生成并上传 Windows x64 安装包和便携版、Linux x64 AppImage、macOS Intel 与 Apple Silicon 两种 DMG。Apple Silicon 作业使用相同提交与候选归档重跑，通过生成、产物核对和上传。Linux 与 macOS 的验证范围为构建和产物检查。[四平台构建与归档](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop/actions/runs/47426305977)
 
 本次交付时，公共 npm 的 `@auto-mas/runtime` 正式版本为 0.10.0。Runtime 0.11.0、SDK 0.1.0 和 Desktop 1.0.4 已完成候选验收，等待正式发布窗口。
