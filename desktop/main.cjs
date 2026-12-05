@@ -3,9 +3,11 @@
 const { spawn } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
 const { writeFile } = require('node:fs/promises')
-const { join, posix, win32 } = require('node:path')
+const { homedir } = require('node:os')
+const { join, posix, resolve, win32 } = require('node:path')
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, Tray } = require('electron')
 const { createDesktopCapabilities } = require('./capabilities.cjs')
+const { configureDesktopProfile } = require('./profile.cjs')
 
 const projectRoot = join(__dirname, '..')
 const iconPath = join(__dirname, 'app-icon.png')
@@ -18,6 +20,7 @@ let tray
 let quitting = false
 let stoppingBackend = false
 const appName = 'AUTO-MASC'
+let dataDir
 const setupResultFlag = '--show-setup-result'
 let firstWindowPath = process.argv.includes(setupResultFlag) ? '/setup' : '/'
 const loginOptions = process.platform === 'win32' ? { path: process.execPath, args: [] } : {}
@@ -42,7 +45,7 @@ function startBackend() {
   return new Promise((resolve, reject) => {
     const cwd = app.isPackaged ? process.resourcesPath : projectRoot
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAS_TOKEN: token, MAS_API_TOKEN: apiToken || '',
-      MAS_HEADLESS: '0', MAS_MANAGED_DESKTOP: '1' }
+      MAS_HEADLESS: '0', MAS_MANAGED_DESKTOP: '1', MAS_DATA_DIR: dataDir }
     if (app.isPackaged) delete env.MAS_WEB_DIR
     const entry = app.isPackaged ? join(projectRoot, 'dist', 'release', 'server', 'main.js') : join(projectRoot, 'server', 'main.ts')
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entry], {
@@ -290,7 +293,18 @@ function registerNativeActions() {
 app.setName(appName)
 if (process.platform === 'win32') app.setAppUserModelId('org.cordismas.desktop')
 
-if (!app.requestSingleInstanceLock()) {
+try {
+  const development = !app.isPackaged && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES &&
+    process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' && process.env.MAS_IGNORE_PLUGIN_RELEASES !== '1'
+  const directory = resolve(process.env.MAS_DATA_DIR || join(homedir(), development ? '.cordis-mas-official-dev' : '.cordis-mas'))
+  configureDesktopProfile(app, directory)
+  dataDir = directory
+} catch (error) {
+  dialog.showErrorBox(appName, error.message)
+  app.exit(1)
+}
+
+if (!dataDir || !app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', showWindow)
