@@ -1,12 +1,16 @@
 import type { Context } from 'cordis'
-import type { AccessService } from './access.ts'
+import { capabilityLabels, guestQueueRoute, readCapabilities, readLevel } from './access-policy.ts'
+import type { AccessPreset, AccessService } from './access.ts'
 import { primaryAccountId, type WebAuth } from './auth.ts'
-import type { Script } from './execution.ts'
+import type { Account, Script } from './execution.ts'
 import { columns, field, store, text, ui } from './features.ts'
 import type { Component, Input } from './ui.ts'
 
 const accessPath = '/access'
 const accountPath = `${accessPath}/users`
+const presetPath = `${accessPath}/levels`
+const guestPath = `${accessPath}/guest`
+const manage = { capability: 'access.manage' } as const
 const password = field('password', '密码', { kind: 'password', required: true })
 
 function readPassword(input: Input) {
@@ -20,28 +24,54 @@ function readBoolean(input: Input, key: string) {
   return value
 }
 
-function accountWidgets(userId: string): Component[] {
+function accountWidgets(userId: string, level: number): Component[] {
   const fixed = { userId }
-  return [
+  const widgets: Component[] = [
+    { type: 'form', title: '权限等级', action: 'access.account.level', fixed, initial: { level: String(level) },
+      submitLabel: '保存等级', fields: [
+        field('level', '等级', { kind: 'select', source: 'access.levels.options', required: true }),
+      ] },
     { type: 'form', title: '重置登录密码', action: 'access.account.reset-password', fixed,
       submitLabel: '重置密码', fields: [password] },
-    { type: 'table', title: '已授权托管', query: 'access.hosted.list', queryInput: fixed,
-      columns: columns(['name', '托管'], ['runNowLabel', '立即运行权限']), rowActions: [
+    { type: 'table', title: '已授权的游戏账号', query: 'access.hosted.list', queryInput: fixed,
+      columns: columns(['name', '托管'], ['accountName', '游戏账号'], ['runNowLabel', '立即运行权限']), rowActions: [
         { id: 'access.hosted.enable-run', label: '允许立即运行', visibleWhen: { key: 'canEnableRun', equals: true } },
         { id: 'access.hosted.disable-run', label: '取消立即运行', visibleWhen: { key: 'runNow', equals: true } },
-        { id: 'access.hosted.revoke', label: '回收托管授权' },
+        { id: 'access.hosted.revoke', label: '回收账号授权' },
       ] },
-    { type: 'form', title: '授权托管', action: 'access.hosted.grant', fixed, submitLabel: '添加托管授权', fields: [
+    { type: 'form', title: '授权游戏账号', action: 'access.hosted.grant', fixed, submitLabel: '添加账号授权', fields: [
       field('scriptId', '托管', { kind: 'select', source: 'access.hosted.options', required: true }),
+      field('accountId', '游戏账号', { kind: 'select', source: 'access.hosted.account-options', sourceBy: 'scriptId', required: true }),
       field('runNow', '允许立即运行', { kind: 'boolean', default: false }),
     ] },
+  ]
+  if (level === 1) {
+    widgets.push({ type: 'choices', title: '可见页面', items: [{ label: '游客访问设置', href: guestPath }] })
+    return widgets
+  }
+  widgets.push(
     { type: 'table', title: '已放行页面', query: 'access.routes.list', queryInput: fixed,
       columns: columns(['title', '页面'], ['path', '地址']), rowActions: [{ id: 'access.routes.revoke', label: '回收页面授权' }] },
     { type: 'form', title: '放行页面', action: 'access.routes.grant', fixed, submitLabel: '放行页面', fields: [
       field('routeId', '可授权页面', { kind: 'select', source: 'access.routes.options', required: true,
-        hint: '页面数据按账号已有的授权范围显示，管理操作仍需对应权限。' }),
+        hint: '页面数据和操作遵循当前等级与游戏账号授权。' }),
     ] },
-  ]
+  )
+  return widgets
+}
+
+function presetWidget(preset: AccessPreset): Component {
+  return {
+    type: 'form', title: '等级设置', action: 'access.levels.save', fixed: { level: preset.level },
+    initial: { name: preset.name, capabilities: preset.capabilities, allAccounts: preset.allAccounts },
+    submitLabel: '保存权限等级', fields: [
+      field('name', '等级名称', { required: true }),
+      field('capabilities', '允许的操作', { kind: 'multiselect', ordered: false,
+        options: Object.entries(capabilityLabels).map(([value, label]) => ({ value, label })) }),
+      field('allAccounts', '管理全部托管账号', { kind: 'boolean',
+        hint: '启用后，账号操作适用于所有现有和新增的游戏账号。关闭时按登录账号逐项授权。' }),
+    ],
+  }
 }
 
 export function registerAccessPages(ctx: Context) {
@@ -56,49 +86,50 @@ export function registerAccessPages(ctx: Context) {
 
   function requireAccount(input: Input, key = 'userId') {
     const userId = text(input, key, '账号')
-    if (!account(userId)) throw new Error('普通账号不存在')
+    if (!account(userId)) throw new Error('登录账号不存在')
     return userId
   }
 
-  function grantHosted(input: Input, runNow: boolean) {
-    const userId = requireAccount(input)
-    const scriptId = text(input, 'scriptId', '托管')
-    if (!database.get<Script>('scripts', scriptId)) throw new Error('托管不存在')
-    return access.setHostedGrant(userId, scriptId, { runNow })
+  function grantIds(input: Input) {
+    return { userId: requireAccount(input), scriptId: text(input, 'scriptId', '托管'), accountId: text(input, 'accountId', '游戏账号') }
   }
 
   function setRunPermission(input: Input, runNow: boolean) {
-    const userId = requireAccount(input)
-    const scriptId = text(input, 'scriptId', '托管')
-    if (!access.listHostedGrants(userId).some(grant => grant.scriptId === scriptId)) throw new Error('托管授权已被回收')
-    if (runNow && !database.get<Script>('scripts', scriptId)) throw new Error('托管不存在')
-    return access.setHostedGrant(userId, scriptId, { runNow })
+    const { userId, scriptId, accountId } = grantIds(input)
+    if (!access.listHostedGrants(userId).some(grant => grant.scriptId === scriptId && grant.accountId === accountId)) {
+      throw new Error('游戏账号授权已被回收')
+    }
+    access.setHostedGrant(userId, scriptId, accountId, { runNow })
   }
 
-  registry.scope(ctx, {
-    id: 'access', path: accessPath, title: '账号与权限', icon: 'settings',
-    description: '创建普通账号，按账号分配托管及页面访问权限。',
-    components: [
-      { type: 'table', title: '普通账号', query: 'access.accounts', columns: [
-        { key: 'username', label: '用户名' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },
-      ], rowActions: [{ label: '管理权限', href: `${accountPath}/{id}` }] },
-      { type: 'form', title: '创建普通账号', action: 'access.account.create', submitLabel: '创建账号',
-        successHref: `${accountPath}/{id}`, fields: [field('username', '用户名', { required: true }), password] },
-    ],
-  }, {
+  const guestRoutes = () => registry.delegatedRoutes().filter(route => route.id.startsWith('page:'))
+  const queries = {
     'access.accounts': () => auth.listAccounts().filter(({ id }) => id !== primaryAccountId)
-      .map(({ id, username, enabled }) => ({ id, username, enabled })),
+      .map(({ id, username, enabled }) => {
+        const level = access.accountLevel(id)
+        return { id, username, enabled, levelName: `${level} 级 · ${access.preset(level).name}` }
+      }),
+    'access.levels': () => access.presets().map(({ level, name, capabilities, allAccounts }) => ({
+      level, name, permissions: capabilities.map(cap => capabilityLabels[cap]).join('、') || '无',
+      scope: allAccounts ? '全部账号' : '逐账号分配',
+    })),
+    'access.levels.options': () => access.presets().map(({ level, name }) => ({ value: String(level), label: `${level} 级 · ${name}` })),
     'access.hosted.options': () => database.list<Script>('scripts').map(({ id, name }) => ({ value: id, label: name })),
-    'access.hosted.list': input => {
+    'access.hosted.account-options': (input: Input) => database.list<Account>('accounts')
+      .filter(account => account.scriptId === text(input, 'scriptId', '托管')).map(({ id, name }) => ({ value: id, label: name })),
+    'access.hosted.list': (input: Input) => {
       const userId = requireAccount(input)
-      return access.listHostedGrants(userId).map(({ scriptId, runNow }) => {
+      return access.listHostedGrants(userId).map(({ scriptId, accountId, runNow }) => {
         const script = database.get<Script>('scripts', scriptId)
-        return { userId, scriptId, runNow, canEnableRun: !!script && !runNow,
-          name: script?.name ?? `已删除的托管（${scriptId}）`, runNowLabel: runNow ? '允许' : '不允许' }
+        const gameAccount = database.get<Account>('accounts', accountId)
+        const exists = !!script && gameAccount?.scriptId === scriptId
+        return { userId, scriptId, accountId, runNow, canEnableRun: exists && !runNow,
+          name: script?.name ?? `已删除的托管（${scriptId}）`,
+          accountName: exists ? gameAccount.name : `已移除的游戏账号（${accountId}）`, runNowLabel: runNow ? '允许' : '不允许' }
       })
     },
     'access.routes.options': () => registry.delegatedRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` })),
-    'access.routes.list': input => {
+    'access.routes.list': (input: Input) => {
       const userId = requireAccount(input)
       const routes = new Map(registry.delegatedRoutes().map(route => [route.id, route]))
       return access.listRouteGrants(userId).map(routeId => {
@@ -106,28 +137,81 @@ export function registerAccessPages(ctx: Context) {
         return { userId, routeId, title: route?.title ?? `当前不可用（${routeId}）`, path: route?.path }
       })
     },
-  }, {
-    'access.account.create': input => auth.createAccount({ username: text(input, 'username', '用户名'), password: readPassword(input) }),
-    'access.account.toggle': input => auth.setAccountEnabled(requireAccount(input, 'id'), readBoolean(input, 'value')),
-    'access.account.reset-password': input => auth.resetAccountPassword(requireAccount(input), readPassword(input)),
-    'access.hosted.grant': input => grantHosted(input, input.runNow === undefined ? false : readBoolean(input, 'runNow')),
-    'access.hosted.enable-run': input => setRunPermission(input, true),
-    'access.hosted.disable-run': input => setRunPermission(input, false),
-    'access.hosted.revoke': input => access.setHostedGrant(requireAccount(input), text(input, 'scriptId', '托管'), null),
-    'access.routes.grant': input => {
+  }
+  const actions = {
+    'access.account.create': (input: Input) => auth.createAccount({ username: text(input, 'username', '用户名'), password: readPassword(input) }),
+    'access.account.toggle': (input: Input) => auth.setAccountEnabled(requireAccount(input, 'id'), readBoolean(input, 'value')),
+    'access.account.level': (input: Input) => access.setAccountLevel(requireAccount(input), readLevel(input.level)),
+    'access.account.reset-password': (input: Input) => auth.resetAccountPassword(requireAccount(input), readPassword(input)),
+    'access.levels.save': (input: Input) => access.setPreset({
+      level: readLevel(input.level), name: text(input, 'name', '等级名称'),
+      capabilities: readCapabilities(input.capabilities), allAccounts: readBoolean(input, 'allAccounts'),
+    }),
+    'access.guest.save': (input: Input) => {
+      const routes = input.routes
+      const available = new Set([...guestRoutes().map(route => route.id), ...access.guestSettings().routes])
+      if (!Array.isArray(routes) || !routes.every(route => typeof route === 'string' && available.has(route))) throw new Error('请选择可用的游客页面')
+      access.setGuestSettings(!readBoolean(input, 'requireLogin'), routes)
+    },
+    'access.hosted.grant': (input: Input) => {
+      const { userId, scriptId, accountId } = grantIds(input)
+      access.setHostedGrant(userId, scriptId, accountId, { runNow: input.runNow === undefined ? false : readBoolean(input, 'runNow') })
+    },
+    'access.hosted.enable-run': (input: Input) => setRunPermission(input, true),
+    'access.hosted.disable-run': (input: Input) => setRunPermission(input, false),
+    'access.hosted.revoke': (input: Input) => {
+      const { userId, scriptId, accountId } = grantIds(input)
+      access.setHostedGrant(userId, scriptId, accountId, null)
+    },
+    'access.routes.grant': (input: Input) => {
       const userId = requireAccount(input)
       const routeId = text(input, 'routeId', '页面')
       if (!registry.delegatedRoutes().some(route => route.id === routeId)) throw new Error('页面当前不可授权')
-      return access.setRouteGrant(userId, routeId, true)
+      access.setRouteGrant(userId, routeId, true)
     },
-    'access.routes.revoke': input => access.setRouteGrant(requireAccount(input), text(input, 'routeId', '页面'), false),
-  })
+    'access.routes.revoke': (input: Input) => access.setRouteGrant(requireAccount(input), text(input, 'routeId', '页面'), false),
+  }
+  const guards = (handlers: object) => Object.fromEntries(Object.keys(handlers).map(key => [key, manage]))
+  registry.scope(ctx, {
+    id: 'access', path: accessPath, title: '账号与权限', icon: 'settings',
+    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }],
+    components: [
+      { type: 'table', title: '登录账号', query: 'access.accounts', columns: [
+        { key: 'username', label: '用户名' }, { key: 'levelName', label: '等级' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },
+      ], rowActions: [{ label: '管理权限', href: `${accountPath}/{id}` }] },
+      { type: 'form', title: '创建登录账号', action: 'access.account.create', submitLabel: '创建账号',
+        successHref: `${accountPath}/{id}`, fields: [field('username', '用户名', { required: true }), password] },
+      { type: 'table', title: '权限等级', query: 'access.levels',
+        columns: columns(['level', '等级'], ['name', '名称'], ['permissions', '允许的操作'], ['scope', '账号范围']),
+        rowActions: [{ label: '编辑等级', href: `${presetPath}/{level}` }] },
+    ],
+  }, queries, actions, { page: manage, queries: guards(queries), actions: guards(actions) })
 
   registry.pageRoutes(ctx, path => {
+    const presetLevel = /^\/access\/levels\/([1-5])$/u.exec(path)
+    if (presetLevel) {
+      const preset = access.preset(readLevel(presetLevel[1]))
+      return { id: 'access-level', path, nav: false, parent: accessPath, title: `${preset.level} 级 · ${preset.name}`,
+        description: '修改后立即应用到该等级的所有登录账号。主账号固定为 5 级，并保留账号与权限管理入口。', components: [presetWidget(preset)] }
+    }
+    if (path === guestPath) {
+      const { enabled, routes } = access.guestSettings()
+      const options = guestRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` }))
+      for (const id of routes) if (!options.some(option => option.value === id)) {
+        options.push({ value: id, label: id === guestQueueRoute ? '队列（当前不可用）' : `当前不可用（${id}）` })
+      }
+      return { id: 'access-guest', path, nav: false, parent: accessPath, title: '游客访问设置', components: [{
+        type: 'form', title: '游客页面', action: 'access.guest.save', submitLabel: '保存游客设置',
+        initial: { requireLogin: !enabled, routes }, fields: [
+          field('requireLogin', '要求登录', { kind: 'boolean', hint: '关闭后，未登录访客可以查看所选页面。' }),
+          field('routes', '可查看的页面', { kind: 'multiselect', options, ordered: false, hint: '此列表也用于已登录的 1 级账号。' }),
+        ],
+      }] }
+    }
     const match = /^\/access\/users\/([\w-]+)$/u.exec(path)
     const user = match && account(match[1])
     if (!user) return
     return { id: 'access-user', path, nav: false, parent: accessPath, icon: 'settings', title: user.username,
-      description: '管理登录密码、托管授权和页面访问权限。', components: accountWidgets(user.id) }
-  })
+      description: '管理权限等级、登录密码、游戏账号和页面授权。', components: accountWidgets(user.id, access.accountLevel(user.id)) }
+  }, { match: path => /^\/access\/(?:guest|levels\/[1-5]|users\/[\w-]+)$/u.test(path) ? manage : undefined })
 }
