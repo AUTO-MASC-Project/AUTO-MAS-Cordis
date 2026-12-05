@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads'
-import { DatabaseConflictError, MasDatabase, StorageDrivers, type DatabaseConnection, type DatabaseSession, type Row, type StoredRecord } from './database.ts'
+import { DatabaseConflictError, DatabaseReferenceError, MasDatabase, StorageDrivers, type DatabaseConnection, type DatabaseSession, type Row, type StoredRecord } from './database.ts'
 import { Store, type RunHistoryFilter, type StoreBridge } from './storage.ts'
 import type { PackageRelease } from './plugin-releases.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import { stageStorageTransaction } from './storage-transaction.ts'
+import { queueScriptReference } from './queue-config.ts'
+import { accountPlanReference } from './execution.ts'
 import type { StorageCommand, StorageReply, StorageRequest } from './storage-transport.ts'
 
 const requestTimeout = 30_000
@@ -45,6 +47,7 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
   function value<T>(reply: StorageReply): T {
     if ('error' in reply) {
       if (reply.code === 'MAS_STORAGE_CONFLICT') throw new DatabaseConflictError()
+      if (reply.code === 'MAS_STORAGE_REFERENCE') throw new DatabaseReferenceError(reply.reason, reply.conflicts)
       throw new Error(reply.error)
     }
     return reply.result as T
@@ -145,10 +148,12 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
     get: (collection, id) => sync({ kind: 'get', collection, id }, legacyTransaction),
     list: collection => sync({ kind: 'list', collection }, legacyTransaction),
     put(collection, row) {
+      if (collection === '$models') throw new Error('请通过 registerModel 修改数据库模型')
       checkWrite()
       sync({ kind: 'put', collection, row }, legacyTransaction)
     },
     remove(collection, id) {
+      if (collection === '$models') throw new Error('请通过 registerModel 修改数据库模型')
       checkWrite()
       sync({ kind: 'remove', collection, id }, legacyTransaction)
     },
@@ -170,7 +175,16 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
       return result
     },
   }
-  return { ...startup, legacy: new Store(dataDir, { bridge: legacy }), orm: new MasDatabase(connection),
+  // Install core schemas on upgrade even when the owning features are disabled.
+  const orm = new MasDatabase(connection)
+  try {
+    await orm.registerModel('queues', { fields: {}, references: [queueScriptReference] })
+    await orm.registerModel('accounts', { fields: {}, references: [accountPlanReference] })
+  } catch (error) {
+    await connection.close()
+    throw error
+  }
+  return { ...startup, legacy: new Store(dataDir, { bridge: legacy }), orm,
     drivers: new StorageDrivers(), historyQueries: {
       recentRuns: (scriptId?: string) => request<Row[]>({ kind: 'recentRuns', scriptId }),
       runHistory: (filter: RunHistoryFilter) => request<Row[]>({ kind: 'runHistory', filter }),

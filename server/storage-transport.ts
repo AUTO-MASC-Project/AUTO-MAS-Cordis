@@ -1,5 +1,5 @@
 import type { MessagePort } from 'node:worker_threads'
-import type { Row, StorageCursor } from './database.ts'
+import type { DatabaseReferenceError, Row, StorageCursor } from './database.ts'
 import type { RunHistoryFilter } from './storage.ts'
 
 export type StorageCommand =
@@ -29,3 +29,4 @@ export type StorageRequest = {
 }
 
 export type StorageReply = { result: unknown } | { error: string; code?: 'MAS_STORAGE_CONFLICT' }
+  | ({ error: string } & Pick<DatabaseReferenceError, 'code' | 'reason' | 'conflicts'>)

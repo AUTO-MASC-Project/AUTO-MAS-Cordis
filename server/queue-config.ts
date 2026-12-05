@@ -1,4 +1,9 @@
 import type { Row } from './storage.ts'
+import type { ModelReference } from './database.ts'
+
+export const queueScriptReference: ModelReference = {
+  path: 'items[].scriptId', fallbackPath: 'scriptIds[]', target: 'scripts', sourceLabel: '队列', targetLabel: '托管',
+}
 
 export type QueueItem = { id: string; scriptId: string; weekdays?: number[] }
 export type DailySlot = { id: string; time: string; enabled: boolean; weekdays?: number[] }

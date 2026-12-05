@@ -9,6 +9,25 @@ export class DatabaseConflictError extends Error {
   constructor() { super('数据库记录已被其他操作修改，请重试') }
 }
 
+export type ReferenceConflict = {
+  source: string; sourceId: string; path: string; location: string
+  target: string; targetId: string; targetLabel: string
+}
+
+export class DatabaseReferenceError extends Error {
+  readonly code = 'MAS_STORAGE_REFERENCE'
+  readonly reason: 'missing' | 'in-use'
+  readonly conflicts: ReferenceConflict[]
+
+  constructor(reason: 'missing' | 'in-use', conflicts: ReferenceConflict[]) {
+    super(conflicts.map(({ location, targetLabel, targetId }) => reason === 'missing'
+      ? `${location}引用的${targetLabel}「${targetId}」不存在`
+      : `${targetLabel}「${targetId}」仍被${location}引用`).join('；'))
+    this.reason = reason
+    this.conflicts = conflicts
+  }
+}
+
 export interface DatabaseSession {
   get(collection: string, id: string): Promise<Row | undefined>
   list(collection: string): Promise<Row[]>
@@ -33,7 +52,14 @@ type Scalar = string | number | boolean | null
 type FieldKind = 'string' | 'number' | 'boolean' | 'json'
 type Compare = { eq?: Scalar; in?: Scalar[]; gt?: string | number; gte?: string | number;
   lt?: string | number; lte?: string | number; contains?: string }
-export type ModelDefinition = { fields: Record<string, FieldKind>; version?: number }
+export type ModelReference = {
+  path: string
+  target: string
+  fallbackPath?: string
+  sourceLabel?: string
+  targetLabel?: string
+}
+export type ModelDefinition = { fields: Record<string, FieldKind>; version?: number; references?: ModelReference[] }
 export type DatabaseQuery = {
   where?: Record<string, Scalar | Compare>
   orderBy?: Record<string, 'asc' | 'desc'>
@@ -160,6 +186,11 @@ export class MasDatabase extends DatabaseView {
   }
 
   defineModel(collection: string, definition: ModelDefinition): () => void {
+    if (definition.references !== undefined) throw new Error('请使用 registerModel 持久化模型引用')
+    return this.installModel(collection, definition)
+  }
+
+  private installModel(collection: string, definition: ModelDefinition): () => void {
     validateCollection(collection)
     if (this.definitions.has(collection)) throw new Error(`数据模型已注册 ${collection}`)
     if (definition.version !== undefined && (!Number.isSafeInteger(definition.version) || definition.version < 1)) {
@@ -171,7 +202,7 @@ export class MasDatabase extends DatabaseView {
   }
 
   async registerModel(collection: string, definition: ModelDefinition): Promise<() => void> {
-    const dispose = this.defineModel(collection, definition)
+    const dispose = this.installModel(collection, definition)
     const version = definition.version ?? 1
     try {
       await this.connection.transaction(async tx => {
@@ -179,8 +210,9 @@ export class MasDatabase extends DatabaseView {
         if (installed && (typeof installed.version !== 'number' || installed.version > version)) {
           throw new Error(`数据模型版本低于现有数据 ${collection}`)
         }
-        if (installed?.version !== version) {
-          await tx.put('$models', { id: collection, version })
+        const references = definition.references ?? installed?.references
+        if (installed?.version !== version || JSON.stringify(installed?.references) !== JSON.stringify(references)) {
+          await tx.put('$models', { id: collection, version, ...(references !== undefined ? { references } : {}) })
         }
       })
       return dispose

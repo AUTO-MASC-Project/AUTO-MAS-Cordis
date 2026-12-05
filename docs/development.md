@@ -426,6 +426,10 @@ export default {
 
 服务提供 `get`、`list`、`put`、`update`、`remove` 和 `transaction`。查询支持条件、排序、字段投影、偏移和条数限制。事务内用传入的 `tx` 读写。提交时会检查读过的数据，遇到并发修改会整笔失败，可重新执行事务。外部调用等副作用可以在提交后执行。旧版的 `mas.store` 兼容接口仅在 SQLite 下提供。
 
+保存其他集合记录 ID 的插件可以通过 `registerModel` 声明引用。例如，`references: [{ path: 'planId', target: 'plans' }]` 要求非空的计划 ID 在 `plans` 中存在。数组字段可写成 `scriptIds[]`，对象数组内的字段可写成 `items[].scriptId`。迁移旧字段时可指定 `fallbackPath`，仅在主字段缺失或为 `null` 时使用。可选的 `sourceLabel` 和 `targetLabel` 用于显示业务名称。
+
+声明随模型持久化，插件停用和服务重启后仍然有效。再次注册时省略 `references` 会保留已保存的规则，显式传入数组可替换规则。存储层在提交时检查写入的记录和被删除的目标，允许在同一事务中解除引用并删除目标。引用冲突会回滚整个事务并抛出 `MAS_STORAGE_REFERENCE` 错误，`conflicts` 包含来源集合、记录 ID、字段位置和目标 ID。已有记录在下次写入时接受校验。
+
 ## 应用更新发布源
 
 将 AUTO-MASC 安装包及发行清单放在受信的 HTTPS 地址，在「应用更新」设置清单 URL。清单需要包含 `version` 和 `assets` 数组。每个 `assets` 项包含 `platform`、`arch`、`name`、`url`、`size`（字节）和 `sha256`（64 位十六进制字符）。`platform` 与 Node 的 `process.platform` 一致，如 `win32`、`darwin`、`linux`。`arch` 使用 `x64` 或 `arm64`。检查时会按宿主平台和版本选择安装包，文件大小和摘要核对通过后才提供下载。安装由用户关闭应用后运行对应安装包。

@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { AdapterProgress, restoreTaskProgress } from './adapter-progress.ts'
-import type { MasDatabase } from './database.ts'
+import type { MasDatabase, ModelReference } from './database.ts'
 import type { Store, Row, RunStorageQueries } from './storage.ts'
 import { runPhases, type PreparedTargets, type RunOptions, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
 import type { WorkflowContext } from './workflow-model.ts'
@@ -54,9 +54,14 @@ export type Adapter = (script: Script, options: RunOptions) => Promise<void>
 export type Account = Row & { name: string; loginAccount?: string; scriptId: string; enabled: boolean; args?: string[]; planId?: string;
   emulatorId?: string; emulatorInstance?: string }
 
+export const accountPlanReference: ModelReference = {
+  path: 'planId', target: 'plans', sourceLabel: '账号', targetLabel: '计划',
+}
+
 export function forAccount(store: Store, script: Script, account: Account): Script {
   if (account.scriptId !== script.id || account.enabled === false) throw new Error('账号已停用或不属于此托管')
   const plan = account.planId ? store.get('plans', account.planId) : undefined
+  if (account.planId && !plan) throw new Error(`账号「${account.name}」引用的计划「${account.planId}」不存在，请重新选择计划`)
   return { ...script, name: `${script.name} · ${account.name}`, accountId: account.id, accountConfig: account.accountConfig, loginAccount: account.loginAccount,
     args: [...script.args ?? [], ...account.args ?? []], tasks: plan?.tasks ?? script.tasks,
     ...(account.emulatorId ? { emulatorId: account.emulatorId, emulatorInstance: account.emulatorInstance } : {}) }

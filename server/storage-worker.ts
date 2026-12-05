@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { isDeepStrictEqual } from 'node:util'
 import { parentPort, workerData } from 'node:worker_threads'
-import { DatabaseConflictError, queryRows, type DatabaseSession } from './database.ts'
+import { DatabaseConflictError, DatabaseReferenceError, queryRows, type DatabaseSession } from './database.ts'
+import { referenceTransactions } from './storage-references.ts'
 import { filterRunHistory, type RunStorageQueries } from './storage.ts'
 import type { PackageRelease } from './plugin-releases.ts'
 import { loadStorageDriver } from './storage-driver-loader.ts'
@@ -24,6 +25,7 @@ async function start() {
     } : undefined,
     report: status => port.postMessage({ status }) })
   const connection = storage.connection
+  const writes = await referenceTransactions(connection)
   type Transaction = {
     session: DatabaseSession
     finish(commit: boolean): void
@@ -37,6 +39,7 @@ async function start() {
       closing = true
       for (const active of transactions.values()) active.finish(false)
       await Promise.allSettled([...transactions.values()].map(active => active.done))
+      await writes.drain()
       await storage.close()
       return
     }
@@ -46,7 +49,7 @@ async function start() {
       const id = randomUUID()
       const held = Promise.withResolvers<boolean>()
       const ready = Promise.withResolvers<DatabaseSession>()
-      const done = connection.transaction(async session => {
+      const done = writes.transaction(async session => {
         if (closing) throw new Error('数据库连接正在关闭')
         ready.resolve(session)
         if (!await held.promise) throw rollback
@@ -58,7 +61,7 @@ async function start() {
     }
 
     if (command.kind === 'commitBatch') {
-      await connection.transaction(async tx => {
+      await writes.transaction(async tx => {
         for (const read of command.reads) {
           const same = 'id' in read
             ? isDeepStrictEqual(await tx.get(read.collection, read.id), read.row)
@@ -88,8 +91,10 @@ async function start() {
     switch (command.kind) {
       case 'get': return session.get(command.collection, command.id)
       case 'list': return session.list(command.collection)
-      case 'put': return session.put(command.collection, command.row)
-      case 'remove': return session.remove(command.collection, command.id)
+      case 'put': return active ? session.put(command.collection, command.row)
+        : writes.transaction(tx => tx.put(command.collection, command.row))
+      case 'remove': return active ? session.remove(command.collection, command.id)
+        : writes.transaction(tx => tx.remove(command.collection, command.id))
       case 'scan': return session.scan(command.after, command.limit)
       case 'recentRuns': {
         if ('recentRuns' in session) return (session as DatabaseSession & RunStorageQueries).recentRuns(command.scriptId)
@@ -112,7 +117,9 @@ async function start() {
         reply = { result: await dispatch(request) }
       } catch (error) {
         const local = error instanceof Error && error.message.startsWith('数据库')
-        reply = { error: local ? error.message : '数据库操作失败',
+        reply = error instanceof DatabaseReferenceError
+          ? { error: error.message, code: error.code, reason: error.reason, conflicts: error.conflicts }
+          : { error: local ? error.message : '数据库操作失败',
           ...(error instanceof DatabaseConflictError ? { code: error.code } : {}) }
       }
       try { request.port.postMessage(reply) }
