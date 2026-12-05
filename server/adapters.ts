@@ -87,7 +87,7 @@ const general: AdapterSpec = {
   scriptFields: [
     { key: 'command', label: '可执行文件', kind: 'hostpath', required: true },
     { key: 'args', label: '启动参数（JSON 数组）', kind: 'textarea', hint: '每个参数是独立项。带空格的路径请使用 JSON 字符串。' },
-    { key: 'cwd', label: '工作目录', kind: 'hostpath', directory: true },
+    { key: 'cwd', label: '工作目录', kind: 'hostpath', directory: true, hint: '留空时在数据目录内为该托管或账号保留工作文件。命令参数使用的相对路径以此为准。' },
     { key: 'startupText', label: '启动确认日志（可选）', hint: '匹配一行中的固定文本后标记已启动。' },
     { key: 'startupTimeout', label: '启动确认时限（秒）', kind: 'number', default: 30, hint: '填写启动确认日志后生效。' },
     { key: 'successText', label: '成功日志（可选）', hint: '退出码为 0 且本轮日志包含该文本才算成功。' },

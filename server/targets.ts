@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { readdir, readlink } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
@@ -11,6 +11,7 @@ import { adbEnvironment, instanceIndex, managedEmulator, managerCommand, NativeE
 import { discoverEmulators, emulatorIdentity, type DiscoveredEmulator } from './emulator-discovery.ts'
 import { stopProcess, type Runner, type Script } from './execution.ts'
 import type { Feature } from './features.ts'
+import type { MasFiles } from './files.ts'
 import type { TargetRunOptions } from './run-lifecycle.ts'
 import { starwardExecutable, starwardGames, starwardLaunchUri, starwardSettings } from './starward.ts'
 import type { Row, Store } from './storage.ts'
@@ -546,15 +547,22 @@ export class Games {
   private readonly store: Store
   private readonly emulators: Emulators
   private readonly runtime: TargetHost
+  private readonly files?: MasFiles
 
-  constructor(store: Store, emulators = new Emulators(store), runtime = host) {
+  constructor(store: Store, emulators = new Emulators(store), runtime = host, files?: MasFiles) {
     this.store = store
     this.emulators = emulators
     this.runtime = runtime
+    this.files = files
   }
 
   get(id: string) { return this.store.get<GameProfile>('games', id) }
   list() { return this.store.list<GameProfile>('games') }
+
+  private async workingDirectory(plugin: 'games' | 'emulators', profile: Profile) {
+    if (profile.cwd || !this.files) return profile.cwd
+    return this.files.forPlugin(plugin).data('profiles', createHash('sha256').update(profile.id).digest('hex'))
+  }
 
   private selection(script: Script) {
     const emulatorId = optionalText(script.emulatorId)
@@ -652,7 +660,7 @@ export class Games {
         const initial = await android.status(signal)
         let process: Process | undefined
         if (initial === 'absent' && android.address === emulator.address && emulator.command) {
-          process = await runtime.start(emulator.command, emulator.args ?? [], emulator.cwd, signal)
+          process = await runtime.start(emulator.command, emulator.args ?? [], await this.workingDirectory('emulators', emulator), signal)
           undo.push(process.close)
           options.log(`已启动模拟器 ${emulator.name}`)
         } else if (initial !== 'absent') options.log(`正在使用现有模拟器 ${emulator.name}`)
@@ -743,7 +751,7 @@ export class Games {
           if (!game.waitForWindow || existing.windowHandle) return existing.windowHandle
           return waitReady(async () => (await runtime.desktop(game.command!, signal)).find(item => item.pid === existing.pid)?.windowHandle || undefined, signal, runtime)
         }
-        const process = await runtime.start(game.command, game.args ?? [], game.cwd, signal)
+        const process = await runtime.start(game.command, game.args ?? [], await this.workingDirectory('games', game), signal)
         undo.push(process.close)
         options.log(`已启动桌面游戏 ${game.name}`)
         if (game.waitForWindow) return waitReady(async () => (await runtime.desktop(game.command!, signal)).find(item => item.pid === process.pid)?.windowHandle || undefined, signal, runtime, process)
@@ -771,7 +779,8 @@ const connectionFields = [makeField('address', 'ADB 设备地址', {
 }), makeField('adbPath', 'ADB 可执行文件（可使用 PATH）', { kind: 'hostpath' })]
 const programFields = [
   makeField('command', '前台可执行文件', { kind: 'hostpath', hint: '进程需要保持运行，供本轮确认和收尾。' }),
-  makeField('args', '启动参数（JSON 数组）', { kind: 'textarea' }), makeField('cwd', '工作目录', { kind: 'hostpath', directory: true }),
+  makeField('args', '启动参数（JSON 数组）', { kind: 'textarea' }), makeField('cwd', '工作目录', { kind: 'hostpath', directory: true,
+    hint: '留空时使用数据目录内该配置的专属目录。启动程序需要从指定位置读取相对路径时，请选择该位置。' }),
 ]
 const timeout = makeField('timeoutSeconds', '就绪超时（秒）', { kind: 'number', default: 90 })
 
@@ -898,7 +907,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
   }, { capability: 'workspace.manage' })
 }
 
-export function targetFeatures(): Feature[] {
+export function targetFeatures(files?: MasFiles): Feature[] {
   return [
     { id: 'emulators', name: '通用模拟器', description: '通过 ADB 连接模拟器，支持以前台程序启动和注册多开器插件', required: true, component: {
       inject: ['mas.storage-core', 'mas.ui'], provide: ['mas.emulators'], apply(ctx: Context) {
@@ -954,7 +963,7 @@ export function targetFeatures(): Feature[] {
     { id: 'games', name: '游戏管理', description: '配置安卓和桌面游戏及运行前后的生命周期', required: true, component: {
       inject: ['mas.storage-core', 'mas.ui', 'mas.emulators'], provide: ['mas.games'], apply(ctx: Context) {
         const store = ctx.get('mas.storage-core') as Store
-        ctx.provide('mas.games', new Games(store, ctx.get('mas.emulators') as Emulators))
+        ctx.provide('mas.games', new Games(store, ctx.get('mas.emulators') as Emulators, host, files))
         profilePanel(ctx, 'games', [...basics, makeField('kind', '平台', { kind: 'select', default: 'adb', options: [
           { label: '安卓（ADB）', value: 'adb' }, { label: '桌面（Windows / Linux）', value: 'desktop' }, { label: 'Starward（米家启动器）', value: 'starward' },
         ] }), ...connectionFields.map(field => ({ ...field, ...adbOnly })),
