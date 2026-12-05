@@ -752,7 +752,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
       </header>
 
       <main class="main-content" :class="{
-        'main-content-detail': currentPage?.parent,
+        'main-content-detail': currentPage?.parent || currentPage?.view === 'builtin:scripts',
         'main-content-history': currentPage?.view === 'builtin:history' || currentPage?.view === 'builtin:history-run',
       }">
         <div v-if="pending || navigating" class="load-state" role="status" aria-busy="true">

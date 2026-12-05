@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
-import { ArrowRight, Collection, Search, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, ArrowUp, Collection, Search, VideoPlay } from '@element-plus/icons-vue'
 import { act, errorMessage, type Page } from '../api'
 import ThemeIcon from '../ThemeIcon.vue'
 import { usePageList } from './usePageList'
@@ -77,6 +77,9 @@ function setExpanded(group: ScriptGroup, open: boolean) {
   else expanded.delete(id)
 }
 
+const allExpanded = computed(() => groups.value.length > 0 && groups.value.every(isExpanded))
+const expandLabel = computed(() => allExpanded.value ? '一键收起' : '一键展开')
+
 function expandAll(open: boolean) {
   for (const group of groups.value) setExpanded(group, open)
 }
@@ -120,10 +123,8 @@ async function setParticipation(account: AccountEntry, value: unknown) {
       </div>
       <div v-if="rows.length" class="script-list-controls">
         <el-input v-model="keyword" :prefix-icon="Search" clearable aria-label="筛选托管" placeholder="搜索托管、专项或账号备注" />
-        <div class="script-expand-actions">
-          <el-button :disabled="!groups.some(group => !isExpanded(group))" @click="expandAll(true)">一键展开</el-button>
-          <el-button :disabled="!groups.some(isExpanded)" @click="expandAll(false)">一键收起</el-button>
-        </div>
+        <el-button :icon="allExpanded ? ArrowUp : ArrowDown" :aria-label="expandLabel" :title="expandLabel"
+          :disabled="!groups.length" @click="expandAll(!allExpanded)" />
       </div>
     </header>
     <el-alert v-if="error" :title="error" type="error" :closable="false" class="management-error" />
@@ -147,7 +148,7 @@ async function setParticipation(account: AccountEntry, value: unknown) {
               </div>
               <div class="script-counts">
                 <span>{{ group.script.accounts }} 个账号</span>
-                <span v-if="group.script.accounts">{{ group.enabledCount }} 个参与调度</span>
+                <span v-if="group.script.accounts">已启用 {{ group.enabledCount }} 个</span>
               </div>
             </div>
           </div>
@@ -164,14 +165,14 @@ async function setParticipation(account: AccountEntry, value: unknown) {
         <div v-show="isExpanded(group)" :id="accountsId(group.script.id)" class="script-accounts">
           <ul v-if="isExpanded(group) && group.accounts.length" class="account-list">
             <li v-for="account in group.accounts" :key="account.id" class="script-account">
-              <strong>{{ account.name }}</strong>
-              <span class="account-plan">{{ account.plan ? `计划 · ${account.plan}` : '' }}</span>
+              <a class="account-edit" :href="accountHref(group.script.id, account.id)" :aria-label="`编辑 ${account.name}`">
+                <strong>{{ account.name }}</strong>
+                <span v-if="account.plan" class="account-plan">计划 · {{ account.plan }}</span>
+              </a>
               <div class="account-participation">
-                <span>{{ isParticipating(account) ? '参与调度' : '不参与调度' }}</span>
                 <el-switch :model-value="isParticipating(account)" :loading="saving.has(account.id)"
                   :aria-label="`参与调度 ${account.name}`" @change="setParticipation(account, $event)" />
               </div>
-              <el-button tag="a" size="small" :href="accountHref(group.script.id, account.id)">编辑</el-button>
               <p v-if="accountErrors.has(account.id)" class="account-error" role="alert">{{ accountErrors.get(account.id) }}</p>
             </li>
           </ul>
@@ -186,8 +187,6 @@ async function setParticipation(account: AccountEntry, value: unknown) {
 <style scoped>
 .script-list-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 9px 13px; }
 .script-list-controls .el-input { width: clamp(215px, 23vw, 325px); }
-.script-expand-actions { display: flex; gap: 6px; }
-.script-expand-actions .el-button { margin: 0; }
 .script-groups { border-top: 1px solid var(--mas-border); }
 .script-group { min-width: 0; }
 .script-group + .script-group { border-top: 1px solid var(--mas-border); }
@@ -237,8 +236,9 @@ async function setParticipation(account: AccountEntry, value: unknown) {
 .script-accounts { padding: 0 17px 8px 57px; }
 .account-list { margin: 0; padding: 0; border-top: 1px solid var(--mas-border); list-style: none; }
 .script-account {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, .65fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 2px 14px;
   min-width: 0;
@@ -249,9 +249,11 @@ async function setParticipation(account: AccountEntry, value: unknown) {
 }
 .script-account + .script-account { border-top: 1px solid var(--mas-border); }
 .script-account:hover, .script-account:focus-within { background: var(--mas-subtle); }
-.script-account > strong { min-width: 0; font-weight: 600; }
-.account-plan, .account-participation > span, .account-empty { color: var(--mas-muted); font-size: 12px; }
-.account-participation { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.account-edit { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 14px; color: inherit; }
+.account-edit::after { position: absolute; inset: 0; content: ''; }
+.account-edit:focus-visible::after { outline: 2px solid var(--mas-primary); outline-offset: -2px; }
+.account-plan, .account-empty { color: var(--mas-muted); font-size: 12px; }
+.account-participation { position: relative; display: flex; }
 .account-error { grid-column: 1 / -1; color: var(--mas-danger); font-size: 12px; }
 .account-empty { border-top: 1px solid var(--mas-border); padding: 12px 8px; }
 @media (max-width: 900px) {
@@ -259,16 +261,12 @@ async function setParticipation(account: AccountEntry, value: unknown) {
   .script-group-actions { grid-column: 1 / -1; justify-content: flex-start; padding-left: 40px; }
 }
 @media (max-width: 560px) {
-  .script-list-controls { width: 100%; justify-content: flex-start; }
-  .script-list-controls .el-input { width: 100%; }
+  .script-list-controls { width: 100%; flex-wrap: nowrap; }
+  .script-list-controls .el-input { flex: 1; min-width: 0; }
   .script-group-heading { padding-inline: 12px; gap: 6px 9px; }
   .script-expand { width: 37px; height: 37px; }
   .script-adapter-icon { width: 32px; height: 32px; }
   .script-group-actions { padding-left: 0; gap: 2px 12px; }
   .script-accounts { padding-inline: 12px; }
-  .script-account { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; }
-  .account-plan { grid-column: 1; grid-row: 2; }
-  .account-plan:empty { display: none; }
-  .account-participation { grid-column: 2; grid-row: 1; }
 }
 </style>
