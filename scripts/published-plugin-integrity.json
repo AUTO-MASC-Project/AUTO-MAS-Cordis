@@ -233,5 +233,6 @@
   {"id":"maafw","name":"@auto-mas/auto-mas-plugin-adapter-maafw","version":"0.2.3","integrity":"sha512-jx2Fa3gDGGF0GI37e+1XiIlkoxPy1r+IFM6KB3zcnBb1zRWMfoRhvFUuyVCj2mPs16q0kLh33lBVVCRcboN1Lg=="},
   {"id":"market","name":"@auto-mas/auto-mas-plugin-market","version":"0.3.0","integrity":"sha512-wSEc/KC2FuUxvq4h8ecIk125Z/dR6ggSAQ0dXhd/v2txTkoTD7idCCn/MvPsNlo8BBfcR2AgsEFSEFMRQXc+wA=="},
   {"id":"node-module","name":"@auto-mas/auto-mas-plugin-adapter-node-module","version":"0.1.3","integrity":"sha512-Xfw6Qst6Z1/8GoA+DuyQDOusoa+GUZB0knzAEIgc41uTLHZPO1yZ4ufvl8Soz6euRZbOA3EXSqB/KDWbmth2XQ=="},
-  {"id":"webui","name":"@auto-mas/auto-mas-plugin-webui","version":"0.4.0","integrity":"sha512-HK4RAR8rbZ05q1bmcTnVylv4pV8adTwshvVI7tZJ1golsCfDw2QFcaeoXT6OCPanPDjHF5Dq1Lc/G+uUgMsxzQ=="}
+  {"id":"webui","name":"@auto-mas/auto-mas-plugin-webui","version":"0.4.0","integrity":"sha512-HK4RAR8rbZ05q1bmcTnVylv4pV8adTwshvVI7tZJ1golsCfDw2QFcaeoXT6OCPanPDjHF5Dq1Lc/G+uUgMsxzQ=="},
+  {"id":"updates","name":"@auto-mas/auto-mas-plugin-updates","version":"0.1.3","integrity":"sha512-ox9B8npg1rDeqdc/wX7wyOI8ovFkmsXOIO96vy2lv9Hz5xzvGxU3mIwfXmDTMizs+Fv7+Y1sF50Eg40ThRxB6A=="}
 ]
