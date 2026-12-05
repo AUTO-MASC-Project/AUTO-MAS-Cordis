@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { lstat, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
@@ -116,10 +116,11 @@ export async function writeProject(target, files, prepare) {
   }
 }
 
-function pluginFiles({ packageName, id, title, description }) {
+async function pluginFiles({ packageName, id, title, description }) {
   const json = JSON.stringify
   const main = './dist/index.js'
   return {
+    '.github/workflows/publish.yml': await readFile(new URL('./templates/publish.yml', import.meta.url), 'utf8'),
     'package.json': json({
       name: packageName, version: '0.1.0', description, type: 'module', main,
       exports: { 'mas-development': './index.ts', types: './dist/index.d.ts', default: main },
@@ -297,7 +298,7 @@ async function main() {
   const source = `dev/${plugin.id}/index.ts`
   const target = data ? join(data, 'plugins', 'dev', plugin.id) : join(projectRoot, 'external', plugin.id)
   const prepare = !data && !values['no-git'] ? directory => initializeGit(directory, '插件') : undefined
-  const directory = await writeProject(target, pluginFiles(plugin), prepare)
+  const directory = await writeProject(target, await pluginFiles(plugin), prepare)
   console.log(`已创建 ${plugin.packageName}（${directory}）`)
   if (workspaceData && data === workspaceData && !await linkYarnWorkspace(projectRoot)) {
     console.log('使用 Yarn 操作新插件包前，请在工作区运行 corepack yarn install。')

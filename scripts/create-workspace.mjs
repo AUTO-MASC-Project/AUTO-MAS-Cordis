@@ -103,6 +103,7 @@ dist/
     '.masc-workspace.json': localConfig({ format: 'auto-mas-workspace', version: 1 }),
     '.masc-host.json': localConfig({ host }),
     'scripts/create-plugin.mjs': await readFile(new URL('./create-plugin.mjs', import.meta.url), 'utf8'),
+    'scripts/templates/publish.yml': await readFile(new URL('./templates/publish.yml', import.meta.url), 'utf8'),
     'scripts/run.mjs': launcher,
   }
   const workdir = await writeProject(target, files, directory => initializeGit(directory, '工作区'))
