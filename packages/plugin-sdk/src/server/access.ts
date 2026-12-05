@@ -1,1 +1,3 @@
-export { type AccessService } from '../../../../server/access.ts'
+export type {
+  AccessCapability, AccessLevel, AccessPreset, AccessPrincipal, AccessRequirement, AccessService, HostedGrant,
+} from '../../../../server/access.ts'
