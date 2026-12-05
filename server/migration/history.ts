@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { copyFile, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { readSource, record, scrub, sourcePath, text, type LegacyRecord } from './source.ts'
@@ -37,11 +37,12 @@ async function databaseFiles(root: string) {
   return files
 }
 
-async function databaseHistory(root: string): Promise<HistoryInput[]> {
+async function databaseHistory(root: string, dataDir: string): Promise<HistoryInput[]> {
   const files = await databaseFiles(root)
   if (!files[0].source) return []
   // SQLite may update WAL sidecars even when opened read-only. Open only a private copy.
-  const scratch = await mkdtemp(join(tmpdir(), 'mas-history-preview-'))
+  await mkdir(dataDir, { recursive: true, mode: 0o700 })
+  const scratch = await mkdtemp(join(dataDir, 'mas-history-preview-'))
   let db: DatabaseSync | undefined
   try {
     const database = join(scratch, 'history.db')
@@ -132,9 +133,10 @@ async function folderHistory(root: string, warnings: string[]): Promise<HistoryI
   return result
 }
 
-export async function previewHistory(root: string, scripts: LegacyRecord[], warnings: string[], accounts: LegacyRecord[] = []): Promise<LegacyRecord[]> {
+export async function previewHistory(root: string, scripts: LegacyRecord[], warnings: string[], accounts: LegacyRecord[] = [],
+  dataDir = process.env.MAS_DATA_DIR || join(homedir(), '.cordis-mas')): Promise<LegacyRecord[]> {
   const [database, files] = await Promise.all([
-    databaseHistory(root).catch(() => { warnings.push('Could not read data/history.db.'); return [] }),
+    databaseHistory(root, dataDir).catch(() => { warnings.push('Could not read data/history.db.'); return [] }),
     folderHistory(root, warnings).catch(() => { warnings.push('Could not read the legacy history folder.'); return [] }),
   ])
   const scriptIds = new Map<unknown, unknown>()

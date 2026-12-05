@@ -23,7 +23,7 @@ export default function createFeature({ dataDir, orm }: FeatureRuntime): Feature
       },
       'migration.preview': async input => {
         const { previewMigration } = await import('../migration/index.ts')
-        const preview = await previewMigration(text(input, 'root', '安装目录'), { includeHistory: input.includeHistory !== false })
+        const preview = await previewMigration(text(input, 'root', '安装目录'), { includeHistory: input.includeHistory !== false, dataDir })
         return {
           scripts: preview.scripts.length, accounts: preview.accounts.length, queues: preview.queues.length, plans: preview.plans.length,
           emulators: preview.emulators.length, games: preview.games.length, history: preview.history.length, warnings: preview.warnings,
@@ -32,7 +32,7 @@ export default function createFeature({ dataDir, orm }: FeatureRuntime): Feature
       'migration.import': async input => {
         if (input.confirmed !== true) throw new Error('请确认导入')
         const { previewMigration, migrationBackup } = await import('../migration/index.ts')
-        const options = { includeHistory: input.includeHistory !== false }
+        const options = { includeHistory: input.includeHistory !== false, dataDir }
         const preview = await previewMigration(text(input, 'root', '安装目录'), options)
         return { ...await restoreDatabaseBackup(orm, JSON.stringify(migrationBackup(preview, options))), warnings: preview.warnings }
       },
