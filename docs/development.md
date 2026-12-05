@@ -331,13 +331,16 @@ export default {
     "brand.favicon": "favicon.png",
     "nav.home": "icons/home.png",
     "background.workspace": "images/pattern.webp"
-  }
+  },
+  "portraitBackground": "images/pattern-portrait.webp"
 }
 ```
 
 颜色使用 `#RRGGBB`，支持 `primary`、`background`、`surface`、`text`、`muted`、`border`、`sidebar`、`sidebar-text`、`sidebar-active`、`console`、`console-text`、`focus`、`success`、`warning` 和 `danger`。业务页可通过对应的 `--mas-*` 变量使用这些颜色。主题图片支持 PNG、JPEG、WebP 或 ICO，路径相对于已登记的主题目录。
 
-`background.workspace` 设置工作区背景图。`surfaces` 可分别配置主面板（`panel`）、普通卡片（`card`）和内嵌卡片（`inset`）。`blur` 为 0–32 像素，`opacity` 为 0–1 的底色不透明度。单独设置非零模糊时，底色不透明度默认为 0.85。缺省的层级沿用原有样式。业务插件可在卡片元素上加 `data-mas-surface`，值为相应层级。
+`assets` 中的 `background.workspace` 设置默认工作区背景。主题清单可用顶层字段 `portraitBackground` 指定竖屏背景，窗口高度大于或等于宽度时自动切换。省略竖屏图片时沿用默认背景。
+
+`surfaces` 可分别配置主面板（`panel`）、普通卡片（`card`）和内嵌卡片（`inset`）。`blur` 为 0–32 像素，`opacity` 为 0–1 的底色不透明度。单独设置非零模糊时，底色不透明度默认为 0.85。缺省的层级沿用原有样式。业务插件可在卡片元素上加 `data-mas-surface`，值为相应层级。
 
 主题可用 `nav.<页面键>` 覆盖指定的侧栏图标，用 `page.<页面键>` 单独设置页面标题图标。WebUI 优先查找页面声明的 `themeIcon`，其次使用页面注册的 `id`。例如，概览页的图标键为 `home`，可用 `nav.home` 覆盖，旧主题的 `nav.dashboard` 也能继续使用。缺省或图片加载失败时显示页面默认图标。铃兰黄使用页面默认侧栏图标。开发模式下修改 JSON 清单或图片会触发外观刷新，停用插件会回收对应资源。
 

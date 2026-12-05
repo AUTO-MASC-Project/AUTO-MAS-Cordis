@@ -23,6 +23,7 @@ export type ThemeManifest = {
   label: string
   palettes?: Palettes
   assets?: Partial<Record<AssetKey, string>>
+  portraitBackground?: string
   surfaces?: ThemeSurfaces
 }
 
@@ -72,6 +73,10 @@ function isAssetKey(key: string) {
   return /^(?:nav|page)\./u.test(key) && isId(key.slice(key.indexOf('.') + 1))
 }
 
+function isImagePath(path: unknown): path is string {
+  return isLocalPath(path) && imageTypes.has(extname(path).toLowerCase())
+}
+
 function parseSurfaces(value: unknown): ThemeSurfaces {
   if (!isRecord(value)) throw new Error('主题卡片效果必须是对象')
   const surfaces: ThemeSurfaces = {}
@@ -112,9 +117,13 @@ function parseManifest(value: unknown): Manifest {
   if (value.assets !== undefined) {
     if (!isRecord(value.assets)) throw new Error('主题图片必须是对象')
     for (const [key, path] of Object.entries(value.assets)) {
-      if (!isAssetKey(key) || !isLocalPath(path) || !imageTypes.has(extname(path).toLowerCase())) throw new Error('主题图片名称或相对路径无效，仅支持 PNG、JPEG、WebP 和 ICO')
+      if (!isAssetKey(key) || !isImagePath(path)) throw new Error('主题图片名称或相对路径无效，仅支持 PNG、JPEG、WebP 和 ICO')
       assets[key] = path
     }
+  }
+  if (value.portraitBackground !== undefined) {
+    if (!isImagePath(value.portraitBackground)) throw new Error('竖屏背景必须使用有效的本地图片路径')
+    assets['background.workspace.portrait'] = value.portraitBackground
   }
   return { id: value.id, label, palettes, assets,
     ...(value.surfaces === undefined ? {} : { surfaces: parseSurfaces(value.surfaces) }) }

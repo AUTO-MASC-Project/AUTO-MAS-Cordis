@@ -216,10 +216,11 @@ h1, h2, p { margin: 0; }
   min-height: 100vh;
 }
 :root[data-mas-wallpaper] .main-shell {
+  --workspace-wallpaper: var(--mas-workspace-image, none);
   background-image: linear-gradient(
     color-mix(in srgb, var(--mas-background) 40%, transparent),
     color-mix(in srgb, var(--mas-background) 56%, transparent)
-  ), var(--mas-workspace-image);
+  ), var(--workspace-wallpaper);
   background-attachment: fixed;
   background-position: center top;
   background-repeat: no-repeat;
@@ -229,7 +230,12 @@ h1, h2, p { margin: 0; }
   background-image: linear-gradient(
     color-mix(in srgb, var(--mas-background) 66%, transparent),
     color-mix(in srgb, var(--mas-background) 78%, transparent)
-  ), var(--mas-workspace-image);
+  ), var(--workspace-wallpaper);
+}
+@media (orientation: portrait) {
+  :root[data-mas-wallpaper] .main-shell {
+    --workspace-wallpaper: var(--mas-workspace-portrait-image, var(--mas-workspace-image, none));
+  }
 }
 
 :is([data-mas-surface='panel'], .management-panel, .blockly-panel) {

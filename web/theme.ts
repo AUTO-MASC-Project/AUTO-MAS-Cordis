@@ -95,9 +95,12 @@ export function applyTheme(theme: ReturnType<typeof resolveTheme>) {
     root.style.removeProperty('--mas-primary-hover')
   }
   const background = themeAsset(theme.assets, 'background.workspace')
-  root.toggleAttribute('data-mas-wallpaper', !!background)
+  const portrait = themeAsset(theme.assets, 'background.workspace.portrait')
+  root.toggleAttribute('data-mas-wallpaper', !!(background || portrait))
   if (background) root.style.setProperty('--mas-workspace-image', `url(${JSON.stringify(background)})`)
   else root.style.removeProperty('--mas-workspace-image')
+  if (portrait) root.style.setProperty('--mas-workspace-portrait-image', `url(${JSON.stringify(portrait)})`)
+  else root.style.removeProperty('--mas-workspace-portrait-image')
   for (const level of surfaceLevels) {
     const style = theme.surfaces?.[level]
     const blur = themeNumber(style?.blur, 32)
