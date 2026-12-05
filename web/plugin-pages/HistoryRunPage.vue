@@ -59,20 +59,22 @@ const run = computed(() => runs.value[0])
         <p v-else-if="!error" class="management-empty">{{ loading ? '正在加载运行记录…' : '这条运行记录已不可用。' }}</p>
       </section>
 
-      <section class="management-panel" aria-label="运行步骤" :aria-busy="stagesLoading && !stages.length">
+      <section class="management-panel history-steps" aria-label="运行步骤" :aria-busy="stagesLoading && !stages.length">
         <header class="management-heading"><h2>运行步骤</h2></header>
         <el-alert v-if="stagesError" :title="stagesError" type="error" :closable="false" class="management-error" />
-        <table v-if="stages.length" class="history-timeline">
-          <thead><tr><th scope="col">阶段</th><th scope="col">状态</th><th scope="col">发生时间</th><th scope="col">详情</th></tr></thead>
-          <tbody>
-            <tr v-for="event in stages" :key="event.sequence">
-              <th scope="row" class="history-stage">{{ event.stageLabel }}</th>
-              <td><el-tag :type="stageColors[event.status] ?? 'info'" size="small">{{ event.statusLabel }}</el-tag></td>
-              <td class="history-stage-time"><time :datetime="event.at">{{ formatRunDate(event.at) }}</time></td>
-              <td class="history-stage-message">{{ event.message || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div v-if="stages.length" class="history-steps-scroll" role="group" aria-label="运行步骤列表" tabindex="0">
+          <table class="history-timeline">
+            <thead><tr><th scope="col">阶段</th><th scope="col">状态</th><th scope="col">发生时间</th><th scope="col">详情</th></tr></thead>
+            <tbody>
+              <tr v-for="event in stages" :key="event.sequence">
+                <th scope="row" class="history-stage">{{ event.stageLabel }}</th>
+                <td><el-tag :type="stageColors[event.status] ?? 'info'" size="small">{{ event.statusLabel }}</el-tag></td>
+                <td class="history-stage-time"><time :datetime="event.at">{{ formatRunDate(event.at) }}</time></td>
+                <td class="history-stage-message">{{ event.message || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <p v-else-if="!stagesError" class="management-empty">{{ stagesLoading ? '正在加载运行步骤…' : '暂无阶段事件。' }}</p>
       </section>
     </div>
@@ -101,7 +103,10 @@ const run = computed(() => runs.value[0])
 .history-run-times dt { color: var(--muted); }
 .history-run-times dd { margin: 0; overflow-wrap: anywhere; }
 .history-run-failure dd { color: var(--mas-danger); }
+.history-steps { display: flex; flex-direction: column; min-height: 0; }
+.history-steps-scroll { min-height: 0; overflow: auto; max-block-size: 50dvh; }
 .history-timeline { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+.history-timeline thead { position: sticky; top: 0; background: var(--mas-surface); }
 .history-timeline th, .history-timeline td { padding: 9px 8px; vertical-align: top; border-top: 1px solid var(--line); }
 .history-timeline thead th { font-weight: 600; color: var(--muted); background: var(--mas-subtle); white-space: nowrap; }
 .history-timeline th:first-child { padding-inline-start: 18px; }
@@ -112,6 +117,8 @@ const run = computed(() => runs.value[0])
 @media (min-width: 1121px) and (min-height: 600px) {
   .history-run { align-items: stretch; min-height: 0; }
   .history-run-context, .history-run-output { overflow: auto; }
+  .history-run-context { grid-template-rows: auto minmax(9rem, 1fr); }
+  .history-steps-scroll { max-block-size: none; }
   .history-run-output { display: block; }
   .history-run-output .history-log-panel { block-size: 100%; }
   .history-run-output > section + section { margin-top: 15px; }
