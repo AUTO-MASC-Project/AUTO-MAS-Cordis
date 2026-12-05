@@ -32,8 +32,8 @@
 
 ## Desktop 宿主
 
-Desktop 在独立的 `AUTO-MAS-Cordis-Desktop` 仓库构建。桌面包在自己的 npm lock 中锁定 Electron、构建工具、Runtime 和桌面插件。验证具体安装产物时查它的 `package.json` 和 `package-lock.json`。[Desktop 仓库](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)
+Desktop 在独立的 `AUTO-MAS-Cordis-Desktop` 仓库构建。桌面包在自己的 npm lock 中锁定 Electron、构建工具、Runtime 和桌面插件。验证具体安装产物时查它的 `package.json` 和 `package-lock.json`。[Desktop 仓库](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop)
 
 - Electron 主进程通过 `@auto-mas/runtime/desktop` 在子进程启动锁定版本的 Runtime。Runtime 提供业务和 WebUI，桌面壳负责窗口、托盘、文件对话框、系统通知和登录启动。
 - Runtime 与 Electron 主进程通过私有 IPC 协商启动并交换宿主能力。渲染进程用预加载脚本暴露的 `window.masDesktop` 访问有限能力，浏览器通过同源 Web API 正常工作。业务逻辑留在 Runtime 插件，原生功能在桌面桥接层提供并按平台探测。[Runtime IPC](../../../../server/desktop-host.ts) [WebUI 桥接](../../../../web/desktop.ts)
-- 桌面仓用 `npm ci`、`npm start` 启动，用 `npm run package:dir` 生成解包产物，用 `npm run package:desktop` 生成安装产物。也可用 `npm run install:local -- <npm 归档目录>` 安装与桌面锁文件匹配的本地包。涉及安装或升级时按桌面仓的 Windows 验收流程检查。[Desktop 开发文档](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop#启动与打包) [Windows 验收](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop/blob/main/.github/workflows/windows-acceptance.yml)
+- 桌面仓用 `npm ci`、`npm start` 启动，用 `npm run package:dir` 生成解包产物，用 `npm run package:desktop` 生成安装产物。也可用 `npm run install:local -- <npm 归档目录>` 安装与桌面锁文件匹配的本地包。涉及安装或升级时按桌面仓的 Windows 验收流程检查。[Desktop 开发文档](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop#启动与打包) [Windows 验收](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/blob/main/.github/workflows/windows-acceptance.yml)

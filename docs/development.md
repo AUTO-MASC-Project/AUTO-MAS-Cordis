@@ -23,7 +23,7 @@ npm start
 
 保存 `server/` 下发行版插件或开发数据目录 `plugins/` 下的本地、市场插件及其模块依赖，Cordis 会重新应用受影响的组件并保留已保存的配置。监听支持 JavaScript、Node.js 可直接运行的 TypeScript 和 JSON。任务或插件配置变更进行中时，重载会延后。开发本地插件时，可在 `plugins/` 下直接维护源码并登记入口。宿主启动代码及原生扩展的变更需要重启。市场包更换登记入口时需要重新安装该包。 [Cordis HMR 机制](https://github.com/cordiverse/cordis/releases/tag/v4.0.0-rc.13)
 
-桌面端在 AUTO-MAS-Cordis-Desktop 项目独立构建和发行。桌面壳通过 `@auto-mas/runtime/desktop` 启动已安装的 Runtime，并通过私有 IPC 提供托盘、通知和开机启动。浏览器服务也可单独运行。 [桌面项目](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)
+桌面端在 AUTO-MAS-Cordis-Desktop 项目独立构建和发行。桌面壳通过 `@auto-mas/runtime/desktop` 启动已安装的 Runtime，并通过私有 IPC 提供托盘、通知和开机启动。浏览器服务也可单独运行。 [桌面项目](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop)
 
 ## 构建发行版和 npm 包
 
@@ -38,7 +38,7 @@ Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、�
 
 | 功能仓 | 插件 ID |
 | --- | --- |
-| [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters) | maa、baah、bettergi、zenless、okww、oknte、whimbox、m9a、mss、hsr、maaend、src、maafw、maa-updates、maafw-projects |
+| [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters) | maa、baah、bettergi、zenless、okww、oknte、whimbox、m9a、mss、hsr、maaend、src、maafw、maa-updates、maafw-projects |
 | [Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices) | devices、emulator-mumu、emulator-ldplayer、emulator-modavd、desktop-session、virtual-display、obs-replay |
 | [Notifications](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications) | notifications（Webhook）、notification-windows、notification-smtp、notification-satori、notification-qqbot、notification-serverchan、notification-cmcc |
 | [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console) | home、market、logger、settings、appearance、theme-suzuran |
@@ -63,7 +63,7 @@ corepack yarn dev
 
 在侧栏的「插件市场」按完整包名和版本安装，也可上传官方插件的本地 `.tgz`。安装后重启后端并启用所需插件。更新沿用插件 ID、已保存配置和启停状态。过去以 `@auto-mas/<名称>` 或 `@auto-masc/<名称>` 安装的官方插件仍可加载和回退。可从市场撤销待更新版本，或回退到上一已暂存版本。若某个版本阻止后端启动，可设置 `MAS_IGNORE_PLUGIN_RELEASES=1` 启动，再选择回退。运行时通过 npm 更新，Electron 宿主或原生 ABI 更新时安装对应发行版。
 
-市场插件的 `search.endpoint` 默认从[官方插件中心目录](https://auto-mas-project.github.io/AUTO-MASC-Plugin-Center/index.json)读取名称、简介、关键词及版本历史。部署方可设置 `MASC_MARKET_DATA_CENTER_URL` 为数据中心文件的固定 `/download` 地址，宿主优先访问该地址，获取失败时回退到 Pages。可用 `MASC_MARKET_PAGES_URL` 指定演练目录。两个环境变量均接受 HTTPS 或本机回环 HTTP 地址。目录按来源缓存一分钟，网络不可用时可使用数据目录中最近成功的快照。
+市场插件的 `search.endpoint` 默认从[官方插件中心目录](https://auto-masc-project.github.io/AUTO-MASC-Plugin-Center/index.json)读取名称、简介、关键词及版本历史。部署方可设置 `MASC_MARKET_DATA_CENTER_URL` 为数据中心文件的固定 `/download` 地址，宿主优先访问该地址，获取失败时回退到 Pages。可用 `MASC_MARKET_PAGES_URL` 指定演练目录。两个环境变量均接受 HTTPS 或本机回环 HTTP 地址。目录按来源缓存一分钟，网络不可用时可使用数据目录中最近成功的快照。
 
 在市场设置中填写自建 JSON 目录或 npm 搜索源，可将它设为唯一的搜索入口。旧格式目录只列出包名和版本时，宿主会从配置的 npm 下载源补齐隐藏标记、简介和分类。旧目录缺少历史版本或按包名查找目录未收录的包时，也会从该 npm 源查询版本。目录失效且没有快照时，普通插件卡片会提示读取失败，仍可输入精确版本。使用「按包名安装」可从 npm 查询可用版本。下载和安装始终使用精确版本，并按注册表的 SHA-512 摘要校验归档。
 
@@ -325,7 +325,7 @@ export default async function run({ input, signal, log }) {
 
 - Cordis Loader 负责发行版组件的启动和停用。业务插件在服务作用域登记查询、动作及页面，Web 渲染器按声明呈现。自定义模块可放在数据目录的 `plugins/` 中，在插件中心登记后手动启用。
 - 托管管理先选择专项，再进入独立配置页。托管详情里管理账号。调度中心的「新建任务」选择本次托管或队列、运行起点和账号范围。新建队列在独立页面保存定时规则。
-- 游戏专项按上游入口独立注册。适用版本和运行条件见 [专项说明](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/blob/main/docs/game-adapters.md)。线上市场发现 npm 包名为 `auto-mas-plugin-<名称>` 的插件，也支持 `@scope/auto-mas-plugin-<名称>`。发布时可加 `auto-mas-plugin` 关键词。安装使用固定版本和 SHA-512 校验。插件包应交付可直接导入的 JavaScript 和所需依赖，并在包清单声明入口。新安装的插件由用户单独启用。
+- 游戏专项按上游入口独立注册。适用版本和运行条件见 [专项说明](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/blob/main/docs/game-adapters.md)。线上市场发现 npm 包名为 `auto-mas-plugin-<名称>` 的插件，也支持 `@scope/auto-mas-plugin-<名称>`。发布时可加 `auto-mas-plugin` 关键词。安装使用固定版本和 SHA-512 校验。插件包应交付可直接导入的 JavaScript 和所需依赖，并在包清单声明入口。新安装的插件由用户单独启用。
 - 支持通用进程和 MaaFramework ProjectInterface V2 项目。MaaFramework 通过官方 `@maaxyz/maa-node` 在独立子进程运行。主机设备插件详情可检查 ADB，Windows 可使用 Win32 控制器。
 - 「游戏社区」按角色提供手动签到与北京时间每日签到。插件配置中可开启「启动时签到」。早期未分组的账号会归入同名用户，凭据卡片可拖拽排序。
 - 在「游戏社区 → 添加用户」保存后，按渠道添加社区凭据。每份凭据可关联该渠道下多个已绑定的游戏角色。添加角色时再选游戏并填写角色 UID 和区服，各角色有自己的签到计划。凭据表单可在独立标签页打开官网，已授权的凭据由用户回到控制台导入。
@@ -419,4 +419,4 @@ npm run test:browser
 
 浏览器测试可以用 `MAS_BROWSER_EXECUTABLE` 指向已安装的 Chromium 或 Edge。它使用临时数据目录，验证纯浏览器脚本执行以及桌面、平板和窄屏布局。
 
-Windows 桌面安装和覆盖升级的验收流程见桌面项目。 [桌面项目](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)
+Windows 桌面安装和覆盖升级的验收流程见桌面项目。 [桌面项目](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop)

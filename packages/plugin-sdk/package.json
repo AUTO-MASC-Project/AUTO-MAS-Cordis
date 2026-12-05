@@ -6,7 +6,7 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis.git",
+    "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
     "directory": "packages/plugin-sdk"
   },
   "engines": {

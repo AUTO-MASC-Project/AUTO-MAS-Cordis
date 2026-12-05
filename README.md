@@ -11,7 +11,7 @@
 ![Node.js](https://img.shields.io/badge/node-%3E%3D24-339933)
 [![Powered by Cordis](https://img.shields.io/badge/powered%20by-Cordis-8a2be2)](https://github.com/cordiverse/cordis)
 
-[下载桌面版](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop/releases) · [快速开始](#快速开始) · [功能一览](#功能一览) · [用 AI 写插件](#用-ai-编写你自己的插件) · [开发文档](docs/development.md)
+[下载桌面版](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) · [快速开始](#快速开始) · [功能一览](#功能一览) · [用 AI 写插件](#用-ai-编写你自己的插件) · [开发文档](docs/development.md)
 
 </div>
 
@@ -77,13 +77,13 @@ AUTO-MASC 负责调度，实际的游戏操作由各上游脚本完成。请先�
 | 无限暖暖 | [奇想盒](https://github.com/nikkigallery/Whimbox) |
 | 任意游戏 | 通用托管（任意命令行程序）、任意 MaaFramework 项目、Node.js 工作流节点 |
 
-各脚本的版本要求和运行条件见 [专项说明](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/blob/main/docs/game-adapters.md)。想接入的脚本不在表中？可以参考已有专项插件，让 AI 帮你写一个新的专项插件。
+各脚本的版本要求和运行条件见 [专项说明](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/blob/main/docs/game-adapters.md)。想接入的脚本不在表中？可以参考已有专项插件，让 AI 帮你写一个新的专项插件。
 
 ## 快速开始
 
 ### 方式一：Windows 桌面版（推荐）
 
-前往 [桌面版发布页](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop/releases) 下载安装包或便携版，运行即可。桌面版提供托盘图标、系统通知和开机自启。
+前往 [桌面版发布页](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) 下载安装包或便携版，运行即可。桌面版提供托盘图标、系统通知和开机自启。
 
 ### 方式二：通过 npm 运行（Windows / Linux / macOS）
 
@@ -98,7 +98,7 @@ npx --package=@auto-mas/runtime auto-masc
 ### 方式三：从源码运行
 
 ```sh
-git clone https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis.git
+git clone https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git
 cd AUTO-MAS-Cordis
 corepack yarn install --immutable
 corepack yarn prepare:plugins
@@ -187,7 +187,7 @@ AUTO-MASC 是基于 Cordis 插件框架的新版本，数据独立存放在 `~/.
 **1. 准备开发环境**（需要 Node.js 24 和 Git）
 
 ```sh
-git clone https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis.git
+git clone https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git
 cd AUTO-MAS-Cordis
 corepack yarn install --immutable
 corepack yarn prepare:plugins
@@ -218,12 +218,12 @@ npm run dev
 
 ## 参与开发
 
-欢迎为本项目贡献代码，开发环境和测试方法见 [开发文档](docs/development.md)。欢迎通过 [Issues](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/issues) 反馈问题或提出建议。
+欢迎为本项目贡献代码，开发环境和测试方法见 [开发文档](docs/development.md)。欢迎通过 [Issues](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/issues) 反馈问题或提出建议。
 
 ## 相关项目
 
 - [AUTO-MAS](https://github.com/AUTO-MAS-Project/AUTO-MAS)：原版 AUTO-MAS
-- [AUTO-MAS-Cordis-Desktop](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)：Windows 桌面客户端
+- [AUTO-MAS-Cordis-Desktop](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop)：Windows 桌面客户端
 - [Cordis](https://github.com/cordiverse/cordis)：本项目使用的插件框架
 - 以及所有被调度的上游脚本项目，感谢它们的作者
 

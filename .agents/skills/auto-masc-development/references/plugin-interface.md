@@ -4,7 +4,7 @@
 
 | 需求 | 对照入口 |
 | --- | --- |
-| 接入新游戏或脚本 | 对照现有专项和 `AdapterSpec`，复用托管、账号、队列与执行阶段。按需订阅 `mas/run-stage`，需要顺序保证时用 `mas/before-script` 和 `mas/after-script`。 [专项说明](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters) [适配器接口](../../../../server/adapters.ts) |
+| 接入新游戏或脚本 | 对照现有专项和 `AdapterSpec`，复用托管、账号、队列与执行阶段。按需订阅 `mas/run-stage`，需要顺序保证时用 `mas/before-script` 和 `mas/after-script`。 [专项说明](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters) [适配器接口](../../../../server/adapters.ts) |
 | 新通知、模拟器或主题 | 复用同类插件的服务注册，例如 Webhook、SMTP 通知、MuMu 多开和铃兰主题。 [Webhook](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/main/plugins/notifications) [SMTP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/main/plugins/notification-smtp) [MuMu](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/main/plugins/emulator-mumu) [铃兰主题](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/main/plugins/theme-suzuran) |
 | 共享服务或持久化 | 在组件声明 `inject` 和 `provide`，通过 Cordis 作用域访问服务。可选服务可通过 `ctx.inject` 挂接。新插件持久化优先用 `mas.database`，沿用现有记录 ID 和事务约定。 [设置插件](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/main/plugins/settings) [数据库文档](../../../../docs/development.md#数据库存储) |
 | 配置和页面 | 导出 Schemastery `Config` 或 `schema` 生成配置表单并在后端校验。页面优先用 `mas.ui` 的声明式组件和查询、动作。主仓页面保留宿主视图表。外仓页面和自定义字段通过插件客户端入口提供。第三方自定义页面用 `ui.client` 注册导出 `mount(element, context)` 的 ES 模块。 [WebUI 接口](../../../../server/ui.ts) [内置视图表](../../../../web/plugin-views.ts) [业务页面](../../../../docs/development.md#插件业务页面) |
