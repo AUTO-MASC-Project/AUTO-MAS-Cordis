@@ -816,7 +816,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
     description: id === 'emulators' ? '管理 ADB 设备和模拟器的启动配置。' : '管理安卓应用和桌面游戏的启动配置。',
     links: [{ label: `新建${name}配置`, href: `/${id}/new`, primary: true }],
     components,
-  })
+  }, {}, {}, { capability: 'workspace.manage' })
   const editorPath = new RegExp(`^/${id}/([^/]+)/edit$`)
   ui.pageRoutes(ctx, path => {
     if (path === `/${id}/new`) {
@@ -843,7 +843,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
       components: [{ type: 'form', title, action: `${id}.save`, fields: editorFields, initial, fixed: { id: current.id },
         submitLabel: '保存配置', successHref: `/${id}` }],
     }
-  })
+  }, { match: () => ({ capability: 'workspace.manage' }) })
   ui.panel(ctx, id, components, {
     [`${id}.list`]: () => rows().map(({ id, name, enabled, kind, address, packageName, command, gameBiz, instanceIndex }) => {
       const configuredAddress = managedEmulator(kind) ? undefined : address
@@ -895,7 +895,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
         return { detached }
       })
     },
-  })
+  }, { capability: 'workspace.manage' })
 }
 
 export function targetFeatures(): Feature[] {
@@ -913,7 +913,7 @@ export function targetFeatures(): Feature[] {
         }, {
           'emulators.import': input => emulators.importDiscovered(input.ids),
           'emulators.operate': input => emulators.operate(input, ctx.get('mas.runner') as Runner | undefined),
-        })
+        }, { capability: 'workspace.manage' })
         const methods = [
           { label: 'MuMu 多开器', value: 'mumu' }, { label: '雷电模拟器', value: 'ldplayer' },
           { label: 'ModAVD', value: 'modavd' }, { label: '通用模拟器（ADB / 原始）', value: 'adb' },

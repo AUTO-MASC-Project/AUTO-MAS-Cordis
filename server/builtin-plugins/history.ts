@@ -18,7 +18,7 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
     ui(ctx).download(ctx, 'obs-replay', async params => {
       const id = params.get('id')
       if (id && await executor.getAsync(id)) return replayDownload(data, dataDir, id)
-    })
+    }, { capability: 'workspace.manage' })
     ui(ctx).scope(ctx, { id: 'history', view: 'builtin:history', title: '运行历史', icon: 'history', description: '检查每次运行的结果和日志', components: [
       { type: 'table', title: '历史记录', query: 'history.list', columns: runColumns, rowActions: [{ label: '查看详情', href: '/history/run/{id}' }] },
       { type: 'logs', title: '任务日志', query: 'runs.logs', fields: [field('id', '运行记录', { kind: 'select', source: 'history.options' })] },
@@ -45,7 +45,7 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
         return [{ ...summary, replay: replayReference(data, id) }]
       },
       'history.options': async () => (await executor.listAsync()).map(run => ({ label: `${run.name} · ${run.started}`, value: run.id })),
-    })
+    }, {}, { capability: 'workspace.manage' })
     ui(ctx).pageRoutes(ctx, path => {
       const match = /^\/history\/run\/([\w-]+)$/.exec(path)
       const run = match ? executor.get(match[1]) : undefined
@@ -56,6 +56,6 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
         ...(run.output === undefined ? [] : [{ type: 'logs' as const, title: '节点输出', query: 'runs.output', queryInput: { id: run.id } }]),
         { type: 'logs', title: '任务日志', query: 'runs.logs', queryInput: { id: run.id } },
       ] }
-    })
+    }, { match: () => ({ capability: 'workspace.manage' }) })
   } } }
 }

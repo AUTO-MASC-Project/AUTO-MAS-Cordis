@@ -37,7 +37,9 @@ function clientFeature(feature: Feature, packaged: PackageRelease): Feature {
     await component.apply(ctx, config)
     await ctx.inject(['mas.ui'], scope => {
       const ui = scope.get('mas.ui') as UiRegistry
-      for (const view of packaged.views) ui.client(scope, `builtin:${view}`, { root, entry: 'index.js' })
+      const workspace = ['scheduler', 'scripts', 'emulators', 'games', 'plans', 'history'].includes(feature.id)
+      for (const view of packaged.views) ui.client(scope, `builtin:${view}`, { root, entry: 'index.js',
+        ...(workspace && { access: { capability: 'workspace.manage' } as const }) })
       if (maaEditor) ui.client(scope, 'builtin:field.maa-task-settings', { root, entry: 'maa-task-settings.js', access: {} })
     })
   } } }

@@ -18,11 +18,11 @@ export function workflowPages(ctx: Context, engine: WorkflowEngine) {
     'workflows.save': input => engine.save(input.workflow),
     'workflows.start': input => engine.start(text(input, 'id', '工作流 ID')),
     'workflows.stop': input => engine.stopSaved(text(input, 'id', '运行 ID')),
-  })
+  }, { capability: 'workspace.manage' })
   registry.pageRoutes(ctx, route => {
     const match = /^\/scheduler\/workflows\/(runs\/)?([\w-]+)$/u.exec(route)
     if (!match) return undefined
     return { ...page, id: match[1] ? 'workflow-run' : 'workflow-edit', path: route, parent: path,
       title: match[1] ? '工作流运行详情' : match[2] === 'new' ? '新建工作流' : '编辑工作流' }
-  })
+  }, { match: () => ({ capability: 'workspace.manage' }) })
 }

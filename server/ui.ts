@@ -21,6 +21,7 @@ function assertDeclaredRouteId(id: string) {
   if (id.startsWith(pageGrantPrefix)) throw new Error('插件授权路由 ID 不能使用 page: 前缀')
 }
 type ScopeAccess = {
+  capability?: AccessRequirement['capability']
   page?: AccessRequirement
   queries?: Record<string, UiGuard<Input>>
   actions?: Record<string, UiGuard<Input>>
@@ -60,6 +61,7 @@ export { DownloadFile } from './download.ts'
 
 export class UiRegistry {
   readonly supportsDelegatedAccess = true
+  readonly supportsAccountScopes = true
   pages = new Map<string, Page>()
   queries = new Map<string, Handler>()
   actions = new Map<string, Handler>()
@@ -68,6 +70,8 @@ export class UiRegistry {
   routes = new Map<string, (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal) => Promise<void>>()
   private resolvers = new Map<PageResolver, ResolverAccess | undefined>()
   private readonly pageAccess = new Map<string, AccessRequirement>()
+  private readonly pageManagement = new Map<string, AccessRequirement>()
+  private readonly observations = new Map<string, { guard: AccessRequirement; components: Component[] }>()
   private readonly queryAccess = new Map<string, UiGuard<Input>>()
   private readonly actionAccess = new Map<string, UiGuard<Input>>()
   private readonly downloadAccess = new Map<string, UiGuard<URLSearchParams>>()
@@ -78,8 +82,11 @@ export class UiRegistry {
   private images = new Map<string, ClientView>()
   private readonly changed: () => void
 
-  constructor(changed: () => void = () => {}) {
+  private readonly fieldOption: (id: string) => boolean
+
+  constructor(changed: () => void = () => {}, fieldOption: (id: string) => boolean = () => false) {
     this.changed = changed
+    this.fieldOption = fieldOption
   }
 
   /** Register the browser bundle for a page's view id for this Cordis scope. */
@@ -201,6 +208,10 @@ export class UiRegistry {
     this.register(ctx, [[this.shared, pageId, components]], {}, {})
   }
 
+  observationPage(ctx: Context, pageId: string, guard: AccessRequirement, components: Component[]) {
+    this.register(ctx, [[this.observations, pageId, { guard, components }]], {}, {})
+  }
+
   private pageGrant(page: Page): DelegatedRoute | undefined {
     const id = pageGrantId(page.id)
     if (this.pageAccess.has(page.id)) return
@@ -208,30 +219,46 @@ export class UiRegistry {
   }
 
   private pageFor(page: Page, access?: UiAccess): Page | undefined {
-    if (this.allows(access, this.pageAccess.get(page.id))) return page
+    if (this.allows(access, this.pageAccess.get(page.id) ?? this.pageManagement.get(page.id))) return page
     const grant = this.pageGrant(page)
     if (!grant || !access?.allows({ routeId: grant.id })) return
     const { id, title, icon, themeIcon, description } = page
-    return { id, title, icon, themeIcon, description, path: grant.path, nav: true,
-      components: this.shared.get(id) ?? [{ type: 'text', title: '页面访问', text: '此页面已放行。管理功能需使用管理员账号或由相应插件授予。' }] }
+    const observed = this.observations.get(id)
+    const components = observed && access.allows(observed.guard) ? observed.components : []
+    const shared = access.actor.userId ? (this.shared.get(id) ?? []).filter(component =>
+      component.query ? this.allowsHandler(access, false, component.query, component.queryInput ?? {}) : access.allows({ capability: 'accounts.read' })) : []
+    return { id, title, icon, themeIcon, description, path: grant.path, nav: true, components: [...components, ...shared] }
   }
 
   allowsHandler(access: UiAccess, mutation: boolean, id: string, input: Input) {
-    return this.allows(access, (mutation ? this.actionAccess : this.queryAccess).get(id), input)
+    if (!access.actor.userId && access.actor.role === 'user' && mutation) return false
+    const guard = (mutation ? this.actionAccess : this.queryAccess).get(id)
+    if (!guard) return !mutation && this.fieldOption(id) ? access.allows({ capability: 'workspace.manage' }) : this.allows(access, undefined)
+    const requirement = typeof guard === 'function' ? guard(input) : guard
+    if (!requirement) return false
+    if (mutation && !requirement.capability && !requirement.scriptId) return access.allows({ capability: 'system.manage' })
+    // A script-wide handler can read sibling accounts even if the caller adds an accountId.
+    if (requirement.scriptId && !requirement.capability && !access.allows({ capability: 'workspace.manage' })) {
+      return false
+    }
+    if (requirement.routeId && !requirement.capability && !access.allows({ capability: 'accounts.read' })) return false
+    return this.allows(access, requirement)
   }
 
   allowsDownload(access: UiAccess, id: string, params: URLSearchParams) {
+    if (access.actor.role === 'user' && !access.actor.userId) return false
     return this.allows(access, this.downloadAccess.get(id), params)
   }
 
   allowsRoute(access: UiAccess, path: string, input: Input) {
+    if (access.actor.role === 'user' && !access.actor.userId) return false
     return this.allows(access, this.routeAccess.get(path), input)
   }
 
   private allows<T>(access: UiAccess | undefined, guard: UiGuard<T> | undefined, input?: T) {
     if (!access || access.actor.role === 'admin') return true
     const requirement = typeof guard === 'function' ? guard(input as T) : guard
-    if (!requirement) return false
+    if (!requirement) return guard === undefined && access.allows({ capability: 'system.manage' })
     const id = requirement.routeId
     const page = id?.startsWith(pageGrantPrefix) ? this.pages.get(id.slice(pageGrantPrefix.length)) : undefined
     return (!id || this.delegated.has(id) || !!page && this.pageGrant(page)?.id === id) && access.allows(requirement)
@@ -245,7 +272,7 @@ export class UiRegistry {
       }
     }
     for (const [resolve, rules] of this.resolvers) {
-      if (access?.actor.role === 'user' && (!rules || !this.allows(access, rules.match(path)))) continue
+      if (access?.actor.role === 'user' && (rules ? !this.allows(access, rules.match, path) : !this.allows(access, undefined))) continue
       const page = resolve(path, access?.actor)
       if (page) return page
     }
@@ -282,12 +309,19 @@ export class UiRegistry {
     this.register(ctx, entries, {}, {})
   }
 
-  panel(ctx: Context, pluginId: string, components: Component[], queries: Record<string, Handler> = {}, actions: Record<string, Handler> = {}) {
-    this.register(ctx, [[this.panels, pluginId, components]], queries, actions)
+  panel(ctx: Context, pluginId: string, components: Component[], queries: Record<string, Handler> = {}, actions: Record<string, Handler> = {}, access?: ScopeAccess) {
+    this.register(ctx, [[this.panels, pluginId, components]], {}, {})
+    this.scope(ctx, undefined, queries, actions, access)
   }
 
   scope(ctx: Context, page: Page | undefined, queries: Record<string, Handler> = {}, actions: Record<string, Handler> = {}, access?: ScopeAccess) {
     const entries: Registration[] = page ? [[this.pages, page.id, page]] : []
+    if (access?.capability) {
+      const guard = { capability: access.capability }
+      if (page) entries.push([this.pageManagement, page.id, guard])
+      for (const id of Object.keys(queries)) if (!Object.hasOwn(access.queries ?? {}, id)) entries.push([this.queryAccess, id, guard])
+      for (const id of Object.keys(actions)) if (!Object.hasOwn(access.actions ?? {}, id)) entries.push([this.actionAccess, id, guard])
+    }
     if (page && access?.page) {
       entries.push([this.pageAccess, page.id, access.page])
       const routeId = access.page.routeId

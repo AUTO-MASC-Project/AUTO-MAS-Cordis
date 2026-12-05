@@ -170,5 +170,5 @@ export function registerPaths(ctx: Context, dataDir: string): void {
   const paths = new PathWorkspace(dataDir)
   ui.scope(ctx, undefined, {
     'paths.list': input => paths.list(input), 'paths.find': input => paths.find(input), 'paths.select': input => paths.select(input),
-  }, { 'paths.mkdir': input => paths.createDirectory(input) })
+  }, { 'paths.mkdir': input => paths.createDirectory(input) }, { capability: 'workspace.manage' })
 }

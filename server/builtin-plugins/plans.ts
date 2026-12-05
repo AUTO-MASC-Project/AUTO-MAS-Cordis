@@ -19,7 +19,7 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
           return tx.put('plans', plan)
         })
       },
-    })
+    }, { capability: 'workspace.manage' })
     registry.pageRoutes(ctx, path => {
       const match = /^\/plans\/([\w-]+)\/edit$/.exec(path)
       if (path !== '/plans/new' && !match) return undefined
@@ -31,6 +31,6 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
           fields: [field('name', '名称', { required: true }), field('description', '说明'), field('tasks', '任务（每行一项）', { kind: 'textarea' })],
         },
       ] }
-    })
+    }, { match: () => ({ capability: 'workspace.manage' }) })
   } } }
 }

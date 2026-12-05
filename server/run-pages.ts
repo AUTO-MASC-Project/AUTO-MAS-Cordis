@@ -91,6 +91,18 @@ export function runPages(ctx: Context, engine: Scheduler) {
   }
 
   const columns = [{ key: 'name', label: '托管' }, { key: 'status', label: '状态' }, { key: 'started', label: '开始时间' }, { key: 'error', label: '结果详情' }]
+  const observation = { capability: 'queue.observe', routeId: 'page:queues' } as const
+  ui.observationPage?.(ctx, 'queues', observation, [{ type: 'metrics', title: '当前调度', query: 'scheduler.observation' }])
+  ui.scope(ctx, undefined, { 'scheduler.observation': () => {
+    const active = engine.activeIds()
+    const progress = active.map((id, index) => {
+      const { rows } = engine.progress(id)
+      const completed = rows.filter(row => row.status !== 'pending' && row.status !== 'running').length
+      return { label: `队列 ${index + 1} · 已处理`, value: `${completed} / ${rows.length}` }
+    })
+    return [{ label: '运行中的队列', value: active.length }, { label: '调度状态',
+      value: engine.pauseState ? '暂停中' : active.length ? '运行中' : '空闲' }, ...progress]
+  } }, {}, { queries: { 'scheduler.observation': observation } })
   ui.scope(ctx, { id: 'queues', path: '/scheduler', view: 'builtin:scheduler', title: '调度中心', icon: 'queues', themeIcon: 'scheduler', description: '选择本次运行的范围，查看任务进度和日志。',
     links: [{ label: '新建任务', href: '/queues/new-run', primary: true }, { label: '调度队列', href: '/queues/manage' }, { label: '工作流', href: '/scheduler/workflows' }], components: [
       { type: 'table', title: '运行中的任务', query: 'runs.active', columns, rowActions: [{ href: '/history/run/{id}', label: '查看' }, { id: 'runs.stop', label: '停止' }] },
@@ -227,7 +239,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
       const { queue, scope } = await runSelection(input)
       return startManualRun(ctx, engine, queue, scope)
     },
-  })
+  }, { capability: 'workspace.manage' })
 
   ui.pageRoutes(ctx, path => {
     if (path === '/queues/manage') return { id: 'queue-manager', path, nav: false, parent: '/scheduler', title: '调度队列', description: '管理可反复运行的队列与触发规则。',
@@ -318,5 +330,5 @@ export function runPages(ctx: Context, engine: Scheduler) {
     return { id: 'run-scope', path, nav: false, parent: '/queues/new-run', title: '确认执行范围', description: queue?.name ?? script?.name,
       links: queue && !items.length ? [{ label: '编辑队列', href: `/queues/${id}/edit` }] : undefined, components,
     } satisfies Page
-  })
+  }, { match: () => ({ capability: 'workspace.manage' }) })
 }

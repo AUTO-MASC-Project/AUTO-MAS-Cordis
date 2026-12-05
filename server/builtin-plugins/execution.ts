@@ -82,7 +82,7 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
           const output = (await executor.getAsync(text(input, 'id', '任务 ID')))?.output
           return output === undefined ? [] : JSON.stringify(output, null, 2).split('\n')
         },
-      }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) })
+      }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { capability: 'workspace.manage' })
     })
   } } }
 }

@@ -171,7 +171,7 @@ export function workspace(ctx: Context) {
       const account = scripts.toggleAccount(required(input, 'id', '账号'), value)
       return { id: account.id, enabled: account.enabled !== false }
     },
-  })
+  }, { capability: 'workspace.manage' })
 
   function editor(path: string, adapter: string, script?: Script): Page | undefined {
     const spec = adapters.get(adapter)
@@ -256,5 +256,5 @@ export function workspace(ctx: Context) {
         rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' }],
       }],
     }
-  })
+  }, { match: () => ({ capability: 'workspace.manage' }) })
 }
