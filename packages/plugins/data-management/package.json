@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-data-management",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
