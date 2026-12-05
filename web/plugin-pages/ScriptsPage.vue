@@ -165,14 +165,14 @@ async function setParticipation(account: AccountEntry, value: unknown) {
         <div v-show="isExpanded(group)" :id="accountsId(group.script.id)" class="script-accounts">
           <ul v-if="isExpanded(group) && group.accounts.length" class="account-list">
             <li v-for="account in group.accounts" :key="account.id" class="script-account">
-              <a class="account-edit" :href="accountHref(group.script.id, account.id)" :aria-label="`编辑 ${account.name}`">
-                <strong>{{ account.name }}</strong>
-                <span v-if="account.plan" class="account-plan">计划 · {{ account.plan }}</span>
-              </a>
               <div class="account-participation">
                 <el-switch :model-value="isParticipating(account)" :loading="saving.has(account.id)"
                   :aria-label="`参与调度 ${account.name}`" @change="setParticipation(account, $event)" />
               </div>
+              <a class="account-edit" :href="accountHref(group.script.id, account.id)" :aria-label="`编辑 ${account.name}`">
+                <strong>{{ account.name }}</strong>
+                <span v-if="account.plan" class="account-plan">计划 · {{ account.plan }}</span>
+              </a>
               <p v-if="accountErrors.has(account.id)" class="account-error" role="alert">{{ accountErrors.get(account.id) }}</p>
             </li>
           </ul>
@@ -233,17 +233,17 @@ async function setParticipation(account: AccountEntry, value: unknown) {
 .script-title span, .script-counts { color: var(--mas-muted); font-size: 12px; }
 .script-counts { margin-top: 3px; }
 .script-group-actions { justify-content: flex-end; }
-.script-accounts { padding: 0 17px 8px 57px; }
+.script-accounts { padding: 0 17px 8px; }
 .account-list { margin: 0; padding: 0; border-top: 1px solid var(--mas-border); list-style: none; }
 .script-account {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 2px 14px;
+  gap: 2px 8px;
   min-width: 0;
   min-height: 41px;
-  padding: 5px 8px;
+  padding: 5px 8px 5px 0;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -253,7 +253,7 @@ async function setParticipation(account: AccountEntry, value: unknown) {
 .account-edit::after { position: absolute; inset: 0; content: ''; }
 .account-edit:focus-visible::after { outline: 2px solid var(--mas-primary); outline-offset: -2px; }
 .account-plan, .account-empty { color: var(--mas-muted); font-size: 12px; }
-.account-participation { position: relative; display: flex; }
+.account-participation { position: relative; z-index: 1; display: flex; }
 .account-error { grid-column: 1 / -1; color: var(--mas-danger); font-size: 12px; }
 .account-empty { border-top: 1px solid var(--mas-border); padding: 12px 8px; }
 @media (max-width: 900px) {
