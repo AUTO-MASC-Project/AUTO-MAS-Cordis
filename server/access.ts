@@ -107,7 +107,7 @@ export class AccessService {
       if (!this.guest() || principal.level !== 1 || !requirement?.routeId || requirement.scriptId || requirement.accountId) return false
       const { routeId, capability } = requirement
       return this.guestSettings().routes.includes(routeId) && (capability === undefined ||
-        (routeId === guestQueueRoute && capability === 'queue.observe' && this.preset(1).capabilities.includes(capability)))
+        (capability === 'queue.observe' && this.preset(1).capabilities.includes(capability)))
     }
     if (!this.activeAccount(userId, username)) return false
     const preset = this.preset(this.accountLevel(userId))
