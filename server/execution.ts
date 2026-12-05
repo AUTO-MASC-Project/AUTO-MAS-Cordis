@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
+import { AdapterProgress, restoreTaskProgress } from './adapter-progress.ts'
 import type { MasDatabase } from './database.ts'
 import type { Store, Row, RunStorageQueries } from './storage.ts'
 import { runPhases, type PreparedTargets, type RunOptions, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
@@ -156,6 +157,15 @@ export class Runner {
     const finished = new Date().toISOString()
     const stages = [...(run.stages ?? [])]
     const adapter = stages[0]?.adapter ?? script?.adapter ?? 'unknown'
+    const lastTask = stages.findLast(event => event.stage === 'adapter-task')
+    let error = '上次运行中断'
+    if (lastTask?.status === 'started' && !stages.some(event => event.stage === 'complete-script' && event.status !== 'started')) {
+      stages.push({ ...lastTask, sequence: stages.length + 1, at: finished, status: 'failed', message: error })
+      if (lastTask.taskLabel) error = `${lastTask.taskLabel}：${error}`
+    }
+    if (stages.some(event => event.stage === 'start-script' && event.status === 'completed') && !stages.some(event => event.stage === 'complete-script')) {
+      stages.push({ runId: run.id, scriptId: run.scriptId, adapter, sequence: stages.length + 1, stage: 'complete-script', status: 'started', at: finished })
+    }
     for (const stage of runPhases) {
       const last = stages.findLast(event => event.stage === stage)
       if (last && last.status !== 'started') continue
@@ -163,7 +173,7 @@ export class Runner {
       stages.push({ runId: run.id, scriptId: run.scriptId, adapter, sequence: stages.length + 1, stage, status, at: finished,
         message: stage === 'finish-task' ? '上次运行中断，未能确认清理' : '上次运行中断' })
     }
-    return { ...run, stages, status: 'error', error: '上次运行中断', finished }
+    return { ...run, stages, status: 'error', error, finished }
   }
 
   async recoverInterrupted() {
@@ -296,10 +306,10 @@ export class Runner {
       if (run.logs.length > (this.options.logLineLimit ?? 4000)) run.logs.shift()
       this.changed()
     }
-    const report: NonNullable<RunOptions['report']> = (stage, status, message) => {
+    const report = (stage: RunStageEvent['stage'], status: RunStageEvent['status'], message?: string, taskLabel?: string) => {
       const event = Object.freeze({ runId: run.id, scriptId: run.scriptId, adapter: original.adapter,
         sequence: stages.length + 1, stage, status, at: new Date().toISOString(), ...(message ? { message: message.slice(0, 2000) } : {}),
-        ...(run.workflow ? { workflow: run.workflow } : {}) })
+        ...(taskLabel ? { taskLabel } : {}), ...(run.workflow ? { workflow: run.workflow } : {}) })
       stages.push(event)
       const announce = () => {
         this.changed()
@@ -322,11 +332,16 @@ export class Runner {
     let invoked = false
     let acceptsStart = true
     let outcome: RunOutcome = 'success'
+    const parse = this.lifecycle.taskLogParser?.(original.adapter)
+    const tasks = parse && new AdapterProgress(parse, (event, message) => {
+      started()
+      report('adapter-task', event.status, message, event.label)
+    })
     const started = (message?: string) => {
       if (!acceptsStart || progress.phase !== 'start-script') return
       report('start-script', 'completed', message)
       progress.phase = 'complete-script'
-      report('complete-script', 'started')
+      if (!tasks) report('complete-script', 'started')
     }
     try {
       report(progress.phase, 'started')
@@ -342,7 +357,10 @@ export class Runner {
       invoked = true
       this.executingScripts.add(run.id)
       this.changed()
-      const adapterOptions: RunOptions = { ...options, started, output: value => {
+      const adapterOptions: RunOptions = { ...options, started, log: tasks ? line => {
+        log(line)
+        tasks.line(line)
+      } : log, output: value => {
         const encoded = JSON.stringify(value)
         if (encoded === undefined || Buffer.byteLength(encoded) > 64 * 1024) throw new Error('运行结果必须是 64 KiB 以内的 JSON')
         run.output = JSON.parse(encoded)
@@ -352,10 +370,15 @@ export class Runner {
       else await adapter(script, adapterOptions)
       signal.throwIfAborted()
       started('执行器已返回结果')
+      if (tasks) report('complete-script', 'started')
       report('complete-script', 'completed')
     } catch (error) {
       run.error = error instanceof Error ? error.message : String(error)
       outcome = signal.aborted && (this.hold?.state.runId === run.id || signal.reason?.message === '用户停止任务') ? 'cancelled' : 'error'
+      if (tasks && progress.phase === 'complete-script') {
+        run.error = tasks.interrupt(outcome === 'cancelled' ? 'cancelled' : 'failed', run.error)
+        report('complete-script', 'started')
+      }
       report(progress.phase, outcome === 'cancelled' ? 'cancelled' : 'failed', run.error)
       if (progress.phase === 'prepare-game') report('start-script', 'skipped')
       if (progress.phase !== 'complete-script') report('complete-script', 'skipped')
@@ -394,11 +417,17 @@ export class Runner {
     }
   }
 
-  get(id: string): Run | undefined { return this.active.get(id)?.snapshot ?? this.store.get<Run>('runs', id) }
+  private withTaskHistory(run: Run | undefined) {
+    const adapter = run?.stages?.[0]?.adapter
+    const parse = adapter && this.lifecycle.taskLogParser?.(adapter)
+    return run && parse ? restoreTaskProgress(run, parse) : run
+  }
+
+  get(id: string): Run | undefined { return this.active.get(id)?.snapshot ?? this.withTaskHistory(this.store.get<Run>('runs', id)) }
 
   async getAsync(id: string): Promise<Run | undefined> {
     if (!this.persistence) return this.get(id)
-    return this.active.get(id)?.snapshot ?? this.persistence.database.get<Run>('runs', id)
+    return this.active.get(id)?.snapshot ?? this.withTaskHistory(await this.persistence.database.get<Run>('runs', id))
   }
 
   list(): Run[] {

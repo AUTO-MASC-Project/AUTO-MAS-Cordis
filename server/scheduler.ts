@@ -236,7 +236,7 @@ export class Scheduler {
           try { run = await task.done } finally { controller.signal.removeEventListener('abort', stop) }
           const cleanupFailure = result.paused && run.stages?.find(stage => stage.stage === 'finish-task' && stage.status === 'failed')
           const failedStage = cleanupFailure || run.stages?.find(stage => stage.status === 'failed' || stage.status === 'cancelled')
-          Object.assign(result, { status: run.status, error: run.error, stage: failedStage?.stage })
+          Object.assign(result, { status: run.status, error: run.error, stage: failedStage?.taskLabel ?? failedStage?.stage })
           if (cleanupFailure) break
         } catch (error) {
           Object.assign(result, { status: controller.signal.aborted ? 'cancelled' : 'skipped',

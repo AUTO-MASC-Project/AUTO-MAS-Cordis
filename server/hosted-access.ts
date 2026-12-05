@@ -127,8 +127,8 @@ export function registerHostedAccess(ctx: Context) {
       .filter(run => input.active !== true || run.rawStatus === 'running')
       .sort((a, b) => b.started.localeCompare(a.started)).slice(0, 200),
     'hosted-access.run-info': (input, actor) => [runSummary(requireRun(input, actor))],
-    'hosted-access.run-timeline': (input, actor) => requireRun(input, actor).stages?.map(({ sequence, stage, status, at }) =>
-      ({ sequence, stage: runStageLabels[stage], status: runStageStatusLabels[status], at })) ?? [],
+    'hosted-access.run-timeline': (input, actor) => requireRun(input, actor).stages?.map(({ sequence, stage, taskLabel, status, at }) =>
+      ({ sequence, stage: taskLabel ?? runStageLabels[stage], status: runStageStatusLabels[status], at })) ?? [],
   }, {
     'hosted-access.save-account': async (input, actor, isCurrent) => {
       const script = requireScript(input, actor, isCurrent)

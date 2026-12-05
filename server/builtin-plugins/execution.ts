@@ -1,4 +1,5 @@
 import type { Context } from 'cordis'
+import type { AdapterCatalog } from '../adapters.ts'
 import type { DesktopSession } from '../desktop-session.ts'
 import { Runner } from '../execution.ts'
 import { store, text, ui } from '../features.ts'
@@ -14,7 +15,8 @@ const executionConfig = Schema.object({
 })
 
 export default function createFeature({ publish, isReloading, orm, historyQueries }: FeatureRuntime): Feature {
-  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.database', 'mas.storage-core', 'mas.scripts', 'mas.games'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
+  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.database', 'mas.storage-core', 'mas.scripts', 'mas.adapters', 'mas.games'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
+    const adapters = ctx.get('mas.adapters') as AdapterCatalog
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const games = ctx.get('mas.games') as Games
     const desktop = () => {
@@ -25,6 +27,7 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
     const logEventFailure = (error: unknown) => ctx.logger('execution').warn(error)
     const executor = new Runner(store(ctx), publish, run => { void ctx.parallel('mas/run-finished', run).catch(logEventFailure) }, config, {
       startsPaused: isReloading,
+      taskLogParser: id => adapters.get(id)?.parseTaskLog,
       snapshot: script => scripts.prepareRun(script),
       resourceKeys(script) {
         const keys = new Set(games.resourceKeys(script))
@@ -73,7 +76,7 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
         },
         'runs.timeline': async input => {
           const run = await executor.getAsync(text(input, 'id', '任务 ID'))
-          return run?.stages?.map(event => ({ ...event, stageLabel: runStageLabels[event.stage], statusLabel: runStageStatusLabels[event.status] })) ?? []
+          return run?.stages?.map(event => ({ ...event, stageLabel: event.taskLabel ?? runStageLabels[event.stage], statusLabel: runStageStatusLabels[event.status] })) ?? []
         },
         'runs.output': async input => {
           const output = (await executor.getAsync(text(input, 'id', '任务 ID')))?.output

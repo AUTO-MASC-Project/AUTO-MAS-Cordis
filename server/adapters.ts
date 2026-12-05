@@ -1,6 +1,7 @@
 import type { Context } from 'cordis'
 import { fileURLToPath } from 'node:url'
 import type { Feature } from './features.ts'
+import type { TaskLogParser } from './run-lifecycle.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Component, Field, Input, UiRegistry } from './ui.ts'
@@ -10,6 +11,7 @@ export type AdapterSpec = {
   scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
   hostedScriptFields?: readonly string[]
   hostedAccountFields?: readonly string[]
+  parseTaskLog?: TaskLogParser
   prepare?: (input: Input, previous?: Input) => Input | Promise<Input>
   prepareAccount?: (script: Script, input: Input, previous?: Input) => Promise<Input>
   validateAccount?: (script: Script, config: Input) => void | Promise<void>
