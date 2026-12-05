@@ -139,6 +139,18 @@ npm run plugin:new -- hello
 
 账号认证插件 `@auto-mas/auto-mas-plugin-auth` 在注册超级管理员后默认启用。超级管理员可在「插件配置 → 控制台认证」修改自己的用户名和密码。浏览器用户使用同一个 Runtime 入口登录。服务端保存加盐密码校验值。配置 `MAS_TOKEN` 且账号认证停用时，可在 Runtime 的直接访问地址用令牌登录。启用账号认证后，`MAS_TOKEN` 继续作为直接访问地址的 Bearer API 凭据。
 
+### 插件管理的文件
+
+Runtime 的 `mas.files` 服务使用启动时选定的同一个数据目录。官方插件在工厂中使用 `runtime.files.forPlugin(id)`。普通 Cordis 插件声明 `inject: ['mas.files']` 后，可以使用 `ctx.get('mas.files').forPlugin('auto-mas-plugin-example')`。使用 TypeScript 时，SDK 0.1.1 的 `@auto-mas/plugin-sdk/server/files` 提供 `pluginFiles(ctx, id)`、`MasFiles` 和 `PluginFiles`。
+
+| 调用 | 文件位置和用途 |
+| --- | --- |
+| `await files.data('cache')` | 创建 `<数据目录>/plugin-data/<插件 ID>/cache/`。每个参数表示一层目录。插件升级仍使用同一目录。 |
+| `await files.account(scriptId, accountId)` | 创建该插件的 `accounts/<标识>/`，标识由托管 ID 和账号 ID 共同派生。 |
+| `await files.work()` | 在该插件的 `work/` 下创建唯一运行目录。调用方在任务结束或取消时用 `finally` 清理。 |
+
+使用稳定的小写官方插件 ID 或 npm 包名申请命名空间。目录服务拒绝越界路径、Windows 设备名和下级目录联接。任务参数文件、托管程序副本、下载、缓存都跟随数据目录。宿主数据库、共享凭据和已有归档继续使用数据根下原有位置。读取用户指定的外部工具、按用户要求编辑其配置、导出到用户指定的位置时，应明确传入相应目标路径。
+
 ### 浏览器访问与反向代理
 
 Desktop、本机浏览器和 HTTPS 反代共用 Runtime 的监听。在「插件配置 → 控制台认证」可配置「Desktop 自动登录」，默认开启。启用控制台认证后关闭此项，Desktop 也会要求账号登录。管理员在「账号与权限」创建登录账号、编辑权限等级，并按游戏账号分配托管权限。

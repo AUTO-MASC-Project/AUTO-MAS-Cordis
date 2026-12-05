@@ -1,3 +1,4 @@
+import { createMasFiles } from './files.ts'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { copyFile, lstat, mkdir, open, readFile, realpath, stat, unlink } from 'node:fs/promises'
@@ -224,9 +225,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   let pluginsReady = false
   let firstSchedulerStart = true
   let firstCommunityStart = true
+  const files = createMasFiles(options.dataDir)
+  await context.use({ name: 'mas-file-service', provide: ['mas.files'], apply(ctx) { ctx.provide('mas.files', files) } })
   const overrides = await officialWorkspaceOverrides()
   const builtins = createBuiltinLoader({
-    version: appRelease.version, dataDir: options.dataDir, database, auth, desktopHost: options.desktopHost, publish, publishLogs,
+    version: appRelease.version, dataDir: options.dataDir, files, database, auth, desktopHost: options.desktopHost, publish, publishLogs,
     orm: storage.orm, storageStatus: storage.status, storageDrivers: storage.drivers, historyQueries: storage.historyQueries,
     listener() {
       const address = server.address()

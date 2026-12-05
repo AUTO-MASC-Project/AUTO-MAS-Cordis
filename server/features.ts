@@ -1,3 +1,4 @@
+import type { MasFiles } from './files.ts'
 import type { Component as CordisComponent, Context } from 'cordis'
 import type { WebAuth } from './auth.ts'
 import type { Runner } from './execution.ts'
@@ -10,6 +11,7 @@ import type { Field, Input, UiRegistry } from './ui.ts'
 export type Feature = { id: string; name: string; packageName?: string; description: string; component: CordisComponent; required?: boolean; adapter?: boolean }
 
 export type FeatureRuntime = {
+  files: MasFiles
   version: string
   dataDir: string
   database: Store

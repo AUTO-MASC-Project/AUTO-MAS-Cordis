@@ -38,3 +38,5 @@
 
 - 逐项确认 `apply`、`inject`、服务提供、配置、日志和卸载行为。Cordis 4.0.0-rc.13 的组件组合入口是 `ctx.use()`。把 Koishi 代码所需的聊天会话、机器人指令、Console 或数据服务映射到实际存在的 MASC 扩展点。需要保留的功能通过小型适配层落地，并验证缺少可选服务、插件停用和热重载的行为。[Cordis 4.0.0-rc.13 发行说明](https://github.com/cordiverse/cordis/releases/tag/v4.0.0-rc.13)
 - 复用代码前核对该代码及资源所在仓库的许可证。记录源文件、上游版本和本地改动，并保留许可证要求的版权与许可声明。许可证或兼容性无法确认时，仅借鉴设计并用本仓接口独立实现。[Koishi 仓库](https://github.com/koishijs/koishi) [Koishi 仓库许可证](https://github.com/koishijs/koishi/blob/master/LICENSE) [主仓许可证](../../../../LICENSE)
+
+插件持久目录、账号目录与临时工作目录统一通过 Runtime 的 `mas.files` 服务取得。接口和命名规则见[插件管理的文件](../../../../docs/development.md#插件管理的文件)。

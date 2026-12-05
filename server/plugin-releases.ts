@@ -71,7 +71,10 @@ function ensureDependencies(root: string, packageRoot: string) {
     if (!/^(?:@[a-z\d-]+\/)?[a-z\d][a-z\d.-]*$/u.test(name)) throw new Error('插件依赖名称无效')
     const path = join(dependencies, name, 'package.json')
     if (!existsSync(path) && manifest?.optionalHostDependencies?.includes(name)) continue
-    if (!existsSync(path) || json(path).version !== version) throw new Error(`插件需要不同的运行时依赖 ${name}@${String(version)}`)
+    const installed = existsSync(path) ? json(path).version : undefined
+    // SDK 0.1.1 adds mas.files without changing any 0.1.0 export.
+    const compatibleSdk = name === '@auto-mas/plugin-sdk' && version === '0.1.0' && installed === '0.1.1'
+    if (installed !== version && !compatibleSdk) throw new Error(`插件需要不同的运行时依赖 ${name}@${String(version)}`)
   }
   const link = join(root, 'node_modules')
   try {
