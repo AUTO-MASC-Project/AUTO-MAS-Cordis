@@ -1,1 +1,1 @@
-export { adapterFeature, optionalText, textList, type AdapterSpec } from '../../../../server/adapters.ts'
+export { adapterFeature, optionalText, textList, type AccountTag, type AdapterSpec } from '../../../../server/adapters.ts'

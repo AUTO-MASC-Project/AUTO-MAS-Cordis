@@ -6,11 +6,15 @@ import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Component, Field, Input, UiRegistry } from './ui.ts'
 
+export type AccountTag = { text: string; tone?: 'info' | 'primary' | 'success' | 'warning' }
+
 export type AdapterSpec = {
   id: string; title: string; description: string; group?: string; icon?: string
   scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
   hostedScriptFields?: readonly string[]
   hostedAccountFields?: readonly string[]
+  /** Public display labels for the account list. Omit credentials and private configuration. */
+  accountTags?: (config: Input, account: Input) => AccountTag[] | Promise<AccountTag[]>
   parseTaskLog?: TaskLogParser
   prepare?: (input: Input, previous?: Input) => Input | Promise<Input>
   prepareAccount?: (script: Script, input: Input, previous?: Input) => Promise<Input>

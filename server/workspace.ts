@@ -1,11 +1,21 @@
 import type { Context } from 'cordis'
-import { AdapterCatalog, optionalText } from './adapters.ts'
+import { AdapterCatalog, optionalText, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
 import { UiRegistry, type Component, type Field, type Input, type Page } from './ui.ts'
 
 type EditorValue = string | number | boolean | string[]
+
+async function accountTags(spec: AdapterSpec | undefined, script: Script, account: Account) {
+  try {
+    const tags = await spec?.accountTags?.(script.adapterConfig as Input ?? {}, account.accountConfig as Input ?? {})
+    return tags?.filter(tag => optionalText(tag?.text)).map(({ text, tone }) => ({ text: text.trim(), tone }))
+  } catch {
+    // An unavailable adapter configuration should still be accessible for editing.
+    return undefined
+  }
+}
 
 function required(input: Input, key: string, label: string) {
   const value = optionalText(input[key])
@@ -127,12 +137,16 @@ export function workspace(ctx: Context) {
         accountsByScript.set(account.scriptId, group)
       }
       const plans = new Map(savedPlans.map(plan => [plan.id, typeof plan.name === 'string' ? plan.name : undefined]))
-      return allScripts.map(script => {
-        const accountRows = (accountsByScript.get(script.id) ?? []).map(({ id, name, enabled, planId }) => ({
-          id, name, enabled: enabled !== false, plan: planId ? plans.get(planId) : undefined,
+      return Promise.all(allScripts.map(async script => {
+        const spec = adapters.get(script.adapter)
+        const accountRows = await Promise.all((accountsByScript.get(script.id) ?? []).map(async account => {
+          const { id, name, enabled, planId } = account
+          const tags = await accountTags(spec, script, account)
+          return { id, name, enabled: enabled !== false, plan: planId ? plans.get(planId) : undefined,
+            ...(tags?.length ? { tags } : {}) }
         }))
         return { ...summary(script, accountRows.length), accountRows }
-      })
+      }))
     },
     'scripts.migrationPaths': input => migrationPaths(scripts.get(required(input, 'id', '托管'))),
     'scripts.options': async () => (await database.list<Script>('scripts', { fields: ['name'] })).map(script => ({ label: script.name, value: script.id })),

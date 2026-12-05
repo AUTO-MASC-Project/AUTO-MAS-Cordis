@@ -2,11 +2,12 @@
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import { ArrowDown, ArrowRight, ArrowUp, Collection, Search, VideoPlay } from '@element-plus/icons-vue'
 import { act, errorMessage, type Page } from '../api'
+import type { AccountTag } from '../../server/adapters'
 import ThemeIcon from '../ThemeIcon.vue'
 import { usePageList } from './usePageList'
 import './management.css'
 
-type AccountEntry = { id: string; name: string; enabled: boolean; plan?: string }
+type AccountEntry = { id: string; name: string; enabled: boolean; plan?: string; tags?: AccountTag[] }
 type ScriptEntry = {
   id: string
   name: string
@@ -169,9 +170,14 @@ async function setParticipation(account: AccountEntry, value: unknown) {
                 <el-switch :model-value="isParticipating(account)" :loading="saving.has(account.id)"
                   :aria-label="`参与调度 ${account.name}`" @change="setParticipation(account, $event)" />
               </div>
-              <a class="account-edit" :href="accountHref(group.script.id, account.id)" :aria-label="`编辑 ${account.name}`">
+              <a class="account-edit" :href="accountHref(group.script.id, account.id)" :aria-label="`编辑 ${account.name}`"
+                :aria-describedby="account.tags?.length ? `tags-${account.id}` : undefined">
                 <strong>{{ account.name }}</strong>
                 <span v-if="account.plan" class="account-plan">计划 · {{ account.plan }}</span>
+                <span v-if="account.tags?.length" :id="`tags-${account.id}`" class="account-tags">
+                  <el-tag v-for="(tag, index) in account.tags" :key="index" size="small" disable-transitions
+                    :type="tag.tone ?? 'info'">{{ tag.text }}</el-tag>
+                </span>
               </a>
               <p v-if="accountErrors.has(account.id)" class="account-error" role="alert">{{ accountErrors.get(account.id) }}</p>
             </li>
@@ -253,6 +259,8 @@ async function setParticipation(account: AccountEntry, value: unknown) {
 .account-edit::after { position: absolute; inset: 0; content: ''; }
 .account-edit:focus-visible::after { outline: 2px solid var(--mas-primary); outline-offset: -2px; }
 .account-plan, .account-empty { color: var(--mas-muted); font-size: 12px; }
+.account-tags { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 6px; padding-block: 3px; }
+.account-tags .el-tag { max-width: 100%; height: auto; min-height: 20px; line-height: 1.4; white-space: normal; }
 .account-participation { position: relative; z-index: 1; display: flex; }
 .account-error { grid-column: 1 / -1; color: var(--mas-danger); font-size: 12px; }
 .account-empty { border-top: 1px solid var(--mas-border); padding: 12px 8px; }
