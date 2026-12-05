@@ -1,9 +1,12 @@
+import type { AccessPrincipal } from '../access.ts'
+import type { Input } from '../ui.ts'
 import type { Context } from 'cordis'
 import type { AdapterCatalog } from '../adapters.ts'
 import type { DesktopSession } from '../desktop-session.ts'
 import { Runner } from '../execution.ts'
 import { store, text, ui } from '../features.ts'
 import { runStageLabels, runStageStatusLabels } from '../run-lifecycle.ts'
+import { historyAccess } from '../history-access.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import type { Games } from '../targets.ts'
@@ -69,6 +72,8 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
     ctx.provide('mas.runner', executor)
     ctx.effect(() => () => executor.close())
     ctx.inject(['mas.ui'], nested => {
+      const history = historyAccess(nested, executor)
+      const byRun = (input: Input, actor?: AccessPrincipal) => history.runRule(input.id, actor)
       ui(nested).scope(nested, undefined, {
         'runs.logs': async input => {
           const id = text(input, 'id', '任务 ID', false)
@@ -82,7 +87,8 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
           const output = (await executor.getAsync(text(input, 'id', '任务 ID')))?.output
           return output === undefined ? [] : JSON.stringify(output, null, 2).split('\n')
         },
-      }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { capability: 'workspace.manage' })
+      }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { capability: 'workspace.manage',
+        queries: { 'runs.logs': byRun, 'runs.timeline': byRun, 'runs.output': byRun } })
     })
   } } }
 }

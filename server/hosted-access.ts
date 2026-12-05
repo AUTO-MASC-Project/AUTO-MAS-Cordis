@@ -15,7 +15,6 @@ const root = '/my-hosted'
 const scriptIdPattern = /^[\w-]+$/u
 const detailPattern = /^\/my-hosted\/([\w-]+)$/u
 const scriptPath = /^\/scripts\/([\w-]+)(?:\/edit)?$/u
-const runPath = /^\/history\/run\/([\w-]+)$/u
 const statuses: Record<Run['status'], string> = {
   running: '运行中', success: '已完成', error: '失败', cancelled: '已取消',
 }
@@ -188,21 +187,6 @@ export function registerHostedAccess(ctx: Context) {
   })
 
   ui.pageRoutes(ctx, (path, actor) => {
-    const runId = runPath.exec(path)?.[1]
-    if (runId) {
-      const run = getRun(runId)
-      const rule = runRule(run)
-      if (!run || !rule || actor?.role !== 'user' || access.allows(actor, { capability: 'workspace.manage' }) || !access.allows(actor, rule)) return
-      const queryInput = { id: runId }
-      return { id: 'hosted-run-detail', path, nav: false, parent: `${root}/${run.scriptId}`, title: run.name, components: [
-        { ...hostedHistoryTable, title: '本次运行', query: 'hosted-access.run-info', queryInput, rowActions: [] },
-        { type: 'table', title: '运行步骤', query: 'hosted-access.run-timeline', queryInput, columns: [
-          { key: 'sequence', label: '顺序' }, { key: 'stage', label: '阶段' }, { key: 'status', label: '状态' },
-          { key: 'at', label: '时间' },
-        ] },
-        { type: 'logs', title: '任务日志', query: 'hosted-access.run-logs', queryInput },
-      ] }
-    }
     const scriptId = detailPattern.exec(path)?.[1] ?? (actor?.role === 'user' && !access.allows(actor, { capability: 'workspace.manage' })
       ? scriptPath.exec(path)?.[1] : undefined)
     if (!scriptId || !actor || !access.allows(actor, { capability: 'accounts.read', scriptId })) return
@@ -238,8 +222,6 @@ export function registerHostedAccess(ctx: Context) {
     }
     return { id: 'my-hosted-detail', path: `${root}/${scriptId}`, nav: false, parent: root, title: script.name, components }
   }, { match(path) {
-    const runId = runPath.exec(path)?.[1]
-    if (runId) return forRun(runId)
     const scriptId = detailPattern.exec(path)?.[1] ?? scriptPath.exec(path)?.[1]
     return scriptId ? { capability: 'accounts.read', scriptId } : undefined
   } })

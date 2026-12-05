@@ -99,7 +99,7 @@ async function start() {
         })
       }
       case 'runHistory': {
-        if ('runHistory' in session) return (session as DatabaseSession & RunStorageQueries).runHistory(command.filter)
+        if ('runHistory' in session && (!command.filter.accounts || storage.status.backend === 'sqlite')) return (session as DatabaseSession & RunStorageQueries).runHistory(command.filter)
         return filterRunHistory(await session.list('runs'), command.filter)
       }
     }

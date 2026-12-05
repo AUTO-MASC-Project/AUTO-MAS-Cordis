@@ -29,8 +29,6 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
   allowedAccounts: (actor?: AccessPrincipal) => Account[]) {
   ui.sharedPage(ctx, 'scripts', [hostedTable])
   ui.sharedPage(ctx, 'dashboard', [hostedTable, hostedHistoryTable])
-  ui.sharedPage(ctx, 'history', [hostedHistoryTable])
-  ui.sharedPage(ctx, 'logger', [{ ...hostedHistoryTable, title: '托管运行记录' }])
   ui.sharedPage(ctx, 'queues', [{ ...hostedHistoryTable, title: '运行中', queryInput: { active: true } }, hostedHistoryTable])
   ui.sharedPage(ctx, 'emulators', [projectTable('关联模拟器', 'shared-access.emulators')])
   ui.sharedPage(ctx, 'games', [projectTable('关联游戏', 'shared-access.games')])

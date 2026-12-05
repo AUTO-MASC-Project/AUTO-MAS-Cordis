@@ -7,6 +7,7 @@ export type { Row } from './database.ts'
 
 export type RunHistoryFilter = {
   scriptId?: string
+  accounts?: { id: string; scriptId: string }[]
   accountIds?: string[]
   from?: string
   before?: string
@@ -31,10 +32,14 @@ export interface StoreBridge {
   runHistory(filter: RunHistoryFilter): Row[]
 }
 
-export function filterRunHistory(rows: Row[], { scriptId, accountIds, from, before, name, status, offset, limit }: RunHistoryFilter) {
+export function filterRunHistory(rows: Row[], { scriptId, accounts, accountIds, from, before, name, status, offset, limit }: RunHistoryFilter) {
   const where = { ...(from || before ? { started: { gte: from, lt: before } } : {}),
     ...(scriptId !== undefined ? { scriptId } : {}), ...(accountIds ? { accountId: { in: accountIds } } : {}),
     ...(name ? { name: { contains: name } } : {}), ...(status ? { status } : {}) }
+  if (accounts) {
+    const owners = new Map(accounts.map(account => [account.id, account.scriptId]))
+    rows = rows.filter(row => typeof row.accountId === 'string' && typeof row.scriptId === 'string' && owners.get(row.accountId) === row.scriptId)
+  }
   return queryRows(rows, { where, orderBy: { started: 'desc' }, offset, limit }).map(row => {
     const { logs, stages, output, ...summary } = row
     return summary
@@ -91,13 +96,18 @@ export class Store {
 
   runHistory<T extends Row>(filter: RunHistoryFilter): T[] {
     if (this.bridge) return this.bridge.runHistory(filter) as T[]
-    const { scriptId, accountIds, from, before, name, status, offset, limit } = filter
+    const { scriptId, accounts, accountIds, from, before, name, status, offset, limit } = filter
     const conditions = ["collection = 'runs'"]
     const params: SQLInputValue[] = []
     const started = "unixepoch(json_extract(value, '$.started'), 'subsec')"
     if (scriptId !== undefined) {
       conditions.push("json_extract(value, '$.scriptId') = ?")
       params.push(scriptId)
+    }
+    if (accounts) {
+      conditions.push(`(json_extract(value, '$.accountId'), json_extract(value, '$.scriptId')) IN
+        (SELECT json_extract(a.value, '$.id'), json_extract(a.value, '$.scriptId') FROM json_each(?) a)`)
+      params.push(JSON.stringify(accounts))
     }
     if (accountIds) {
       conditions.push("json_extract(value, '$.accountId') IN (SELECT value FROM json_each(?))")
