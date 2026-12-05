@@ -25,7 +25,8 @@ const projectTable = (title: string, query: string): Component => ({
   type: 'table', title, query, columns: [{ key: 'name', label: '名称' }, { key: 'availability', label: '状态' }],
 })
 
-export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: Store, allowedScripts: (actor?: AccessPrincipal) => Script[]) {
+export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: Store, allowedScripts: (actor?: AccessPrincipal) => Script[],
+  allowedAccounts: (actor?: AccessPrincipal) => Account[]) {
   ui.sharedPage(ctx, 'scripts', [hostedTable])
   ui.sharedPage(ctx, 'dashboard', [hostedTable, hostedHistoryTable])
   ui.sharedPage(ctx, 'history', [hostedHistoryTable])
@@ -61,10 +62,6 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
     ],
   }])
 
-  const accounts = (scripts: Script[]) => {
-    const ids = new Set(scripts.map(script => script.id))
-    return store.list<Account>('accounts').filter(account => ids.has(account.scriptId))
-  }
   function profiles(collection: string, ids: (string | undefined)[]) {
     return [...new Set(ids)].flatMap(id => {
       const profile = id ? store.get<Profile>(collection, id) : undefined
@@ -75,19 +72,20 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
   ui.scope(ctx, undefined, {
     'shared-access.emulators': (_input, actor) => {
       const scripts = allowedScripts(actor)
-      return profiles('emulators', [...scripts.map(script => script.emulatorId), ...accounts(scripts).map(account => account.emulatorId)])
+      const defaults = new Map(scripts.map(script => [script.id, script.emulatorId]))
+      return profiles('emulators', allowedAccounts(actor).map(account => account.emulatorId || defaults.get(account.scriptId)))
     },
     'shared-access.games': (_input, actor) => profiles('games', allowedScripts(actor).map(script => script.gameId)),
-    'shared-access.plans': (_input, actor) => profiles('plans', accounts(allowedScripts(actor)).map(account => account.planId)),
+    'shared-access.plans': (_input, actor) => profiles('plans', allowedAccounts(actor).map(account => account.planId)),
     'shared-access.runtime': async () => {
       const rows = await ui.queries.get('settings.runtime')?.({}) as Array<{ label: string; value?: string | number }> | undefined
       return rows?.filter(({ label }) => label === '监听端口' || label === '控制台认证') ?? []
     },
     'shared-access.community': () => ui.queries.get('community.calendar.games')?.({}) ?? [],
     'shared-access.workflows': (_input, actor) => {
-      const ids = new Set(allowedScripts(actor).map(script => script.id))
+      const accounts = new Map(allowedAccounts(actor).map(account => [account.id, account.scriptId]))
       return store.list<Workflow>('workflows')
-        .filter(workflow => workflow.nodes.length > 0 && workflow.nodes.every(node => node.scriptId && ids.has(node.scriptId)))
+        .filter(workflow => workflow.nodes.length > 0 && workflow.nodes.every(node => node.scriptId && node.accountId && accounts.get(node.accountId) === node.scriptId))
         .map(workflow => ({ id: workflow.id, name: workflow.name, nodes: workflow.nodes.length, timed: workflow.schedule?.enabled ? '已启用' : '未启用' }))
     },
     'shared-access.blockly': () => store.list<Row & { name: string; version: number }>(publishedNodeCollection)

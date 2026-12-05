@@ -2,6 +2,7 @@ import type { Context } from 'cordis'
 import type { AccessPrincipal, AccessRequirement, AccessService } from './access.ts'
 import type { AdapterCatalog } from './adapters.ts'
 import type { Run, Runner, Script } from './execution.ts'
+import { restoreRunAccountIds } from './hosted-run-history.ts'
 import { manualScriptQueue, startManualRun } from './manual-run.ts'
 import { runStageLabels, runStageStatusLabels } from './run-lifecycle.ts'
 import type { Scheduler } from './scheduler.ts'
@@ -19,13 +20,16 @@ const statuses: Record<Run['status'], string> = {
   running: '运行中', success: '已完成', error: '失败', cancelled: '已取消',
 }
 
-function scriptRequirement(input: Input): AccessRequirement | undefined {
-  const { scriptId } = input
-  if (typeof scriptId === 'string' && scriptIdPattern.test(scriptId)) return { scriptId }
+type HostedCapability = 'accounts.read' | 'accounts.edit' | 'accounts.run' | 'history.read'
+function requirement(input: Input, capability: HostedCapability, needAccount = false): AccessRequirement | undefined {
+  const { scriptId, accountId } = input
+  if (typeof scriptId !== 'string' || !scriptIdPattern.test(scriptId)) return
+  if (typeof accountId === 'string' && scriptIdPattern.test(accountId)) return { capability, scriptId, accountId }
+  if (accountId === undefined && !needAccount) return { capability, scriptId }
 }
 
-function runSummary({ id, name, scriptId, status, started, finished }: Run) {
-  return { id, name, scriptId, rawStatus: status, status: Object.hasOwn(statuses, status) ? statuses[status] : '未知', started, finished }
+function runSummary({ id, name, scriptId, accountId, status, started, finished }: Run) {
+  return { id, name, scriptId, accountId, rawStatus: status, status: Object.hasOwn(statuses, status) ? statuses[status] : '未知', started, finished }
 }
 
 const structuredFields = new Set(['password', 'textarea', 'json-object', 'maa-task-settings'])
@@ -45,40 +49,48 @@ export function registerHostedAccess(ctx: Context) {
   const store = ctx.get('mas.storage-core') as Store
   const scripts = ctx.get('mas.scripts') as ScriptManager
   const access = ctx.get('mas.access') as AccessService
+  restoreRunAccountIds(store)
   const adapters = () => ctx.get('mas.adapters') as AdapterCatalog | undefined
   const getRun = (id: string) => (ctx.get('mas.runner') as Runner | undefined)?.get(id) ?? store.get<Run>('runs', id)
-  const allowedScripts = (actor?: AccessPrincipal) => {
-    if (!actor || !access.allows(actor, {})) return []
-    if (actor.role === 'admin') return scripts.list()
-    return actor.userId ? access.listHostedGrants(actor.userId).flatMap(({ scriptId }) => scripts.get(scriptId) ?? []) : []
-  }
+  const allowedScripts = (actor?: AccessPrincipal, capability: HostedCapability = 'accounts.read') =>
+    scripts.list().filter(script => access.allows(actor, { capability, scriptId: script.id }))
+  const allowedAccounts = (actor?: AccessPrincipal, scriptId?: string, capability: HostedCapability = 'accounts.read') =>
+    scripts.listAccounts(scriptId).filter(account => access.allows(actor, { capability, scriptId: account.scriptId, accountId: account.id }))
+  const runRule = (run?: Run) => run && requirement(run, 'history.read', true)
   const forRun = (id: unknown) => {
     const run = typeof id === 'string' && scriptIdPattern.test(id) ? getRun(id) : undefined
-    return run && scripts.get(run.scriptId) ? { scriptId: run.scriptId } : undefined
+    return runRule(run)
   }
   const runRequirement = (input: Input) => forRun(input.id)
   const scheduler = () => {
     const engine = ctx.get('mas.scheduler') as Scheduler | undefined
-    return engine?.supportsGuardedManualStart ? engine : undefined
+    return engine?.supportsGuardedManualStart && typeof engine.idleForManualStart === 'function' ? engine : undefined
   }
   const hasBusinessEditor = typeof scripts.hostedAccountFields === 'function' && typeof scripts.hostedAccountValues === 'function'
     && typeof scripts.saveHostedAccount === 'function'
-  const canRun = (actor: AccessPrincipal | undefined, scriptId: string) => !!actor && access.allows(actor, { scriptId })
-    && (actor.role === 'admin' || (!!actor.userId && access.canRun(actor.userId, scriptId)))
   const current = (actor?: AccessPrincipal, isCurrent?: () => boolean) => actor?.role !== 'user' || isCurrent?.() !== false
 
-  function requireScript(input: Input, actor: AccessPrincipal | undefined, isCurrent?: () => boolean): Script {
-    const rule = scriptRequirement(input)
+  function requireScript(input: Input, actor: AccessPrincipal | undefined, capability: HostedCapability = 'accounts.read', isCurrent?: () => boolean): Script {
+    const rule = requirement(input, capability, capability === 'accounts.edit' || capability === 'accounts.run')
     if (!actor || !rule?.scriptId || !current(actor, isCurrent) || !access.allows(actor, rule)) throw new Error('无法访问此托管')
     const script = scripts.get(rule.scriptId)
-    if (!script) throw new Error('无法访问此托管')
+    if (!script || rule.accountId && scripts.getAccount(rule.accountId)?.scriptId !== script.id) throw new Error('无法访问此托管')
     return script
   }
 
   function requireRun(input: Input, actor?: AccessPrincipal): Run {
     const run = typeof input.id === 'string' && scriptIdPattern.test(input.id) ? getRun(input.id) : undefined
-    if (!run || !scripts.get(run.scriptId) || !access.allows(actor, { scriptId: run.scriptId })) throw new Error('无法访问此运行记录')
+    const rule = runRule(run)
+    if (!run || !rule || !access.allows(actor, rule)) throw new Error('无法访问此运行记录')
     return run
+  }
+
+  function history(actor: AccessPrincipal | undefined, scriptId: string, accountId?: string, active = false) {
+    const accounts = allowedAccounts(actor, scriptId, 'history.read').filter(account => !accountId || account.id === accountId)
+    if (!accounts.length) return []
+    const ids = new Set(accounts.map(account => account.id))
+    return store.runHistory<Run>({ scriptId, accountIds: [...ids], status: active ? 'running' : undefined, limit: 200, offset: 0 })
+      .filter(run => run.scriptId === scriptId && run.accountId && ids.has(run.accountId)).map(runSummary)
   }
 
   const page: Page = { id: 'my-hosted', path: root, title: '我的托管', icon: 'scripts', components: [{
@@ -110,7 +122,7 @@ export function registerHostedAccess(ctx: Context) {
     'hosted-access.accounts': (input, actor) => {
       const script = requireScript(input, actor)
       const fields = hasBusinessEditor ? scripts.hostedAccountFields(script) : []
-      return scripts.listAccounts(script.id).map(account => ({
+      return allowedAccounts(actor, script.id).filter(account => !input.accountId || account.id === input.accountId).map(account => ({
         id: account.id, name: account.name, enabled: account.enabled === false ? '已停用' : '已启用',
         plan: account.planId ? store.get('plans', account.planId)?.name : undefined,
         config: account.accountConfig && typeof account.accountConfig === 'object'
@@ -119,59 +131,68 @@ export function registerHostedAccess(ctx: Context) {
       }))
     },
     'hosted-access.history': (input, actor) => {
-      const script = requireScript(input, actor)
-      return store.recentRuns<Run>(script.id).map(runSummary)
+      const script = requireScript(input, actor, 'history.read')
+      return history(actor, script.id, input.accountId as string | undefined)
     },
-    'hosted-access.all-history': (input, actor) => allowedScripts(actor)
-      .flatMap(script => store.recentRuns<Run>(script.id).map(runSummary))
-      .filter(run => input.active !== true || run.rawStatus === 'running')
+    'hosted-access.all-history': (input, actor) => allowedScripts(actor, 'history.read')
+      .flatMap(script => history(actor, script.id, undefined, input.active === true))
       .sort((a, b) => b.started.localeCompare(a.started)).slice(0, 200),
     'hosted-access.run-info': (input, actor) => [runSummary(requireRun(input, actor))],
+    'hosted-access.run-logs': (input, actor) => requireRun(input, actor).logs ?? [],
     'hosted-access.run-timeline': (input, actor) => requireRun(input, actor).stages?.map(({ sequence, stage, taskLabel, status, at }) =>
       ({ sequence, stage: taskLabel ?? runStageLabels[stage], status: runStageStatusLabels[status], at })) ?? [],
   }, {
     'hosted-access.save-account': async (input, actor, isCurrent) => {
-      const script = requireScript(input, actor, isCurrent)
+      const script = requireScript(input, actor, 'accounts.edit', isCurrent)
       if (!hasBusinessEditor) throw new Error('当前托管服务版本不支持业务参数编辑')
       const { scriptId, accountId, ...values } = input
       if (typeof accountId !== 'string' || !scriptIdPattern.test(accountId)) throw new Error('请选择此托管的账号')
       try {
-        await scripts.saveHostedAccount(script.id, accountId, values, () => { requireScript(input, actor, isCurrent) })
+        await scripts.saveHostedAccount(script.id, accountId, values, () => { requireScript(input, actor, 'accounts.edit', isCurrent) })
       } catch {
         throw new Error('无法保存业务参数，请核对设置后重试')
       }
     },
     'hosted-access.run': async (input, actor, isCurrent) => {
-      const script = requireScript(input, actor, isCurrent)
-      if (Object.keys(input).some(key => key !== 'scriptId')) throw new Error('立即运行使用已保存的托管配置')
-      const mayStart = () => current(actor, isCurrent) && canRun(actor, script.id)
+      const script = requireScript(input, actor, 'accounts.run', isCurrent)
+      if (Object.keys(input).some(key => key !== 'scriptId' && key !== 'accountId')) throw new Error('立即运行使用已保存的托管配置')
+      const accountId = input.accountId as string
+      const mayStart = () => {
+        const account = scripts.getAccount(accountId)
+        const target = scripts.get(script.id)
+        return !!target && target.enabled !== false && account?.scriptId === script.id && account.enabled !== false
+          && current(actor, isCurrent) && access.allows(actor, { capability: 'accounts.run', scriptId: script.id, accountId })
+      }
       if (!mayStart()) throw new Error('当前账号没有立即运行此托管的权限')
       const engine = scheduler()
       if (!engine) throw new Error('调度中心未启用或版本不支持此操作')
+      if (!engine.idleForManualStart()) throw new Error('调度忙碌，请等待当前任务结束')
       const queue = { ...manualScriptQueue(script), executionTarget: script.executionTarget }
       try {
-        await startManualRun(ctx, engine, queue, {}, mayStart)
+        await startManualRun(ctx, engine, queue, { accountsByItem: new Map([[script.id, [accountId]]]), requireIdle: true }, mayStart)
       } catch {
         if (!mayStart()) throw new Error('当前账号没有立即运行此托管的权限')
         throw new Error('无法启动托管，请稍后重试或联系管理员检查配置')
       }
     },
   }, {
-    page: {},
+    page: { capability: 'accounts.read' },
     queries: {
-      'hosted-access.list': {}, 'hosted-access.all-history': {}, 'hosted-access.history': scriptRequirement,
-      'hosted-access.config': scriptRequirement, 'hosted-access.accounts': scriptRequirement,
-      'hosted-access.run-info': runRequirement, 'hosted-access.run-timeline': runRequirement,
+      'hosted-access.list': { capability: 'accounts.read' }, 'hosted-access.all-history': { capability: 'history.read' },
+      'hosted-access.history': input => requirement(input, 'history.read'),
+      'hosted-access.config': input => requirement(input, 'accounts.read'), 'hosted-access.accounts': input => requirement(input, 'accounts.read'),
+      'hosted-access.run-info': runRequirement, 'hosted-access.run-timeline': runRequirement, 'hosted-access.run-logs': runRequirement,
     },
-    actions: { 'hosted-access.save-account': scriptRequirement, 'hosted-access.run': scriptRequirement },
+    actions: { 'hosted-access.save-account': input => requirement(input, 'accounts.edit', true),
+      'hosted-access.run': input => requirement(input, 'accounts.run', true) },
   })
 
   ui.pageRoutes(ctx, (path, actor) => {
     const runId = runPath.exec(path)?.[1]
     if (runId) {
-      if (actor?.role !== 'user' || !access.allows(actor, forRun(runId))) return
       const run = getRun(runId)
-      if (!run) return
+      const rule = runRule(run)
+      if (!run || !rule || actor?.role !== 'user' || access.allows(actor, { capability: 'workspace.manage' }) || !access.allows(actor, rule)) return
       const queryInput = { id: runId }
       return { id: 'hosted-run-detail', path, nav: false, parent: `${root}/${run.scriptId}`, title: run.name, components: [
         { ...hostedHistoryTable, title: '本次运行', query: 'hosted-access.run-info', queryInput, rowActions: [] },
@@ -179,10 +200,12 @@ export function registerHostedAccess(ctx: Context) {
           { key: 'sequence', label: '顺序' }, { key: 'stage', label: '阶段' }, { key: 'status', label: '状态' },
           { key: 'at', label: '时间' },
         ] },
+        { type: 'logs', title: '任务日志', query: 'hosted-access.run-logs', queryInput },
       ] }
     }
-    const scriptId = detailPattern.exec(path)?.[1] ?? (actor?.role === 'user' ? scriptPath.exec(path)?.[1] : undefined)
-    if (!scriptId || !actor || !access.allows(actor, { scriptId })) return
+    const scriptId = detailPattern.exec(path)?.[1] ?? (actor?.role === 'user' && !access.allows(actor, { capability: 'workspace.manage' })
+      ? scriptPath.exec(path)?.[1] : undefined)
+    if (!scriptId || !actor || !access.allows(actor, { capability: 'accounts.read', scriptId })) return
     const script = scripts.get(scriptId)
     if (!script) return
     const components: Component[] = [
@@ -191,15 +214,18 @@ export function registerHostedAccess(ctx: Context) {
         { key: 'name', label: '账号备注' }, { key: 'plan', label: '任务计划' }, { key: 'enabled', label: '调度状态' }, { key: 'config', label: '账号配置' },
       ] },
     ]
-    if (script.enabled !== false && canRun(actor, scriptId) && scheduler()) components.push({
-      type: 'form', title: '立即运行', action: 'hosted-access.run', fixed: { scriptId },
-      fields: [], submitLabel: '立即运行',
-    })
     const fields = hasBusinessEditor ? scripts.hostedAccountFields(script) : []
-    if (fields.length) for (const account of scripts.listAccounts(scriptId)) {
-      components.push({
+    const idle = scheduler()?.idleForManualStart()
+    for (const account of allowedAccounts(actor, scriptId)) {
+      const target = { scriptId, accountId: account.id }
+      if (script.enabled !== false && account.enabled !== false && idle !== undefined && access.allows(actor, { capability: 'accounts.run', ...target })) {
+        components.push(idle
+          ? { type: 'form', title: `立即运行 · ${account.name}`, action: 'hosted-access.run', fixed: target, fields: [], submitLabel: '立即运行' }
+          : { type: 'text', title: `立即运行 · ${account.name}`, text: '调度忙碌，请等待当前任务结束。' })
+      }
+      if (fields.length && access.allows(actor, { capability: 'accounts.edit', ...target })) components.push({
         type: 'form', title: `业务参数 · ${account.name}`, action: 'hosted-access.save-account', fields,
-        fixed: { scriptId, accountId: account.id },
+        fixed: target,
         initial: scripts.hostedAccountValues(fields, account),
         submitLabel: '保存业务参数',
       })
@@ -207,13 +233,15 @@ export function registerHostedAccess(ctx: Context) {
     if (!components.some(component => component.action === 'hosted-access.save-account')) components.push({
       type: 'text', title: '业务参数', text: '此托管暂无可在此处编辑的业务参数。',
     })
-    components.push({ ...hostedHistoryTable, query: 'hosted-access.history', queryInput: { scriptId } })
+    if (access.allows(actor, { capability: 'history.read', scriptId })) {
+      components.push({ ...hostedHistoryTable, query: 'hosted-access.history', queryInput: { scriptId } })
+    }
     return { id: 'my-hosted-detail', path: `${root}/${scriptId}`, nav: false, parent: root, title: script.name, components }
   }, { match(path) {
     const runId = runPath.exec(path)?.[1]
     if (runId) return forRun(runId)
     const scriptId = detailPattern.exec(path)?.[1] ?? scriptPath.exec(path)?.[1]
-    return scriptId ? { scriptId } : undefined
+    return scriptId ? { capability: 'accounts.read', scriptId } : undefined
   } })
-  if (typeof ui.sharedPage === 'function') registerSharedHostedPages(ctx, ui, store, allowedScripts)
+  if (typeof ui.sharedPage === 'function') registerSharedHostedPages(ctx, ui, store, allowedScripts, allowedAccounts)
 }

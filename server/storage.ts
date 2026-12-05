@@ -6,6 +6,8 @@ import { queryRows, type Row, type StorageCursor, type StoredRecord } from './da
 export type { Row } from './database.ts'
 
 export type RunHistoryFilter = {
+  scriptId?: string
+  accountIds?: string[]
   from?: string
   before?: string
   name?: string
@@ -29,8 +31,9 @@ export interface StoreBridge {
   runHistory(filter: RunHistoryFilter): Row[]
 }
 
-export function filterRunHistory(rows: Row[], { from, before, name, status, offset, limit }: RunHistoryFilter) {
+export function filterRunHistory(rows: Row[], { scriptId, accountIds, from, before, name, status, offset, limit }: RunHistoryFilter) {
   const where = { ...(from || before ? { started: { gte: from, lt: before } } : {}),
+    ...(scriptId !== undefined ? { scriptId } : {}), ...(accountIds ? { accountId: { in: accountIds } } : {}),
     ...(name ? { name: { contains: name } } : {}), ...(status ? { status } : {}) }
   return queryRows(rows, { where, orderBy: { started: 'desc' }, offset, limit }).map(row => {
     const { logs, stages, output, ...summary } = row
@@ -86,11 +89,20 @@ export class Store {
       .all(...(scriptId === undefined ? [] : [scriptId])).map(row => JSON.parse(String(row.value)))
   }
 
-  runHistory<T extends Row>({ from, before, name, status, offset, limit }: RunHistoryFilter): T[] {
-    if (this.bridge) return this.bridge.runHistory({ from, before, name, status, offset, limit }) as T[]
+  runHistory<T extends Row>(filter: RunHistoryFilter): T[] {
+    if (this.bridge) return this.bridge.runHistory(filter) as T[]
+    const { scriptId, accountIds, from, before, name, status, offset, limit } = filter
     const conditions = ["collection = 'runs'"]
     const params: SQLInputValue[] = []
     const started = "unixepoch(json_extract(value, '$.started'), 'subsec')"
+    if (scriptId !== undefined) {
+      conditions.push("json_extract(value, '$.scriptId') = ?")
+      params.push(scriptId)
+    }
+    if (accountIds) {
+      conditions.push("json_extract(value, '$.accountId') IN (SELECT value FROM json_each(?))")
+      params.push(JSON.stringify(accountIds))
+    }
     if (from !== undefined) {
       conditions.push(`${started} >= unixepoch(?, 'subsec')`)
       params.push(from)

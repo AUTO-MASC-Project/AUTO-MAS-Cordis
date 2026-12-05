@@ -7,6 +7,7 @@ import { Store, type Row } from './storage.ts'
 export type { Queue } from './queue-config.ts'
 
 export type RunScope = {
+  requireIdle?: boolean
   startAtItemId?: string; itemIds?: string[]; accountsByItem?: Map<string, string[]>
   startAt?: string; scriptIds?: string[]; accounts?: Map<string, string[]>
 }
@@ -204,6 +205,7 @@ export class Scheduler {
   private dispatch(queue: Queue, scope: RunScope, { now, triggers, reserve }: DispatchContext = { now: new Date(), triggers: ['manual'] },
     mayStart?: () => boolean, prepared?: PreparedQueue): Promise<void> {
     if (this.closing) throw new Error('调度正在退出')
+    if (scope.requireIdle && !this.idleForManualStart()) throw new Error('调度忙碌，请等待当前任务结束')
     if (this.runner.pauseState) throw new Error('调度已锁定，请先取消暂停并等待任务收尾')
     if (this.runner.startsPaused) throw new Error('插件正在热重载，请稍后运行队列')
     if (this.unavailable(queue.id)) throw new Error('队列已在运行')
@@ -212,6 +214,7 @@ export class Scheduler {
     const started = now.toISOString()
     const progress: QueueProgress = { started, triggers, results }
     const controller = new AbortController()
+    const admitted = scope.requireIdle ? Promise.withResolvers<void>() : undefined
     const checked = Promise.resolve().then(async () => {
       const blocked = (await this.inspect(plan, controller.signal)).filter(row => row.status === 'blocked')
       if (mayStart?.() === false) {
@@ -222,13 +225,21 @@ export class Scheduler {
     })
     const execute = checked.then(async () => {
       for (const { script, result } of tasks) {
+        if (admitted && !this.idleForManualStart(queue.id)) {
+          admitted.reject(new Error('调度忙碌，请等待当前任务结束'))
+          break
+        }
         if (this.runner.pauseState) await this.runner.waitForResume(controller.signal)
-        if (this.closing || controller.signal.aborted || mayStart?.() === false) break
+        if (this.closing || controller.signal.aborted || mayStart?.() === false) {
+          admitted?.reject(new Error('运行请求已失效'))
+          break
+        }
         try {
           const task = this.database
             ? await this.runner.startAsync(script, () => !this.closing && !controller.signal.aborted && mayStart?.() !== false)
             : this.runner.start(script)
           Object.assign(result, { id: task.run.id, status: 'running' })
+          admitted?.resolve()
           const stop = () => { try { this.runner.stop(task.run.id) } catch { /* task has already finished */ } }
           controller.signal.addEventListener('abort', stop, { once: true })
           if (controller.signal.aborted) stop()
@@ -239,12 +250,14 @@ export class Scheduler {
           Object.assign(result, { status: run.status, error: run.error, stage: failedStage?.taskLabel ?? failedStage?.stage })
           if (cleanupFailure) break
         } catch (error) {
+          admitted?.reject(error)
           Object.assign(result, { status: controller.signal.aborted ? 'cancelled' : 'skipped',
             error: error instanceof Error ? error.message : String(error), stage: 'start' })
         }
       }
       await this.recordProgress(queue.id, progress)
     }, async error => {
+      admitted?.reject(error)
       if (error instanceof QueuePreflightError) await this.recordBlocked(queue, started, triggers, error)
       else if (controller.signal.aborted) await this.recordProgress(queue.id, progress)
       else throw error
@@ -254,8 +267,11 @@ export class Scheduler {
     })
     this.active.set(queue.id, { done: execute, controller, progress })
     this.changed()
-    void execute.catch(error => console.error('Queue failed:', error))
-    return checked
+    void execute.catch(error => {
+      admitted?.reject(error)
+      console.error('Queue failed:', error)
+    })
+    return admitted?.promise ?? checked
   }
 
   private recordProgress(id: string, progress: QueueProgress) {
@@ -304,6 +320,11 @@ export class Scheduler {
   }
 
   busy(): boolean { return this.active.size > 0 || this.reserving.size > 0 }
+
+  idleForManualStart(ownQueue?: string): boolean {
+    return !this.closing && !this.runner.startsPaused && !this.runner.busy() && !this.reserving.size && !this.pendingStartups.size
+      && [...this.active.keys()].every(id => id === ownQueue)
+  }
 
   activeIds(): string[] { return [...this.active.keys()] }
 
