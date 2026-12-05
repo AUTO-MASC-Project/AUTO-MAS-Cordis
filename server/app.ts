@@ -708,7 +708,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const dependsOn = [...new Set([...(staticServices?.dependsOn ?? []), ...Object.keys(fiber?.inject ?? {})])].sort()
       return { ...summary, href, provides, dependsOn, panels: placement ? [] : getUI().panels.get(id) ?? [],
         profiles: configError ? undefined : profiles,
-        credentialConfigured: credential?.configured, schema: wire, editable: id !== 'setup' && !!schema && !configError,
+        credentialConfigured: credential?.configured, schema: wire, editable: !!schema && !configError &&
+          (id !== 'setup' || database.get('plugins', 'setup')?.enabled === false),
         configError, configValidationError,
         canInspect: external.has(id) && !inspected.has(id) && !configError,
         config: wire ? publicConfig(wire,
@@ -730,7 +731,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     },
     async save(id: string, draft: unknown, profileId?: string) {
       preventSetupReconfiguration()
-      if (id === 'setup') throw new Error('请在向导中完成初始化')
       const schema = schemas.get(id)
       const entryId = ids.get(id)
       if (!schema || !entryId) throw new Error('该插件的配置 Schema 尚未加载')
@@ -745,6 +745,21 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         }
         const wire = describeSchema(schema)
         const current = await readConfig(id)
+        if (id === 'setup') {
+          if (database.get('plugins', id)?.enabled !== false || !loader.resolve(entryId).disabled ||
+              !draft || typeof draft !== 'object' || !('initialized' in draft) || draft.initialized !== false) {
+            throw new Error('请在完成初始化后关闭「已初始化」开关，并重启后端')
+          }
+          const next = { initialized: false }
+          const secret = await vault.seal(id, JSON.stringify(next))
+          database.transaction(() => {
+            database.put<StoredConfig>('plugin-config', { id, secret })
+            database.remove('initialization', 'wizard')
+            database.remove('initialization', 'setup')
+            database.put('plugins', { id, enabled: true })
+          })
+          return next
+        }
         const next = mergeConfig(wire, current, draft)
         parseConfig(schema, next)
         const secret = await vault.seal(id, JSON.stringify(next ?? null))

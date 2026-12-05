@@ -10,7 +10,7 @@ declare module 'cordis' {
   }
 }
 
-const Config = Schema.object({ initialized: Schema.boolean().default(false).description('是否初始化') })
+const Config = Schema.object({ initialized: Schema.boolean().default(false).description('已初始化（关闭并保存，重启后重新进入向导）') })
 
 export default function createFeature(): Feature {
   return { id: 'setup', name: '初始化', description: '首次启动时配置组件、界面和旧数据导入', component: {
