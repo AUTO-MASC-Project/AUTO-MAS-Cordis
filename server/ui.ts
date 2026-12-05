@@ -11,7 +11,7 @@ import type { AccessPrincipal, AccessRequirement } from './access.ts'
 export type Input = Record<string, unknown>
 type Handler = (input: Input, actor?: AccessPrincipal, isCurrent?: () => boolean) => unknown | Promise<unknown>
 type Registration = [Map<string, unknown>, string, unknown]
-export type UiGuard<T> = AccessRequirement | ((input: T) => AccessRequirement | undefined)
+export type UiGuard<T> = AccessRequirement | ((input: T, actor?: AccessPrincipal) => AccessRequirement | undefined)
 export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRequirement) => boolean }
 export type DelegatedRoute = { id: string; path: string; title: string }
 const pageGrantPrefix = 'page:'
@@ -21,13 +21,15 @@ function assertDeclaredRouteId(id: string) {
   if (id.startsWith(pageGrantPrefix)) throw new Error('插件授权路由 ID 不能使用 page: 前缀')
 }
 type ScopeAccess = {
+  /** Reuse the native view and explicitly listed read queries for signed-in page grantees. */
+  delegatedRead?: { capability?: AccessRequirement['capability']; queries?: readonly string[] }
   capability?: AccessRequirement['capability']
   page?: AccessRequirement
   queries?: Record<string, UiGuard<Input>>
   actions?: Record<string, UiGuard<Input>>
 }
 type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
-type ResolverAccess = { match: (path: string) => AccessRequirement | undefined; routes?: DelegatedRoute[] }
+type ResolverAccess = { match: (path: string, actor?: AccessPrincipal) => AccessRequirement | undefined; routes?: DelegatedRoute[] }
 export type Field = { key: string; label: string; kind?: string; editorModule?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; sourceBy?: string; sourceInputs?: string[]; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[] }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
 export type TableColumn = { key: string; label: string; toggle?: string }
@@ -55,7 +57,7 @@ const assets = new Map(Object.entries({
 }))
 const assetSegment = /^[\w-][\w.-]*$/
 const viewId = /^(?:builtin:)?[\w-][\w.-]*$/u
-type ClientView = { root: string; entry: string; revision: string; access?: AccessRequirement }
+type ClientView = { ownerPage?: string; root: string; entry: string; revision: string; access?: AccessRequirement }
 
 export { DownloadFile } from './download.ts'
 
@@ -77,6 +79,8 @@ export class UiRegistry {
   private readonly downloadAccess = new Map<string, UiGuard<URLSearchParams>>()
   private readonly routeAccess = new Map<string, UiGuard<Input>>()
   private readonly delegated = new Map<string, DelegatedRoute>()
+  private readonly nativeReads = new Map<string, AccessRequirement>()
+  private readonly nativeQueries = new Map<string, string>()
   private readonly shared = new Map<string, Component[]>()
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
@@ -90,7 +94,7 @@ export class UiRegistry {
   }
 
   /** Register the browser bundle for a page's view id for this Cordis scope. */
-  client(ctx: Context, id: string, options: { root: string; entry: string; access?: AccessRequirement }) {
+  client(ctx: Context, id: string, options: { root: string; entry: string; access?: AccessRequirement; ownerPage?: string }) {
     if (!viewId.test(id) || !isAbsolute(options.root) || !options.entry.split('/').every(part => assetSegment.test(part))
       || !clientModules.has(extname(options.entry)) || /\.d\.m?ts$/u.test(options.entry)) throw new Error('页面客户端注册无效')
     ctx.effect(() => {
@@ -139,11 +143,20 @@ export class UiRegistry {
     return `${viewAssetPrefix}${id}/${revision}/${entry}`
   }
 
+  private canReadNative(access: UiAccess | undefined, pageId?: string) {
+    const rule = pageId && this.nativeReads.get(pageId)
+    return !!rule && !!access?.actor.userId && access.actor.level !== 1 && this.allows(access, rule)
+  }
+
+  private allowsClient(client: ClientView, access?: UiAccess) {
+    return this.allows(access, client.access) || this.canReadNative(access, client.ownerPage)
+  }
+
   describePage(page: Page, access?: UiAccess) {
     const moduleFor = (id: string | undefined) => {
       if (!id) return
       const client = this.clients.get(id)
-      if (client && this.allows(access, client.access)) return `${viewAssetPrefix}${id}/${client.revision}/${client.entry}`
+      if (client && this.allowsClient(client, access)) return `${viewAssetPrefix}${id}/${client.revision}/${client.entry}`
     }
     const components = page.components.map(component => {
       if (!component.fields) return component
@@ -160,7 +173,7 @@ export class UiRegistry {
     const image = this.images.get(id)
     if (image && (parts.length !== 1 || parts[0] !== image.entry)) return
     const client = image ?? this.clients.get(id)
-    if (!client || !this.allows(access, client.access) || client.revision !== revision
+    if (!client || !this.allowsClient(client, access) || client.revision !== revision
       || !parts.length || !parts.every(part => assetSegment.test(part))) return
     const entry = parts.at(-1)!
     const extension = extname(entry)
@@ -219,7 +232,7 @@ export class UiRegistry {
   }
 
   private pageFor(page: Page, access?: UiAccess): Page | undefined {
-    if (this.allows(access, this.pageAccess.get(page.id) ?? this.pageManagement.get(page.id))) return page
+    if (this.allows(access, this.pageAccess.get(page.id) ?? this.pageManagement.get(page.id)) || this.canReadNative(access, page.id)) return page
     const grant = this.pageGrant(page)
     if (!grant || !access?.allows({ routeId: grant.id })) return
     const { id, title, icon, themeIcon, description } = page
@@ -232,9 +245,10 @@ export class UiRegistry {
 
   allowsHandler(access: UiAccess, mutation: boolean, id: string, input: Input) {
     if (!access.actor.userId && access.actor.role === 'user' && mutation) return false
+    if (!mutation && this.canReadNative(access, this.nativeQueries.get(id))) return true
     const guard = (mutation ? this.actionAccess : this.queryAccess).get(id)
     if (!guard) return !mutation && this.fieldOption(id) ? access.allows({ capability: 'workspace.manage' }) : this.allows(access, undefined)
-    const requirement = typeof guard === 'function' ? guard(input) : guard
+    const requirement = typeof guard === 'function' ? guard(input, access.actor) : guard
     if (!requirement) return false
     if (mutation && !requirement.capability && !requirement.scriptId) return access.allows({ capability: 'system.manage' })
     // A script-wide handler can read sibling accounts even if the caller adds an accountId.
@@ -257,7 +271,7 @@ export class UiRegistry {
 
   private allows<T>(access: UiAccess | undefined, guard: UiGuard<T> | undefined, input?: T) {
     if (!access || access.actor.role === 'admin') return true
-    const requirement = typeof guard === 'function' ? guard(input as T) : guard
+    const requirement = typeof guard === 'function' ? guard(input as T, access.actor) : guard
     if (!requirement) return guard === undefined && access.allows({ capability: 'system.manage' })
     const id = requirement.routeId
     const page = id?.startsWith(pageGrantPrefix) ? this.pages.get(id.slice(pageGrantPrefix.length)) : undefined
@@ -316,6 +330,13 @@ export class UiRegistry {
 
   scope(ctx: Context, page: Page | undefined, queries: Record<string, Handler> = {}, actions: Record<string, Handler> = {}, access?: ScopeAccess) {
     const entries: Registration[] = page ? [[this.pages, page.id, page]] : []
+    if (page && access?.delegatedRead) {
+      entries.push([this.nativeReads, page.id, { routeId: pageGrantId(page.id), capability: access.delegatedRead.capability }])
+      for (const id of access.delegatedRead.queries ?? []) {
+        if (!Object.hasOwn(queries, id) || Object.hasOwn(access.queries ?? {}, id)) throw new Error(`页面只读查询声明无效: ${id}`)
+        entries.push([this.nativeQueries, id, page.id])
+      }
+    }
     if (access?.capability) {
       const guard = { capability: access.capability }
       if (page) entries.push([this.pageManagement, page.id, guard])
