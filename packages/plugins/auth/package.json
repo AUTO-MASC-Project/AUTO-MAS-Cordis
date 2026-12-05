@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-auth",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",

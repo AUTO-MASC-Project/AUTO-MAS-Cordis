@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-execution",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
