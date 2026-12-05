@@ -3,7 +3,7 @@ import { builtinPackageName, builtinPluginId, officialPluginIds } from './builti
 import { exactVersion, normalizeNpmRegistry, publicNpmRegistry, validTarballIntegrity, type describeMarketPackage } from './market.ts'
 
 export type SetupLockEntry = { id: string; name: string; version: string; integrity?: string; presentation?: ReturnType<typeof describeMarketPackage> }
-export type SetupProfileEntry = SetupLockEntry & { enabled?: boolean; config?: unknown }
+export type SetupProfileEntry = SetupLockEntry & { enabled?: boolean; config?: unknown; explicitVersion?: boolean }
 export type SetupProfile = { registry: string; entries: SetupProfileEntry[] }
 
 const profiles = new Set(officialPluginIds.filter(id => id !== 'setup'))
@@ -74,7 +74,7 @@ export function parseSetupProfile(content: string, lock: readonly SetupLockEntry
     if (registry !== publicNpmRegistry && !integrity) throw new Error(`${at}使用镜像时需要随版本提供 SHA-512 摘要`)
     if (data.disabled !== undefined && typeof data.disabled !== 'boolean') throw new Error(`${at}的 disabled 必须是布尔值`)
     if (data.config !== undefined && !isPlainConfig(data.config)) throw new Error(`${at}的 config 含不支持的值或层级`)
-    return { id, name, version, integrity, presentation: pin?.presentation, enabled: data.disabled === undefined ? undefined : !data.disabled, config: data.config }
+    return { id, name, version, integrity, ...(data.version !== undefined && { explicitVersion: true }), presentation: pin?.presentation, enabled: data.disabled === undefined ? undefined : !data.disabled, config: data.config }
   })
   return { registry, entries }
 }

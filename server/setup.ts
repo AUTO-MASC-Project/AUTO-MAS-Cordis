@@ -10,12 +10,12 @@ export type { SetupLockEntry } from './setup-profile.ts'
 
 export type SetupInstalled = {
   version?: string; pendingVersion?: string; enabled?: boolean; savedEnabled?: boolean; configured?: boolean
-  required?: boolean; unavailable?: string; failed?: boolean
+  required?: boolean; unavailable?: string; failed?: boolean; versionPinned?: boolean; activeKey?: string
 }
 
 export type SetupPreviewItem = {
   id: string; name: string; version: string; action: 'download' | 'reuse'; enabled: boolean
-  config: 'none' | 'import' | 'preserve'; issue?: string; unavailable?: string
+  config: 'none' | 'import' | 'preserve'; fromVersion?: string; issue?: string; unavailable?: string
   required?: boolean; presentation?: SetupProfileEntry['presentation']
 }
 
@@ -29,7 +29,7 @@ export type SetupStatus = {
 }
 
 type SetupOptions = {
-  store: Store; dataDir: string; defaultYaml: string; lock: readonly SetupLockEntry[]; fresh: boolean
+  store: Store; dataDir: string; defaultYaml: string; lock: readonly SetupLockEntry[]; fresh: boolean; reinitializing?: boolean
   inspect(id: string): SetupInstalled | undefined
   enableKey?(id: string): string
   prepareConfig?(id: string, draft: unknown, release?: PackageRelease): Promise<() => void>
@@ -82,7 +82,7 @@ export class SetupCoordinator {
     if (this.current.restartRequired) throw new Error('请先重启后端以应用上一批初始化')
     this.clearPreview()
     const profile = parseSetupProfile(yaml ?? this.defaultYaml, this.options.lock, registry)
-    const entries = profile.entries.map(entry => this.planEntry(entry))
+    const entries = profile.entries.map(entry => this.planEntry(yaml === undefined ? { ...entry, explicitVersion: false } : entry))
     const items = entries.map(entry => entry.item)
     const preview = { id: randomUUID(), registry: profile.registry, items, canApply: items.every(item => !item.issue) }
     this.planned = { preview, entries }
@@ -178,13 +178,16 @@ export class SetupCoordinator {
   private planEntry(input: SetupProfileEntry): PlannedEntry {
     const installed = this.options.inspect(input.id)
     const existingVersion = installed?.pendingVersion ?? installed?.version
-    const action = existingVersion ? 'reuse' : 'download'
+    const mismatch = !!existingVersion && existingVersion !== input.version
+    const changeVersion = mismatch && this.options.reinitializing && input.explicitVersion &&
+      !installed?.versionPinned && !installed?.pendingVersion
+    const action = !existingVersion || changeVersion ? 'download' : 'reuse'
     const existingEnabled = installed?.savedEnabled ?? (existingVersion && !this.current.prompt ? installed?.enabled : undefined)
     const enabled = installed?.required === true || (existingEnabled ??
       (installed?.unavailable ? false : input.enabled ?? installed?.enabled ?? false))
     const config = input.config === undefined ? 'none' : installed?.configured ? 'preserve' : 'import'
     let issue: string | undefined
-    if (existingVersion && existingVersion !== input.version) {
+    if (mismatch && !changeVersion) {
       issue = `已安装或暂存 ${existingVersion}，请调整清单或先在市场处理版本`
     } else if (config === 'import' && !this.options.prepareConfig) {
       issue = '当前宿主无法导入插件配置'
@@ -195,7 +198,7 @@ export class SetupCoordinator {
       (existingVersion && enabled === installed?.enabled) ? undefined : enabled
     const pending = Boolean(installed?.pendingVersion)
     return { input, changeEnabled, pending, item: { id: input.id, name: input.name, version: input.version,
-      action, enabled, config, issue, unavailable: installed?.unavailable,
+      action, enabled, config, issue, ...(changeVersion && { fromVersion: existingVersion }), unavailable: installed?.unavailable,
       required: installed?.required === true || undefined, presentation: input.presentation } }
   }
 
@@ -289,7 +292,12 @@ export class SetupCoordinator {
       const status: SetupStatus = restartRequired ? { ...this.current, phase: 'pending-restart', restartRequired,
         items: this.current.items.map(item => ({ ...item, state: 'staged' })) } : this.actualStatus()
       this.options.store.transaction(() => {
-        for (const [id, release] of staged) this.options.store.put<ReleaseSelection>(releaseCollection, { id, version: release.version, key: release.key })
+        for (const [id, release] of staged) {
+          const existing = this.options.store.get<ReleaseSelection>(releaseCollection, id)
+          const previous = existing && existing.key === this.options.inspect(id)?.activeKey
+            ? { key: existing.key, version: existing.version } : existing?.previous
+          this.options.store.put<ReleaseSelection>(releaseCollection, { id, version: release.version, key: release.key, previous })
+        }
         for (const entry of plan.entries) if (entry.changeEnabled !== undefined) {
           this.options.store.put('plugins', { id: this.options.enableKey?.(entry.item.id) ?? entry.item.id, enabled: entry.changeEnabled })
         }

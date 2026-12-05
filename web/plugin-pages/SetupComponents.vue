@@ -225,7 +225,7 @@ onBeforeUnmount(() => {
             <ElCheckbox v-model="selectedIds" :value="item.id" :disabled="!!busy || !canSelect(item) || item.required">
               <strong>{{ item.name }}</strong>
             </ElCheckbox>
-            <span class="setup-version">{{ item.version }}</span>
+            <span class="setup-version"><template v-if="item.fromVersion">{{ item.fromVersion }} → </template>{{ item.version }}</span>
             <p v-if="item.presentation?.description">{{ item.presentation.description }}</p>
             <p v-if="item.issue || item.unavailable" :class="{ 'setup-issue': item.issue }">{{ item.issue || item.unavailable }}</p>
           </div>

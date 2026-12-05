@@ -504,6 +504,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       database.transaction(() => {
         database.put<StoredConfig>('plugin-config', { id: 'setup', secret })
         database.put('plugins', { id: 'setup', enabled: false })
+        database.remove('initialization', 'rerun')
       })
     } catch (error) {
       await loader.update(entry, { config: { initialized: false }, disabled: false }).catch(() => undefined)
@@ -528,6 +529,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       return {
         version: feature ? builtins.version(id) : undefined,
         pendingVersion: pending ? selection.version : undefined,
+        versionPinned: builtins.usingSource(id) || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1' || storage.activeDriver?.id === id,
+        activeKey: release?.key,
         enabled, savedEnabled: typeof savedEnabled === 'boolean' ? savedEnabled : undefined,
         configured: id === 'auth' ? auth.configuration().configured : !!database.get('plugin-config', id),
         required: feature?.required,
@@ -537,7 +540,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
     const assets = setupAssets
     const installation = new SetupCoordinator({ store: database, dataDir: options.dataDir, defaultYaml: assets.yaml,
-      lock: assets.lock, fresh, inspect: inspectSetup, enableKey: enableSetting, publish,
+      lock: assets.lock, fresh, reinitializing: !!database.get('initialization', 'rerun'), inspect: inspectSetup, enableKey: enableSetting, publish,
       async prepareConfig(id, draft, release) {
         if (id === 'auth') {
           const credentials = await auth.prepareCredentials(draft)
@@ -756,6 +759,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
             database.put<StoredConfig>('plugin-config', { id, secret })
             database.remove('initialization', 'wizard')
             database.remove('initialization', 'setup')
+            database.put('initialization', { id: 'rerun' })
             database.put('plugins', { id, enabled: true })
           })
           return next
