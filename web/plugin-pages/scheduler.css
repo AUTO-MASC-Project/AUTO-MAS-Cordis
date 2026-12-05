@@ -17,7 +17,7 @@
 
 .target-control { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .target-control label { color: var(--mas-secondary-text); font-size: 13px; font-weight: 650; white-space: nowrap; }
-.target-control select, .scope-start select, .console-toolbar select {
+.scope-start select, .console-toolbar select {
   min-height: 34px;
   min-width: 0;
   padding: 4px 9px;
@@ -29,7 +29,9 @@
   font-size: 13px;
   cursor: pointer;
 }
-.target-control select { width: clamp(145px, 16vw, 230px); }
+.target-control .el-cascader { width: clamp(205px, 26vw, 410px); }
+:global(.scheduler-target-menu) { max-width: calc(100vw - 16px); }
+:global(.scheduler-target-menu .el-cascader-panel) { overflow-x: auto; }
 .scope-button strong { margin-left: 9px; color: var(--mas-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .toolbar-status {
   display: flex;
@@ -182,7 +184,7 @@ button.account-row:hover, .account-focused { background: var(--mas-selected); }
 @media (max-width: 480px) {
   .workbench-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 12px; }
   .target-control { grid-column: 1 / -1; }
-  .target-control select { width: 100%; }
+  .target-control .el-cascader { flex: 1; min-width: 0; }
   .scope-button { grid-column: 1 / -1; justify-self: start; }
   .toolbar-status { justify-self: start; flex-wrap: wrap; margin-left: 0; }
   .console-toolbar select { order: 1; width: 100%; max-width: 100%; }

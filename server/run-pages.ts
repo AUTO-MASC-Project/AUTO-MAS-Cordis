@@ -7,6 +7,7 @@ import { Runner, type Account, type Script } from './execution.ts'
 import { manualScriptQueue, startManualRun } from './manual-run.ts'
 import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queue } from './queue-config.ts'
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
+import { schedulerTargetId } from './scheduler-target.ts'
 import { Store, type Row } from './storage.ts'
 import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
 
@@ -68,9 +69,23 @@ export function runPages(ctx: Context, engine: Scheduler) {
         accountsByItem.set(itemId, textList(value))
       } else if (key.startsWith('accounts.')) accounts.set(key.slice('accounts.'.length), textList(value))
     }
+    const itemId = optionalText(input.itemId)
+    const accountId = optionalText(input.accountId)
+    let target = queue
+    if (itemId || accountId) {
+      const item = items.find(entry => entry.id === (itemId || script?.id))
+      if (!item) throw new Error('所选托管已不属于此目标')
+      if (accountId) {
+        const account = await database.get<Account>('accounts', accountId)
+        if (!account || account.scriptId !== item.scriptId) throw new Error('所选账号已不属于此托管')
+        const chosen = accountsByItem.get(item.id) ?? accounts.get(item.scriptId)
+        accountsByItem.set(item.id, !chosen || chosen.includes(accountId) ? [accountId] : [])
+      }
+      target = { ...queue, id: schedulerTargetId({ kind: script ? 'script' : 'queue', targetId: id, itemId, accountId }), items: [item] }
+    }
     const { executionTarget } = input
     if (executionTarget !== undefined && executionTarget !== null && executionTarget !== 'desktop-session') throw new Error('任务执行位置无效')
-    return { queue: executionTarget === undefined ? queue : { ...queue, executionTarget: executionTarget ?? undefined },
+    return { queue: executionTarget === undefined ? target : { ...target, executionTarget: executionTarget ?? undefined },
       scope: { startAtItemId: optionalText(input.startAtItemId), itemIds, accountsByItem,
       startAt: optionalText(input.startAt), scriptIds, accounts } }
   }

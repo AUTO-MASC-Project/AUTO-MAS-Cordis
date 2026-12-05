@@ -1,10 +1,13 @@
+import { schedulerTargetId, type SchedulerTarget } from '../../server/scheduler-target'
+export { schedulerTargetId as engineKey } from '../../server/scheduler-target'
+export type Target = SchedulerTarget
+
 export type Account = { id: string; name: string; enabled?: boolean }
 export type Script = { id: string; name: string; adapter?: string; enabled?: boolean; accounts: Account[] }
 export type QueueItem = { id: string; scriptId: string; weekdays?: number[] }
 export type Queue = { id: string; name: string; items: QueueItem[] }
 export type ScopeItem = Script & { itemId: string; weekdays?: number[]; position?: number }
 export type Targets = { queues: Queue[]; scripts: Script[]; running: string[]; desktopEnabled?: boolean }
-export type Target = { kind: 'queue' | 'script'; targetId: string }
 export type Scope = { startAtItemId?: string; executionTarget?: 'main' | 'desktop-session'; items: Record<string, boolean>; accounts: Record<string, string[]> }
 export type RunStatus = 'running' | 'success' | 'error' | 'cancelled' | 'skipped' | 'blocked' | 'pending'
 type QueueTrigger = 'manual' | 'startup' | 'daily' | 'interval'
@@ -42,8 +45,36 @@ export const stageLabel: Record<string, string> = {
 export const triggerLabel: Record<QueueTrigger, string> = { manual: '手动', startup: '启动', daily: '定时', interval: '间隔' }
 export const emptyScope = (): Scope => ({ items: {}, accounts: {} })
 export const emptyState = (): RunState => ({ running: false, rows: [] })
-export const targetKey = (target: Target) => `${target.kind}:${target.targetId}`
-export const engineKey = (target: Target) => target.kind === 'script' ? `manual:${target.targetId}` : target.targetId
+type TargetOption = { value: string; label: string; disabled?: boolean; children?: TargetOption[] }
+export function targetChoices(targets: Targets) {
+  const selections = new Map<string, { target: Target; items: QueueItem[] }>()
+  const scripts = new Map(targets.scripts.map(script => [script.id, script]))
+  function choice(label: string, target: Target, items: QueueItem[], disabled = false): TargetOption {
+    const value = schedulerTargetId(target)
+    selections.set(value, { target, items })
+    return { value, label: targets.running.includes(value) ? label + '（执行中）' : label, disabled }
+  }
+  function scriptBranch(label: string, target: Target, item: QueueItem): TargetOption {
+    const script = scripts.get(item.scriptId)
+    const all = choice(label, target, [item])
+    if (!script?.accounts.length) return all
+    return { value: 'branch:' + all.value, label, children: [
+      { ...all, label: '全部账号' }, ...script.accounts.map(account =>
+        choice(account.name, { ...target, accountId: account.id }, [item], account.enabled === false || script.enabled === false)),
+    ] }
+  }
+  const options: TargetOption[] = []
+  if (targets.queues.length) options.push({ label: '调度队列', value: 'queues', children: targets.queues.map(queue => {
+    const target: Target = { kind: 'queue', targetId: queue.id }
+    return { label: queue.name, value: 'queue:' + queue.id, children: [
+      choice('整个队列', target, queue.items), ...queue.items.map((item, i) =>
+        scriptBranch(`${i + 1}. ${scripts.get(item.scriptId)?.name ?? item.scriptId}`, { ...target, itemId: item.id }, item)),
+    ] }
+  }) })
+  if (targets.scripts.length) options.push({ label: '单个托管', value: 'scripts', children: targets.scripts.map(script =>
+    scriptBranch(script.name, { kind: 'script', targetId: script.id }, { id: script.id, scriptId: script.id })) })
+  return { options, selections }
+}
 
 export function accountsInScope(scope: Scope, item: ScopeItem) {
   return item.accounts.filter(account => account.enabled !== false && (scope.accounts[item.itemId]?.includes(account.id) ?? true))
@@ -61,7 +92,7 @@ export function scopeSize(scope: Scope, items: ScopeItem[]) {
 export function selectionInput(target: Target, scope: Scope, items: ScopeItem[]) {
   const selected = itemsInScope(scope, items)
   const accounts = selected.flatMap(item => {
-    if (!item.accounts.length || !Object.hasOwn(scope.accounts, item.itemId)) return []
+    if (!item.accounts.length || (!target.accountId && !Object.hasOwn(scope.accounts, item.itemId))) return []
     return [[`itemAccounts.${item.itemId}`, accountsInScope(scope, item).map(account => account.id)] as const]
   })
   return { ...target, startAtItemId: scope.startAtItemId, executionTarget: scope.executionTarget === 'main' ? null : scope.executionTarget,

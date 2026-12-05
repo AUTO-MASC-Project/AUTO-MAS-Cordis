@@ -1,23 +1,21 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowRight, Clock, Collection, VideoPause, VideoPlay, List, Operation, Tickets } from '@element-plus/icons-vue'
 import { computed, ref, watch } from 'vue'
+import { ElCascader } from 'element-plus'
+import 'element-plus/es/components/cascader/style/css'
 import LogViewer from '../LogViewer.vue'
 import { act, errorMessage, query, type Page } from '../api'
 import {
-  accountsInScope, emptyScope, emptyState, engineKey, itemsInScope, resultGroups, scopeSize, selectionInput, stageLabel, statusLabel, targetKey, triggerLabel,
-  type PreflightRow, type RunState, type Scope, type ScopeItem, type Target, type Targets, type TaskResult, type TimelineRow,
+  accountsInScope, emptyScope, emptyState, engineKey, itemsInScope, resultGroups, scopeSize, selectionInput, stageLabel, statusLabel, targetChoices, triggerLabel,
+  type PreflightRow, type RunState, type Scope, type ScopeItem, type Targets, type TaskResult, type TimelineRow,
 } from './scheduler-model'
 
 const props = defineProps<{ page: Page; refresh: number }>()
 const emit = defineEmits<{ changed: [] }>()
 const targets = ref<Targets>({ queues: [], scripts: [], running: [] })
 const selectedKey = ref('')
-const selection = computed(() => {
-  const queue = targets.value.queues.find(queue => targetKey({ kind: 'queue', targetId: queue.id }) === selectedKey.value)
-  if (queue) return { target: { kind: 'queue', targetId: queue.id } satisfies Target, items: queue.items }
-  const script = targets.value.scripts.find(script => targetKey({ kind: 'script', targetId: script.id }) === selectedKey.value)
-  if (script) return { target: { kind: 'script', targetId: script.id } satisfies Target, items: [{ id: script.id, scriptId: script.id, weekdays: undefined }] }
-})
+const choices = computed(() => targetChoices(targets.value))
+const selection = computed(() => choices.value.selections.get(selectedKey.value))
 const selectedItems = computed<ScopeItem[]>(() => {
   const entries = selection.value?.items ?? []
   const counts = new Map<string, number>()
@@ -25,6 +23,7 @@ const selectedItems = computed<ScopeItem[]>(() => {
   const scripts = new Map(targets.value.scripts.map(script => [script.id, script]))
   return entries.map(({ id, scriptId, weekdays }, index) => ({
     ...(scripts.get(scriptId) ?? { id: scriptId, name: scriptId, enabled: false, accounts: [] }), itemId: id, weekdays,
+    ...(selection.value?.target.accountId && { accounts: scripts.get(scriptId)?.accounts.filter(account => account.id === selection.value?.target.accountId) ?? [] }),
     position: (counts.get(scriptId) ?? 0) > 1 ? index + 1 : undefined,
   }))
 })
@@ -83,14 +82,8 @@ watch(() => props.refresh, async (_, __, onCleanup) => {
     targets.value = data
     targetsError.value = ''
     if (!selection.value) {
-      const queue = data.queues.find(queue => data.running.includes(queue.id))
-      const script = data.scripts.find(script => data.running.includes(`manual:${script.id}`))
-      const firstQueue = data.queues[0]
-      const firstScript = data.scripts[0]
-      selectedKey.value = queue ? targetKey({ kind: 'queue', targetId: queue.id }) :
-        script ? targetKey({ kind: 'script', targetId: script.id }) :
-          firstQueue ? targetKey({ kind: 'queue', targetId: firstQueue.id }) :
-            firstScript ? targetKey({ kind: 'script', targetId: firstScript.id }) : ''
+      const available = choices.value.selections
+      selectedKey.value = data.running.find(key => available.has(key)) ?? available.keys().next().value ?? ''
     }
   } catch (error) {
     if (!request.signal.aborted) targetsError.value = errorMessage(error)
@@ -283,18 +276,8 @@ function dateLabel(value: string, timeOnly = false) {
       <div class="workbench-toolbar" data-mas-surface="card">
         <div class="target-control">
           <label for="scheduler-target">运行目标</label>
-          <select id="scheduler-target" v-model="selectedKey" :disabled="actionPending">
-            <optgroup v-if="targets.queues.length" label="调度队列">
-              <option v-for="queue in targets.queues" :key="queue.id" :value="targetKey({ kind: 'queue', targetId: queue.id })">
-                {{ queue.name }}{{ targets.running.includes(queue.id) ? '（执行中）' : '' }}
-              </option>
-            </optgroup>
-            <optgroup v-if="targets.scripts.length" label="单个托管">
-              <option v-for="script in targets.scripts" :key="script.id" :value="targetKey({ kind: 'script', targetId: script.id })">
-                {{ script.name }}{{ targets.running.includes(`manual:${script.id}`) ? '（执行中）' : '' }}
-              </option>
-            </optgroup>
-          </select>
+          <ElCascader id="scheduler-target" v-model="selectedKey" :options="choices.options" :props="{ emitPath: false }"
+            filterable :disabled="actionPending" aria-label="运行目标" popper-class="scheduler-target-menu" />
         </div>
         <el-button class="scope-button" :icon="Operation" :disabled="state.running || actionPending" @click="openScope">
           本次执行范围 <strong>{{ count }} / {{ available }}</strong>
