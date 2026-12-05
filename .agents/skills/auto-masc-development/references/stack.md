@@ -11,7 +11,7 @@
 | Schemastery 3.18.0 | `server/schema.ts` 提供配置声明与校验，WebUI 根据插件导出的配置声明渲染表单。 |
 | Vue 3.5.46、Element Plus 2.14.8、Vite 8.3.8、`ws` 8.23.0 | `web/main.ts` 挂载 Vue 控制台，`web/App.vue` 管理页面和导航，`web/api.ts` 连接同源 API 与 WebSocket。复用现有组件及样式，对照 `web/main.ts` 确认全局注册范围。 |
 | SQLite、MySQL、PostgreSQL、MongoDB | 默认用 Node 内置 `node:sqlite` 保存 `mas.db`。可选驱动由 `storage-mysql`、`storage-postgres` 和 `storage-mongodb` 插件提供。业务插件通过 `mas.database` 访问数据。 |
-| `@auto-mas/runtime` | `packages/runtime` 是 npm 工作区，提供 `auto-masc`（兼容 `auto-mas`）命令和 `./desktop` 入口。主仓的 `packages/plugins/*` 维护 19 个宿主插件，其余官方包在八个功能仓的 `plugins/*` 维护。 |
+| `@auto-mas/runtime` | `packages/runtime` 是 npm 工作区，提供 `auto-masc`（兼容 `auto-mas`）命令和 `./desktop` 入口。主仓的 `packages/plugins/*` 维护 19 个宿主插件，其余 42 个插件按 ID 各自维护 Git 仓。主仓开发实例读取本机显式登记的仓根。 |
 | Node 内置测试运行器、Playwright 1.65.1 | `node --test` 运行仓库测试，`e2e/` 由 Playwright 验证浏览器交互。`playwright.config.ts` 支持用 `MAS_BROWSER_EXECUTABLE` 指定已有浏览器。 |
 
 主仓版本来源包括[根清单](../../../../package.json)、[Yarn 配置](../../../../.yarnrc.yml)、[锁文件](../../../../yarn.lock)和 [Runtime 清单](../../../../packages/runtime/package.json)。

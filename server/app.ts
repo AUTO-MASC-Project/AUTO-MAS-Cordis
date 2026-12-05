@@ -260,6 +260,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   async function pluginModule(source: string) {
     const folder = workspaceFolder(source)
     const workspace = folder !== undefined && workspaceRoot ? await readWorkspacePlugin(workspaceRoot, folder) : undefined
+    if (workspace?.officialFactory) throw new Error('请将官方插件仓登记到官方开发工作区后按原插件 ID 加载')
     if (folder !== undefined && !workspace) throw new Error('工作区插件不可用，请检查目录、清单和入口')
     const root = workspace?.directory ?? await realpath(pluginRoot)
     const path = workspace?.entry ?? await realpath(resolve(root, source))
@@ -344,7 +345,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   catalog.set('hmr', hmrCapable ? await builtins.hmrFeature(createHmrFeature, sourceRoot, pluginRoot, reloadHooks)
     : createHmrFeature(sourceRoot, pluginRoot, reloadHooks))
   if (hmrCapable) {
-    const watched = new Set([...overrides.values()].map(plugin => plugin.repository))
+    const watched = new Set([...overrides.values()].map(plugin => plugin.repository)
+      .filter(root => !workspaceRoot || !pathInWorkspace(workspaceRoot, root)))
     if (workspaceRoot && workspaceRoot !== await realpath(pluginRoot)) watched.add(workspaceRoot)
     for (const root of watched) context.inject(['hmr'], scope => {
       scope.effect(() => watchWorkspacePluginModules(root, scope.hmr, reloadHooks, scope.logger('hmr')))
@@ -824,7 +826,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       ])
       const root = dev && await realpath(pluginRoot)
       return [
-        ...this.list().map(plugin => ({ kind: 'installed', id: plugin.id, label: ('label' in plugin && plugin.label) || plugin.name,
+        ...this.list().map(plugin => ({ kind: 'installed', id: plugin.id,
+          label: (overrides.has(plugin.id) ? '本地源码 · ' : '') + (('label' in plugin && plugin.label) || plugin.name),
           packageName: plugin.packageName, enabled: plugin.enabled, available: ids.has(plugin.id) && plugin.id !== 'setup' &&
             (plugin.id !== 'hmr' || hmrCapable) && !('required' in plugin && plugin.required) })),
         ...workspaces.filter(plugin => workspaceRoot && !external.has(workspacePluginId(workspaceRoot, plugin.folder)))

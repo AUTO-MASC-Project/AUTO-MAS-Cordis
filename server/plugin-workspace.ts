@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { externalPluginRepositories } from './builtin-sources.ts'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { builtinPluginId, externalPluginRepositories } from './builtin-sources.ts'
 import { describeRelease, type PackageRelease } from './plugin-releases.ts'
 import { isPluginModuleEntry } from './plugin-hmr.ts'
 
@@ -57,7 +57,10 @@ export async function readWorkspacePlugin(root: string, folder: string) {
       if (isAbsolute(entrypoint) || /^[a-z]:/iu.test(entrypoint)) continue
       const entry = await realpath(resolve(directory, entrypoint)).catch(() => undefined)
       if (!entry || !pathInWorkspace(directory, entry) || !isPluginModuleEntry(entry) || !(await stat(entry)).isFile()) continue
-      return { folder: canonicalFolder, name: manifest.name, directory, entry }
+      const metadata = manifest.autoMas ?? manifest.autoMasc
+      const officialFactory = !!metadata && typeof metadata === 'object' && 'abi' in metadata && metadata.abi === 1 &&
+        'id' in metadata && typeof metadata.id === 'string' && metadata.id === builtinPluginId(manifest.name)
+      return { folder: canonicalFolder, name: manifest.name, directory, entry, officialFactory }
     }
   } catch {
     return
@@ -70,7 +73,7 @@ export async function listWorkspacePlugins(root: string) {
     return []
   })
   const plugins = await Promise.all(folders.filter(entry => entry.isDirectory()).map(entry => readWorkspacePlugin(root, entry.name)))
-  return plugins.filter(plugin => plugin !== undefined).sort((a, b) => a.folder.localeCompare(b.folder))
+  return plugins.filter(plugin => plugin !== undefined).filter(plugin => !plugin.officialFactory).sort((a, b) => a.folder.localeCompare(b.folder))
 }
 
 // Only the process owner can select an official workspace. Browser-managed
@@ -80,7 +83,7 @@ export async function officialWorkspaceOverrides() {
   const configured = process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
   if (!import.meta.url.endsWith('.ts') || !configured || process.env.MAS_DEV_USE_PLUGIN_RELEASES === '1'
     || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') return overrides
-  const selected: unknown = JSON.parse(configured)
+  const selected: unknown = JSON.parse(configured.trim())
   if (!selected || typeof selected !== 'object' || Array.isArray(selected)) throw new Error('MAS_OFFICIAL_PLUGIN_WORKSPACES 需要插件 ID 与仓库绝对路径的 JSON 对象')
   for (const [id, location] of Object.entries(selected)) {
     if (!Object.hasOwn(externalPluginRepositories, id) || typeof location !== 'string' || !isAbsolute(location)) {
@@ -89,12 +92,17 @@ export async function officialWorkspaceOverrides() {
     const repository = await realpath(location)
     const manifest = JSON.parse(await readFile(join(repository, 'package.json'), 'utf8'))
     const workspaces: unknown = Array.isArray(manifest.workspaces) ? manifest.workspaces : manifest.workspaces?.packages
-    if (!Array.isArray(workspaces) || !workspaces.some(pattern => pattern === 'plugins/*' || pattern === `plugins/${id}`)) {
-      throw new Error(`仓库工作区清单未声明 plugins/${id}`)
+    let plugin
+    if (manifest.autoMas?.id === id || manifest.autoMasc?.id === id) {
+      plugin = await readWorkspacePlugin(dirname(repository), basename(repository))
+    } else {
+      if (!Array.isArray(workspaces) || !workspaces.some(pattern => pattern === 'plugins/*' || pattern === `plugins/${id}`)) {
+        throw new Error(`仓库工作区清单未声明 plugins/${id}`)
+      }
+      const plugins = await realpath(join(repository, 'plugins'))
+      if (!pathInWorkspace(repository, plugins)) throw new Error('官方插件工作区越过仓库目录')
+      plugin = await readWorkspacePlugin(plugins, id)
     }
-    const plugins = await realpath(join(repository, 'plugins'))
-    if (!pathInWorkspace(repository, plugins)) throw new Error('官方插件工作区越过仓库目录')
-    const plugin = await readWorkspacePlugin(plugins, id)
     if (!plugin) throw new Error(`找不到官方工作区插件 ${id} 的清单或入口`)
     overrides.set(id, { repository, release: describeRelease(plugin.directory, id, plugin.entry) })
   }
