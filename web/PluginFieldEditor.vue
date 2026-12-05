@@ -36,5 +36,9 @@ onBeforeUnmount(() => {
 
 <template>
   <el-alert v-if="error" :title="error" type="error" :closable="false" />
-  <div ref="host" />
+  <div ref="host" class="plugin-field-host" />
 </template>
+
+<style scoped>
+.plugin-field-host { width: 100%; min-width: 0; }
+</style>

@@ -87,7 +87,7 @@ function updateField(task: Task, field: TaskField, value: unknown) {
     <ElAlert v-if="error || draft === null" type="error" :title="error || '无法编辑已保存的 MAA 任务设置。'" :closable="false" show-icon />
     <p v-else-if="loading" class="maa-settings-hint" role="status">正在读取任务设置…</p>
     <div v-if="tasks.length" class="maa-task-list">
-      <details v-for="task in tasks" :key="task.key" class="maa-task">
+      <details v-for="task in tasks" :key="task.key" class="maa-task" open>
         <summary>
           <span>{{ task.label }}</span>
           <span v-if="task.enabled !== undefined" class="maa-task-state">{{ task.enabled ? '已启用' : '未启用' }}</span>
