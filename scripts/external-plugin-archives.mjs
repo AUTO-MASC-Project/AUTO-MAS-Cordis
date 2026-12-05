@@ -16,6 +16,15 @@ const json = async path => JSON.parse(await readFile(path, 'utf8'))
 const serialize = value => JSON.stringify(value, null, 2) + '\n'
 export const archiveFilename = ({ name, version }) => name.slice(1).replace('/', '-') + '-' + version + '.tgz'
 
+const adaptersRepo = 'AUTO-MAS-Cordis-Adapters'
+const adaptersUrl = 'https://github.com/AUTO-MASC-Project/' + adaptersRepo
+const oldAdaptersUrl = 'https://github.com/AUTO-MAS-Project/' + adaptersRepo
+
+// Published tarballs and previous candidate indexes retain their original repository URL.
+function canonicalRepository(url) {
+  return url === oldAdaptersUrl ? adaptersUrl : url
+}
+
 function validate(rows, candidate) {
   if (!Array.isArray(rows)) throw new Error('Expected an array of official plugin releases')
   const names = new Map(ids.map(id => [builtinPackageName(id), id]))
@@ -30,8 +39,8 @@ function validate(rows, candidate) {
     const pin = { id, name: row.name, version: row.version, integrity: row.integrity }
     if (candidate || row.repository !== undefined || row.commit !== undefined) {
       const repo = externalPluginRepositories[id]
-      const url = 'https://github.com/AUTO-MAS-Project/' + repo
-      if (![repo, url].includes(row.repository) || typeof row.commit !== 'string' || !/^[a-f0-9]{40}$/u.test(row.commit)) {
+      const url = repo === adaptersRepo ? adaptersUrl : 'https://github.com/AUTO-MAS-Project/' + repo
+      if (![repo, url].includes(canonicalRepository(row.repository)) || typeof row.commit !== 'string' || !/^[a-f0-9]{40}$/u.test(row.commit)) {
         throw new Error('Invalid official repository or commit for ' + row.name)
       }
       Object.assign(pin, { repository: url, commit: row.commit })
@@ -106,7 +115,7 @@ export async function prepareExternalPlugins() {
         if (pin.repository) {
           const manifest = await json(join(directory, 'package.json'))
           const repository = typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url
-          if (typeof repository !== 'string' || repository.replace(/^git\+/u, '').replace(/\.git$/u, '') !== pin.repository ||
+          if (typeof repository !== 'string' || canonicalRepository(repository.replace(/^git\+/u, '').replace(/\.git$/u, '')) !== pin.repository ||
               (manifest.gitHead !== undefined && manifest.gitHead !== pin.commit)) {
             throw new Error('Archive source disagrees with the official release lock: ' + pin.name)
           }

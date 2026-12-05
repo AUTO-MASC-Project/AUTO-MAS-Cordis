@@ -6,7 +6,7 @@
 
 | 维护仓 | 插件数 | 源码提交 |
 | --- | ---: | --- |
-| [AUTO-MAS-Cordis-Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters) | 15 | [`f85836f0`](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/commit/f85836f08bb0fd2a69c502cb8d2a79bb1906f464) |
+| [AUTO-MAS-Cordis-Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters) | 15 | [`f85836f0`](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/commit/f85836f08bb0fd2a69c502cb8d2a79bb1906f464) |
 | [AUTO-MAS-Cordis-Community](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Community) | 1 | [`433d1116`](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Community/commit/433d11167808856f54f3bd34bf43592b7eb37719) |
 | [AUTO-MAS-Cordis-Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console) | 6 | [`2d809836`](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/commit/2d809836c92ede7cdbcbc7b1f7b981dfab3bcc7b) |
 | [AUTO-MAS-Cordis-Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices) | 7 | [`a31adbc4`](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/commit/a31adbc405f99516f06d4f8f204d84ded955c353) |
@@ -21,43 +21,43 @@
 
 | 插件 ID | 源码 | 候选版本 | 安装 |
 | --- | --- | --- | --- |
-| `storage` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/storage) | `0.1.2` | 默认 |
+| `storage` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/storage) | `0.1.2` | 默认 |
 | `storage-mysql` | [Storage](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Storage/tree/6184da976002a58de9ea7b704be13e2b70178992/plugins/storage-mysql) | `0.1.1` | 离线驱动 |
 | `storage-postgres` | [Storage](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Storage/tree/6184da976002a58de9ea7b704be13e2b70178992/plugins/storage-postgres) | `0.1.1` | 离线驱动 |
 | `storage-mongodb` | [Storage](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Storage/tree/6184da976002a58de9ea7b704be13e2b70178992/plugins/storage-mongodb) | `0.1.1` | 离线驱动 |
-| `webui` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/webui) | `0.4.1` | 默认 |
-| `setup` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/setup) | `0.1.3` | 默认 |
+| `webui` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/webui) | `0.4.1` | 默认 |
+| `setup` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/setup) | `0.1.3` | 默认 |
 | `logger` | [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/2d809836c92ede7cdbcbc7b1f7b981dfab3bcc7b/plugins/logger) | `0.1.3` | 默认 |
-| `script-manager` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/script-manager) | `0.2.3` | 默认 |
-| `emulators` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/emulators) | `0.3.2` | 默认 |
+| `script-manager` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/script-manager) | `0.2.3` | 默认 |
+| `emulators` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/emulators) | `0.3.2` | 默认 |
 | `emulator-mumu` | [Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/a31adbc405f99516f06d4f8f204d84ded955c353/plugins/emulator-mumu) | `0.1.1` | 可选 |
 | `emulator-ldplayer` | [Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/a31adbc405f99516f06d4f8f204d84ded955c353/plugins/emulator-ldplayer) | `0.1.2` | 可选 |
 | `emulator-modavd` | [Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/a31adbc405f99516f06d4f8f204d84ded955c353/plugins/emulator-modavd) | `0.1.2` | 可选 |
-| `games` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/games) | `0.2.4` | 默认 |
-| `execution` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/execution) | `0.2.3` | 默认 |
-| `general` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/general) | `0.2.4` | 默认 |
-| `maafw` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maafw) | `0.2.4` | 可选 |
-| `maa` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maa) | `0.2.4` | 可选 |
-| `baah` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/baah) | `0.2.3` | 可选 |
-| `bettergi` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/bettergi) | `0.2.3` | 可选 |
-| `zenless` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/zenless) | `0.2.3` | 可选 |
-| `okww` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/okww) | `0.2.3` | 可选 |
-| `oknte` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/oknte) | `0.2.3` | 可选 |
-| `whimbox` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/whimbox) | `0.2.3` | 可选 |
-| `m9a` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/m9a) | `0.2.3` | 可选 |
-| `mss` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/mss) | `0.2.3` | 可选 |
-| `hsr` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/hsr) | `0.2.3` | 可选 |
-| `maaend` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maaend) | `0.1.4` | 可选 |
-| `src` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/src) | `0.1.4` | 可选 |
+| `games` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/games) | `0.2.4` | 默认 |
+| `execution` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/execution) | `0.2.3` | 默认 |
+| `general` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/general) | `0.2.4` | 默认 |
+| `maafw` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maafw) | `0.2.4` | 可选 |
+| `maa` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maa) | `0.2.4` | 可选 |
+| `baah` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/baah) | `0.2.3` | 可选 |
+| `bettergi` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/bettergi) | `0.2.3` | 可选 |
+| `zenless` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/zenless) | `0.2.3` | 可选 |
+| `okww` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/okww) | `0.2.3` | 可选 |
+| `oknte` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/oknte) | `0.2.3` | 可选 |
+| `whimbox` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/whimbox) | `0.2.3` | 可选 |
+| `m9a` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/m9a) | `0.2.3` | 可选 |
+| `mss` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/mss) | `0.2.3` | 可选 |
+| `hsr` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/hsr) | `0.2.3` | 可选 |
+| `maaend` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maaend) | `0.1.4` | 可选 |
+| `src` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/src) | `0.1.4` | 可选 |
 | `node-module` | [Workflows](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Workflows/tree/464ef190904139bf7ca18b72536ad4055e45f1c2/plugins/node-module) | `0.1.4` | 可选 |
-| `maa-updates` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maa-updates) | `0.1.3` | 可选 |
-| `maafw-projects` | [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maafw-projects) | `0.2.3` | 可选 |
+| `maa-updates` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maa-updates) | `0.1.3` | 可选 |
+| `maafw-projects` | [Adapters](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Adapters/tree/f85836f08bb0fd2a69c502cb8d2a79bb1906f464/plugins/maafw-projects) | `0.2.3` | 可选 |
 | `devices` | [Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/a31adbc405f99516f06d4f8f204d84ded955c353/plugins/devices) | `0.1.3` | 默认 |
 | `settings` | [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/2d809836c92ede7cdbcbc7b1f7b981dfab3bcc7b/plugins/settings) | `0.1.3` | 默认 |
 | `appearance` | [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/2d809836c92ede7cdbcbc7b1f7b981dfab3bcc7b/plugins/appearance) | `0.1.3` | 默认 |
 | `theme-suzuran` | [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/2d809836c92ede7cdbcbc7b1f7b981dfab3bcc7b/plugins/theme-suzuran) | `0.1.3` | 可选 |
 | `notifications` | [Notifications](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/1db34a4e6a8738d46ce611d0870ac6d4ad7ca10d/plugins/notifications) | `0.2.3` | 可选 |
-| `notification-center` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/notification-center) | `0.1.2` | 默认 |
+| `notification-center` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/notification-center) | `0.1.2` | 默认 |
 | `notification-windows` | [Notifications](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/1db34a4e6a8738d46ce611d0870ac6d4ad7ca10d/plugins/notification-windows) | `0.1.3` | 可选 |
 | `notification-smtp` | [Notifications](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/1db34a4e6a8738d46ce611d0870ac6d4ad7ca10d/plugins/notification-smtp) | `0.1.3` | 可选 |
 | `notification-satori` | [Notifications](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/1db34a4e6a8738d46ce611d0870ac6d4ad7ca10d/plugins/notification-satori) | `0.1.3` | 可选 |
@@ -68,20 +68,20 @@
 | `virtual-display` | [Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/a31adbc405f99516f06d4f8f204d84ded955c353/plugins/virtual-display) | `0.1.3` | 可选 |
 | `mcp` | [MCP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-MCP/tree/355bff4f9d8716a90d68d714409798d2c19de23e/plugins/mcp) | `0.1.3` | 可选 |
 | `home` | [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/2d809836c92ede7cdbcbc7b1f7b981dfab3bcc7b/plugins/home) | `0.1.3` | 默认 |
-| `scripts` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/scripts) | `0.2.3` | 默认 |
-| `plans` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/plans) | `0.1.2` | 默认 |
-| `desktop` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/desktop) | `0.2.3` | 可选 |
+| `scripts` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/scripts) | `0.2.3` | 默认 |
+| `plans` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/plans) | `0.1.2` | 默认 |
+| `desktop` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/desktop) | `0.2.3` | 可选 |
 | `desktop-session` | [Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/a31adbc405f99516f06d4f8f204d84ded955c353/plugins/desktop-session) | `0.1.3` | 可选 |
-| `scheduler` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/scheduler) | `0.2.3` | 默认 |
+| `scheduler` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/scheduler) | `0.2.3` | 默认 |
 | `blockly` | [Workflows](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Workflows/tree/464ef190904139bf7ca18b72536ad4055e45f1c2/plugins/blockly) | `0.1.3` | 可选 |
-| `history` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/history) | `0.2.3` | 默认 |
-| `plugins` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/plugins) | `0.2.2` | 默认 |
+| `history` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/history) | `0.2.3` | 默认 |
+| `plugins` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/plugins) | `0.2.2` | 默认 |
 | `market` | [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/2d809836c92ede7cdbcbc7b1f7b981dfab3bcc7b/plugins/market) | `0.3.1` | 默认 |
 | `community` | [Community](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Community/tree/433d11167808856f54f3bd34bf43592b7eb37719/plugins/community) | `0.2.3` | 可选 |
-| `updates` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/updates) | `0.1.3` | 可选 |
-| `data-management` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/data-management) | `0.1.2` | 默认 |
-| `auth` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/auth) | `0.2.0` | 默认 |
-| `hmr` | [主仓](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/hmr) | `0.1.2` | 默认 |
+| `updates` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/updates) | `0.1.3` | 可选 |
+| `data-management` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/data-management) | `0.1.2` | 默认 |
+| `auth` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/auth) | `0.2.0` | 默认 |
+| `hmr` | [主仓](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/tree/master/packages/plugins/hmr) | `0.1.2` | 默认 |
 
 ## 升级与回退验证
 
@@ -109,15 +109,15 @@
 
 ## Desktop 1.0.4 候选
 
-桌面候选使用 Runtime 0.11.0 和桌面插件 0.2.3，锁定拆仓后的同一组 npm 归档。[桌面候选提交](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop/commit/772eac10e68944dde318ee526bf3f13b704ffbda)
+桌面候选使用 Runtime 0.11.0 和桌面插件 0.2.3，锁定拆仓后的同一组 npm 归档。[桌面候选提交](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/commit/772eac10e68944dde318ee526bf3f13b704ffbda)
 
-Windows x64 已在独立环境完成全新安装和从公开版 1.0.3 覆盖升级。升级后可以离线启动，并保留外观设置。Windows 便携版也已实测启动。[Windows 安装与升级验收](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop/actions/runs/47426533799)
+Windows x64 已在独立环境完成全新安装和从公开版 1.0.3 覆盖升级。升级后可以离线启动，并保留外观设置。Windows 便携版也已实测启动。[Windows 安装与升级验收](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/actions/runs/47426533799)
 
 | Windows 交付文件 | SHA-256 |
 | --- | --- |
 | `AUTO-MASC-1.0.4-win-x64-setup.exe` | `c2a07735c4a91bc6828c4116c9b6265eae565411d90fa856039ad8e97d99ba45` |
 | `AUTO-MASC-1.0.4-win-x64-portable.exe` | `b2d4b944d650590ad087cb5345687175e0a9457562e4f07099e13f9fc4453cce` |
 
-GitHub Actions 已生成并上传 Windows x64 安装包和便携版、Linux x64 AppImage、macOS Intel 与 Apple Silicon 两种 DMG。Apple Silicon 作业使用相同提交与候选归档重跑，通过生成、产物核对和上传。Linux 与 macOS 的验证范围为构建和产物检查。[四平台构建与归档](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop/actions/runs/47426305977)
+GitHub Actions 已生成并上传 Windows x64 安装包和便携版、Linux x64 AppImage、macOS Intel 与 Apple Silicon 两种 DMG。Apple Silicon 作业使用相同提交与候选归档重跑，通过生成、产物核对和上传。Linux 与 macOS 的验证范围为构建和产物检查。[四平台构建与归档](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/actions/runs/47426305977)
 
 本次交付时，公共 npm 的 `@auto-mas/runtime` 正式版本为 0.10.0。Runtime 0.11.0、SDK 0.1.0 和 Desktop 1.0.4 已完成候选验收，等待正式发布窗口。

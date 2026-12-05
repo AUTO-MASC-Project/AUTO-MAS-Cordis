@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-const pagesCatalog = 'https://auto-mas-project.github.io/AUTO-MASC-Plugin-Center/index.json'
+const pagesCatalog = 'https://auto-masc-project.github.io/AUTO-MASC-Plugin-Center/index.json'
 export const catalogByteLimit = 16 * 1024 * 1024
 
 function officialUrl(value?: string) {
