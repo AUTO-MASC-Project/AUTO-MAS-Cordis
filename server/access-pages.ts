@@ -1,6 +1,7 @@
 import type { Context } from 'cordis'
 import { capabilityLabels, guestQueueRoute, readCapabilities, readLevel } from './access-policy.ts'
 import type { AccessPreset, AccessService } from './access.ts'
+import { confirmHistoryOwnership, historyOwnershipCandidates } from './hosted-run-history.ts'
 import { primaryAccountId, type WebAuth } from './auth.ts'
 import type { Account, Script } from './execution.ts'
 import { columns, field, store, text, ui } from './features.ts'
@@ -104,6 +105,12 @@ export function registerAccessPages(ctx: Context) {
 
   const guestRoutes = () => registry.delegatedRoutes().filter(route => route.id.startsWith('page:'))
   const queries = {
+    'access.history.candidates': () => historyOwnershipCandidates(database).map(({ records, ...group }) => ({ ...group, count: records.length })),
+    'access.history.records': (input: Input) => {
+      const accountId = text(input, 'accountId', '游戏账号')
+      const group = historyOwnershipCandidates(database).find(group => group.accountId === accountId)
+      return group?.records.map(({ id, name, started }) => ({ runId: id, name, started, accountId, revision: group.revision })) ?? []
+    },
     'access.accounts': () => auth.listAccounts().filter(({ id }) => id !== primaryAccountId)
       .map(({ id, username, enabled }) => {
         const level = access.accountLevel(id)
@@ -139,6 +146,8 @@ export function registerAccessPages(ctx: Context) {
     },
   }
   const actions = {
+    'access.history.confirm': (input: Input) => confirmHistoryOwnership(database,
+      text(input, 'accountId', '游戏账号'), text(input, 'revision', '候选版本'), input.runId === undefined ? undefined : text(input, 'runId', '运行记录')),
     'access.account.create': (input: Input) => auth.createAccount({ username: text(input, 'username', '用户名'), password: readPassword(input) }),
     'access.account.toggle': (input: Input) => auth.setAccountEnabled(requireAccount(input, 'id'), readBoolean(input, 'value')),
     'access.account.level': (input: Input) => access.setAccountLevel(requireAccount(input), readLevel(input.level)),
@@ -174,7 +183,7 @@ export function registerAccessPages(ctx: Context) {
   const guards = (handlers: object) => Object.fromEntries(Object.keys(handlers).map(key => [key, manage]))
   registry.scope(ctx, {
     id: 'access', path: accessPath, title: '账号与权限', icon: 'settings',
-    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }],
+    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: '/access/history', label: '旧历史归属' }],
     components: [
       { type: 'table', title: '登录账号', query: 'access.accounts', columns: [
         { key: 'username', label: '用户名' }, { key: 'levelName', label: '等级' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },
@@ -193,6 +202,22 @@ export function registerAccessPages(ctx: Context) {
       const preset = access.preset(readLevel(presetLevel[1]))
       return { id: 'access-level', path, nav: false, parent: accessPath, title: `${preset.level} 级 · ${preset.name}`,
         description: '修改后立即应用到该等级的所有登录账号。主账号固定为 5 级，并保留账号与权限管理入口。', components: [presetWidget(preset)] }
+    }
+    const ownership = /^\/access\/history\/([\w-]+)$/u.exec(path)
+    if (ownership) {
+      const account = database.get<Account>('accounts', ownership[1])
+      if (!account) return
+      return { id: 'access-history-account', path, nav: false, parent: '/access/history', title: `核对旧历史 · ${account.name}`,
+        components: [{ type: 'table', title: '候选记录', query: 'access.history.records', queryInput: { accountId: account.id },
+          columns: columns(['name', '运行名称'], ['started', '开始时间']),
+          rowActions: [{ href: '/history/run/{runId}', label: '查看详情' }, { id: 'access.history.confirm', label: '归属此条' }] }] }
+    }
+    if (path === '/access/history') {
+      return { id: 'access-history', path, nav: false, parent: accessPath, title: '旧历史归属',
+        description: '下表按同一托管下的历史名称匹配缺少账号 ID 的记录。确认后，获授权的用户即可查看该组历史和日志。账号曾改名或复用时，请先核对历史记录。',
+        components: [{ type: 'table', title: '待确认的游戏账号', query: 'access.history.candidates',
+          columns: columns(['script', '托管'], ['account', '游戏账号'], ['count', '匹配记录数']),
+          rowActions: [{ href: '/access/history/{accountId}', label: '核对记录' }, { id: 'access.history.confirm', label: '确认归属' }] }] }
     }
     if (path === guestPath) {
       const { enabled, routes } = access.guestSettings()
@@ -213,5 +238,5 @@ export function registerAccessPages(ctx: Context) {
     if (!user) return
     return { id: 'access-user', path, nav: false, parent: accessPath, icon: 'settings', title: user.username,
       description: '管理权限等级、登录密码、游戏账号和页面授权。', components: accountWidgets(user.id, access.accountLevel(user.id)) }
-  }, { match: path => /^\/access\/(?:guest|levels\/[1-5]|users\/[\w-]+)$/u.test(path) ? manage : undefined })
+  }, { match: path => /^\/access\/(?:guest|history(?:\/[\w-]+)?|levels\/[1-5]|users\/[\w-]+)$/u.test(path) ? manage : undefined })
 }

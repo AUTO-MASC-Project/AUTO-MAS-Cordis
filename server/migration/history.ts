@@ -132,23 +132,31 @@ async function folderHistory(root: string, warnings: string[]): Promise<HistoryI
   return result
 }
 
-export async function previewHistory(root: string, scripts: LegacyRecord[], warnings: string[]): Promise<LegacyRecord[]> {
+export async function previewHistory(root: string, scripts: LegacyRecord[], warnings: string[], accounts: LegacyRecord[] = []): Promise<LegacyRecord[]> {
   const [database, files] = await Promise.all([
     databaseHistory(root).catch(() => { warnings.push('Could not read data/history.db.'); return [] }),
     folderHistory(root, warnings).catch(() => { warnings.push('Could not read the legacy history folder.'); return [] }),
   ])
   const scriptIds = new Map<unknown, unknown>()
   for (const script of scripts) scriptIds.set(script.name, scriptIds.has(script.name) ? '' : script.id)
+  const owners = new Map<string, unknown>()
+  for (const account of accounts) {
+    if (!account.name || !account.scriptId) continue
+    const key = JSON.stringify([account.scriptId, account.name])
+    owners.set(key, owners.has(key) ? undefined : account.id)
+  }
   const result: LegacyRecord[] = []
   const ids = new Set<string>()
   for (const item of [...database, ...files]) {
     if (ids.has(item.id)) continue
     ids.add(item.id)
     const status = statuses.has(item.status) ? item.status : 'error'
+    const scriptId = scriptIds.get(item.scriptName) ?? ''
+    const accountId = owners.get(JSON.stringify([scriptId, item.username]))
     result.push({
       id: item.id,
       name: item.scriptName || item.username || 'Legacy run',
-      scriptId: scriptIds.get(item.scriptName) ?? '',
+      scriptId, ...(accountId ? { accountId } : {}),
       status, started: item.time, finished: item.time,
       ...(status === 'error' && item.message ? { error: item.message } : {}),
       logs: [],

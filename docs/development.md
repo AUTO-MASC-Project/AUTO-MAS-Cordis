@@ -171,9 +171,13 @@ IPv6 本机访问可将监听地址设为 `::1`，浏览器打开 `http://[::1]:
 
 默认要求登录。在「游客访问设置」关闭「要求登录」后，未登录的访客可以看到选定的只读页面，默认选中队列页。该页面列表也适用于已登录的 1 级账号。其他受限等级默认根据查看账号、查看历史和观察队列能力显示对应页面，可在单个登录账号的「管理权限」中回收或增加页面。
 
+运行历史沿用同一个历史列表和详情页。后台先按托管和游戏账号筛选，再搜索、排序和分页。缺少账号 ID 的旧记录可在「账号与权限 → 旧历史归属」按托管、账号核对，支持逐条确认或确认整组。只确认确属该账号的记录，尤其是曾经复用过账号备注的情况。
+
 ### 插件页面的权限声明
 
 插件可在 `ui.scope` 的第五个参数为页面声明稳定的 `routeId`，并为页面调用的查询和动作声明所需权限。动态子路由可在 `ui.pageRoutes` 的第三个参数登记 ID、路径、标题，以及按地址计算权限的 `match` 函数。`page:` 前缀由系统保留。插件卸载时，Cordis 会撤销对应的注册。
+
+只读页面可以在同一参数使用 `delegatedRead`，让获准访问该页的登录用户使用原生界面。可选的 `capability` 限制额外所需能力，`queries` 明确列出随页面授权的只读查询。按游戏账号过滤的查询应另行声明资源检查。系统日志页只开放 `logger.entries`，获得此页授权的用户可以读取后端程序日志。游客看不到日志内容。
 
 查询、动作、下载、客户端资源和扩展接口各自声明访问权限。插件可从 `@auto-mas/plugin-sdk/server/access` 导入 `AccessRequirement`、`AccessPrincipal` 和 `AccessCapability` 等类型。涉及具体游戏账号的查询或动作应同时提供 `capability`、`scriptId` 和 `accountId`，例如 `{ capability: 'accounts.edit', scriptId, accountId }`。服务端用 `access.allows(actor, requirement)` 检查当前权限，列表和运行历史按授权账号筛选，保存或排队前再次核对账号归属。可用能力为 `accounts.read`、`accounts.edit`、`accounts.run`、`history.read`、`queue.observe`、`workspace.manage`、`system.manage` 和 `access.manage`。
 

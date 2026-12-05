@@ -260,8 +260,8 @@ export async function previewMigration(path: string, options: { includeHistory?:
   })
   const queues = legacyQueues.map(entry => queue(entry, warnings))
   const plans = legacyPlans.map(plan)
-  const history = options.includeHistory === false ? [] : await previewHistory(root, scripts, warnings)
   const importedAccounts = accounts(legacyScripts, legacyPlans, warnings)
+  const history = options.includeHistory === false ? [] : await previewHistory(root, scripts, warnings, importedAccounts)
   if (scripts.length || queues.length) warnings.push('Imported scripts, accounts and schedules are disabled until reviewed.')
   if (emulators.length || games.length) warnings.push('Imported emulator and game profiles are disabled until reviewed.')
   const missingAddresses = emulators.filter(emulator => !emulator.address && !emulator.command).length
