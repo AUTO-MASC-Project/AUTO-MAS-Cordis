@@ -10,6 +10,7 @@ import { Loader } from '@cordisjs/loader'
 import { WebSocket, WebSocketServer } from 'ws'
 import appRelease from '../package.json' with { type: 'json' }
 import { createBuiltinLoader } from './builtin-loader.ts'
+import { checkRuntimePeer } from './plugin-compatibility.ts'
 import { builtinPackageName, builtinPluginGroup, builtinPluginId, pluginPackagePrefix } from './builtin-sources.ts'
 import type { DesktopHost } from './desktop-host.ts'
 import type { Feature } from './features.ts'
@@ -290,6 +291,18 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
     const info = await stat(path)
     if (!info.isFile()) throw new Error('插件入口必须是文件')
+    if (workspace) checkRuntimePeer(workspace.manifest)
+    else {
+      const parts = delta.split(sep)
+      const depth = parts[0] === 'market' || parts[0] === 'dev' ? 2 : 1
+      if (parts.length > depth) {
+        const manifestPath = resolve(root, ...parts.slice(0, depth), 'package.json')
+        const manifest = await readFile(manifestPath, 'utf8').catch(error => {
+          if (error.code !== 'ENOENT' || parts[0] === 'market' && /^[a-f0-9]{64}$/u.test(parts[1])) throw error
+        })
+        if (manifest !== undefined) checkRuntimePeer(JSON.parse(manifest))
+      }
+    }
     const url = pathToFileURL(path).href
     return { workspace, url: hmrCapable && (workspace || isDevelopmentModule(source)) && isDevelopmentModule(delta)
       ? reloadablePluginUrl(url) : `${url}?v=${info.mtimeMs}` }
@@ -1050,9 +1063,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const pending = process.env.MAS_IGNORE_PLUGIN_RELEASES === '1' ? undefined : plugin.pending
     let selected = pending ? { ...plugin, ...pending, pending: undefined, previous: { name: plugin.name, source: plugin.source } } : plugin
     if (pending) try { await pluginModule(pending.source) }
-    catch {
+    catch (error) {
       selected = { ...plugin, pending: undefined }
-      context.logger('loader').warn(`市场插件 ${plugin.id} 的待更新入口不可用，已保留上一版本。`)
+      context.logger('loader').warn(`市场插件 ${plugin.id} 的待更新入口不可用，已保留上一版本。${(error as Error).message}`)
     }
     external.set(plugin.id, selected)
     const config = await readConfig(plugin.id).catch(() => undefined)

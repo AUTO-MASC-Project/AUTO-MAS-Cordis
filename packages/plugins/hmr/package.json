@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-hmr",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -32,9 +32,17 @@
     "hostDependencies": {
       "@cordisjs/hmr": "2.0.0-rc.0",
       "@cordisjs/loader": "1.0.0-rc.10",
-      "@cordisjs/logger-console": "1.0.1",
+      "@cordisjs/logger-console": "~1.0.1",
       "cordis": "4.0.0-rc.13",
-      "schemastery": "3.18.0"
+      "schemastery": "~3.18.0"
+    }
+  },
+  "peerDependencies": {
+    "@auto-mas/runtime": "^0.11.1"
+  },
+  "peerDependenciesMeta": {
+    "@auto-mas/runtime": {
+      "optional": true
     }
   }
 }

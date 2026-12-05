@@ -11,6 +11,14 @@ const prefix = `${keyword}-`
 const usage = 'npm run plugin:new -- [插件名称] [--description <中文简介>] [--no-git] [--data-dir <目录>] [--register <本机 WebUI URL>]'
 export const workspaceYarnVersion = '4.14.1'
 
+export async function hostCheckout(path) {
+  for (const directory of [path, join(path, 'cordis-mas')]) {
+    const entries = await Promise.all(['scripts/dev.mjs', 'server/main.ts'].map(file => stat(join(directory, file)).catch(() => undefined)))
+    if (entries.every(entry => entry?.isFile())) return directory
+  }
+  throw new Error('找不到 AUTO-MASC 源码入口，请检查宿主路径。')
+}
+
 function pluginName(value) {
   const match = /^(?:(@[a-z0-9]+(?:-[a-z0-9]+)*)\/)?([a-z0-9]+(?:-[a-z0-9]+)*)$/u.exec(value ?? '')
   if (!match) throw new Error('插件名称须由小写字母、数字和连字符组成，可包含 npm 作用域')
@@ -116,7 +124,7 @@ export async function writeProject(target, files, prepare) {
   }
 }
 
-async function pluginFiles({ packageName, id, title, description }) {
+async function pluginFiles({ packageName, id, title, description }, runtimeVersion) {
   const json = JSON.stringify
   const main = './dist/index.js'
   return {
@@ -125,6 +133,8 @@ async function pluginFiles({ packageName, id, title, description }) {
       name: packageName, version: '0.1.0', description, type: 'module', main,
       exports: { 'mas-development': './index.ts', types: './dist/index.d.ts', default: main },
       files: ['dist'], keywords: [keyword], engines: { node: '>=24' },
+      peerDependencies: { '@auto-mas/runtime': `^${runtimeVersion}` },
+      peerDependenciesMeta: { '@auto-mas/runtime': { optional: true } },
       scripts: { build: 'tsc && node scripts/copy-assets.mjs', prepack: 'npm run build' },
       devDependencies: { '@types/node': '^24.0.0', typescript: '^6.0.2' },
       mas: {
@@ -294,11 +304,14 @@ async function main() {
   const plugin = positionals.length ? { ...pluginName(positionals[0]), description } : await promptPlugin(description)
   if (!plugin) return
   const workspaceData = await isWorkspace() ? join(projectRoot, '.mas-data') : undefined
+  const host = workspaceData ? await hostCheckout(resolve(process.env.MASC_HOST_DIR ||
+    JSON.parse(await readFile(join(projectRoot, '.masc-host.json'), 'utf8')).host)) : projectRoot
+  const runtime = JSON.parse(await readFile(join(host, 'packages', 'runtime', 'package.json'), 'utf8'))
   const data = values['data-dir'] === undefined ? workspaceData : resolve(values['data-dir'])
   const source = `dev/${plugin.id}/index.ts`
   const target = data ? join(data, 'plugins', 'dev', plugin.id) : join(projectRoot, 'external', plugin.id)
   const prepare = !data && !values['no-git'] ? directory => initializeGit(directory, '插件') : undefined
-  const directory = await writeProject(target, await pluginFiles(plugin), prepare)
+  const directory = await writeProject(target, await pluginFiles(plugin, runtime.version), prepare)
   console.log(`已创建 ${plugin.packageName}（${directory}）`)
   if (workspaceData && data === workspaceData && !await linkYarnWorkspace(projectRoot)) {
     console.log('使用 Yarn 操作新插件包前，请在工作区运行 corepack yarn install。')

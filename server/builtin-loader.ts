@@ -12,6 +12,7 @@ import type { officialWorkspaceOverrides } from './plugin-workspace.ts'
 import type { createHmrFeature } from './plugin-hmr.ts'
 import type { UiRegistry } from './ui.ts'
 import { isSchema, prepareConfigSchema } from './schema.ts'
+import { checkRuntimePeer, PluginCompatibilityError } from './plugin-compatibility.ts'
 
 type Factory = (runtime: FeatureRuntime, id: string) => Feature
 const runtimes = new Map<string, FeatureRuntime>()
@@ -145,6 +146,10 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
   }
   const sourceManifest = (id: string) => !compiled && (id === 'hmr' || Object.hasOwn(builtinSources, id))
     ? join(vendorRoot, 'plugins', id, 'package.json') : undefined
+  function checkSourcePeer(id: string) {
+    const path = sourceManifest(id)
+    if (path) checkRuntimePeer(JSON.parse(readFileSync(path, 'utf8')))
+  }
   const sourceVersion = (id: string): string | undefined => {
     const manifest = sourceManifest(id)
     if (!manifest) return undefined
@@ -172,9 +177,14 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
     },
     async hmrFeature(fallback: typeof createHmrFeature, ...args: Parameters<typeof createHmrFeature>) {
       for (;;) {
-        try { return ((await loadRelease('hmr'))?.factory ?? fallback)(...args) }
+        try {
+          const loaded = await loadRelease('hmr')
+          if (!loaded) checkSourcePeer('hmr')
+          return (loaded?.factory ?? fallback)(...args)
+        }
         catch (error) {
           if (rejectStaged('hmr')) continue
+          checkSourcePeer('hmr')
           warn(`已使用宿主热重载组件。${(error as Error).message}`)
           return fallback(...args)
         }
@@ -201,6 +211,12 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
       const entry = entries.get(id)
       if (!entry && !defaultPluginIds.has(id)) return undefined
       if (!entry) throw new Error(`未知内置插件: ${id}`)
+      try { checkSourcePeer(id) }
+      catch (error) {
+        if (defaultPluginIds.has(id) || !(error instanceof PluginCompatibilityError)) throw error
+        warn(error.message)
+        return undefined
+      }
       const module = await import(entry)
       return key ? module.feature : officialFeature(module.default, runtime, id, override)
     },

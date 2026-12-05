@@ -1,27 +1,20 @@
-import { readFile, stat } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { initializeGit, linkYarnWorkspace, workspaceYarnVersion, writeProject } from './create-plugin.mjs'
+import { hostCheckout, initializeGit, linkYarnWorkspace, workspaceYarnVersion, writeProject } from './create-plugin.mjs'
 
 const usage = 'npm run workspace:new -- <目标目录> [--host <AUTO-MAS 源码目录>]'
 const localConfig = filename => JSON.stringify(filename, null, 2) + '\n'
 
-const launcher = `import { readFile, stat } from 'node:fs/promises'
+const launcher = `import { readFile } from 'node:fs/promises'
+import { hostCheckout } from './create-plugin.mjs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const mode = process.argv[2]
 const entries = { dev: 'scripts/dev.mjs', start: 'server/main.ts' }
-
-async function hostCheckout(path) {
-  for (const directory of [path, join(path, 'cordis-mas')]) {
-    const entry = await stat(join(directory, entries[mode])).catch(() => undefined)
-    if (entry?.isFile()) return directory
-  }
-  throw new Error('找不到 AUTO-MASC 源码。请设置 MASC_HOST_DIR 指向已安装依赖的源码目录。')
-}
 
 async function launch() {
   if (!Object.hasOwn(entries, mode)) throw new Error('请运行 yarn dev 或 yarn start')
@@ -60,14 +53,6 @@ npm run plugin:new -- hello
 
 本工作区与 AUTO-MASC 源码仓库分别维护。宿主运行时读取本工作区独立的 \`.mas-data\`，因此可并行开发其他工作区。若端口占用，可指定 Vite 端口，例如 \`npm run dev -- --port 5174\`。
 `
-
-async function hostCheckout(path) {
-  for (const directory of [path, join(path, 'cordis-mas')]) {
-    const entries = await Promise.all(['scripts/dev.mjs', 'server/main.ts'].map(file => stat(join(directory, file)).catch(() => undefined)))
-    if (entries.every(entry => entry?.isFile())) return directory
-  }
-  throw new Error('找不到 AUTO-MASC 源码入口。请用 --host 指定源码目录。')
-}
 
 async function main() {
   const { positionals, values } = parseArgs({

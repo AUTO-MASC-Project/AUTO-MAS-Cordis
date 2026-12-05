@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { builtinPluginId, externalPluginRepositories } from './builtin-sources.ts'
 import { describeRelease, type PackageRelease } from './plugin-releases.ts'
 import { isPluginModuleEntry } from './plugin-hmr.ts'
+import { PluginCompatibilityError } from './plugin-compatibility.ts'
 
 const sourcePrefix = 'workspace:'
 export type PluginLoadKind = 'installed' | 'workspace' | 'development'
@@ -60,7 +61,7 @@ export async function readWorkspacePlugin(root: string, folder: string) {
       const metadata = manifest.autoMas ?? manifest.autoMasc
       const officialFactory = !!metadata && typeof metadata === 'object' && 'abi' in metadata && metadata.abi === 1 &&
         'id' in metadata && typeof metadata.id === 'string' && metadata.id === builtinPluginId(manifest.name)
-      return { folder: canonicalFolder, name: manifest.name, directory, entry, officialFactory }
+      return { folder: canonicalFolder, name: manifest.name, directory, entry, officialFactory, manifest }
     }
   } catch {
     return
@@ -104,7 +105,11 @@ export async function officialWorkspaceOverrides() {
       plugin = await readWorkspacePlugin(plugins, id)
     }
     if (!plugin) throw new Error(`找不到官方工作区插件 ${id} 的清单或入口`)
-    overrides.set(id, { repository, release: describeRelease(plugin.directory, id, plugin.entry) })
+    try { overrides.set(id, { repository, release: describeRelease(plugin.directory, id, plugin.entry) }) }
+    catch (error) {
+      if (!(error instanceof PluginCompatibilityError)) throw error
+      console.warn(`已跳过官方开发覆盖 ${id}。${error.message}`)
+    }
   }
   return overrides
 }

@@ -122,12 +122,12 @@
     "build": "node build.mjs"
   },
   "peerDependencies": {
-    "@element-plus/icons-vue": "2.3.2",
+    "@element-plus/icons-vue": "~2.3.2",
     "cordis": "4.0.0-rc.13",
-    "element-plus": "2.14.8",
-    "monaco-editor": "0.58.0",
-    "schemastery": "3.18.0",
-    "vue": "3.5.46"
+    "element-plus": "~2.14.8",
+    "monaco-editor": "~0.58.0",
+    "schemastery": "~3.18.0",
+    "vue": "~3.5.46"
   },
   "publishConfig": {
     "access": "public"

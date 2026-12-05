@@ -8,6 +8,11 @@ __metadata:
 "@auto-mas/auto-mas-plugin-adapter-general@workspace:*, @auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -21,18 +26,33 @@ __metadata:
 "@auto-mas/auto-mas-plugin-auth@workspace:*, @auto-mas/auto-mas-plugin-auth@workspace:packages/plugins/auth":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-auth@workspace:packages/plugins/auth"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-data-management@workspace:*, @auto-mas/auto-mas-plugin-data-management@workspace:packages/plugins/data-management":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-data-management@workspace:packages/plugins/data-management"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-desktop@workspace:packages/plugins/desktop":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-desktop@workspace:packages/plugins/desktop"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -46,30 +66,55 @@ __metadata:
 "@auto-mas/auto-mas-plugin-emulators@workspace:*, @auto-mas/auto-mas-plugin-emulators@workspace:packages/plugins/emulators":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-emulators@workspace:packages/plugins/emulators"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-execution@workspace:*, @auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-games@workspace:*, @auto-mas/auto-mas-plugin-games@workspace:packages/plugins/games":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-games@workspace:packages/plugins/games"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-history@workspace:*, @auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-hmr@workspace:*, @auto-mas/auto-mas-plugin-hmr@workspace:packages/plugins/hmr":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-hmr@workspace:packages/plugins/hmr"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -97,36 +142,66 @@ __metadata:
 "@auto-mas/auto-mas-plugin-notification-center@workspace:*, @auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-plans@workspace:*, @auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-plugins@workspace:*, @auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-scheduler@workspace:*, @auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-script-manager@workspace:*, @auto-mas/auto-mas-plugin-script-manager@workspace:packages/plugins/script-manager":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-script-manager@workspace:packages/plugins/script-manager"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-scripts@workspace:*, @auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -140,24 +215,44 @@ __metadata:
 "@auto-mas/auto-mas-plugin-setup@workspace:*, @auto-mas/auto-mas-plugin-setup@workspace:packages/plugins/setup":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-setup@workspace:packages/plugins/setup"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-storage@workspace:*, @auto-mas/auto-mas-plugin-storage@workspace:packages/plugins/storage":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-storage@workspace:packages/plugins/storage"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
 "@auto-mas/auto-mas-plugin-webui@workspace:*, @auto-mas/auto-mas-plugin-webui@workspace:packages/plugins/webui":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-webui@workspace:packages/plugins/webui"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -167,12 +262,12 @@ __metadata:
   dependencies:
     tar: "npm:7.5.23"
   peerDependencies:
-    "@element-plus/icons-vue": 2.3.2
+    "@element-plus/icons-vue": ~2.3.2
     cordis: 4.0.0-rc.13
-    element-plus: 2.14.8
-    monaco-editor: 0.58.0
-    schemastery: 3.18.0
-    vue: 3.5.46
+    element-plus: ~2.14.8
+    monaco-editor: ~0.58.0
+    schemastery: ~3.18.0
+    vue: ~3.5.46
   peerDependenciesMeta:
     "@element-plus/icons-vue":
       optional: true
@@ -222,6 +317,7 @@ __metadata:
     jsonc-parser: "npm:3.3.1"
     nodemailer: "npm:10.6.1"
     schemastery: "npm:3.18.0"
+    semver: "npm:7.8.6"
     tar: "npm:7.5.23"
     unzipper: "npm:0.12.5"
     ws: "npm:8.23.0"
@@ -744,6 +840,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/semver@npm:7.8.0":
+  version: 7.8.0
+  resolution: "@types/semver@npm:7.8.0"
+  checksum: 10c0/46a1f38e36013448b279798e8b134e7e8de3b3630b1f40683903b9d57d36dd1d70838515570ed9a149fa09e9c381b9e39319b58d7b9f3b929b42ae2becff7aa3
+  languageName: node
+  linkType: hard
+
 "@types/trusted-types@npm:^2.0.7":
   version: 2.0.7
   resolution: "@types/trusted-types@npm:2.0.7"
@@ -1050,6 +1153,7 @@ __metadata:
     "@playwright/test": "npm:1.65.1"
     "@types/node": "npm:24.19.2"
     "@types/nodemailer": "npm:8.0.2"
+    "@types/semver": "npm:7.8.0"
     "@types/unzipper": "npm:0.10.11"
     "@types/ws": "npm:8.18.2"
     "@vitejs/plugin-vue": "npm:6.0.11"
@@ -1061,6 +1165,7 @@ __metadata:
     monaco-editor: "npm:0.58.0"
     nodemailer: "npm:10.6.1"
     schemastery: "npm:3.18.0"
+    semver: "npm:7.8.6"
     tar: "npm:7.5.23"
     typescript: "npm:6.0.2"
     unzipper: "npm:0.12.5"
@@ -2433,7 +2538,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"semver@npm:^7.3.5":
+"semver@npm:7.8.6, semver@npm:^7.3.5":
   version: 7.8.6
   resolution: "semver@npm:7.8.6"
   bin:

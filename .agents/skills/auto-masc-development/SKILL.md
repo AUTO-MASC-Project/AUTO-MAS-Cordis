@@ -17,6 +17,12 @@ AUTO-MASC 遵循「一切即插件」。宿主负责启动和装配，功能由 
 
 例如，修改 SMTP 认证或邮件正文应进入 `external/plugin-notification-smtp/`。调整所有通知渠道共用的事件分发时，才检查主仓的 `notification-center`。外部插件通过公共 SDK 和 Cordis 服务接入，插件专用依赖、锁文件及页面资源随插件仓维护。[插件接口与适配](references/plugin-interface.md)
 
+### 插件的 Runtime 兼容范围
+
+- 新插件在 `package.json` 的 `peerDependencies["@auto-mas/runtime"]` 声明支持范围。`plugin:new` 默认取开发宿主的 Runtime 版本。使用新接口时，将下限设为首次提供该接口的版本。例如 `^0.11.1` 接受 `0.11.1` 及后续 `0.11.x` 正式版，跨到 `0.12` 前需验证接口。Runtime 由宿主提供，`peerDependenciesMeta` 中的 `optional: true` 供包管理器使用，MASC 仍会校验已声明的范围。
+- 官方插件通过 `autoMas.hostDependencies` 声明由宿主提供的库。经确认补丁兼容的依赖用 `~最低版本`，预发布接口或依赖特定原生 ABI 的包按实际约束固定。开发锁文件、发行清单及归档摘要继续指向确切版本。
+- 市场安装和启动导入均须校验插件自己的清单。改动这些入口时，验证兼容补丁、越界版本和省略 Runtime peer 的旧包；旧包应继续加载，已登记的插件也须在宿主升级后重新检查。
+
 ### Git 操作以仓根为准
 
 - 写入前运行 `git -C <目标目录> rev-parse --show-toplevel` 和 `git -C <仓根> status -sb`。对独立插件，返回的仓根应是插件仓本身。如果返回 MASC 根目录，先定位正确检出或完成新仓初始化。

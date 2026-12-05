@@ -3,6 +3,8 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { create } from 'tar'
+import semver from 'semver'
+import { checkRuntimePeer } from './plugin-compatibility.ts'
 import { builtinPackageName, builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
 import { exactVersion, fetchPluginTarball, stagePluginArchive } from './market.ts'
 import { retainStorageDriverArchive } from './storage-driver-loader.ts'
@@ -17,6 +19,7 @@ function json(path: string): Record<string, any> { return JSON.parse(readFileSyn
 
 export function describeRelease(root: string, id: string, entry = join(root, 'dist', 'index.js')): PackageRelease {
   const metadata = json(join(root, 'package.json'))
+  checkRuntimePeer(metadata)
   const manifest = metadata.autoMas ?? metadata.autoMasc
   if (typeof metadata.name !== 'string' || builtinPluginId(metadata.name) !== id || manifest?.id !== id || manifest?.abi !== 1 ||
       !exactVersion(metadata.version)) {
@@ -74,7 +77,9 @@ function ensureDependencies(root: string, packageRoot: string) {
     const installed = existsSync(path) ? json(path).version : undefined
     // SDK 0.1.1 adds mas.files without changing any 0.1.0 export.
     const compatibleSdk = name === '@auto-mas/plugin-sdk' && version === '0.1.0' && installed === '0.1.1'
-    if (installed !== version && !compatibleSdk) throw new Error(`插件需要不同的运行时依赖 ${name}@${String(version)}`)
+    if (!compatibleSdk && !(typeof installed === 'string' && typeof version === 'string' && version.trim() && semver.satisfies(installed, version))) {
+      throw new Error(`插件需要运行时依赖 ${name}@${String(version)}，当前版本为 ${installed ?? '未安装'}`)
+    }
   }
   const link = join(root, 'node_modules')
   try {
