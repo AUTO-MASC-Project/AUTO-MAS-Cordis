@@ -156,7 +156,8 @@ export type AuthStatus = {
   required: boolean
   authenticated: boolean
   methods?: { password: boolean; token: boolean }
-  principal?: { role: 'admin' | 'user'; userId?: string; username?: string }
+  principal?: { role: 'admin' | 'user'; userId?: string; username?: string; level?: number }
+  registration?: { tokenRequired: boolean }
 }
 
 export async function authStatus() {
@@ -170,6 +171,10 @@ export async function authStatus() {
 
 export async function authenticate(credentials: { token: string } | { username: string; password: string }) {
   return await request<AuthStatus>('/api/auth', credentials)
+}
+
+export function registerSuperadmin(input: {username: string; password: string; token?: string}) {
+  return request<AuthStatus>('/api/auth/register', input)
 }
 
 export async function signOut() {

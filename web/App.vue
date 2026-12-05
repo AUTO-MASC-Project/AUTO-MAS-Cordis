@@ -6,6 +6,7 @@ import { shortBuiltinPackageName } from '../server/builtin-sources'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
 import type { AuthStatus, Page } from './api'
 import SettingsTabs from './SettingsTabs.vue'
+import SetupAdmin from './plugin-pages/SetupAdmin.vue'
 import ConsoleLanguage from './ConsoleLanguage.vue'
 import { consoleLocale, loadDesktopLocale, tr } from './locale'
 import { desktop } from './desktop'
@@ -21,6 +22,9 @@ const PluginClientPage = defineAsyncComponent(() => import('./PluginClientPage.v
 const SetupWizard = pluginViews.get('builtin:setup')
 const pages = ref<Page[]>([])
 const principal = shallowRef<AuthStatus['principal']>()
+const registration = ref<AuthStatus['registration']>()
+const guestAvailable = ref(false)
+const guest = computed(() => principal.value?.role === 'user' && !principal.value.userId)
 const delegated = computed(() => principal.value?.role === 'user')
 const setupPage = computed(() => delegated.value ? undefined : pages.value.find(page => page.id === 'setup' && page.view === 'builtin:setup'))
 const currentPage = ref<Page>()
@@ -251,7 +255,10 @@ function changeLocation() {
     routeToLogin()
     return
   }
-  if (updated.pathname === '/login' && authReady.value) leaveLogin()
+  if (updated.pathname === '/login' && authReady.value) {
+    if (guest.value) { lockConsole(); return }
+    leaveLogin()
+  }
   mobileNav.value = false
   if (last.pathname === '/plugins' && updated.pathname === '/plugins' && last.hash === updated.hash) return
   window.scrollTo({ top: 0 })
@@ -503,14 +510,16 @@ function lockConsole() {
 }
 
 function applyAuth(status: AuthStatus) {
+  registration.value = status.registration
+  guestAvailable.value = !status.authenticated && status.principal?.role === 'user' && !status.principal.userId
   passwordMode.value = status.methods?.password === true
   authRequired.value = status.required
-  if (status.required && !status.authenticated) {
+  if (status.registration || (status.required && !status.authenticated && (!guestAvailable.value || location.value.pathname === '/login'))) {
     lockConsole()
     return false
   }
   const previous = principal.value
-  const changed = previous?.role !== status.principal?.role || previous?.userId !== status.principal?.userId
+  const changed = previous?.role !== status.principal?.role || previous?.userId !== status.principal?.userId || previous?.level !== status.principal?.level
   if (changed) {
     stopUpdates()
     clearPageState()
@@ -588,11 +597,23 @@ async function handleSignOut() {
   authVersion++
   try {
     applyAuth(await signOut())
+    if (!needsLogin.value) { await loadPages(true); connectUpdates() }
   } catch (error) {
     shellError.value = errorMessage(error)
   } finally {
     signingOut.value = false
   }
+}
+
+async function registered(status: AuthStatus) {
+  applyAuth(status)
+  await loadPages(true)
+  connectUpdates()
+}
+
+async function enterAsGuest() {
+  leaveLogin()
+  await initialize()
 }
 
 onMounted(() => {
@@ -646,7 +667,8 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
 </script>
 
 <template>
-  <div v-if="needsLogin" class="auth-shell">
+  <SetupAdmin v-if="registration" :registration="registration" @registered="registered" />
+  <div v-else-if="needsLogin" class="auth-shell">
     <div class="auth-panel">
       <div class="brand auth-brand">
         <img class="brand-icon" src="/masc-avatar.jpg" alt="" />
@@ -671,6 +693,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
         </el-form-item>
         <el-alert v-if="shellError" class="auth-error" :title="shellError" type="error" :closable="false" show-icon />
         <el-button type="primary" native-type="submit" :loading="signingIn" :disabled="!canSignIn">登录</el-button>
+        <el-button v-if="guestAvailable" @click="enterAsGuest">以游客身份查看</el-button>
       </el-form>
     </div>
   </div>
@@ -746,7 +769,8 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
         </div>
         <div class="topbar-actions">
           <span class="status-dot" role="status" :class="{ online }" :aria-label="connectionText" :title="connectionText" />
-          <el-button v-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"
+          <el-button v-if="guest" class="logout-button" :icon="Lock" @click="lockConsole">{{ tr('登录') }}</el-button>
+          <el-button v-else-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"
             @click="handleSignOut"><span>{{ tr('登出') }}</span></el-button>
         </div>
       </header>

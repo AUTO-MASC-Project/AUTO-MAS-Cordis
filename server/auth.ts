@@ -11,7 +11,7 @@ type Attempt = { count: number; until: number }
 type LoginAttempt = { key: string; credentials?: Credentials } | { retryAfter: number }
 type Session = { expiry: number; userId?: string }
 type LoginResult = { status: 200; cookie: string; identity: AuthIdentity } | { status: 401 } | { status: 429; retryAfter: number }
-type AuthOptions = { token?: string; desktopToken?: string; secure?: boolean; requireCredentials?: boolean; changed?: () => void; now?: () => number }
+type AuthOptions = { token?: string; desktopToken?: string; secure?: boolean; changed?: () => void; now?: () => number }
 type AuthStorage = { database: MasDatabase; credentials?: Credentials; users: Map<string, UserCredentials> }
 
 export type AuthIdentity = { kind: 'trusted' } | { kind: 'account'; userId: string; username: string }
@@ -33,10 +33,10 @@ const desktopAutoLogin = Schema.boolean().default(true).description('启用控�
 Object.assign(desktopAutoLogin.meta, { title: 'Desktop 自动登录' })
 
 export const authConfig = Schema.object({
-  username: Schema.string().max(128).required().description('用户名'),
-  password: Schema.string().role('secret').description('修改时留空会保留当前密码。'),
+  username: Schema.string().max(128).required().description('超级管理员用户名'),
+  password: Schema.string().role('secret').description('超级管理员密码。留空保留当前密码。'),
   desktopAutoLogin,
-}).description('登录凭据')
+}).description('超级管理员登录凭据')
 
 function digest(value: string) {
   return createHash('sha256').update(value).digest()
@@ -112,20 +112,19 @@ export class WebAuth {
   constructor(privateStore: Store, options: AuthOptions = {}, storage?: AuthStorage) {
     this.store = privateStore
     this.secure = !!options.secure
-    this.requireCredentials = !!(options.requireCredentials || options.desktopToken)
     this.changed = options.changed ?? (() => {})
     this.now = options.now ?? Date.now
     this.tokenDigest = options.token ? digest(options.token) : undefined
     this.desktopTokenDigest = options.desktopToken ? digest(options.desktopToken) : undefined
     this.storage = storage
     const saved = storage ? storage.credentials : this.store.get<Credentials>('auth', primaryAccountId)
-    if (validCredentials(saved)) this.credentials = saved
+    if (saved && !validCredentials(saved)) throw new Error('保存的超级管理员凭据无法读取，请从备份恢复认证配置。')
+    this.credentials = saved
   }
 
   private readonly store: Store
   private readonly storage?: AuthStorage
   private readonly secure: boolean
-  private readonly requireCredentials: boolean
   private readonly changed: () => void
   private readonly now: () => number
 
@@ -161,11 +160,16 @@ export class WebAuth {
   async configure(input: unknown) {
     const previous = this.credentials
     const credentials = await this.prepareCredentials(input)
+    return this.saveCredentials(credentials, previous)
+  }
+
+  private async saveCredentials(credentials: Credentials, previous?: Credentials, registering = false) {
     if (previous !== this.credentials) throw new Error('管理员凭据已发生变化，请重新保存')
     if (credentials === previous) return this.configuration()
     const database = this.storage?.database
     this.credentials = database ? await database.transaction(async tx => {
       const current = await tx.get<Credentials>('auth', primaryAccountId)
+      if (registering && current) throw new Error('超级管理员已注册')
       if ((validCredentials(current) ? current?.verifier : undefined) !== previous?.verifier ||
           (validCredentials(current) ? current?.username : undefined) !== previous?.username ||
           (validCredentials(current) ? current?.desktopAutoLogin : undefined) !== previous?.desktopAutoLogin) {
@@ -173,8 +177,15 @@ export class WebAuth {
       }
       if ((await tx.list<UserCredentials>(userCollection, { where: { username: credentials.username } }))
         .some(user => user.id !== primaryAccountId)) throw new Error('此用户名已存在')
+      if (registering) await tx.put('plugins', { id: 'auth', enabled: true })
       return tx.put('auth', credentials)
-    }) : this.writePreparedCredentials(credentials)
+    }) : this.store.transaction(() => {
+      if (registering) {
+        if (this.store.get('auth', primaryAccountId)) throw new Error('超级管理员已注册')
+        this.store.put('plugins', { id: 'auth', enabled: true })
+      }
+      return this.writePreparedCredentials(credentials)
+    })
     if (this.enabled) {
       if (credentials.username !== previous?.username || credentials.verifier !== previous.verifier) this.invalidate()
       else this.changed()
@@ -183,6 +194,12 @@ export class WebAuth {
   }
 
   isEnabled() { return this.enabled }
+
+  async register(request: RequestAuth, credentials: Credentials, passwordOnly: boolean) {
+    await this.saveCredentials(credentials, undefined, true)
+    this.setEnabled(true)
+    return this.openSession(request, { kind: 'account', userId: primaryAccountId, username: credentials.username }, passwordOnly)
+  }
 
   private userByName(username: string): UserCredentials | undefined {
     const users = this.storage?.users.values() ?? this.store.list<UserCredentials>(userCollection)
@@ -294,7 +311,7 @@ export class WebAuth {
     this.changed()
   }
 
-  private bearer(request: RequestAuth) {
+  bearer(request: RequestAuth) {
     const bearer = request.headers.authorization?.match(/^Bearer (.+)$/iu)?.[1]
     if (!bearer) return false
     const allowed = !this.enabled || this.desktopAutoLogin()
@@ -321,7 +338,7 @@ export class WebAuth {
 
   identity(request: RequestAuth, passwordOnly = false): AuthIdentity | undefined {
     if (passwordOnly && !this.enabled) return
-    if (!passwordOnly && (this.bearer(request) || !this.requireCredentials && !this.enabled && !this.tokenDigest)) return { kind: 'trusted' }
+    if (!passwordOnly && this.bearer(request)) return { kind: 'trusted' }
     const session = this.session(request)
     if (!session) return
     const { userId } = session
@@ -336,7 +353,7 @@ export class WebAuth {
 
   status(request: RequestAuth, passwordOnly = false): AuthStatus {
     const token = !passwordOnly && !!this.tokenDigest
-    return { required: passwordOnly || this.requireCredentials || this.enabled || token, authenticated: this.authenticated(request, passwordOnly),
+    return { required: true, authenticated: this.authenticated(request, passwordOnly),
       methods: { password: this.enabled, token: !this.enabled && token } }
   }
 
@@ -387,6 +404,10 @@ export class WebAuth {
     }
     if (!identity || generation !== this.generation) return { status: 401 }
     this.attempts.delete(attempt.key)
+    return this.openSession(request, identity, passwordOnly)
+  }
+
+  private openSession(request: RequestAuth, identity: AuthIdentity, passwordOnly: boolean) {
     const replaced = sessionKey(request)
     let revoked = !!replaced && this.sessions.delete(replaced)
     for (const [key, existing] of this.sessions) if (existing.expiry <= this.now()) this.sessions.delete(key)
@@ -395,7 +416,7 @@ export class WebAuth {
     this.sessions.set(digest(session).toString('hex'), { expiry: this.now() + SESSION_SECONDS * 1000,
       userId: identity.kind === 'account' ? identity.userId : undefined })
     if (revoked) this.changed()
-    return { status: 200, cookie: this.cookie(session, SESSION_SECONDS, passwordOnly), identity }
+    return { status: 200 as const, cookie: this.cookie(session, SESSION_SECONDS, passwordOnly), identity }
   }
 
   logout(request: RequestAuth, passwordOnly = false) {

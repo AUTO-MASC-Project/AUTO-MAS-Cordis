@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { copyFile, lstat, mkdir, open, readFile, realpath, stat } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, open, readFile, realpath, stat, unlink } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -17,6 +17,7 @@ import type { Scheduler } from './scheduler.ts'
 import type { WorkflowEngine } from './workflow-engine.ts'
 import type { Store, Row } from './storage.ts'
 import { startStorage } from './storage-runtime.ts'
+import { writeStorageFile } from './storage-config.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import { viewAssetPrefix, type UiAccess, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
@@ -24,7 +25,7 @@ import type { SettingsService } from './settings.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, type SchemaNode, type Schema } from './schema.ts'
-import { primaryAccountId, WebAuth, type AuthIdentity } from './auth.ts'
+import { WebAuth, type AuthIdentity } from './auth.ts'
 import type { AccessPrincipal, AccessService } from './access.ts'
 import { registerAccess } from './access-plugin.ts'
 import { httpsOrigin, isLoopback, loadListenerSettings, registerListenerSettings, type ListenerSettings } from './runtime-listener.ts'
@@ -98,6 +99,7 @@ function setupPlatformIssue(id: string, desktopHost?: DesktopHost) {
 
 export async function createApp(options: AppOptions) {
   if (options.webOrigin && !httpsOrigin(options.webOrigin)) throw new Error('MAS_WEB_ORIGIN 必须是 HTTPS 源地址')
+  const newDataDirectory = !['storage-state.json', 'storage.yml', 'mas.db'].some(name => existsSync(resolve(options.dataDir, name)))
   const listenerSettings = options.listenerSettings ?? await loadListenerSettings(options.dataDir)
   const storage = await startStorage(options.dataDir, status => {
     if (status.message) console.info(`[storage] ${status.message}`)
@@ -106,14 +108,15 @@ export async function createApp(options: AppOptions) {
   }, options.startupSignal, options.onStorageLocked)
   const context = new Context()
   try {
-    return await assembleApp(context, storage, options, listenerSettings)
+    return await assembleApp(context, storage, options, listenerSettings, newDataDirectory)
   } catch (error) {
     try { await context.fiber.dispose() } finally { await storage.close() }
     throw error
   }
 }
 
-async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof startStorage>>, options: AppOptions, listenerSettings: ListenerSettings) {
+async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof startStorage>>, options: AppOptions, listenerSettings: ListenerSettings,
+  newDataDirectory: boolean) {
   const { legacy: database, fresh } = storage
   const previousBrowser = database.get<Row & { enabled?: boolean; origin?: string }>('webui', 'browser-access')
   const inheritedOrigin = previousBrowser?.enabled ? previousBrowser.origin : undefined
@@ -132,33 +135,47 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     client.close(4001, 'Authentication changed')
   }
   const auth = await WebAuth.load(database, storage.orm, { token: options.token, desktopToken: options.desktopToken,
-    requireCredentials: !!(webOrigin || options.remote),
     changed: () => {
       for (const client of ws.clients) closeAuthSocket(client)
     } })
-  const authEnabled = (await storage.orm.get('plugins', 'auth'))?.enabled === true
-  if (authEnabled && !auth.configuration().configured) {
+  const savedAuthEnabled = (await storage.orm.get('plugins', 'auth'))?.enabled
+  const configured = auth.configuration().configured
+  if (savedAuthEnabled === true && !configured) {
     throw new Error('控制台认证已启用，但保存的凭据无法读取。请从备份恢复认证配置。')
   }
-  if (options.remote && !authEnabled && !auth.hasApiToken()) throw new Error('监听非回环地址需要启用控制台认证或配置 MAS_TOKEN')
+  const tokenAdmin = auth.hasApiToken() || !!options.desktopToken && auth.desktopAutoLogin()
+  const authEnabled = configured && (savedAuthEnabled !== false || !tokenAdmin)
+  if (authEnabled && savedAuthEnabled !== true) await storage.orm.put('plugins', { id: 'auth', enabled: true })
   auth.setEnabled(authEnabled)
+  const registrationFile = resolve(options.dataDir, 'admin-registration.key')
+  const registrationKey = !configured && !options.headless ? randomBytes(32).toString('base64url') : undefined
+  if (registrationKey) await writeStorageFile(registrationFile, registrationKey + '\n')
+  function registrationFor(request: IncomingMessage) {
+    if (!registrationKey || auth.configuration().configured) return
+    const trusted = !viaHttpsProxy(request) && auth.bearer(request)
+    const peer = request.socket.remoteAddress?.replace(/^::ffff:/iu, '')
+    const local = fresh && newDataDirectory && !options.remote && !webOrigin && !tokenAdmin
+      && !!peer && isLoopback(peer) && !Object.keys(request.headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-'))
+    return { tokenRequired: !trusted && !local }
+  }
   const authPluginConfig = () => ({ username: auth.configuration().username, desktopAutoLogin: auth.desktopAutoLogin() })
   function principalFor(identity: AuthIdentity | undefined): AccessPrincipal | undefined {
-    if (!identity) return
-    if (identity.kind === 'trusted') return { role: 'admin' }
-    if (identity.userId === primaryAccountId) {
-      return { role: 'admin', userId: identity.userId, username: identity.username }
-    }
-    if (getUI()?.supportsDelegatedAccess) return getAccess()?.principal(identity)
+    if (identity?.kind === 'trusted') return { role: 'admin', level: 5 }
+    const access = getAccess()
+    const actor = identity ? access?.principal(identity) : access?.guest()
+    if (actor?.role === 'admin' || getUI()?.supportsAccountScopes) return actor
   }
   function requestAccess(request: IncomingMessage): UiAccess | undefined {
+    if (registrationFor(request)) return
     const access = getAccess()
     const actor = principalFor(auth.identity(request, viaHttpsProxy(request)))
     if (actor) return { actor, allows: requirement => access?.allows(actor, requirement) ?? actor.role === 'admin' }
   }
   function authStatus(request: IncomingMessage, identity = auth.identity(request, viaHttpsProxy(request))) {
-    const principal = principalFor(identity)
-    return { ...auth.status(request, viaHttpsProxy(request)), authenticated: !!principal, ...(identity?.kind === 'account' && { principal }) }
+    const registration = registrationFor(request)
+    const principal = !registration ? principalFor(identity) : undefined
+    return { ...auth.status(request, viaHttpsProxy(request)), authenticated: !!identity && !!principal,
+      ...(registration && { registration }), ...(principal && { principal }) }
   }
   let eventTimer: ReturnType<typeof setTimeout> | undefined
   let logEventTimer: ReturnType<typeof setTimeout> | undefined
@@ -949,11 +966,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (enabled && id === 'hmr' && !hmrCapable) throw new Error('当前后端缺少 HMR 所需的 Node.js 启动参数')
       if (enabled && unreadableConfigs.has(id)) throw new Error(configUnavailable)
       if (enabled && id === 'auth') auth.assertConfigured()
-      if (!enabled && id === 'auth' && options.remote && !auth.hasApiToken()) {
-        throw new Error('正在监听非回环地址。请先配置 MAS_TOKEN 或将监听地址改回本机并重启')
-      }
-      if (!enabled && id === 'auth' && webOrigin && !auth.hasApiToken() && !options.desktopToken) {
-        throw new Error('已配置 HTTPS 访问地址。请先关闭 HTTPS 反代地址并重启，或配置 MAS_TOKEN')
+      if (!enabled && id === 'auth' && !auth.hasApiToken() && (!options.desktopToken || !auth.desktopAutoLogin())) {
+        throw new Error('停用密码登录前，请配置 MAS_TOKEN 或启用 Desktop 自动登录，以保留超级管理员访问权限')
       }
       if (!enabled || id === 'maa-updates') preventBusyReconfiguration(id)
       adding.add(id)
@@ -989,9 +1003,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const persisted = getStore()?.get('plugins', enableSetting(feature.id))?.enabled
     const defaultEnabled = feature.id === 'setup' ? !!agreement : feature.id === 'hmr' ? !!options.hmr : feature.id === 'desktop' ? !!options.desktopHost
       : feature.id.startsWith('storage-') ? false
-      : !authEntry && !feature.id.match(/^notification-(?!center$)/u) && builtins.bundledByDefault(feature.id)
+      : !feature.id.match(/^notification-(?!center$)/u) && builtins.bundledByDefault(feature.id)
         && (feature.id !== 'logger' || !options.headless)
-    const enabled = feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
+    const enabled = authEntry ? authEnabled : feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
       (typeof persisted === 'boolean' ? persisted : defaultEnabled)
     let entry = await loader.create({ name: feature.id, disabled: !enabled, config })
     await loader.await()
@@ -1054,18 +1068,57 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (!sameOrigin(request)) return json(response, 403, { error: '来源地址无权访问' })
     const passwordOnly = viaHttpsProxy(request)
-    const accepting = () => publishing && (!passwordOnly || auth.isEnabled())
+    const accepting = () => publishing && (!passwordOnly || auth.isEnabled() || !!registrationFor(request))
     const unavailable = () => json(response, 503, { error: '控制台访问尚未就绪' })
     if (!accepting()) return unavailable()
     const url = new URL(request.url || '/', 'http://mas.local')
     const method = request.method
     if (method === 'GET' && url.pathname === '/health') return json(response, 200, { ok: true })
+    if (!options.headless && url.pathname === '/api/auth/register') {
+      if (method !== 'POST') {
+        response.setHeader('allow', 'POST')
+        return json(response, 405, { error: '仅支持 POST' })
+      }
+      const input = await body(request)
+      const registration = registrationFor(request)
+      if (!registration || !registrationKey) return json(response, 409, { error: '超级管理员已注册，请登录' })
+      if (registration.tokenRequired) {
+        const digest = (value: string) => createHash('sha256').update(value).digest()
+        if (typeof input.token !== 'string' || input.token.length > 256 || !timingSafeEqual(digest(input.token), digest(registrationKey))) {
+          return json(response, 403, { error: '注册码无效，请查看 Runtime 数据目录中的 admin-registration.key' })
+        }
+      }
+      const entry = ids.get('auth')
+      if (!entry || !publishing || hotReloading || adding.has('auth')) return unavailable()
+      adding.add('auth')
+      try {
+        const credentials = await auth.prepareCredentials({ username: input.username, password: input.password })
+        if (!publishing) return unavailable()
+        try {
+          await loader.update(entry, { disabled: false, config: { username: credentials.username, desktopAutoLogin: true } })
+          await loader.await()
+          if (pluginFailed('auth', entry)) throw new Error('控制台认证插件启动失败，请查看后端日志')
+          const result = await auth.register(request, credentials, passwordOnly)
+          response.setHeader('set-cookie', result.cookie)
+          await unlink(registrationFile).catch(() => {})
+          publish()
+          return json(response, 200, authStatus(request, result.identity))
+        } catch (error) {
+          if (!auth.configuration().configured) {
+            await loader.update(entry, { disabled: true })
+            await loader.await()
+          }
+          throw error
+        }
+      } finally { adding.delete('auth') }
+    }
     if (!options.headless && url.pathname === '/api/auth') {
       if (method === 'GET') return json(response, 200, authStatus(request))
       if (method !== 'POST') {
         response.setHeader('allow', 'GET, POST')
         return json(response, 405, { error: '仅支持 GET 和 POST' })
       }
+      if (registrationFor(request)) return json(response, 409, { error: '请先注册超级管理员' })
       const input = await body(request)
       if (!accepting()) return unavailable()
       const result = await auth.login(request, input, passwordOnly)
@@ -1139,10 +1192,15 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (method === 'GET' && url.pathname.startsWith(`${api}/download/`)) {
         const id = url.pathname.slice(`${api}/download/`.length)
         const download = ui.downloads.get(id)
-        if (!download || (!admin && !ui.allowsDownload(access, id, url.searchParams))) return json(response, 404, { error: '下载不存在' })
+        const mayDownload = () => {
+          const current = requestAccess(request)
+          return current && current.actor.userId === access.actor.userId && current.actor.role === access.actor.role
+            && (current.actor.role === 'admin' || ui.allowsDownload(current, id, url.searchParams))
+        }
+        if (!download || !mayDownload()) return json(response, 404, { error: '下载不存在' })
         const data = await download(url.searchParams, access.actor)
         if (!accepting()) return unavailable()
-        if (!admin && !ui.allowsDownload(access, id, url.searchParams)) return json(response, 404, { error: '下载不存在' })
+        if (!mayDownload()) return json(response, 404, { error: '下载不存在' })
         if (data === undefined) return json(response, 404, { error: '下载不存在' })
         if (DownloadFile.is(data)) {
           const input = await (data.open ? data.open() : open(data.path, 'r')).catch(() => undefined)
@@ -1151,7 +1209,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
             await input?.close()
             return json(response, 404, { error: '下载文件不存在' })
           }
-          if (!accepting() || (!admin && !ui.allowsDownload(access, id, url.searchParams))) {
+          if (!accepting() || !mayDownload()) {
             await input.close()
             return json(response, 404, { error: '下载不存在' })
           }
@@ -1179,10 +1237,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         if (!action) return json(response, 404, { error: '当前插件未注册此操作' })
         const isCurrent = () => {
           if (!accepting()) return false
-          const actor = requestAccess(request)?.actor
-          return actor?.role === current.actor.role && actor.userId === current.actor.userId
+          const active = requestAccess(request)
+          return !!active && active.actor.role === current.actor.role && active.actor.userId === current.actor.userId
+            && (active.actor.role === 'admin' || ui.allowsHandler(active, mutation, id, input as Input))
         }
         const data = await action(input as Input, current.actor, isCurrent)
+        if (!mutation && !isCurrent()) return json(response, 403, { error: '访问权限已变更' })
         if (mutation) publish()
         return json(response, 200, { data: data ?? null })
       }
