@@ -194,8 +194,7 @@ h1, h2, p { margin: 0; }
 }
 .rail-toggle svg { font-size: 17px; }
 .rail-toggle:hover { color: var(--mas-sidebar-text); background: var(--mas-sidebar-hover); }
-.connection-indicator { display: flex; align-items: center; gap: 7px; }
-.status-dot { width: 7px; height: 7px; flex: none; border-radius: 100%; background: var(--mas-muted); }
+.status-dot { width: 9px; height: 9px; flex: none; border-radius: 100%; background: var(--mas-muted); }
 .status-dot.online { background: var(--mas-success); }
 .mobile-menu, .mobile-close, .nav-scrim { display: none; }
 
@@ -269,6 +268,9 @@ h1, h2, p { margin: 0; }
 }
 
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -285,16 +287,7 @@ h1, h2, p { margin: 0; }
 .breadcrumb a:hover { color: var(--el-color-primary); }
 .breadcrumb-parent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-actions { flex: none; }
-.topbar-actions .el-button + .el-button { margin-left: 0; }
-.connection-indicator {
-  padding: 6px 9px;
-  color: var(--mas-secondary-text);
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--mas-subtle);
-  font-size: 12px;
-}
-.refresh-button.el-button, .logout-button.el-button { --el-button-text-color: var(--mas-secondary-text); height: 32px; min-width: 68px; }
+.logout-button.el-button { --el-button-text-color: var(--mas-secondary-text); height: 32px; min-width: 68px; }
 .main-content { max-width: 1500px; margin: 0 auto; padding: 29px 34px 44px; }
 .main-content-detail { max-width: 1170px; }
 
@@ -672,8 +665,6 @@ h1, h2, p { margin: 0; }
   .topbar, .main-content { padding-inline: 14px; }
   .topbar, .topbar-actions, .breadcrumb { gap: 8px; }
   .breadcrumb-root, .breadcrumb-parent, .breadcrumb > svg { display: none; }
-  .refresh-button.el-button, .logout-button.el-button { min-width: 32px; width: 32px; padding: 0; }
-  .refresh-button.el-button > span, .logout-button.el-button > span { display: none; }
   .dashboard-hero { min-height: 178px; padding: 19px; }
   .hero-content { max-width: 75%; }
   .hero-links { margin-top: 15px; }

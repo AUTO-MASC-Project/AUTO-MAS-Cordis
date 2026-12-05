@@ -118,7 +118,7 @@ const english: Record<string, string> = {
   '刷新数据': 'Refresh data',
   '退出': 'Sign out',
   '退出登录': 'Sign out',
-  '实时连接': 'Live connection',
+  '登出': 'Sign out',
   '服务已连接': 'Server connected',
   '服务未连接': 'Server disconnected',
   '打开导航': 'Open navigation',

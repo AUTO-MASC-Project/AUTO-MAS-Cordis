@@ -126,11 +126,8 @@ const headerThemeIcons = computed(() => {
     ? parentPage.value || selectedPage : navigationPages.value.find(page => page.id === activeNav.value) ?? selectedPage
   return { page: pageIconAsset(selectedPage, 'page') ?? pageIconAsset(navPage, 'page'), nav: pageIconAsset(navPage, 'nav') }
 })
-const connectionText = computed(() => {
-  if (connected.value) return '实时连接'
-  if (serviceAvailable.value) return '服务已连接'
-  return '服务未连接'
-})
+const online = computed(() => delegated.value ? serviceAvailable.value : connected.value)
+const connectionText = computed(() => tr(online.value ? '服务已连接' : '服务未连接'))
 
 let pageRequest: AbortController | undefined
 let socket: WebSocket | undefined
@@ -410,16 +407,14 @@ function connectEvents() {
   if (disposed || needsLogin.value || delegated.value || socket) return
   const stream = new WebSocket(eventsUrl())
   socket = stream
-  stream.addEventListener('open', () => {
-    if (socket !== stream) return
-    connected.value = true
-    reconnectDelay = 1000
-    refreshSoon()
-  })
   stream.addEventListener('message', (event) => {
     if (socket !== stream) return
     try {
       const type = JSON.parse(event.data)?.type
+      if (type === 'snapshot') {
+        connected.value = true
+        reconnectDelay = 1000
+      }
       if (type === 'auth-changed') {
         void refreshAuth()
         return
@@ -750,10 +745,9 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
           <strong v-if="currentPage">{{ tr(currentPage.title) }}</strong>
         </div>
         <div class="topbar-actions">
-          <span class="connection-indicator" role="status"><i class="status-dot" :class="{ online: serviceAvailable }" />{{ tr(connectionText) }}</span>
-          <el-button v-if="currentPage" class="refresh-button" :icon="Refresh" :loading="refreshing" :aria-label="tr('刷新数据')" @click="loadPages()"><span>{{ tr('刷新') }}</span></el-button>
-          <el-button v-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('退出登录')" :title="tr('退出登录')"
-            @click="handleSignOut"><span>{{ tr('退出') }}</span></el-button>
+          <span class="status-dot" role="status" :class="{ online }" :aria-label="connectionText" :title="connectionText" />
+          <el-button v-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"
+            @click="handleSignOut"><span>{{ tr('登出') }}</span></el-button>
         </div>
       </header>
 
