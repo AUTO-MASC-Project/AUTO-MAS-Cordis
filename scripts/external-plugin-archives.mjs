@@ -40,10 +40,12 @@ function validate(rows, candidate) {
     if (candidate || row.repository !== undefined || row.commit !== undefined) {
       const repo = externalPluginRepositories[id]
       const url = repo === adaptersRepo ? adaptersUrl : 'https://github.com/AUTO-MAS-Project/' + repo
-      if (![repo, url].includes(canonicalRepository(row.repository)) || typeof row.commit !== 'string' || !/^[a-f0-9]{40}$/u.test(row.commit)) {
+      const independent = 'https://github.com/AUTO-MASC-Project/' + pin.name.split('/').at(-1)
+      const source = canonicalRepository(row.repository)
+      if (![repo, url, independent].includes(source) || typeof row.commit !== 'string' || !/^[a-f0-9]{40}$/u.test(row.commit)) {
         throw new Error('Invalid official repository or commit for ' + row.name)
       }
-      Object.assign(pin, { repository: url, commit: row.commit })
+      Object.assign(pin, { repository: source === independent ? independent : url, commit: row.commit })
     }
     if (candidate && row.file !== archiveFilename(pin)) throw new Error('Invalid archive filename for ' + row.name)
     pins.set(id, pin)
