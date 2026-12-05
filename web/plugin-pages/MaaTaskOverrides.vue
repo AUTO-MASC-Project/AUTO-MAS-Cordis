@@ -5,7 +5,7 @@ import { errorMessage, query, type FieldValue, type Option } from '../api'
 
 type TaskField = { key: string; label: string; kind: 'boolean' | 'number' | 'text' | 'select'; value: FieldValue; min?: number; max?: number; options?: Option[] }
 type Task = { key: string; label: string; fields: TaskField[]; note?: string }
-type TaskSettings = { tasks: Task[]; legacy?: boolean }
+type TaskSettings = { tasks: Task[]; legacy?: boolean; stageServer?: string }
 type Settings = Record<string, Record<string, FieldValue>>
 
 const props = defineProps<{ scriptId: string; accountId?: string; businessOnly?: boolean; modelValue?: string }>()
@@ -20,6 +20,31 @@ const tasks = computed(() => (settings.value?.tasks ?? []).map(task => {
   return { ...task, enabled: enable ? fieldValue(task, enable) === true : undefined }
 }))
 let saved: Settings = {}
+const stageOptions = ref<Option[]>([])
+const stageLoading = ref(false)
+const stageHint = ref('')
+const stageServer = computed(() => {
+  if (!settings.value?.tasks.some(task => task.key === 'Fight' && task.fields.some(field => field.key === 'stage'))) return
+  return String(draft.value?.StartUp?.client_type ?? settings.value.stageServer ?? 'Official')
+})
+watch(stageServer, async (server, _, onCleanup) => {
+  stageOptions.value = []
+  stageHint.value = ''
+  stageLoading.value = !!server
+  if (!server) return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  try {
+    const data = await query('maa.stage.options', { server }, request.signal) as { options: Option[]; stale: boolean }
+    if (request.signal.aborted) return
+    stageOptions.value = data.options
+    if (data.stale) stageHint.value = '活动关卡暂时无法更新，仍可选择常驻关卡或输入关卡码。'
+  } catch {
+    if (!request.signal.aborted) stageHint.value = '无法读取关卡列表，可输入自定义关卡码。'
+  } finally {
+    if (!request.signal.aborted) stageLoading.value = false
+  }
+})
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -104,6 +129,14 @@ function updateField(task: Task, field: TaskField, value: unknown) {
               :disabled="draft === null" @update:model-value="updateField(task, field, $event)">
               <ElOption v-for="option in field.options" :key="`${typeof option.value}:${option.value}`" :label="option.label" :value="option.value" />
             </ElSelect>
+            <template v-else-if="task.key === 'Fight' && field.key === 'stage'">
+              <ElSelect :aria-label="field.label" :model-value="String(fieldValue(task, field))" filterable allow-create
+                default-first-option clearable value-on-clear="" :disabled="draft === null" :loading="stageLoading"
+                placeholder="选择或输入关卡码" @update:model-value="updateField(task, field, $event)">
+                <ElOption v-for="option in stageOptions" :key="option.value" :label="option.label" :value="option.value" />
+              </ElSelect>
+              <small v-if="stageHint" class="maa-settings-hint">{{ stageHint }}</small>
+            </template>
             <ElInput v-else :aria-label="field.label" :model-value="String(fieldValue(task, field))"
               :disabled="draft === null" @update:model-value="updateField(task, field, $event)" />
           </div>
