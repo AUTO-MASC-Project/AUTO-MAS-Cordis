@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowRight, Clock, Collection, VideoPause, VideoPlay, List, Operation, Tickets } from '@element-plus/icons-vue'
 import { computed, ref, watch } from 'vue'
-import { ElCascader } from 'element-plus'
-import 'element-plus/es/components/cascader/style/css'
+import { accountSelectionId } from '../../server/scheduler-target'
 import LogViewer from '../LogViewer.vue'
 import { act, errorMessage, query, type Page } from '../api'
 import {
-  accountsInScope, emptyScope, emptyState, engineKey, itemsInScope, resultGroups, scopeSize, selectionInput, stageLabel, statusLabel, targetChoices, triggerLabel,
+  accountsInScope, emptyScope, emptyState, engineKey, itemsInScope, pickedScopeItems, resultGroups, scopeItems, scopeSize, selectionInput, stageLabel, statusLabel, targetChoices, triggerLabel,
   type PreflightRow, type RunState, type Scope, type ScopeItem, type Targets, type TaskResult, type TimelineRow,
 } from './scheduler-model'
 
@@ -14,26 +13,43 @@ const props = defineProps<{ page: Page; refresh: number }>()
 const emit = defineEmits<{ changed: [] }>()
 const targets = ref<Targets>({ queues: [], scripts: [], running: [] })
 const selectedKey = ref('')
-const choices = computed(() => targetChoices(targets.value))
-const selection = computed(() => choices.value.selections.get(selectedKey.value))
-const selectedItems = computed<ScopeItem[]>(() => {
-  const entries = selection.value?.items ?? []
-  const counts = new Map<string, number>()
-  for (const { scriptId } of entries) counts.set(scriptId, (counts.get(scriptId) ?? 0) + 1)
-  const scripts = new Map(targets.value.scripts.map(script => [script.id, script]))
-  return entries.map(({ id, scriptId, weekdays }, index) => ({
-    ...(scripts.get(scriptId) ?? { id: scriptId, name: scriptId, enabled: false, accounts: [] }), itemId: id, weekdays,
-    ...(selection.value?.target.accountId && { accounts: scripts.get(scriptId)?.accounts.filter(account => account.id === selection.value?.target.accountId) ?? [] }),
-    position: (counts.get(scriptId) ?? 0) > 1 ? index + 1 : undefined,
-  }))
-})
+const choices = computed(() => targetChoices(targets.value, selectedKey.value))
+const selection = computed(() => choices.value.get(selectedKey.value))
+const selectedItems = computed(() => scopeItems(selection.value, targets.value.scripts))
 const scope = ref<Scope>(emptyScope())
+const draftKey = ref('')
+const draftChoice = computed(() => choices.value.get(draftKey.value))
+const draftItems = computed(() => scopeItems(draftChoice.value, targets.value.scripts))
 const draft = ref<Scope>(emptyScope())
-const activeDraftItems = computed(() => new Set(itemsInScope(draft.value, selectedItems.value).map(item => item.itemId)))
-const draftStartIndex = computed(() => selectedItems.value.findIndex(item => item.itemId === draft.value.startAtItemId))
+const draftStartIndex = computed(() => draftItems.value.findIndex(item => item.itemId === draft.value.startAtItemId))
+const draftGroups = computed(() => {
+  const active = new Set(itemsInScope(draft.value, draftItems.value).map(item => item.itemId))
+  return draftItems.value.map((item, i) => {
+    const total = item.accounts.length ? item.accounts.filter(account => account.enabled !== false).length : 1
+    const checked = active.has(item.itemId)
+    const ids = new Set(checked ? accountsInScope(draft.value, item).map(account => account.id) : [])
+    const count = item.accounts.length ? ids.size : Number(checked && !Object.hasOwn(draft.value.accounts, item.itemId))
+    return { item, ids, count, total, disabled: item.enabled === false || i < draftStartIndex.value || !total }
+  })
+})
 const count = computed(() => scopeSize(scope.value, selectedItems.value))
-const available = computed(() => scopeSize(emptyScope(), selectedItems.value))
-const draftCount = computed(() => scopeSize(draft.value, selectedItems.value))
+const pickedItems = computed(() => pickedScopeItems(scope.value, selectedItems.value))
+const draftCount = computed(() => scopeSize(draft.value, draftItems.value))
+const draftTotal = computed(() => draftGroups.value.reduce((sum, group) => sum + (group.disabled ? 0 : group.total), 0))
+const liveChoices = computed(() => [...choices.value].filter(([, choice]) => choice.target.kind === 'script' || choice.target.itemId))
+const selectionSummary = computed(() => {
+  if (state.value.running) return `本次运行 · ${state.value.rows.length} 项`
+  if (!count.value) return '选择托管或账号'
+  if (selection.value?.target.kind === 'queue' && !selection.value.target.itemId && count.value === scopeSize(emptyScope(), selectedItems.value)) {
+    return `整个队列 · ${count.value} 项`
+  }
+  if (pickedItems.value.length === 1) {
+    const [item] = pickedItems.value
+    return item.accounts.length === 1 ? itemName(item) + ' · ' + item.accounts[0].name
+      : item.accounts.length ? `${itemName(item)} · ${count.value} 个账号` : itemName(item)
+  }
+  return `${pickedItems.value.length} 个托管项 · ${count.value} 个执行项`
+})
 const closedGroups = ref(new Set<string>())
 const scopeDialog = ref<HTMLDialogElement>()
 const state = ref<RunState>(emptyState())
@@ -48,7 +64,11 @@ const scopeChecking = ref(false)
 const scopeCheckVersion = ref(0)
 const preflight = ref<PreflightRow[]>([])
 const preflightError = ref('')
-const groups = computed(() => resultGroups(selectedItems.value, state.value.rows))
+const previewSelection = ref(false)
+const groups = computed(() => {
+  if (!state.value.rows.length || previewSelection.value && !state.value.running) return resultGroups(pickedItems.value, [])
+  return resultGroups(selectedItems.value, state.value.rows)
+})
 const runRows = computed(() => state.value.rows.filter((row): row is TaskResult & { id: string } => Boolean(row.id)))
 const focusedRun = ref('')
 const currentRun = computed(() => runRows.value.find(row => row.id === focusedRun.value) ??
@@ -89,10 +109,11 @@ watch(() => props.refresh, async (_, __, onCleanup) => {
     const data = await query('scheduler.targets', undefined, request.signal) as Targets
     if (request.signal.aborted) return
     targets.value = data
+    if (data.pause) scopeDialog.value?.close()
     targetsError.value = ''
-    if (data.pause && choices.value.selections.has(data.pause.queueId)) selectedKey.value = data.pause.queueId
+    if (data.pause && choices.value.has(data.pause.queueId)) selectedKey.value = data.pause.queueId
     else if (!selection.value) {
-      const available = choices.value.selections
+      const available = choices.value
       selectedKey.value = data.running.find(key => available.has(key)) ?? available.keys().next().value ?? ''
     }
   } catch (error) {
@@ -104,7 +125,8 @@ watch(() => props.refresh, async (_, __, onCleanup) => {
 
 watch(selectedKey, () => {
   state.value = emptyState()
-  scope.value = emptyScope()
+  previewSelection.value = false
+  scope.value = { ...emptyScope(), all: selectedKey.value !== accountSelectionId }
   closedGroups.value = new Set()
   focusedRun.value = ''
   actionError.value = ''
@@ -167,13 +189,35 @@ function toggleGroup(id: string) {
 }
 
 function openScope() {
+  draftKey.value = selectedKey.value
   draft.value = { ...scope.value, items: { ...scope.value.items }, accounts: { ...scope.value.accounts } }
   clearPreflight()
   scopeDialog.value?.showModal()
 }
 
+function showQueues() {
+  if (draftChoice.value?.target.kind === 'queue' && !draftChoice.value.target.itemId) return
+  changeSource(targets.value.queues[0]?.id ?? '')
+}
+
+function changeSource(key: string) {
+  if (!key || key === draftKey.value) return
+  draftKey.value = key
+  draft.value = key === selectedKey.value ? { ...scope.value, items: { ...scope.value.items }, accounts: { ...scope.value.accounts } }
+    : { ...emptyScope(), all: key !== accountSelectionId }
+  clearPreflight()
+}
+
+function selectAll(all: boolean) {
+  draft.value = { ...draft.value, all, items: {}, accounts: {} }
+  clearPreflight()
+}
+
 function saveScope() {
+  if (!draftCount.value || !draftChoice.value || targets.value.pause) return
+  selectedKey.value = draftKey.value
   scope.value = draft.value
+  previewSelection.value = true
   actionError.value = ''
   scopeDialog.value?.close()
 }
@@ -187,23 +231,26 @@ function clearPreflight() {
 
 function setItem(id: string, event: Event) {
   draft.value.items[id] = (event.currentTarget as HTMLInputElement).checked
+  delete draft.value.accounts[id]
   clearPreflight()
 }
 
 function setAccount(item: ScopeItem, id: string, event: Event) {
-  const current = accountsInScope(draft.value, item).map(account => account.id)
+  const active = draft.value.items[item.itemId] ?? draft.value.all ?? true
+  const current = active ? accountsInScope(draft.value, item).map(account => account.id) : []
   draft.value.accounts[item.itemId] = (event.currentTarget as HTMLInputElement).checked ? [...current, id] : current.filter(account => account !== id)
+  draft.value.items[item.itemId] = draft.value.accounts[item.itemId].length > 0
   clearPreflight()
 }
 
 async function checkScope() {
-  const target = selection.value?.target
+  const target = draftChoice.value?.target
   if (!target || scopeChecking.value) return
   clearPreflight()
   const version = scopeCheckVersion.value
   scopeChecking.value = true
   try {
-    const result = await query('queues.preflight', selectionInput(target, draft.value, selectedItems.value)) as PreflightRow[]
+    const result = await query('queues.preflight', selectionInput(target, draft.value, draftItems.value)) as PreflightRow[]
     if (version === scopeCheckVersion.value) preflight.value = result
   } catch (error) {
     if (version === scopeCheckVersion.value) preflightError.value = errorMessage(error)
@@ -220,6 +267,7 @@ async function runAction(kind: 'start' | 'stop') {
   try {
     if (kind === 'start') {
       await act('runs.start', selectionInput(target, scope.value, selectedItems.value))
+      previewSelection.value = false
       focusedRun.value = ''
       outputMode.value = 'logs'
       followLogs.value = true
@@ -269,8 +317,8 @@ function itemName(item: Pick<ScopeItem, 'name' | 'position'>) {
   return item.position === undefined ? item.name : item.name + '（第 ' + item.position + ' 项）'
 }
 
-function runName(row: Pick<TaskResult, 'name' | 'accountName' | 'itemId'>) {
-  const item = selectedItems.value.find(item => item.itemId === row.itemId)
+function runName(row: Pick<TaskResult, 'name' | 'accountName' | 'itemId'>, items = selectedItems.value) {
+  const item = items.find(item => item.itemId === row.itemId)
   const name = itemName({ name: row.name, position: item?.position })
   return row.accountName ? name + ' · ' + row.accountName : name
 }
@@ -301,14 +349,11 @@ function dateLabel(value: string, timeOnly = false) {
     </div>
     <template v-else>
       <div class="workbench-toolbar" data-mas-surface="card">
-        <div class="target-control">
-          <label for="scheduler-target">运行目标</label>
-          <ElCascader id="scheduler-target" v-model="selectedKey" :options="choices.options" :props="{ emitPath: false }"
-            filterable :disabled="actionPending || !!targets.pause" aria-label="运行目标" popper-class="scheduler-target-menu" />
-        </div>
-        <el-button class="scope-button" :icon="Operation" :disabled="state.running || actionPending || !!targets.pause" @click="openScope">
-          本次执行范围 <strong>{{ count }} / {{ available }}</strong>
-        </el-button>
+        <button type="button" class="target-picker" aria-haspopup="dialog" :disabled="actionPending || !!targets.pause" @click="openScope">
+          <Operation aria-hidden="true" />
+          <span class="target-copy"><small>运行目标</small><strong>{{ selection.label }}</strong></span>
+          <span class="target-summary">{{ selectionSummary }}</span><ArrowDown aria-hidden="true" />
+        </button>
         <div class="toolbar-status" role="status" :class="{ 'toolbar-live': state.running }">
           <span class="activity-dot" />{{ runLabel }}
           <time v-if="state.started" :datetime="state.started">{{ dateLabel(state.started) }}</time>
@@ -334,7 +379,7 @@ function dateLabel(value: string, timeOnly = false) {
             <span v-if="state.rows.length">{{ finished }} / {{ state.rows.length }} 已处理</span>
           </header>
           <div class="task-groups">
-            <p v-if="!groups.length" class="tasks-empty">当前目标没有可显示的托管。</p>
+            <p v-if="!groups.length" class="tasks-empty">请选择本次要运行的托管或账号。</p>
             <section v-for="group in groups" :key="group.itemId" class="task-group" data-mas-surface="inset">
               <button type="button" class="group-toggle" :aria-expanded="!closedGroups.has(group.itemId)" @click="toggleGroup(group.itemId)">
                 <component :is="closedGroups.has(group.itemId) ? ArrowRight : ArrowDown" class="group-chevron" aria-hidden="true" />
@@ -404,46 +449,70 @@ function dateLabel(value: string, timeOnly = false) {
       <dialog ref="scopeDialog" class="scope-dialog" aria-labelledby="scheduler-scope" @close="clearPreflight">
         <form @submit.prevent="saveScope">
           <header class="scope-heading">
-            <h2 id="scheduler-scope">本次执行范围</h2>
-            <p>已选择 {{ draftCount }} 个执行项</p>
+            <h2 id="scheduler-scope">选择运行目标</h2>
+            <button type="button" class="scope-dismiss" aria-label="关闭" @click="scopeDialog?.close()">×</button>
           </header>
           <div class="scope-body">
-            <label v-if="targets.desktopEnabled" class="scope-start">
-              <span>执行位置</span>
-              <select v-model="draft.executionTarget" @change="clearPreflight">
-                <option :value="undefined">沿用目标的执行位置</option>
-                <option value="main">主桌面</option>
-                <option value="desktop-session">Windows 桌面分身</option>
+            <div class="scope-modes" role="group" aria-label="选择方式">
+              <button type="button" :aria-pressed="draftChoice?.target.kind === 'queue' && !draftChoice.target.itemId"
+                :disabled="!targets.queues.length" @click="showQueues">按队列</button>
+              <button type="button" :aria-pressed="draftKey === accountSelectionId" :disabled="!targets.scripts.length"
+                @click="changeSource(accountSelectionId)">按托管与账号</button>
+            </div>
+            <label v-if="draftChoice?.target.kind === 'queue' && !draftChoice.target.itemId" class="scope-start">
+              <span>调度队列</span>
+              <select :value="draftKey" @change="changeSource(($event.target as HTMLSelectElement).value)">
+                <option v-for="queue in targets.queues" :key="queue.id" :value="queue.id">{{ queue.name }}</option>
               </select>
             </label>
-            <label v-if="selectedItems.length > 1" class="scope-start">
-              <span>从指定托管开始</span>
-              <select v-model="draft.startAtItemId" @change="clearPreflight">
-                <option :value="undefined">从队列首项开始</option>
-                <option v-for="item in selectedItems" :key="item.itemId" :value="item.itemId">{{ itemName(item) }}</option>
+            <label v-if="liveChoices.length" class="scope-start">
+              <span>单独发起的任务</span>
+              <select :value="liveChoices.some(([key]) => key === draftKey) ? draftKey : ''" @change="changeSource(($event.target as HTMLSelectElement).value)">
+                <option disabled value="">选择任务</option>
+                <option v-for="[key, choice] in liveChoices" :key="key" :value="key">{{ choice.label }}</option>
               </select>
             </label>
-            <div v-for="(item, index) in selectedItems" :key="item.itemId" class="scope-group">
+            <div class="scope-selection">
+              <strong>已选 {{ draftCount }} / {{ draftTotal }}</strong>
+              <button type="button" :disabled="draftCount === draftTotal" @click="selectAll(true)">全选</button>
+              <button type="button" :disabled="!draftCount" @click="selectAll(false)">清空</button>
+            </div>
+            <div v-for="{ item, count: chosen, total, disabled, ids } in draftGroups" :key="item.itemId" class="scope-group">
               <label class="scope-script">
-                <input type="checkbox" :checked="activeDraftItems.has(item.itemId)" :disabled="item.enabled === false || index < draftStartIndex" @change="setItem(item.itemId, $event)" />
-                <span>{{ itemName(item) }}</span>
-                <small v-if="item.enabled === false">已停用</small>
-                <small v-else-if="item.weekdays?.length === 0">未选执行星期</small>
-                <small v-else-if="item.weekdays && item.weekdays.length < 7">{{ item.weekdays.map(day => '周' + '日一二三四五六'[day]).join('、') }}</small>
+                <input type="checkbox" :checked="chosen > 0 && chosen === total" :indeterminate="chosen > 0 && chosen < total"
+                  :disabled="disabled" @change="setItem(item.itemId, $event)" />
+                <strong>{{ itemName(item) }}</strong>
+                <span v-if="item.weekdays && item.weekdays.length < 7" class="scope-days">{{ item.weekdays.map(day => '周' + '日一二三四五六'[day]).join('、') || '未选执行星期' }}</span>
+                <small>{{ item.enabled === false ? '已停用' : chosen + ' / ' + total }}</small>
               </label>
               <div class="scope-accounts">
-                <label v-for="account in item.accounts" :key="account.id">
-                  <input type="checkbox" :checked="activeDraftItems.has(item.itemId) && accountsInScope(draft, item).some(option => option.id === account.id)"
-                    :disabled="!activeDraftItems.has(item.itemId) || account.enabled === false" @change="setAccount(item, account.id, $event)" />
+                <label v-for="account in item.accounts" :key="account.id" :class="{ checked: ids.has(account.id) }">
+                  <input type="checkbox" :checked="ids.has(account.id)" :disabled="disabled || account.enabled === false" @change="setAccount(item, account.id, $event)" />
                   <span>{{ account.name }}</span><small v-if="account.enabled === false">已停用</small>
                 </label>
                 <span v-if="!item.accounts.length">托管默认配置</span>
               </div>
             </div>
+            <details v-if="targets.desktopEnabled || (draftChoice?.target.kind === 'queue' && draftItems.length > 1)" class="scope-settings">
+              <summary>执行设置</summary>
+              <label v-if="targets.desktopEnabled" class="scope-start">
+                <span>执行位置</span>
+                <select v-model="draft.executionTarget" @change="clearPreflight">
+                  <option :value="undefined">沿用目标的执行位置</option><option value="main">主桌面</option><option value="desktop-session">Windows 桌面分身</option>
+                </select>
+              </label>
+              <label v-if="draftChoice?.target.kind === 'queue' && draftItems.length > 1" class="scope-start">
+                <span>从指定托管开始</span>
+                <select v-model="draft.startAtItemId" @change="clearPreflight">
+                  <option :value="undefined">从队列首项开始</option>
+                  <option v-for="item in draftItems" :key="item.itemId" :value="item.itemId">{{ itemName(item) }}</option>
+                </select>
+              </label>
+            </details>
             <el-alert v-if="preflightError" :title="preflightError" type="error" :closable="false" show-icon />
             <ul v-if="preflight.length" class="preflight-list" aria-label="配置预检结果">
               <li v-for="row in preflight" :key="row.itemId + ':' + (row.accountId ?? '')">
-                <div><strong>{{ runName(row) }}</strong><p v-if="row.reason">{{ row.reason }}</p></div>
+                <div><strong>{{ runName(row, draftItems) }}</strong><p v-if="row.reason">{{ row.reason }}</p></div>
                 <span class="status-pill" :class="`status-${row.status === 'ready' ? 'success' : row.status}`">{{ row.statusLabel }}</span>
               </li>
             </ul>
@@ -452,7 +521,7 @@ function dateLabel(value: string, timeOnly = false) {
             <el-button native-type="button" :disabled="!draftCount" :loading="scopeChecking" @click="checkScope">预检配置</el-button>
             <div>
               <el-button native-type="button" @click="scopeDialog?.close()">取消</el-button>
-              <el-button type="primary" native-type="submit">应用范围</el-button>
+              <el-button type="primary" native-type="submit" :disabled="!draftCount || !draftChoice || !!targets.pause">应用选择</el-button>
             </div>
           </footer>
         </form>

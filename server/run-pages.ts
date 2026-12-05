@@ -7,7 +7,7 @@ import { Runner, type Account, type Script } from './execution.ts'
 import { manualScriptQueue, startManualRun } from './manual-run.ts'
 import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queue } from './queue-config.ts'
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
-import { schedulerTargetId } from './scheduler-target.ts'
+import { accountSelectionId, schedulerTargetId } from './scheduler-target.ts'
 import { Store, type Row } from './storage.ts'
 import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
 
@@ -53,12 +53,15 @@ export function runPages(ctx: Context, engine: Scheduler) {
 
   async function runSelection(input: Record<string, unknown>): Promise<{ queue: Queue; scope: RunScope }> {
     const id = optionalText(input.targetId ?? input.id)
+    const itemIds = input.itemIds === undefined ? undefined : textList(input.itemIds)
     const script = input.kind === 'script' ? await database.get<Script>('scripts', id) : undefined
-    const queue = script ? manualScriptQueue(script)
+    const queue: Queue | undefined = input.kind === 'selection'
+      ? { id: accountSelectionId, name: '托管与账号', items: [...new Set(itemIds)].map(scriptId => ({ id: scriptId, scriptId })) }
+      : script ? manualScriptQueue(script)
       : input.kind === undefined || input.kind === 'queue' ? await database.get<Queue>('queues', id) : undefined
     if (!queue) throw new Error('执行目标不存在')
     const scriptIds = input.scriptIds === undefined ? undefined : textList(input.scriptIds)
-    const itemIds = input.itemIds === undefined ? undefined : textList(input.itemIds)
+    if (input.kind === 'selection' && (!itemIds?.length || input.itemId || input.accountId)) throw new Error('请选择本次运行的托管或账号')
     const accounts = new Map<string, string[]>()
     const accountsByItem = new Map<string, string[]>()
     const items = queueItems(queue)
@@ -141,14 +144,14 @@ export function runPages(ctx: Context, engine: Scheduler) {
       }
     },
     'scheduler.run-state': async input => {
-      const { queue } = await runSelection(input)
-      const progress = await engine.readProgress(queue.id)
+      const id = input.kind === 'selection' ? accountSelectionId : (await runSelection(input)).queue.id
+      const progress = await engine.readProgress(id)
       const rows = await Promise.all(progress.rows.map(async row => ({
         ...row, name: (await database.get<Script>('scripts', row.scriptId))?.name ?? row.scriptId,
         accountName: row.accountId ? (await database.get<Account>('accounts', row.accountId))?.name : undefined,
       })))
       const pausableRunId = rows.find(row => row.status === 'running' && row.id && runner.canPause?.(row.id))?.id
-      return { ...progress, pausableRunId, connecting: desktop()?.waiting(queue.id) ?? false, rows }
+      return { ...progress, pausableRunId, connecting: desktop()?.waiting(id) ?? false, rows }
     },
     'queues.scripts': async () => (await database.list<Script>('scripts', { fields: ['name'] }))
       .map(script => ({ label: script.name, value: script.id })),

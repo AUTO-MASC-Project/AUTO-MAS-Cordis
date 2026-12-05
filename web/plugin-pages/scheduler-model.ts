@@ -9,7 +9,7 @@ export type Queue = { id: string; name: string; items: QueueItem[] }
 export type ScopeItem = Script & { itemId: string; weekdays?: number[]; position?: number }
 type PauseState = { queueId: string; runId: string; phase: 'pausing' | 'paused' | 'finishing' }
 export type Targets = { queues: Queue[]; scripts: Script[]; running: string[]; desktopEnabled?: boolean; pause?: PauseState }
-export type Scope = { startAtItemId?: string; executionTarget?: 'main' | 'desktop-session'; items: Record<string, boolean>; accounts: Record<string, string[]> }
+export type Scope = { all?: boolean; startAtItemId?: string; executionTarget?: 'main' | 'desktop-session'; items: Record<string, boolean>; accounts: Record<string, string[]> }
 export type RunStatus = 'running' | 'success' | 'error' | 'cancelled' | 'skipped' | 'blocked' | 'pending'
 type QueueTrigger = 'manual' | 'startup' | 'daily' | 'interval'
 export type TaskResult = {
@@ -46,35 +46,46 @@ export const stageLabel: Record<string, string> = {
 export const triggerLabel: Record<QueueTrigger, string> = { manual: '手动', startup: '启动', daily: '定时', interval: '间隔' }
 export const emptyScope = (): Scope => ({ items: {}, accounts: {} })
 export const emptyState = (): RunState => ({ running: false, rows: [] })
-type TargetOption = { value: string; label: string; disabled?: boolean; children?: TargetOption[] }
-export function targetChoices(targets: Targets) {
-  const selections = new Map<string, { target: Target; items: QueueItem[] }>()
+export type TargetChoice = { label: string; target: Target; items: QueueItem[] }
+
+export function targetChoices(targets: Targets, retainedKey: string) {
+  const choices = new Map<string, TargetChoice>()
+  const watched = new Set([...targets.running, targets.pause?.queueId, retainedKey])
+  function add(label: string, target: Target, items: QueueItem[], activeOnly = false) {
+    const key = schedulerTargetId(target)
+    if (!activeOnly || watched.has(key)) choices.set(key, { label, target, items })
+  }
   const scripts = new Map(targets.scripts.map(script => [script.id, script]))
-  function choice(label: string, target: Target, items: QueueItem[], disabled = false): TargetOption {
-    const value = schedulerTargetId(target)
-    selections.set(value, { target, items })
-    return { value, label: targets.running.includes(value) ? label + '（执行中）' : label, disabled }
+  for (const queue of targets.queues) add(queue.name, { kind: 'queue', targetId: queue.id }, queue.items)
+  if (scripts.size) add('托管与账号', { kind: 'selection', targetId: '' }, targets.scripts.map(({ id }) => ({ id, scriptId: id })))
+  if (![...watched].some(key => key && !choices.has(key))) return choices
+  // Runs launched by other pages and older clients still have their own progress and pause keys.
+  function activeItem(label: string, target: Target, item: QueueItem) {
+    add(label, target, [item], true)
+    for (const account of scripts.get(item.scriptId)?.accounts ?? []) {
+      add(label + ' · ' + account.name, { ...target, accountId: account.id }, [item], true)
+    }
   }
-  function scriptBranch(label: string, target: Target, item: QueueItem): TargetOption {
-    const script = scripts.get(item.scriptId)
-    const all = choice(label, target, [item])
-    if (!script?.accounts.length) return all
-    return { value: 'branch:' + all.value, label, children: [
-      { ...all, label: '全部账号' }, ...script.accounts.map(account =>
-        choice(account.name, { ...target, accountId: account.id }, [item], account.enabled === false || script.enabled === false)),
-    ] }
+  for (const queue of targets.queues) {
+    for (const [index, item] of queue.items.entries()) {
+      activeItem(queue.name + ' · ' + (index + 1) + '. ' + (scripts.get(item.scriptId)?.name ?? item.scriptId),
+        { kind: 'queue', targetId: queue.id, itemId: item.id }, item)
+    }
   }
-  const options: TargetOption[] = []
-  if (targets.queues.length) options.push({ label: '调度队列', value: 'queues', children: targets.queues.map(queue => {
-    const target: Target = { kind: 'queue', targetId: queue.id }
-    return { label: queue.name, value: 'queue:' + queue.id, children: [
-      choice('整个队列', target, queue.items), ...queue.items.map((item, i) =>
-        scriptBranch(`${i + 1}. ${scripts.get(item.scriptId)?.name ?? item.scriptId}`, { ...target, itemId: item.id }, item)),
-    ] }
-  }) })
-  if (targets.scripts.length) options.push({ label: '单个托管', value: 'scripts', children: targets.scripts.map(script =>
-    scriptBranch(script.name, { kind: 'script', targetId: script.id }, { id: script.id, scriptId: script.id })) })
-  return { options, selections }
+  for (const script of targets.scripts) activeItem(script.name, { kind: 'script', targetId: script.id }, { id: script.id, scriptId: script.id })
+  return choices
+}
+
+export function scopeItems(choice: TargetChoice | undefined, scripts: Script[]): ScopeItem[] {
+  const entries = choice?.items ?? []
+  const counts = new Map<string, number>()
+  for (const { scriptId } of entries) counts.set(scriptId, (counts.get(scriptId) ?? 0) + 1)
+  const byId = new Map(scripts.map(script => [script.id, script]))
+  return entries.map(({ id, scriptId, weekdays }, index) => {
+    const script = byId.get(scriptId) ?? { id: scriptId, name: scriptId, enabled: false, accounts: [] }
+    return { ...script, itemId: id, weekdays, position: (counts.get(scriptId) ?? 0) > 1 ? index + 1 : undefined,
+      accounts: choice?.target.accountId ? script.accounts.filter(account => account.id === choice.target.accountId) : script.accounts }
+  })
 }
 
 export function accountsInScope(scope: Scope, item: ScopeItem) {
@@ -83,18 +94,26 @@ export function accountsInScope(scope: Scope, item: ScopeItem) {
 
 export function itemsInScope(scope: Scope, items: ScopeItem[]) {
   const start = scope.startAtItemId ? items.findIndex(item => item.itemId === scope.startAtItemId) : 0
-  return items.slice(Math.max(0, start)).filter(item => item.enabled !== false && scope.items[item.itemId] !== false)
+  return items.slice(Math.max(0, start)).filter(item => item.enabled !== false && (scope.items[item.itemId] ?? scope.all ?? true))
+}
+
+export function pickedScopeItems(scope: Scope, items: ScopeItem[]) {
+  return itemsInScope(scope, items).flatMap(item => {
+    const accounts = accountsInScope(scope, item)
+    const useDefault = !item.accounts.length && !Object.hasOwn(scope.accounts, item.itemId)
+    return accounts.length || useDefault ? [{ ...item, accounts }] : []
+  })
 }
 
 export function scopeSize(scope: Scope, items: ScopeItem[]) {
-  return itemsInScope(scope, items).reduce((count, item) => count + (item.accounts.length ? accountsInScope(scope, item).length : 1), 0)
+  return pickedScopeItems(scope, items).reduce((sum, item) => sum + (item.accounts.length || 1), 0)
 }
 
 export function selectionInput(target: Target, scope: Scope, items: ScopeItem[]) {
-  const selected = itemsInScope(scope, items)
+  const selected = pickedScopeItems(scope, items)
   const accounts = selected.flatMap(item => {
     if (!item.accounts.length || (!target.accountId && !Object.hasOwn(scope.accounts, item.itemId))) return []
-    return [[`itemAccounts.${item.itemId}`, accountsInScope(scope, item).map(account => account.id)] as const]
+    return [[`itemAccounts.${item.itemId}`, item.accounts.map(account => account.id)] as const]
   })
   return { ...target, startAtItemId: scope.startAtItemId, executionTarget: scope.executionTarget === 'main' ? null : scope.executionTarget,
     itemIds: selected.map(item => item.itemId), ...Object.fromEntries(accounts) }
@@ -110,9 +129,9 @@ export function resultGroups(selection: ScopeItem[], results: TaskResult[]) {
     })
     items.get(itemId)?.rows.push(result)
   }
-  return [...items.values()].map(({ rows, ...script }) => {
+  return [...items.values()].filter(item => !results.length || item.rows.length).map(({ rows, ...script }) => {
     const accounts = new Map<string | undefined, { name: string; enabled?: boolean; result?: TaskResult }>(
-      script.accounts.map(account => [account.id, account]),
+      script.accounts.filter(account => !results.length || rows.some(row => row.accountId === account.id)).map(account => [account.id, account]),
     )
     const groupIssue = script.accounts.length ? rows.find(row => !row.accountId && !row.id) : undefined
     for (const row of rows) {
@@ -120,7 +139,7 @@ export function resultGroups(selection: ScopeItem[], results: TaskResult[]) {
       const account = accounts.get(row.accountId)
       accounts.set(row.accountId, { name: account?.name ?? row.accountName ?? '托管默认配置', enabled: account?.enabled, result: row })
     }
-    if (!accounts.size) accounts.set(undefined, { name: '托管默认配置' })
+    if (!accounts.size && !groupIssue) accounts.set(undefined, { name: '托管默认配置' })
     const priority: RunStatus[] = ['running', 'error', 'blocked', 'cancelled', 'pending', 'success', 'skipped']
     const status = priority.find(status => rows.some(row => row.status === status)) ?? (script.enabled === false ? 'disabled' : 'idle')
     return { ...script, status, accounts: [...accounts], groupIssue }
