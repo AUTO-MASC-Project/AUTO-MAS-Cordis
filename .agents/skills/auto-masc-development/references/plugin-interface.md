@@ -2,6 +2,8 @@
 
 ## 使用现有扩展点
 
+下表的功能仓链接用于追溯拆仓前的实现。修改已有官方插件时，先在当前独立仓查找对应源码，例如 SMTP 的 `external/plugin-notification-smtp/src/index.ts`。
+
 | 需求 | 对照入口 |
 | --- | --- |
 | 接入新游戏或脚本 | 对照现有专项和 `AdapterSpec`，复用托管、账号、队列与执行阶段。按需订阅 `mas/run-stage`，需要顺序保证时用 `mas/before-script` 和 `mas/after-script`。 [专项说明](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters) [适配器接口](../../../../server/adapters.ts) |

@@ -7,11 +7,21 @@ description: 适用于 AUTO-MAS Cordis（AUTO-MASC）的功能开发、缺陷修
 
 AUTO-MASC 遵循「一切即插件」。宿主负责启动和装配，功能由 Cordis 插件通过服务和生命周期协作。托管、调度、适配器、通知、主题和 Web 控制台都沿用这条边界。
 
-## 选择扩展位置
+## 先确定插件归属，再改代码
 
-1. 从需求对应的现有插件、服务、配置或钩子入手。已有插件承担该职责时，优先在它的入口扩展，沿用服务、数据模型、插件 ID 和调用方式。
-2. 独立职责拆成插件。官方插件先在[归属表](../../../docs/development.md#构建发行版和-npm-包)查维护仓库。19 个宿主插件在主仓接入，其余官方插件在各自的独立 Git 仓使用公共 SDK，可在 external/plugin-<ID> 检出。第三方插件使用普通开发工作区。通过 Cordis 声明依赖、提供服务，并随插件生命周期注册和清理资源。
-3. 功能依赖的公共能力确实缺失时，先考虑在负责该能力的插件补充最小公共接口。只有涉及插件装配、服务启动或桌面桥接等宿主职责时，才改对应的宿主层。
+| 需求 | 源码和 Git 归属 |
+| --- | --- |
+| 修改已有功能 | 按插件 ID 查[归属表](../../../docs/development.md#构建发行版和-npm-包)。独立插件在对应 Git 仓维护，通常检出到 `external/plugin-<ID>/`。未检出时先定位或获取该仓。归档、`dist/` 和 `node_modules/` 仅供核对发行内容。 |
+| 新增通知渠道、适配器、主题等插件 | 默认一插件一仓。从 MASC 根目录运行 `corepack yarn plugin:new <名称>`，在生成的 `external/` 子仓开发。已有插件能承担需求时优先扩展该插件。只有任务明确要求新增宿主核心组件时，才在 `packages/plugins/` 下建包。 |
+| 修改宿主或核心插件 | 主仓维护宿主装配、Runtime、公共 SDK 和现有 19 个核心插件。用 `git ls-tree --name-only HEAD:packages/plugins` 核对当前提交跟踪的核心包。只有需求涉及核心组件自身职责，或已有公共扩展点确实缺少所需能力时，才改主仓相应实现。 |
+
+例如，修改 SMTP 认证或邮件正文应进入 `external/plugin-notification-smtp/`。调整所有通知渠道共用的事件分发时，才检查主仓的 `notification-center`。外部插件通过公共 SDK 和 Cordis 服务接入，插件专用依赖、锁文件及页面资源随插件仓维护。[插件接口与适配](references/plugin-interface.md)
+
+### Git 操作以仓根为准
+
+- 写入前运行 `git -C <目标目录> rev-parse --show-toplevel` 和 `git -C <仓根> status -sb`。对独立插件，返回的仓根应是插件仓本身。如果返回 MASC 根目录，先定位正确检出或完成新仓初始化。
+- 主仓忽略 `external/`。WebStorm 可单独打开插件仓，也可在同一窗口映射多个 Git 根。暂存、提交和推送都以实际仓根为准。勿从主仓强制添加 `external/`。涉及远端操作时，用 `git -C <仓根> remote -v` 核对目标。
+- 只有插件改动时，只在插件仓提交。确需同时扩展宿主接口时，将公共接口和插件接入分别在所属仓按功能提交。逐仓核对 `git diff --cached --name-only`，暂存范围只包含本次任务的文件。联调已登记的官方插件使用本机 `.mas-data/official-plugin-workspaces.json`。普通工作区插件从「加载插件」登记。[源码联调说明](../../../docs/development.md#构建发行版和-npm-包)
 
 需要确认仓库路径、版本、开发命令或桌面边界时，读[技术栈与运行方式](references/stack.md)。需要接入功能、设计配置和 UI、开放插件接口或借鉴 Koishi 时，读[插件接口与适配](references/plugin-interface.md)。用这些入口直接定位变更。遇到依赖变更、发行兼容或行为与契约不一致时，再核对相关清单、锁文件和源码。[开发文档](../../../docs/development.md)
 
