@@ -67,6 +67,7 @@ export class Store {
     }
     try {
       this.db = new DatabaseSync(options.path ?? join(directory, 'mas.db'), { readOnly: options.readOnly })
+      this.db.exec('PRAGMA temp_store = MEMORY')
       this.db.function('mas_lower', { deterministic: true }, value => typeof value === 'string' ? value.toLowerCase() : null)
       if (!options.readOnly) this.db.exec(`PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS entries (

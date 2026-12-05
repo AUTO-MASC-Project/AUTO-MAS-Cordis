@@ -64,6 +64,7 @@ async function databaseHistory(root: string, dataDir: string): Promise<HistoryIn
     if (!copied) throw new Error('The history database changed during preview')
 
     db = new DatabaseSync(database)
+    db.exec('PRAGMA temp_store = MEMORY')
     const records = db.prepare(`SELECT id, time, username, script_name, status, message, data, log_path, storage_errors
       FROM records ORDER BY timestamp DESC, id`).all()
     const attachments = new Map<string, LegacyRecord[]>()
