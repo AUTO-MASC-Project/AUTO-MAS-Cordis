@@ -170,6 +170,22 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
     rejectStaged,
     version(id: string) { return options.overrides.get(id)?.release.version ?? active(id)?.version ?? sourceVersion(id) },
     release(id: string) { return options.overrides.get(id)?.release ?? active(id) },
+    selectLive(id: string, release?: PackageRelease) {
+      const old = selected.get(id)
+      const fallback = previous.get(id)
+      if (release) selected.set(id, release); else selected.delete(id)
+      previous.delete(id)
+      return () => {
+        if (old) selected.set(id, old); else selected.delete(id)
+        if (fallback) previous.set(id, fallback)
+      }
+    },
+    bundledRelease(id: string) { return bundled.get(id) },
+    async releasedFeature(release: PackageRelease) {
+      const feature = officialFeature(await importFactory(release), runtime, release.id, release)
+      if (defaultPluginIds.has(release.id) && !withStorageSupport(feature)) throw new Error('此版本不支持当前运行时的存储接口')
+      return feature
+    },
     bundledVersion(id: string) { return bundled.get(id)?.version ?? sourceVersion(id) },
     webRoot: () => {
       const release = active('webui')

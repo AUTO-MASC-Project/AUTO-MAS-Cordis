@@ -13,7 +13,7 @@ import type { Row, Store } from './storage.ts'
 export const releaseCollection = 'builtin-releases'
 
 export type ReleaseSelection = Row & { version: string; key: string; previous?: { version: string; key: string } }
-export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[]; key?: string }
+export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[]; key?: string; restartRequired?: boolean }
 
 function json(path: string): Record<string, any> { return JSON.parse(readFileSync(path, 'utf8')) }
 
@@ -30,7 +30,7 @@ export function describeRelease(root: string, id: string, entry = join(root, 'di
   if (!Array.isArray(views) || views.some(view => typeof view !== 'string' || !/^[\w-]+$/u.test(view))) throw new Error('插件包页面声明无效')
   if (views.length && !lstatSync(join(root, 'dist', 'client', 'index.js')).isFile()) throw new Error('插件包缺少页面入口')
   if (id === 'webui' && !lstatSync(join(root, 'dist', 'web', 'index.html')).isFile()) throw new Error('WebUI 包缺少浏览器资源')
-  return { id, name: metadata.name, version: metadata.version, root, entry, views }
+  return { id, name: metadata.name, version: metadata.version, root, entry, views, restartRequired: metadata.mas?.restartRequired === true }
 }
 
 // Source checkouts consume the same validated distribution packages as the
