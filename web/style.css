@@ -535,8 +535,6 @@ h1, h2, p { margin: 0; }
   cursor: pointer;
 }
 .plugin-tree-item:hover { background: var(--mas-hover); }
-.plugin-global-settings { display: flex; align-items: center; gap: 9px; width: auto; flex: none; min-height: 38px; margin: 8px 10px 0; font-weight: 650; }
-.plugin-global-settings svg { width: 16px; height: 16px; color: var(--mas-primary); }
 .plugin-tree-item.plugin-dragging { opacity: .55; }
 .plugin-tree-item[aria-pressed='true'] { border-color: var(--mas-accent-border); background: var(--mas-selected); color: var(--mas-primary); }
 .plugin-tree-name { overflow: hidden; font-size: 13px; font-weight: 730; line-height: 1.18; text-overflow: ellipsis; white-space: nowrap; }

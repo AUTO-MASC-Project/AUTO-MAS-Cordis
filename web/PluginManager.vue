@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowLeft, ArrowRight, Box, CopyDocument, Delete, EditPen, FolderOpened, FolderAdd, List, Plus, Refresh, Search, Setting, SwitchButton } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, ArrowRight, Box, CopyDocument, Delete, EditPen, FolderOpened, FolderAdd, List, Plus, Refresh, Search, SwitchButton } from '@element-plus/icons-vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import 'element-plus/es/components/message-box/style/css'
@@ -8,7 +8,6 @@ import { canonicalBuiltinPackageName, shortBuiltinPackageName } from '../server/
 import { act, ApiError, errorMessage, query } from './api'
 import type { PluginConfigProfile, PluginDetail, PluginSummary } from './api'
 import { internalHref } from './navigation'
-import { tr } from './locale'
 import PathPicker from './PathPicker.vue'
 import SchemaEditor from './SchemaEditor.vue'
 import PluginContextMenu from './PluginContextMenu.vue'
@@ -36,7 +35,7 @@ const collapsedGroupsKey = 'masc.plugin-collapsed-groups'
 const loadSourceLabels = { installed: '已安装', workspace: '源码工作区', development: '开发目录' }
 const moduleExtensions = ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts']
 
-const props = defineProps<{ refresh: number; selectedPlugin?: string; compactTables: boolean; appearancePreference?: ThemePreference; showGlobalSettings?: boolean }>()
+const props = defineProps<{ refresh: number; selectedPlugin?: string; compactTables: boolean; appearancePreference?: ThemePreference }>()
 const emit = defineEmits<{
   changed: []
   navigate: [href: string]
@@ -686,9 +685,6 @@ onUnmounted(() => {
           @dragover="hoverGroup($event, null)" @drop="dropIntoGroup($event, null)">拖到这里取消分组</div>
       </header>
 
-      <a v-if="showGlobalSettings" class="plugin-tree-item plugin-global-settings" href="/settings">
-        <Setting aria-hidden="true" />{{ tr('全局设置') }}
-      </a>
       <div v-if="listLoading && !plugins.length" class="plugin-index-state" role="status">
         <span class="loading-spinner" />正在加载插件…
       </div>

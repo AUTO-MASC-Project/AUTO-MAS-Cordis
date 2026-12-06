@@ -33,7 +33,8 @@ const parentRoute = ref<Page>()
 const location = ref(new URL(window.location.href))
 const selectedPlugin = computed(() => location.value.searchParams.get('plugin') ?? undefined)
 const navigationPages = computed(() => pages.value.filter(page =>
-  page.nav !== false && (page.id !== 'my-hosted' || delegated.value)))
+  // Older settings packages registered the same root as a hidden page.
+  (page.nav !== false || page.id === 'settings') && (page.id !== 'my-hosted' || delegated.value)))
 const dashboard = computed(() => currentPage.value?.id === 'dashboard')
 const homePage = computed(() => navigationPages.value.find(page => page.id === (delegated.value ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
 const legacyPluginForms = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
@@ -47,8 +48,8 @@ const activeNav = computed(() => {
   const active = currentPage.value
   if (!active) return undefined
   if (navigationPages.value.some(page => page.id === active.id)) return active.id
-  if ((active.id === 'settings' || active.parent === '/settings') && navigationPages.value.some(page => page.id === 'plugins')) return 'plugins'
-  if (parentPage.value && parentPage.value.nav !== false) return parentPage.value.id
+  const parent = parentPage.value
+  if (parent && navigationPages.value.some(page => page.id === parent.id)) return parent.id
   const ancestorPath = parentRoute.value?.parent
   if (ancestorPath) {
     const ancestor = navigationPages.value.find(page => matchesPage(page, ancestorPath))
@@ -846,7 +847,6 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
               <template v-for="(widget, index) in pageWidgets" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
                 <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion"
                   :selected-plugin="selectedPlugin" :compact-tables="compactTables"
-                  :show-global-settings="pages.some(page => page.id === 'settings')"
                   :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
                   @changed="refreshSoon" @navigate="navigate" @auth-changed="refreshAuth"
                   @theme-preview="previewTheme" @theme-saved="saveTheme" />

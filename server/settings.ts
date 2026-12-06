@@ -18,8 +18,8 @@ export class SettingsService {
   private readonly sections = new Map<string, Set<SectionContribution>>()
   private readonly changed: () => void
   private readonly root: Page & { tabs: PageTab[] } = {
-    id: 'settings', path: settingsPath, title: '全局设置', icon: 'settings', nav: false, description: settingsDescription,
-    links: [{ label: '返回插件配置', href: '/plugins' }], tabs: [], components: [],
+    id: 'settings', path: settingsPath, title: '全局设置', icon: 'settings', description: settingsDescription,
+    tabs: [], components: [],
   }
 
   constructor(ctx: Context, ui: UiRegistry, changed: () => void = () => {}) {
