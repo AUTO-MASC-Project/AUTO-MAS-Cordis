@@ -74,7 +74,7 @@ function declaredServices(component?: Pick<Component, 'provide' | 'inject'>) {
 type SetupAssets = { yaml: string; lock: SetupLockEntry[]; agreement?: string }
 type AppOptions = { dataDir: string; workspaceRoot?: string; webDir?: string; webOrigin?: string; token?: string; desktopToken?: string; remote?: boolean; headless?: boolean;
   hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean; desktopHost?: DesktopHost;
-  setupAssets?: SetupAssets; sourceSetup?: boolean; listenerSource?: string; primaryServer?: Server;
+  restartRuntime?: () => void; setupAssets?: SetupAssets; sourceSetup?: boolean; listenerSource?: string; primaryServer?: Server;
   startupSignal?: AbortSignal; storageProgress?: (status: StorageStatus) => void;
   listenerSettings?: ListenerSettings; onStorageLocked?: () => Promise<void> }
 
@@ -565,7 +565,36 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     await context.use({ name: 'mas-setup-host', apply(ctx) { ctx.provide('mas.setup-host', setupHost) } })
   }
 
+  function tasksRunning() {
+    return (context.get('mas.runner') as Runner | undefined)?.busy() ||
+      (context.get('mas.scheduler') as Scheduler | undefined)?.busy() ||
+      (context.get('mas.workflow') as WorkflowEngine | undefined)?.busy()
+  }
+
+  function requestRuntimeRestart() {
+    if (!options.restartRuntime) throw new Error('此宿主未提供 Runtime 重启入口')
+    if (setup?.busy || adding.size || hotReloading || restartLease || tasksRunning()) throw new Error('仍有任务或插件操作进行中，请稍后重启')
+    const resume = (context.get('mas.runner') as Runner | undefined)?.pauseStarts()
+    restartLease = setTimeout(options.restartRuntime, 200)
+    context.effect(() => () => resume?.())
+    return { message: '正在重启 Runtime' }
+  }
+
+  const canRestart = (actor?: AccessPrincipal) => !!options.restartRuntime && actor?.role === 'admin'
+  await context.use({ name: 'mas-runtime-control', apply(ctx) {
+    ctx.provide('mas.runtime-control', {
+      canRestart,
+      restart(actor?: AccessPrincipal) {
+        if (!canRestart(actor)) throw new Error('当前账号或宿主不允许重启 Runtime')
+        return requestRuntimeRestart()
+      },
+    })
+  } })
   const pluginManager = {
+    restartForUpdates() {
+      if (!this.list().some(plugin => plugin.pendingVersion)) throw new Error('没有等待重启的插件更新')
+      return requestRuntimeRestart()
+    },
     builtinId: builtinPluginId,
     async retainOptionalBundle() {
       preventSetupReconfiguration()
