@@ -695,15 +695,29 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
   }
 
+  function requestRuntimeRestart() {
+    if (!options.restartRuntime) throw new Error('此宿主未提供 Runtime 重启入口')
+    if (setup?.busy || adding.size || hotReloading || restartLease || tasksRunning()) throw new Error('仍有任务或插件操作进行中，请稍后重启')
+    const resume = (context.get('mas.runner') as Runner | undefined)?.pauseStarts()
+    restartLease = setTimeout(options.restartRuntime, 200)
+    context.effect(() => () => resume?.())
+    return { message: '正在重启 Runtime' }
+  }
+
+  const canRestart = (actor?: AccessPrincipal) => !!options.restartRuntime && (actor?.role === 'admin' || !!getAccess()?.allows(actor, { capability: 'system.manage' }))
+  await context.use({ name: 'mas-runtime-control', apply(ctx) {
+    ctx.provide('mas.runtime-control', {
+      canRestart,
+      restart(actor?: AccessPrincipal) {
+        if (!canRestart(actor)) throw new Error('当前账号或宿主不允许重启 Runtime')
+        return requestRuntimeRestart()
+      },
+    })
+  } })
   const pluginManager = {
     restartForUpdates() {
-      if (!options.restartRuntime) throw new Error('此宿主未提供 Runtime 重启入口')
-      if (setup?.busy || adding.size || hotReloading || restartLease || tasksRunning()) throw new Error('仍有任务或插件操作进行中，请稍后重启')
       if (!this.list().some(p => p.pendingVersion)) throw new Error('没有等待重启的插件更新')
-      const resume = (context.get('mas.runner') as Runner | undefined)?.pauseStarts()
-      restartLease = setTimeout(options.restartRuntime, 200)
-      context.effect(() => () => resume?.())
-      return { message: '正在重启 Runtime' }
+      return requestRuntimeRestart()
     },
     builtinId: builtinPluginId,
     async retainOptionalBundle() {
