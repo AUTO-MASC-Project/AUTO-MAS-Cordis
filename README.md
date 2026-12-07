@@ -14,6 +14,8 @@
 [下载桌面版](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) · [快速开始](#快速开始) · [功能一览](#功能一览) · [用 AI 写插件](#用-ai-编写你自己的插件) · [开发文档](docs/development.md)
 
 </div>
+> [!WARNING]
+> AUTO-MASC 仍然再积极开发中，可能会有破坏性变更和缺失的专项适配。
 
 ---
 
