@@ -5,14 +5,22 @@ import { confirmHistoryOwnership, historyOwnershipCandidates } from './hosted-ru
 import { primaryAccountId, type WebAuth } from './auth.ts'
 import type { Account, Script } from './execution.ts'
 import { columns, field, store, text, ui } from './features.ts'
-import type { Component, Input } from './ui.ts'
+import type { SettingsService } from './settings.ts'
+import type { Component, Input, Page } from './ui.ts'
 
-const accessPath = '/access'
+const accessPath = '/settings/accounts'
+const settingsAccessPath = '/settings/access'
 const accountPath = `${accessPath}/users`
 const presetPath = `${accessPath}/levels`
 const guestPath = `${accessPath}/guest`
+const historyPath = `${accessPath}/history`
 const manage = { capability: 'access.manage' } as const
 const password = field('password', '密码', { kind: 'password', required: true })
+
+function accessSubpage(path: string) {
+  const match = /^(?:\/settings\/accounts|\/access)(?:\/(guest|history(?:\/[\w-]+)?|levels\/[1-5]|users\/[\w-]+))?$/u.exec(path)
+  return match && (match[1] ?? '')
+}
 
 function readPassword(input: Input) {
   if (typeof input.password !== 'string' || !input.password) throw new Error('请输入密码')
@@ -181,9 +189,10 @@ export function registerAccessPages(ctx: Context) {
     'access.routes.revoke': (input: Input) => access.setRouteGrant(requireAccount(input), text(input, 'routeId', '页面'), false),
   }
   const guards = (handlers: object) => Object.fromEntries(Object.keys(handlers).map(key => [key, manage]))
-  registry.scope(ctx, {
-    id: 'access', path: accessPath, title: '账号与权限', icon: 'settings',
-    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: '/access/history', label: '旧历史归属' }],
+  const page: Page = {
+    id: 'access', path: accessPath, title: '账号与权限', icon: 'settings', nav: false, parent: settingsAccessPath,
+    parentNavFallback: true,
+    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: historyPath, label: '旧历史归属' }],
     components: [
       { type: 'table', title: '登录账号', query: 'access.accounts', columns: [
         { key: 'username', label: '用户名' }, { key: 'levelName', label: '等级' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },
@@ -194,30 +203,41 @@ export function registerAccessPages(ctx: Context) {
         columns: columns(['level', '等级'], ['name', '名称'], ['permissions', '允许的操作'], ['scope', '账号范围']),
         rowActions: [{ label: '编辑等级', href: `${presetPath}/{level}` }] },
     ],
-  }, queries, actions, { page: manage, queries: guards(queries), actions: guards(actions) })
+  }
+  registry.scope(ctx, page, queries, actions, { page: manage, queries: guards(queries), actions: guards(actions) })
+  ctx.inject(['mas.settings'], scope => {
+    const settings = scope.get('mas.settings') as SettingsService
+    settings.section(scope, 'access', { title: '服务与访问', components: [
+      { type: 'choices', title: '访问控制', items: [{ label: page.title, href: accessPath, access: manage }] },
+    ] })
+  })
 
-  registry.pageRoutes(ctx, path => {
-    const presetLevel = /^\/access\/levels\/([1-5])$/u.exec(path)
+  registry.pageRoutes(ctx, requested => {
+    const subpage = accessSubpage(requested)
+    if (subpage === null) return
+    if (!subpage) return page
+    const path = `${accessPath}/${subpage}`
+    const presetLevel = /^levels\/([1-5])$/u.exec(subpage)
     if (presetLevel) {
       const preset = access.preset(readLevel(presetLevel[1]))
       return { id: 'access-level', path, nav: false, parent: accessPath, title: `${preset.level} 级 · ${preset.name}`,
         description: '修改后立即应用到该等级的所有登录账号。主账号固定为 5 级，并保留账号与权限管理入口。', components: [presetWidget(preset)] }
     }
-    const ownership = /^\/access\/history\/([\w-]+)$/u.exec(path)
+    const ownership = /^history\/([\w-]+)$/u.exec(subpage)
     if (ownership) {
       const account = database.get<Account>('accounts', ownership[1])
       if (!account) return
-      return { id: 'access-history-account', path, nav: false, parent: '/access/history', title: `核对旧历史 · ${account.name}`,
+      return { id: 'access-history-account', path, nav: false, parent: historyPath, title: `核对旧历史 · ${account.name}`,
         components: [{ type: 'table', title: '候选记录', query: 'access.history.records', queryInput: { accountId: account.id },
           columns: columns(['name', '运行名称'], ['started', '开始时间']),
           rowActions: [{ href: '/history/run/{runId}', label: '查看详情' }, { id: 'access.history.confirm', label: '归属此条' }] }] }
     }
-    if (path === '/access/history') {
+    if (path === historyPath) {
       return { id: 'access-history', path, nav: false, parent: accessPath, title: '旧历史归属',
         description: '下表按同一托管下的历史名称匹配缺少账号 ID 的记录。确认后，获授权的用户即可查看该组历史和日志。账号曾改名或复用时，请先核对历史记录。',
         components: [{ type: 'table', title: '待确认的游戏账号', query: 'access.history.candidates',
           columns: columns(['script', '托管'], ['account', '游戏账号'], ['count', '匹配记录数']),
-          rowActions: [{ href: '/access/history/{accountId}', label: '核对记录' }, { id: 'access.history.confirm', label: '确认归属' }] }] }
+          rowActions: [{ href: `${historyPath}/{accountId}`, label: '核对记录' }, { id: 'access.history.confirm', label: '确认归属' }] }] }
     }
     if (path === guestPath) {
       const { enabled, routes } = access.guestSettings()
@@ -233,10 +253,10 @@ export function registerAccessPages(ctx: Context) {
         ],
       }] }
     }
-    const match = /^\/access\/users\/([\w-]+)$/u.exec(path)
+    const match = /^users\/([\w-]+)$/u.exec(subpage)
     const user = match && account(match[1])
     if (!user) return
     return { id: 'access-user', path, nav: false, parent: accessPath, icon: 'settings', title: user.username,
       description: '管理权限等级、登录密码、游戏账号和页面授权。', components: accountWidgets(user.id, access.accountLevel(user.id)) }
-  }, { match: path => /^\/access\/(?:guest|history(?:\/[\w-]+)?|levels\/[1-5]|users\/[\w-]+)$/u.test(path) ? manage : undefined })
+  }, { match: path => accessSubpage(path) === null ? undefined : manage })
 }

@@ -39,11 +39,11 @@ export type Component = {
   queryInput?: Input; initial?: Input; fixed?: Input; submitLabel?: string; successHref?: string
   preview?: 'theme'
   schema?: SchemaNode; initialValue?: unknown
-  items?: { label: string; href: string; description?: string; tag?: string }[]
+  items?: { label: string; href: string; description?: string; tag?: string; access?: AccessRequirement }[]
   columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; visibleWhen?: Field['visibleWhen'] }[]
 }
 export type PageTab = { id: string; label: string; href: string }
-export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; view?: string; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[] }
+export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; parentNavFallback?: true; view?: string; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[] }
 
 export const viewAssetPrefix = '/api/ui/v1/views/'
 const typeScriptModules = new Set(['.ts', '.mts'])
@@ -158,14 +158,25 @@ export class UiRegistry {
       const client = this.clients.get(id)
       if (client && this.allowsClient(client, access)) return `${viewAssetPrefix}${id}/${client.revision}/${client.entry}`
     }
-    const components = page.components.map(component => {
-      if (!component.fields) return component
+    const { parentNavFallback, ...layout } = page
+    if (parentNavFallback && page.parent && !this.resolve(page.parent, access)) {
+      delete layout.parent
+      delete layout.nav
+    }
+    const components = page.components.flatMap(component => {
+      if (component.items?.some(item => item.access)) {
+        const items = component.items.flatMap(({ access: requirement, ...item }) =>
+          !requirement || this.allows(access, requirement) ? [item] : [])
+        if (!items.length) return []
+        component = { ...component, items }
+      }
+      if (!component.fields) return [component]
       const fields = component.fields.map(field => ({
         ...field, editorModule: field.kind ? moduleFor(`builtin:field.${field.kind}`) : undefined,
       }))
-      return { ...component, fields }
+      return [{ ...component, fields }]
     })
-    return { ...page, components, viewModule: moduleFor(page.view) }
+    return { ...layout, components, viewModule: moduleFor(page.view) }
   }
 
   async viewAsset(pathname: string, access?: UiAccess) {
