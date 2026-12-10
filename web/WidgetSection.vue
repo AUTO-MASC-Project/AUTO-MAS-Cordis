@@ -201,6 +201,13 @@ function sourceInputKeys(field: Field) {
   return [...(field.sourceBy ? [field.sourceBy] : []), ...field.sourceInputs ?? []]
 }
 
+function editorInputs(field: Field) {
+  return Object.fromEntries(sourceInputKeys(field).flatMap(key => {
+    const value = sourceValue(key)
+    return value !== undefined && (typeof value !== 'string' || value.trim()) ? [[key, value] as const] : []
+  }))
+}
+
 function previewThemeDraft() {
   if (!themeForm.value) return
   const read = (key: typeof themeKeys[number]) => {
@@ -513,7 +520,7 @@ onUnmounted(() => {
       :class="{ 'query-form': widget.type !== 'form' }" @submit.prevent="submitForm">
       <div class="form-fields">
         <el-form-item v-for="field in visibleFields" :key="field.key" :label="tr(field.label)" :required="field.required" :error="fieldErrors[field.key]"
-          :class="{ 'form-field-wide': ['textarea', 'multiselect', 'json-object', 'maa-task-settings'].includes(field.kind ?? '') }">
+          :class="{ 'form-field-wide': field.editorModule || ['textarea', 'multiselect', 'json-object', 'maa-task-settings'].includes(field.kind ?? '') }">
           <template v-if="field.kind === 'select' || field.kind === 'multiselect'">
             <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" :placeholder="tr('请选择')" :clearable="!field.required"
               :value-on-clear="field.kind === 'select' ? '' : undefined" :loading="Boolean(field.source && loading)"
@@ -535,8 +542,9 @@ onUnmounted(() => {
             <el-button v-if="hasSchema(field)" size="small" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
           </template>
           <PluginFieldEditor v-else-if="field.editorModule" :key="field.editorModule" :entry="field.editorModule"
-            :script-id="sourceText('scriptId')" :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
-            :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)"
+            :script-id="sourceText('scriptId') ?? (widget.action === 'scripts.create' ? sourceText('id') : undefined)"
+            :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
+            :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)" :inputs="editorInputs(field)"
             @change="setField(field, $event)" />
           <template v-else-if="field.kind === 'maa-task-settings'">
             <MaaTaskSettings v-if="sourceText('scriptId')" :script-id="sourceText('scriptId')!"
