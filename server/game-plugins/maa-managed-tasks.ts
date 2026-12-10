@@ -30,7 +30,7 @@ const client: FieldSpec = {
 }
 const stageField: FieldSpec = { key: 'stage', label: '关卡（留空使用当前或上次关卡）', kind: 'text', value: '' }
 const medicineField: FieldSpec = { key: 'medicine', label: '理智药上限', kind: 'number', value: 0, min: 0, max: 9999 }
-const seriesField: FieldSpec = { key: 'series', label: '连战倍率（−1 保持，0 自动）', kind: 'number', value: 1, min: -1, max: 6 }
+const seriesField: FieldSpec = { key: 'series', label: '连战倍率（−1 保持，0 自动）', kind: 'number', value: 1, min: -1, max: 10 }
 const taskSpecs: TaskSpec[] = [
   { key: 'StartUp', label: '开始唤醒', fields: [enable, client,
     { key: 'start_game_enabled', label: '自动启动游戏', kind: 'boolean', value: true, legacyValue: false },

@@ -46,6 +46,11 @@ watch(stageServer, async (server, _, onCleanup) => {
   }
 })
 
+function fieldMaximum(field: TaskField) {
+  if (field.key !== 'series' || !stageServer.value) return field.max
+  return Math.min(field.max ?? 10, ['Official', 'Bilibili'].includes(stageServer.value) ? 10 : 6)
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -124,7 +129,7 @@ function updateField(task: Task, field: TaskField, value: unknown) {
             <ElSwitch v-if="field.kind === 'boolean'" :aria-label="field.label" :model-value="fieldValue(task, field) === true"
               :disabled="draft === null" @update:model-value="updateField(task, field, $event)" />
             <ElInputNumber v-else-if="field.kind === 'number'" :aria-label="field.label" :model-value="Number(fieldValue(task, field))"
-              :min="field.min" :max="field.max" :disabled="draft === null" controls-position="right" @update:model-value="updateField(task, field, $event)" />
+              :min="field.min" :max="fieldMaximum(field)" :disabled="draft === null" controls-position="right" @update:model-value="updateField(task, field, $event)" />
             <ElSelect v-else-if="field.kind === 'select'" :aria-label="field.label" :model-value="fieldValue(task, field)"
               :disabled="draft === null" @update:model-value="updateField(task, field, $event)">
               <ElOption v-for="option in field.options" :key="`${typeof option.value}:${option.value}`" :label="option.label" :value="option.value" />
