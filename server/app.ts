@@ -155,7 +155,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   function registrationFor(request: IncomingMessage) {
     if (!registrationKey || auth.configuration().configured) return
     const trusted = !viaHttpsProxy(request) && auth.bearer(request)
-    const peer = request.socket.remoteAddress?.replace(/^::ffff:/iu, '')
+    const peer = request.socket.remoteAddress
     const local = fresh && newDataDirectory && !options.remote && !webOrigin && !tokenAdmin
       && !!peer && isLoopback(peer) && !Object.keys(request.headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-'))
     return { tokenRequired: !trusted && !local }

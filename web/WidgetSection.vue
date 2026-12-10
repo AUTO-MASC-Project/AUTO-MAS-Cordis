@@ -551,7 +551,7 @@ onUnmounted(() => {
           <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="inputText(field)" :label="field.label" :directory="field.directory" @update:model-value="setField(field, $event)" />
           <el-input v-else :model-value="inputText(field)" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
             :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" @update:model-value="setField(field, $event)" />
-          <p v-if="field.hint" class="field-hint">{{ field.hint }}</p>
+          <p v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</p>
         </el-form-item>
       </div>
       <div v-if="widget.action || widget.query" class="form-actions">

@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net'
 import type { AdapterCatalog } from '../adapters.ts'
 import { webUiListeningFormat } from '../lifecycle-logs.ts'
 import { registerPaths } from '../paths.ts'
+import { listenerHostname } from '../runtime-listener.ts'
 import { UiRegistry } from '../ui.ts'
 import { ThemeService } from '../theme.ts'
 import { store } from '../features.ts'
@@ -26,9 +27,8 @@ export default function createFeature({ dataDir, publish }: FeatureRuntime): Fea
       }))
       ctx.provide('mas.theme', new ThemeService(store(ctx), publish))
       ctx.inject(['mas.ui'], nested => registerPaths(nested, dataDir))
-      ctx.on('mas/web-listening', ({ address, family, port }) => {
-        const host = family === 'IPv6' ? `[${address}]` : address
-        ctx.logger('webui').info(webUiListeningFormat, host, port)
+      ctx.on('mas/web-listening', ({ address, port }) => {
+        ctx.logger('webui').info(webUiListeningFormat, listenerHostname(address), port)
       })
     } },
   }
