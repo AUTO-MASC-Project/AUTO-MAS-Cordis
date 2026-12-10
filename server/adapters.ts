@@ -19,6 +19,8 @@ export type AdapterSpec = {
   prepare?: (input: Input, previous?: Input) => Input | Promise<Input>
   prepareAccount?: (script: Script, input: Input, previous?: Input) => Promise<Input>
   validateAccount?: (script: Script, config: Input) => void | Promise<void>
+  /** Use the linked emulator or Android game instead of the hosting script's static ADB settings. */
+  usesAccountAdbTarget?: (account: Input) => boolean
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
   detailComponents?: (script: Script) => Component[]
   supports?: () => string | undefined

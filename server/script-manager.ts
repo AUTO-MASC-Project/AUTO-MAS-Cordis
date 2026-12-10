@@ -401,24 +401,32 @@ export class ScriptManager {
     const snapshot = structuredClone(script)
     const emulatorId = optionalText(snapshot.emulatorId)
     const gameId = optionalText(snapshot.gameId)
+    let managed = false
+    let gameAdbAddress = ''
     if (emulatorId) {
       const emulator = this.associations.emulators?.()?.get(emulatorId)
       if (!emulator || emulator.enabled === false) throw new Error('关联的模拟器不可用')
       snapshot.emulator = structuredClone(emulator)
       if (managedEmulator(emulator.kind)) {
+        managed = true
         snapshot.emulatorInstance = selectedMumuInstance(snapshot, emulator)
-        delete snapshot.address
-        delete snapshot.adbPath
-        if (record(snapshot.adapterConfig)) {
-          delete snapshot.adapterConfig.address
-          delete snapshot.adapterConfig.adbPath
-        }
       }
     }
     if (gameId) {
       const game = this.associations.games?.()?.get(gameId)
       if (!game || game.enabled === false) throw new Error('关联的游戏不可用')
       snapshot.game = structuredClone(game)
+      if (game.kind === 'adb') gameAdbAddress = optionalText(game.address)
+    }
+    const usesLinkedAdb = (emulatorId || gameAdbAddress) &&
+      this.adapters.get(snapshot.adapter)?.usesAccountAdbTarget?.(record(snapshot.accountConfig) ? snapshot.accountConfig : {})
+    if (managed || usesLinkedAdb) {
+      delete snapshot.address
+      delete snapshot.adbPath
+      if (record(snapshot.adapterConfig)) {
+        delete snapshot.adapterConfig.address
+        delete snapshot.adapterConfig.adbPath
+      }
     }
     return snapshot
   }
