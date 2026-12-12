@@ -234,6 +234,8 @@ export class ScriptManager {
     const gameId = this.linkedId(input, 'gameId', existing?.gameId, this.associations.games?.(), '游戏')
     const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds, runTimesLimit, runIdleMinutes, proxyTimesLimit,
       enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId }
+    // An imported AUTO-MAS record is converted once. After it is saved for a real adapter only the new configuration remains.
+    if (adapter !== 'legacy') delete (script as { legacy?: unknown }).legacy
     if (this.database) return this.database.transaction(async tx => {
       if (existing && JSON.stringify(await tx.get('scripts', id)) !== JSON.stringify(existing)) {
         throw new Error('托管配置已变化，请重新加载后保存')
@@ -319,7 +321,9 @@ export class ScriptManager {
     const configuredScript = plan?.tasks !== undefined ? { ...script, tasks: plan.tasks } : script
     const save = (config: Input) => {
       const args = script.adapter === 'general' ? textList(config.args) : []
-      return persist({ ...shared, args, planId, accountConfig: config, emulatorId, emulatorInstance })
+      const row: Account & { legacy?: unknown } = { ...shared, args, planId, accountConfig: config, emulatorId, emulatorInstance }
+      delete row.legacy
+      return persist(row)
     }
     const saveIfUnchanged = (config: Input) => {
       if (this.database) return save(config)

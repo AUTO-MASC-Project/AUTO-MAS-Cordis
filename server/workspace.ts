@@ -3,6 +3,7 @@ import { proxyDay } from './run-policy.ts'
 import { AdapterCatalog, optionalText, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
+import { legacyDraft } from './migration/convert.ts'
 import { sortByOrder, supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
 import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
 
@@ -76,20 +77,18 @@ function migrationPaths(script?: Script) {
   })
 }
 
-/** Starting values for a migrated entry that was never configured for the adapter now chosen. */
+/** Starting values converted from AUTO-MAS at import time, offered until the entry is first saved for that adapter. */
 function legacyValues(spec: AdapterSpec | undefined, row: object, scope: 'script' | 'account'): Input {
-  const legacy = (row as { legacy?: unknown }).legacy as { type?: unknown; config?: unknown } | undefined
-  if (!spec?.fromLegacy || !legacy || typeof legacy.type !== 'string' || !legacy.config || typeof legacy.config !== 'object') return {}
-  const saved = row as { adapter?: string; adapterConfig?: unknown; accountConfig?: unknown }
-  if (scope === 'script' ? saved.adapter !== 'legacy' && saved.adapterConfig : saved.accountConfig) return {}
-  try { return spec.fromLegacy({ type: legacy.type, config: legacy.config as Input }, scope) } catch { return {} }
+  const draft = legacyDraft(row)
+  if (!spec || !draft) return {}
+  if (scope === 'script' && draft.adapter !== spec.id) return {}
+  return draft.values
 }
 
-function migrationPanel(script?: Script): Component[] {
-  return script && migrationPaths(script).length ? [{
-    type: 'table', title: '旧 MAS 配置路径', query: 'scripts.migrationPaths', queryInput: { id: script.id },
-    columns: [{ key: 'label', label: '配置项' }, { key: 'path', label: '已迁移路径' }],
-  }] : []
+/** A one-line reminder of the paths AUTO-MAS used, shown only while an imported entry still needs its executor. */
+function migrationNote(script?: Script): Component[] {
+  const paths = script?.adapter === 'legacy' ? migrationPaths(script) : []
+  return paths.length ? [{ type: 'text', title: '旧 MAS 记录的路径', text: paths.map(({ label, path }) => `${label}：${path}`).join('\n') }] : []
 }
 
 function associations(ui: UiRegistry, script?: Script): Field[] {
@@ -261,9 +260,9 @@ export function workspace(ctx: Context) {
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
       links: [{ label: '返回', href: parent }, ...(['maafw', 'm9a', 'mss'].includes(adapter) ? [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }] : [])],
-      components: [...migrationPanel(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
+      components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', fields, sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...(script ? { id: script.id } : {}) },
-        initial: script ? initial({ ...legacyValues(spec, script, 'script'), ...script, ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
+        initial: script ? initial({ ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
           emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
@@ -335,7 +334,7 @@ export function workspace(ctx: Context) {
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
         components: [{ type: 'form', title: '账号配置', action: 'accounts.create', fields, sections: [...spec?.accountSections ?? [], ...accountSections],
           fixed: { scriptId: id, ...(account ? { id: account.id } : {}) }, initial: account ? initial({
-            ...legacyValues(spec, account, 'account'), ...account, ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
+            ...account, ...legacyValues(spec, account, 'account'), ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
             note: account.note, remainingDays: account.remainingDays ?? -1, scriptBefore: account.scriptBefore, scriptAfter: account.scriptAfter,
             notifyEnabled: account.notifyEnabled, notifyEmail: account.notifyEmail, notifyServerChan: account.notifyServerChan, notifyWebhook: account.notifyWebhook,
           }, fields) : { name: '新账号' },
@@ -350,7 +349,7 @@ export function workspace(ctx: Context) {
       links: [{ label: '添加账号', href: `${base}/accounts/new`, primary: true }, ...(spec ? [{ label: '编辑托管', href: `${base}/edit` }] : []),
         ...(runnable ? [{ label: '新建运行', href: `/queues/new-run/script/${id}` }] : []),
         ...(canReconfigure ? [{ label: '配置执行插件', href: `${base}/reconfigure` }] : [])],
-      components: [...migrationPanel(script), ...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
+      components: [...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
         rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' },
           { id: 'accounts.move-up', label: '上移' }, { id: 'accounts.move-down', label: '下移' }, { id: 'accounts.copy', label: '复制' },
           { id: 'accounts.delete', label: '删除', confirm: '删除该账号？此操作不能撤销。' }],

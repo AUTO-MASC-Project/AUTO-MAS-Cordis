@@ -24,8 +24,8 @@ export type AdapterSpec = {
   accountTags?: (config: Input, account: Input) => AccountTag[] | Promise<AccountTag[]>
   parseTaskLog?: TaskLogParser
   /**
-   * Maps the original AUTO-MAS configuration kept on a migrated script or account to this adapter's form values.
-   * Offered as the starting values when the user reconfigures a migrated entry. Return only fields you can map with confidence;
+   * Maps an original AUTO-MAS script or account configuration to this adapter's form values. Called once while importing;
+   * the host saves the result through `prepare`/`prepareAccount`, or offers it in the editor when that validation fails. Return only fields you can map with confidence;
    * never return credentials the original stored in plain text unless the field is a secret one.
    */
   fromLegacy?: (legacy: { type: string; config: Input }, scope: 'script' | 'account') => Input
