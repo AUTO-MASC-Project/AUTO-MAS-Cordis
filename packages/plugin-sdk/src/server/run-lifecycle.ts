@@ -1,1 +1,1 @@
-export { type RunOptions, type RunProcessInput } from '../../../../server/run-lifecycle.ts'
+export { NonRetryableError, type RunOptions, type RunProcessInput, type AdapterTaskEvent, type RunResult, type ResultSection, type LogObserver, type RunNotice, type TaskLogParser, type TaskDetail, type TaskProgressValue } from '../../../../server/run-lifecycle.ts'

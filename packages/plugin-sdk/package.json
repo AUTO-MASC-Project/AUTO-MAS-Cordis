@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/plugin-sdk",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Public server contracts and WebUI components for AUTO-MASC plugins",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -72,6 +72,10 @@
     "./server/process": {
       "types": "./dist/types/packages/plugin-sdk/src/server/process.d.ts",
       "import": "./dist/server/process.js"
+    },
+    "./server/queue-extensions": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/queue-extensions.d.ts",
+      "import": "./dist/server/queue-extensions.js"
     },
     "./server/replay-artifacts": {
       "types": "./dist/types/packages/plugin-sdk/src/server/replay-artifacts.d.ts",
