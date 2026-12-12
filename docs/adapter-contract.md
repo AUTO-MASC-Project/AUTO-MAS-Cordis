@@ -128,6 +128,18 @@ options.notice?.({ key: 'sanity-low', title: '理智将尽', text: '剩余 1/210
 
 通用脚本支持：配置文件路径加每账号配置来源（运行前换入账号配置，运行后保存并还原原配置）、日志文件跟随、追踪进程、成败日志的关键字与正则匹配、推送日志，以及从 JSON 模板导入。实现见 `server/general-extras.ts` 与 `server/general-result.ts`。
 
+## 9. 配置表单分组
+
+- 字段可声明 `section`，同名字段在托管或账号表单中合成一张可折叠卡片，卡片顺序取第一个声明它的字段。用 `scriptSections`、`accountSections` 为卡片补充 `description` 和默认 `collapsed`，适配器的声明优先于宿主默认值。
+- 宿主自带的卡片：托管表单为「基本信息、专项配置、关联设备、运行限制」，账号表单为「基本信息、登录凭证、专项配置、运行设备、前后脚本、单独通知」。未声明 `section` 的专项字段归入「专项配置」。账号、密码、服务器、UID 等登录信息放入「登录凭证」。
+- 覆盖档案、JSON 计划、调试和自动更新等少用的分组默认折叠。字段少于 5 个的表单可以不分组。
+- 字段组件（`editorModule`）的 `mount(element, context)` 可调用 `context.render({ blocks })`，由宿主用控制台组件绘制 `task-list`（可拖动排序并开关的任务）、`fields`（分组设置）、`notice` 和 `actions`。类型见 `web/plugin-field-kit.ts`，示例见 BetterGI 的一条龙队列。旧宿主没有 `render` 时应显示升级提示。
+
+## 10. 原版配置导入
+
+- `fromLegacy(legacy, scope)` 只在导入原版 AUTO-MAS 数据时调用一次。宿主经 `prepare`、`prepareAccount` 保存结果，校验失败（例如本机缺少程序）时把结果作为编辑页的初始值，首次保存后丢弃。
+- 原始配置不入库，编辑页不再读取旧配置。只返回能确定映射的字段，不返回明文凭据。
+
 ## 数据归属
 
 | 内容 | 谁保管 |
