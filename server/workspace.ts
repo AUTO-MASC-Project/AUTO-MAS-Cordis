@@ -4,7 +4,7 @@ import { AdapterCatalog, optionalText, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { sortByOrder, supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
-import { UiRegistry, type Component, type Field, type Input, type Page } from './ui.ts'
+import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
 
 type EditorValue = string | number | boolean | string[]
 
@@ -37,6 +37,20 @@ function initial(input: Input, fields: Field[]): Record<string, EditorValue> {
 }
 
 const basic: Field[] = [{ key: 'name', label: '托管名称', required: true }]
+/** Puts fields that do not name their own section into `title`. Adapter fields keep the sections they declare. */
+const inSection = (title: string, fields: Field[]): Field[] => fields.map(field => field.section ? field : { ...field, section: title })
+const scriptSections: FormSection[] = [
+  { title: '基本信息' }, { title: '专项配置', description: '执行插件读取的路径和运行选项。' },
+  { title: '关联设备', description: '运行时使用的模拟器、实例和游戏。' },
+  { title: '运行限制', description: '超时、重试和每日次数，留空沿用专项默认值。', collapsed: true },
+]
+const accountSections: FormSection[] = [
+  { title: '基本信息' }, { title: '专项配置', description: '这个账号运行的内容，留空时继承托管配置。' },
+  { title: '登录凭证', description: '切换账号所需的登录信息，已保存的密码不会回显。' },
+  { title: '运行设备', description: '留空时继承托管配置。' },
+  { title: '前后脚本', description: '每次运行前后执行的本机脚本。', collapsed: true },
+  { title: '单独通知', description: '额外发给这个账号的运行结果通知。', collapsed: true },
+]
 /** The three run limits every adapter shares. The adapter's own defaults show as hints, not as saved values. */
 function runtimeFields(spec?: AdapterSpec): Field[] {
   const attempts = spec?.runDefaults?.attempts
@@ -240,13 +254,15 @@ export function workspace(ctx: Context) {
   function editor(path: string, adapter: string, script?: Script): Page | undefined {
     const spec = adapters.get(adapter)
     if (!spec) return undefined
-    const fields = [...basic, ...spec.scriptFields, ...associations(ui, script), ...runtimeFields(spec)]
+    const runtime = runtimeFields(spec)
+    const fields = [...inSection('基本信息', [...basic, ...runtime.filter(field => field.key === 'enabled')]), ...inSection('专项配置', spec.scriptFields),
+      ...inSection('关联设备', associations(ui, script)), ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
       links: [{ label: '返回', href: parent }, ...(['maafw', 'm9a', 'mss'].includes(adapter) ? [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }] : [])],
       components: [...migrationPanel(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
-        type: 'form' as const, title: '托管配置', action: 'scripts.create', fields, fixed: { adapter, ...(script ? { id: script.id } : {}) },
+        type: 'form' as const, title: '托管配置', action: 'scripts.create', fields, sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...(script ? { id: script.id } : {}) },
         initial: script ? initial({ ...legacyValues(spec, script, 'script'), ...script, ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
           emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
@@ -296,21 +312,28 @@ export function workspace(ctx: Context) {
           ? { ...field, label: '账号单独使用的模拟器', hint: '留空时继承托管配置。' } : field)
         : []
       const fields: Field[] = [
-        { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' },
-        { key: 'note', label: '备注说明', kind: 'textarea', hint: '仅用于自己查看，例如账号用途或到期时间。' },
-        { key: 'remainingDays', label: '剩余天数', kind: 'number', default: -1, hint: '-1 表示不限。每天首次成功运行后减 1，减到 0 时该账号不再参与调度。' },
-        { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', hint: '开启后，这个账号的运行结果会额外发给下面填写的收件人，不影响全局通知渠道。' },
-        { key: 'notifyEmail', label: '通知邮箱', hint: '需启用 SMTP 邮件通知插件，使用它配置的发件服务器。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-        { key: 'notifyServerChan', label: 'Server 酱 SendKey', kind: 'password', hint: '需启用 Server 酱通知插件。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-        { key: 'notifyWebhook', label: 'Webhook 目标编号', hint: '填写 Webhook 通知插件中已配置目标的编号。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-        { key: 'scriptBefore', label: '任务前脚本', hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
-        { key: 'scriptAfter', label: '任务后脚本', hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
-        ...savedLoginField, ...adapterFields, ...deviceFields,
-        ...(spec?.usesPlan ? [{ key: 'planId', label: '任务计划', kind: 'select', source: 'accounts.plans' }] : []),
-        { key: 'enabled', label: '参与调度', kind: 'boolean', default: true },
+        ...inSection('基本信息', [
+          { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' },
+          { key: 'remainingDays', label: '剩余天数', kind: 'number', default: -1, hint: '-1 表示不限。每天首次成功运行后减 1，减到 0 时该账号不再参与调度。' },
+          { key: 'note', label: '备注说明', kind: 'textarea', hint: '仅用于自己查看，例如账号用途或到期时间。' },
+          { key: 'enabled', label: '参与调度', kind: 'boolean', default: true },
+        ]),
+        ...inSection('登录凭证', savedLoginField), ...inSection('专项配置', [...adapterFields,
+          ...(spec?.usesPlan ? [{ key: 'planId', label: '任务计划', kind: 'select', source: 'accounts.plans' }] : [])]),
+        ...inSection('运行设备', deviceFields),
+        ...inSection('前后脚本', [
+          { key: 'scriptBefore', label: '任务前脚本', hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
+          { key: 'scriptAfter', label: '任务后脚本', hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
+        ]),
+        ...inSection('单独通知', [
+          { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', hint: '开启后，这个账号的运行结果会额外发给下面填写的收件人，不影响全局通知渠道。' },
+          { key: 'notifyEmail', label: '通知邮箱', hint: '需启用 SMTP 邮件通知插件，使用它配置的发件服务器。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+          { key: 'notifyServerChan', label: 'Server 酱 SendKey', kind: 'password', hint: '需启用 Server 酱通知插件。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+          { key: 'notifyWebhook', label: 'Webhook 目标编号', hint: '填写 Webhook 通知插件中已配置目标的编号。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+        ]),
       ]
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
-        components: [{ type: 'form', title: '账号配置', action: 'accounts.create', fields,
+        components: [{ type: 'form', title: '账号配置', action: 'accounts.create', fields, sections: [...spec?.accountSections ?? [], ...accountSections],
           fixed: { scriptId: id, ...(account ? { id: account.id } : {}) }, initial: account ? initial({
             ...legacyValues(spec, account, 'account'), ...account, ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
             note: account.note, remainingDays: account.remainingDays ?? -1, scriptBefore: account.scriptBefore, scriptAfter: account.scriptAfter,

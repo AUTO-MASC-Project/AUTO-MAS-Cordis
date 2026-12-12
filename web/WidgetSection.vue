@@ -74,6 +74,32 @@ const applicableFields = computed(() => (props.widget.fields ?? []).filter(field
   return controllingValue === rule.equals
 }))
 const visibleFields = computed(() => applicableFields.value.filter(field => fieldOptions[field.key] !== null))
+type FieldGroup = { id: string; title?: string; description?: string; fields: Field[] }
+// Sections follow the first field that names them; `widget.sections` only adds descriptions. Unsectioned fields stay first.
+const fieldGroups = computed<FieldGroup[]>(() => {
+  const groups = new Map<string, FieldGroup>([['', { id: '', fields: [] }]])
+  for (const field of visibleFields.value) {
+    const title = field.section?.trim() ?? ''
+    if (!groups.has(title)) {
+      const declared = props.widget.sections?.find(section => section.title === title)
+      groups.set(title, { id: title, title, description: declared?.description, fields: [] })
+    }
+    groups.get(title)!.fields.push(field)
+  }
+  return [...groups.values()].filter(group => group.fields.length)
+})
+// The first declaration of a title wins, so an adapter's own section settings override the host defaults listed after them.
+const collapsedSections = reactive<Record<string, boolean>>(Object.fromEntries([...props.widget.sections ?? []].reverse()
+  .map(section => [section.title, section.collapsed === true])))
+function sectionOpen(group: FieldGroup) {
+  return !group.title || !collapsedSections[group.id] || group.fields.some(field => fieldErrors[field.key])
+}
+function sectionFilled(group: FieldGroup) {
+  return group.fields.filter(field => {
+    const value = fieldValue(field)
+    return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '' && value !== false
+  }).length
+}
 const fieldSources = computed(() => applicableFields.value.filter(field => field.source))
 const dependentSourcesReady = computed(() => fieldSources.value.every(field =>
   !field.sourceBy || (field.kind === 'json-object' ? fieldSchemas[field.key] : fieldOptions[field.key]) !== undefined || Boolean(fieldValue(field))))
@@ -521,8 +547,15 @@ onUnmounted(() => {
     </form>
     <el-form v-else-if="widget.type === 'form' || (widget.query && widget.fields?.length)" label-position="top" class="schema-form"
       :class="{ 'query-form': widget.type !== 'form' }" @submit.prevent="submitForm">
-      <div class="form-fields">
-        <el-form-item v-for="field in visibleFields" :key="field.key" :label="tr(field.label)" :required="field.required" :error="fieldErrors[field.key]"
+      <div v-for="group in fieldGroups" :key="group.id" :class="group.title ? 'form-section' : 'form-section-plain'" :data-mas-surface="group.title ? 'card' : undefined">
+        <button v-if="group.title" type="button" class="form-section-header" :aria-expanded="sectionOpen(group)"
+          @click="collapsedSections[group.id] = sectionOpen(group)">
+          <ArrowRight class="form-section-chevron" aria-hidden="true" />
+          <span class="form-section-title"><strong>{{ tr(group.title) }}</strong><small v-if="group.description">{{ tr(group.description) }}</small></span>
+          <span v-if="!sectionOpen(group)" class="form-section-summary">{{ sectionFilled(group) }} / {{ group.fields.length }} 项已填写</span>
+        </button>
+      <div v-show="sectionOpen(group)" class="form-fields">
+        <el-form-item v-for="field in group.fields" :key="field.key" :label="tr(field.label)" :required="field.required" :error="fieldErrors[field.key]"
           :class="{ 'form-field-wide': field.editorModule || ['textarea', 'multiselect', 'json-object', 'maa-task-settings'].includes(field.kind ?? '') }">
           <template v-if="field.kind === 'select' || field.kind === 'multiselect'">
             <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" :placeholder="tr('请选择')" :clearable="!field.required"
@@ -564,6 +597,7 @@ onUnmounted(() => {
             :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" @update:model-value="setField(field, $event)" />
           <p v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</p>
         </el-form-item>
+      </div>
       </div>
       <div v-if="widget.action || widget.query" class="form-actions">
         <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ tr(widget.submitLabel ?? (widget.action ? '提交' : '查询')) }}</el-button>

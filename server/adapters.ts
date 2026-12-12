@@ -6,13 +6,18 @@ import type { RunPolicy } from './run-policy.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import { generalExtras, withGeneralExtras } from './general-extras.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
-import type { Component, Field, Input, UiRegistry } from './ui.ts'
+import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
 
 export type AccountTag = { text: string; tone?: 'info' | 'primary' | 'success' | 'warning' }
 
 export type AdapterSpec = {
   id: string; title: string; description: string; group?: string; icon?: string
   scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
+  /**
+   * Descriptions and initial collapse state for the sections named by `scriptFields` / `accountFields` (`Field.section`).
+   * Fields without a section are shown under the host's「专项配置」section.
+   */
+  scriptSections?: FormSection[]; accountSections?: FormSection[]
   hostedScriptFields?: readonly string[]
   hostedAccountFields?: readonly string[]
   /** Public display labels for the account list. Omit credentials and private configuration. */

@@ -26,6 +26,13 @@ export interface Field {
   ordered?: boolean
   hint?: string
   visibleWhen?: { key: string; equals: FieldValue }
+  section?: string
+}
+
+export interface FormSection {
+  title: string
+  description?: string
+  collapsed?: boolean
 }
 
 export interface RowAction {
@@ -106,6 +113,7 @@ export interface Widget {
   binaryDownload?: boolean
   result?: boolean
   preview?: 'theme'
+  sections?: FormSection[]
 }
 
 export interface Page {

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { FieldValue } from './api'
+import PluginFieldKit from './PluginFieldKit.vue'
+import { isKitSpec, type KitSpec } from './plugin-field-kit'
 
 const props = defineProps<{
   entry: string; scriptId?: string; accountId?: string; businessOnly: boolean; modelValue: string
@@ -9,11 +11,18 @@ const props = defineProps<{
 const emit = defineEmits<{ change: [value: string] }>()
 const host = ref<HTMLElement>()
 const error = ref('')
+const kit = shallowRef<KitSpec>()
 let disposed = false
 const context = () => ({
   scriptId: props.scriptId, accountId: props.accountId, businessOnly: props.businessOnly, modelValue: props.modelValue,
   inputs: props.inputs,
   onChange: (value: string) => { if (!disposed) emit('change', value) },
+  /** Draws console components below the editor's own element. Passing `undefined` clears them. */
+  render: (spec?: KitSpec) => {
+    if (disposed) return
+    if (spec !== undefined && !isKitSpec(spec)) throw new TypeError('render 需要 { blocks: [...] }')
+    kit.value = spec
+  },
 })
 type Editor = { update(context: ReturnType<typeof context>): void; dispose(): void }
 let editor: Editor | undefined
@@ -42,6 +51,7 @@ onBeforeUnmount(() => {
 <template>
   <el-alert v-if="error" :title="error" type="error" :closable="false" />
   <div ref="host" class="plugin-field-host" />
+  <PluginFieldKit v-if="kit" :spec="kit" />
 </template>
 
 <style scoped>

@@ -1,0 +1,21 @@
+/**
+ * Blocks a plugin field editor can ask the console to draw through `context.render(spec)`.
+ * The console renders them with its own components, so plugin editors match the rest of the console without bundling a UI library.
+ */
+export type KitTask = { id: string; label: string; enabled: boolean; description?: string }
+export type KitOption = string | { label: string; value: string | number }
+export type KitField = {
+  key: string; label: string; kind: 'text' | 'number' | 'boolean'
+  options?: KitOption[]; min?: number; max?: number; maxLength?: number; hint?: string; placeholder?: string
+}
+export type KitBlock =
+  | { type: 'task-list'; title?: string; description?: string; items: KitTask[]; onChange(items: KitTask[]): void }
+  | { type: 'fields'; title?: string; description?: string; collapsed?: boolean; fields: KitField[]
+    values: Record<string, string | number | boolean | undefined>; onChange(values: Record<string, unknown>, valid: boolean): void }
+  | { type: 'notice'; text: string; tone?: 'info' | 'warning' | 'error' | 'success' }
+  | { type: 'actions'; items: { label: string; onClick(): void; disabled?: boolean; loading?: boolean; primary?: boolean }[] }
+export type KitSpec = { blocks: KitBlock[] }
+
+export function isKitSpec(value: unknown): value is KitSpec {
+  return !!value && typeof value === 'object' && Array.isArray((value as KitSpec).blocks)
+}
