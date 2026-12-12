@@ -8,14 +8,14 @@
   {
     "id": "baah",
     "name": "@auto-mas/auto-mas-plugin-adapter-baah",
-    "version": "0.2.2",
-    "integrity": "sha512-VljoOd2Y/2aB2XL7Dpccp0JVSXaIyTPqq4jqgEmn/rnv2DYF3I5fdVz1cry0pmu+AmWtpgkGuZnA6l8ArzKkdw=="
+    "version": "0.2.5",
+    "integrity": "sha512-6o/Xm0NsR6OrzKhyyoiDzH42GaLeyfxJ9uyVG2Zn+9An4ACu9jkvqTbr64fx0hAZf/XBPZ4suxBukybr9LGG3g=="
   },
   {
     "id": "bettergi",
     "name": "@auto-mas/auto-mas-plugin-adapter-bettergi",
-    "version": "0.2.2",
-    "integrity": "sha512-cwcbinIDSQdaF/bXGa/mOAVc8ED07XB7D40LNSN8iXXAsuFdYjbAUULJJfIL+46iLXlpWimTmezVaAuT6q24WA=="
+    "version": "0.2.5",
+    "integrity": "sha512-/v4JO3QfsvNVAkMdstAOEr4+vei9rgU2m55vUol8fJJxigFXLqYVmMmW7F2v01Sqn9c6QrrhRqP0g6zwhPOlUg=="
   },
   {
     "id": "blockly",
@@ -68,8 +68,8 @@
   {
     "id": "hsr",
     "name": "@auto-mas/auto-mas-plugin-adapter-hsr",
-    "version": "0.2.2",
-    "integrity": "sha512-HhYMXiISSsNoluJjtmjKVwfLCDavq5oKf+HIxuk023Ke7kdrejYbxw5g1ghAZCSYXshwRPzQQBlXWS68v9lwXA=="
+    "version": "0.2.5",
+    "integrity": "sha512-84yudrfd02pswfHuo1zestVPbleSk6IO5qCQ3Zkm+oKyyixtXCSKOecMfzNL+svJk+FqNIvOG5Jyl3ohosUNMQ=="
   },
   {
     "id": "logger",
@@ -80,14 +80,14 @@
   {
     "id": "m9a",
     "name": "@auto-mas/auto-mas-plugin-adapter-m9a",
-    "version": "0.2.2",
-    "integrity": "sha512-krWcnqypYtanXiqyR9FLSzAgZOv01QD0w3KHHFd1sl3G+JXgrFdPVjn0nQS+sV1XP9xM1bOJ/1sDOQZ332haUA=="
+    "version": "0.2.5",
+    "integrity": "sha512-Cbq8I+wxqFPCUcWQ0fyT+ydpyleD8vCQPn1gNCa78Xi+clPnqXMoQ1lffra4pmoFEz91N8zcsPVr3AwxIBA67Q=="
   },
   {
     "id": "maa",
     "name": "@auto-mas/auto-mas-plugin-adapter-maa",
-    "version": "0.2.3",
-    "integrity": "sha512-mcFUrb++cQd4yhL6UHs7ML8VnsoVrzTIRGzTBuN4LGd3PRPT48tW1h1Dtfp78NxMLfWJpHX9W0sh+8JBR+pTdA=="
+    "version": "0.2.6",
+    "integrity": "sha512-WShtN1jqHzw2F02zuNCXgbfe6cz1T0BME5d7PN/OcVrI6s1cP3jRdMxATTv88kA+Dkb/yS9D8oEAJWaC2lNgqA=="
   },
   {
     "id": "maa-updates",
@@ -98,14 +98,14 @@
   {
     "id": "maaend",
     "name": "@auto-mas/auto-mas-plugin-adapter-maaend",
-    "version": "0.1.3",
-    "integrity": "sha512-0rZt4wvPEA6VY6xA9hyDYjQlpbHh40tbDZsZVHe4NKRbHmo+Ke52osv0A4lcipT8hpORDBFrW11EaQrdpgB60Q=="
+    "version": "0.1.6",
+    "integrity": "sha512-bvtAp55ETBbw6ASmD6vfct6+spuiyQVlUTZl9K0kBdyZDlJdS5ARDBkxpk9BWgBHG7ypSRB6XMB7D4DL83EemQ=="
   },
   {
     "id": "maafw",
     "name": "@auto-mas/auto-mas-plugin-adapter-maafw",
-    "version": "0.2.3",
-    "integrity": "sha512-jx2Fa3gDGGF0GI37e+1XiIlkoxPy1r+IFM6KB3zcnBb1zRWMfoRhvFUuyVCj2mPs16q0kLh33lBVVCRcboN1Lg=="
+    "version": "0.2.6",
+    "integrity": "sha512-MT0gnLsKL4EcYZ/PbB7njEt6xRrA+WcjUXpgSMPmCA+LciGr6aXWpPIBsMN7+e3OjMcriEqODTkc9GLuuDVBnA=="
   },
   {
     "id": "maafw-projects",
@@ -128,8 +128,8 @@
   {
     "id": "mss",
     "name": "@auto-mas/auto-mas-plugin-adapter-mss",
-    "version": "0.2.2",
-    "integrity": "sha512-ab9h5msuQAl9FTxCv4IXESAmFoc5Nj7wSDRtNjQaJwgfu8nOHQ7pJEGTPj163OdUACercIdYx2vQvAzytCvbPw=="
+    "version": "0.2.5",
+    "integrity": "sha512-oG93xtaQ4uIUUGFJ3GE5HPSgr6/OaGb62q5EGDsUsOxCMcBLkq0r/iUsxHsUZ5e71Lkfwx2FKMcdm9EAv3XK7g=="
   },
   {
     "id": "node-module",
@@ -188,14 +188,14 @@
   {
     "id": "oknte",
     "name": "@auto-mas/auto-mas-plugin-adapter-oknte",
-    "version": "0.2.2",
-    "integrity": "sha512-OSUJ8EKy2VZKvjrDcgx1+Ol0rxRVD1ZhjsSFELhTOOvwkxSU9F705QoqLrHYc72pei55TRuqYl25ImrFfRDXcQ=="
+    "version": "0.2.5",
+    "integrity": "sha512-rV0qQAVddz58OqwIpoYtURRlQWP0Ln7R9rLMvSaTbaxKgAwAfLQK2MKmPkRL8g9PDQU4pQKDJGSyl04kcrHSKA=="
   },
   {
     "id": "okww",
     "name": "@auto-mas/auto-mas-plugin-adapter-okww",
-    "version": "0.2.2",
-    "integrity": "sha512-RXLL6Yoo9NQecIikV+gkRsD3oottsvyQ+3cLh683Srx1fqwzQiGU9bPfi/G0ix6OgHpmEfYu4jebGc4PkM34Ag=="
+    "version": "0.2.5",
+    "integrity": "sha512-8Dpr8ytk+eR66GRvzvj8bzPmqwehP+dJxyqjd6tN/7+sC9MfWfzFCqKNs6bTEcMokyJkvQr4GFd9jl/0y8TL0w=="
   },
   {
     "id": "settings",
@@ -206,8 +206,8 @@
   {
     "id": "src",
     "name": "@auto-mas/auto-mas-plugin-adapter-src",
-    "version": "0.1.3",
-    "integrity": "sha512-l3qK/H2Vvzw70nmcxWvk0BQGgFsoMiMQvIGGAkGLU2RCXSwBjjQABQKuTyy7r30f2k2YoSk8nxdmmqcOfk535g=="
+    "version": "0.1.6",
+    "integrity": "sha512-vJg4KjTcFRMaFpYMXlmMkSnHdRgVxWgSTvGDcN4Su5OBrPx40IfFIL0TJe9j/Uwzevn+4MIRtzNDUCPuY1M2tQ=="
   },
   {
     "id": "storage-mongodb",
@@ -248,7 +248,7 @@
   {
     "id": "zenless",
     "name": "@auto-mas/auto-mas-plugin-adapter-zenless",
-    "version": "0.2.2",
-    "integrity": "sha512-0+bPchGowevoEfHXKU9OaxkC3Iadjplx3T6FD/0HLnzG+Gs4NCYAozMyWECXJwgNnTaQw2t6mDBdOmvtCy3VSg=="
+    "version": "0.2.5",
+    "integrity": "sha512-rOPgGerw6hg9WI11+krd8Qm4xj6dG3vKSjcl8hk87aKUMFNTMmXEe418yLZu/zWwdjlbamoDIbBrGdQNyGqdHA=="
   }
 ]
