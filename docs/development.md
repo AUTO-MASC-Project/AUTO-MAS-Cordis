@@ -353,7 +353,7 @@ export default {
 
 `mas.scripts` 管理保存的托管、账号及运行快照。通过 `scripts.run` 提交 `overrides.config` 或 `overrides.params` 可覆盖本次参数，系统保留保存的配置。明日方舟托管可在独立的「MAA 更新」插件配置运行前或运行后使用 `maa update --batch` 更新 MaaCore 和资源，两项默认关闭。
 
-Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺序保证的扩展可使用 `mas/before-script` 和 `mas/after-script`，后置钩子运行时设备锁仍然有效。旧的 `mas/run-finished` 在结束阶段和结果落库后触发。
+Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺序保证的扩展可使用 `mas/before-script` 和 `mas/after-script`，后置钩子运行时设备锁仍然有效。旧的 `mas/run-finished` 在结束阶段和结果落库后触发。专项适配上报动作和结果的约定见[专项适配契约](adapter-contract.md)。
 
 在「新建托管」中选择「Node.js 工作流节点」，填写本机模块和 JSON 输入，可加入队列或工作流。手工添加的模块以 AUTO-MASC 后端账户的权限运行，应使用受信任的本机代码。
 
@@ -481,3 +481,19 @@ npm run test:browser
 浏览器测试可以用 `MAS_BROWSER_EXECUTABLE` 指向已安装的 Chromium 或 Edge。它使用临时数据目录，验证纯浏览器脚本执行以及桌面、平板和窄屏布局。
 
 Windows 桌面安装和覆盖升级的验收流程见桌面项目。 [桌面项目](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop)
+
+## 队列扩展与调度事件
+
+插件可以在队列编辑页追加自己的字段，宿主只负责保存和校验，不解释含义。
+
+- `mas.queue-extensions`：`register([{ key, label, kind, options, default, min, max, hint, group, visibleWhen }])`，返回注销函数。`key` 要带插件前缀；值保存在队列的 `extensions` 中，插件卸载后原值保留。类型从 `@auto-mas/plugin-sdk/server/queue-extensions` 导入。
+- 队列自带 `scriptBefore` / `scriptAfter`：队列开始前、结束后各运行一次，后置脚本在任务失败时也运行。脚本失败只发通知（`mas/queue-script-failed`），不中断队列。账号同名字段含义相同，按文件后缀选择启动方式，细节见 `server/user-scripts.ts`。
+- `mas/scheduler-idle`：所有队列与运行都结束时触发，带 `cancelled`（最后一个队列是否被用户停止）。电源动作等“全部做完之后”的功能订阅它。
+- `mas/queue-finished`：每个队列结束时触发。
+- `Scheduler.upcoming()`：返回接下来会自动触发的队列时间（每周时段与间隔，不含启动触发），供唤醒等功能使用。
+
+电源动作与定时唤醒由 `plugin-desktop-session` 实现，以 Windows 为主：Linux 与 macOS 的关机、重启、睡眠尽力支持，其余（macOS 休眠、非 Windows 的定时唤醒、原版的“重启自身”）未做。
+
+## 运行历史的占用与清理
+
+运行历史不设次数、天数或大小上限，也不自动清理。运行记录与它的 OBS 失败回放视为同一份数据：「运行历史」页显示两者合计的占用，由用户手动删除单条记录，或按“多少天前”批量清理已结束的运行；删除记录时回放文件一并删除，仍在运行的任务不能删除。实现见 `server/history-storage.ts`。
