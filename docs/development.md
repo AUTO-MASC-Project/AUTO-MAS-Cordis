@@ -132,7 +132,7 @@ npm run plugin:new -- hello
 | `MAS_PORT_RANGE` | 覆盖起始端口占用后继续尝试的端口数。显式设置 `MAS_PORT` 时，省略此变量表示固定端口 |
 | `MAS_IPV6_ONLY` | 监听地址为 `::` 时，`1` 仅接受 IPv6，`0` 在系统支持时同时接受 IPv4 和 IPv6 |
 | `MAS_DATA_DIR` | SQLite 和本地插件目录，可以显式指定独立的测试配置 |
-| `MAS_WORK_ROOTS` | 允许浏览的后端目录，用系统路径列表分隔符连接 |
+| `MAS_WORK_ROOTS` | 允许浏览的后端目录，用系统路径列表分隔符连接。未设置时包含用户目录、数据目录、工作目录、Program Files，Windows 上还包含所有本地盘符 |
 | `MAS_TOKEN` | 设置 Runtime 直接访问地址的管理令牌，可作为 Bearer 凭据 |
 | `MAS_WEB_ORIGIN` | HTTPS 反向代理的访问地址，例如 `https://mas.example.com`。需要启用控制台账号认证 |
 | `MAS_HEADLESS=1` | 保留调度和健康检查，关闭 Web 控制台 |

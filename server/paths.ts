@@ -27,7 +27,9 @@ function isAllowed(name: string, filters: string[]) {
 
 function defaultRoots(dataDir: string) {
   if (process.env.MAS_WORK_ROOTS) return process.env.MAS_WORK_ROOTS.split(delimiter).map(value => value.trim()).filter(Boolean)
-  return [homedir(), dataDir, process.cwd(), process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+  // Windows installs often live outside the profile (for example D:\BetterGI), so every local drive is browsable.
+  const drives = process.platform === 'win32' ? [...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map(letter => `${letter}:\\`) : []
+  return [...drives, homedir(), dataDir, process.cwd(), process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
     .filter((value): value is string => Boolean(value))
 }
 
@@ -113,12 +115,12 @@ export class PathWorkspace {
     const expected = comparable(input.name)
     const seen = new Set<string>()
     const matches = new Map<string, Entry>()
-    const queue = [...new Set((await this.roots()).map(root => root.path))].map(path => ({ path, remaining: dirname(path) === path ? 0 : 4 }))
+    const queue = [...new Set((await this.roots()).map(root => root.path))].map(path => ({ path, remaining: dirname(path) === path ? 2 : 4 }))
     const deadline = Date.now() + 1200
     let scannedEntries = 0
     let scannedDirectories = 0
     let limited = false
-    const full = () => scannedDirectories >= 256 || scannedEntries >= 12000 || matches.size >= 30 || Date.now() >= deadline
+    const full = () => scannedDirectories >= 512 || scannedEntries >= 12000 || matches.size >= 30 || Date.now() >= deadline
     for (let index = 0; index < queue.length; index++) {
       if (full()) { limited = true; break }
       const { path, remaining } = queue[index]

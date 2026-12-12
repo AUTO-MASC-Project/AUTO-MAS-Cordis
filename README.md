@@ -147,7 +147,7 @@ Runtime 默认从本机 `127.0.0.1:5141` 开始监听，遇到占用时依次尝
 | `MAS_TOKEN` | Web 访问令牌 |
 | `MAS_WEB_ORIGIN` | HTTPS 反向代理的访问地址 |
 | `MAS_DATA_DIR` | 数据目录，默认 `~/.cordis-mas` |
-| `MAS_WORK_ROOTS` | 允许在界面中浏览的目录列表 |
+| `MAS_WORK_ROOTS` | 允许在界面中浏览的目录列表，Windows 默认包含所有本地盘符 |
 | `MAS_HEADLESS=1` | 只运行后台调度，不提供 Web 界面 |
 
 ## 常见问题
