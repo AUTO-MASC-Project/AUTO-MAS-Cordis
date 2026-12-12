@@ -1,4 +1,5 @@
 import type { Adapter, Script } from './execution.ts'
+import type { RunPolicy } from './run-policy.ts'
 import type { WorkflowContext } from './workflow-model.ts'
 
 export type RunOutcome = 'success' | 'error' | 'cancelled'
@@ -22,6 +23,10 @@ export type RunStageEvent = {
   sequence: number
   stage: RunStage
   taskLabel?: string
+  /** Stable key of an adapter-task, see AdapterTaskEvent.id. */
+  taskId?: string
+  progress?: TaskProgressValue
+  detail?: TaskDetail
   status: RunStageStatus
   at: string
   message?: string
@@ -34,6 +39,12 @@ export type RunOptions = {
   report?: ReportStage
   started?: (message?: string) => void
   output?: (value: unknown) => void
+  /** Reports one adapter action. Invalid events are dropped and logged. Optional so old hosts and tests keep working. */
+  task?: (event: AdapterTaskEvent) => void
+  /** Reports how the run ended. The last valid call wins. Throws on an invalid report. */
+  result?: (report: RunResult) => void
+  /** Sends a notice while the script is still running. Deduplicated by `key` and capped per run. */
+  notice?: (notice: RunNotice) => void
   launchProcess?: (input: RunProcessInput, options: RunOptions) => Promise<void>
 }
 
@@ -44,6 +55,10 @@ export type TargetRunOptions = Pick<RunOptions, 'signal' | 'log' | 'report'> & {
 
 export type RunnerLifecycle = {
   taskLogParser?: (adapter: string) => TaskLogParser | undefined
+  /** Defaults for attempts and idle minutes when the script leaves them unset. */
+  runDefaults?: (adapter: string) => Partial<RunPolicy> | undefined
+  logObserver?: (adapter: string) => ((script: Readonly<Script>) => LogObserver) | undefined
+  notice?: (event: RunNoticeEvent) => void
   startsPaused?: () => boolean
   snapshot?: (script: Script) => Script
   resourceKeys?: (script: Script) => string[]
@@ -54,11 +69,56 @@ export type RunnerLifecycle = {
   stage?: (event: RunStageEvent) => void
 }
 
-export type TaskLogParser = (line: string) => {
+export type TaskProgressValue = { current: number; total?: number }
+export type TaskDetail = Record<string, string | number | boolean>
+
+/** One step of an adapter's own ordered work, shown in history and the scheduler. */
+export type AdapterTaskEvent = {
+  /** Stable key for dedup, statistics and notifications. Defaults to `label`. */
+  id?: string
   label: string
-  status: 'started' | 'completed' | 'failed' | 'cancelled'
+  status: 'started' | 'completed' | 'failed' | 'skipped' | 'cancelled'
   at?: string
-} | undefined
+  message?: string
+  progress?: TaskProgressValue
+  detail?: TaskDetail
+}
+
+/** Pure line parser. Return nothing for lines that are not task markers. */
+export type TaskLogParser = (line: string, context?: { script: Readonly<Script> }) => AdapterTaskEvent | AdapterTaskEvent[] | undefined
+
+/**
+ * Outcome as the adapter understands it. It never changes `Run.status`: throw to fail a run.
+ * `incomplete` means the script ended without error but did not do everything it was asked to.
+ */
+export type RunResult = {
+  outcome: 'completed' | 'incomplete' | 'failed'
+  summary?: string
+  /** `suppress` tells the host the adapter has already notified the user. */
+  notify?: 'default' | 'suppress'
+  fields?: Record<string, string | number | boolean>
+  /** Free-form detail such as drops or remaining sanity. Rendered by the host with no game knowledge. */
+  sections?: ResultSection[]
+}
+
+export type ResultSection = { title: string; rows: { label: string; value: string | number | boolean }[] }
+
+/**
+ * Per-run state machine for adapters that learn about results from their own log. The host feeds every
+ * log line and asks for the summary once at the end, so nothing depends on the capped stored log.
+ */
+export type LogObserver = {
+  line(text: string): void
+  finish(outcome: RunOutcome): RunResult | undefined
+}
+
+/** Throw this from an adapter when trying again cannot help, for example a configuration mistake. The host then skips the remaining attempts. */
+export class NonRetryableError extends Error {
+  readonly retryable = false
+}
+
+export type RunNotice = { key: string; title: string; text: string; failed?: boolean }
+export type RunNoticeEvent = RunNotice & { runId: string; name: string; scriptId: string; accountId?: string; adapter: string; at: string }
 
 declare module 'cordis' {
   interface Events {
@@ -67,5 +127,6 @@ declare module 'cordis' {
     'mas/before-script'(script: Readonly<Script>, options: RunOptions): void | Promise<void>
     'mas/after-script'(script: Readonly<Script>, options: RunOptions, outcome: RunOutcome): void | Promise<void>
     'mas/run-stage'(event: Readonly<RunStageEvent>): void | Promise<void>
+    'mas/run-notice'(event: Readonly<RunNoticeEvent>): void | Promise<void>
   }
 }

@@ -9,7 +9,7 @@ import { forAccount, targetsFor, type Account, type Script } from './execution.t
 import type { Feature } from './features.ts'
 import { mergeHostedMaaSettings, readHostedMaaSettings } from './game-plugins/maa-managed-tasks.ts'
 import { starwardSettings } from './starward.ts'
-import { Store } from './storage.ts'
+import { Store, type Row } from './storage.ts'
 import { mumuIndex, selectedMumuInstance, type EmulatorProfile, type GameProfile } from './targets.ts'
 import type { Field, Input } from './ui.ts'
 
@@ -52,6 +52,14 @@ function object(value: unknown, label: string): Input {
 function timeout(value: number) {
   if (!Number.isInteger(value) || value < 1 || value > 86400) throw new Error('超时必须为 1 到 86400 秒')
   return value
+}
+
+/** Blank means "not set". Anything else must be a whole number in range. */
+function optionalWhole(value: unknown, label: string, min: number, max: number): number | undefined {
+  if (value == null || value === '') return undefined
+  const number = Number(value)
+  if (!Number.isInteger(number) || number < min || number > max) throw new Error(`${label}必须是 ${min} 到 ${max} 的整数`)
+  return number
 }
 
 async function checkFile(path: string, label: string, directory = false) {
@@ -144,6 +152,12 @@ function executionParameters(adapter: string, value: unknown): Pick<Script, 'arg
   return result
 }
 
+/** Rows without an order keep their stored position after those that have one. */
+export function sortByOrder<T extends { order?: number }>(rows: T[]): T[] {
+  return rows.map((row, index) => ({ row, index })).sort((left, right) =>
+    (left.row.order ?? Number.MAX_SAFE_INTEGER) - (right.row.order ?? Number.MAX_SAFE_INTEGER) || left.index - right.index).map(entry => entry.row)
+}
+
 export class ScriptManager {
   private readonly store: Store
   private readonly adapters: AdapterCatalog
@@ -204,6 +218,9 @@ export class ScriptManager {
     const values = pickFields(input, spec.scriptFields)
     const adapterConfig = spec.prepare ? await spec.prepare(values, existing?.adapter === adapter ? existing.adapterConfig : undefined) : values
     const timeoutSeconds = input.timeoutSeconds == null || input.timeoutSeconds === '' ? undefined : timeout(Number(input.timeoutSeconds))
+    const runTimesLimit = optionalWhole(input.runTimesLimit, '运行次数上限', 1, 99)
+    const runIdleMinutes = optionalWhole(input.runIdleMinutes, '日志超时', 0, 9999)
+    const proxyTimesLimit = optionalWhole(input.proxyTimesLimit, '每日代理次数上限', 0, 9999)
     const id = existing?.id ?? randomUUID()
     const emulatorId = this.linkedId(input, 'emulatorId', existing?.emulatorId, this.associations.emulators?.(), '模拟器')
     const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
@@ -215,7 +232,7 @@ export class ScriptManager {
       if (emulatorInstance === undefined) throw new Error('请选择模拟器实例')
     }
     const gameId = this.linkedId(input, 'gameId', existing?.gameId, this.associations.games?.(), '游戏')
-    const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds,
+    const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds, runTimesLimit, runIdleMinutes, proxyTimesLimit,
       enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId }
     if (this.database) return this.database.transaction(async tx => {
       if (existing && JSON.stringify(await tx.get('scripts', id)) !== JSON.stringify(existing)) {
@@ -248,7 +265,32 @@ export class ScriptManager {
     if (input.loginAccount !== undefined && typeof input.loginAccount !== 'string') throw new Error('登录账号必须是文本')
     const loginAccount = input.loginAccount === undefined ? account?.loginAccount : optionalText(input.loginAccount) || undefined
     const enabled = input.enabled === undefined ? account?.enabled ?? true : input.enabled !== false
-    const shared = { ...account, id, scriptId, name, loginAccount, enabled }
+    if (input.note !== undefined && typeof input.note !== 'string') throw new Error('备注必须是文本')
+    const note = input.note === undefined ? account?.note : optionalText(input.note).slice(0, 500) || undefined
+    const remainingDays = input.remainingDays === undefined ? account?.remainingDays : optionalWhole(input.remainingDays, '剩余天数', -1, 9999)
+    const pathField = (key: 'scriptBefore' | 'scriptAfter', label: string) => {
+      const value = input[key]
+      if (value === undefined) return account?.[key]
+      if (typeof value !== 'string' || value.length > 1000) throw new Error(`${label}必须是不超过 1000 字的路径`)
+      return value.trim() || undefined
+    }
+    const scriptBefore = pathField('scriptBefore', '任务前脚本')
+    const scriptAfter = pathField('scriptAfter', '任务后脚本')
+    const text = (key: 'notifyEmail' | 'notifyServerChan' | 'notifyWebhook', label: string) => {
+      const value = input[key]
+      if (value === undefined) return account?.[key]
+      if (typeof value !== 'string' || value.length > 300) throw new Error(`${label}必须是不超过 300 字的文本`)
+      return value.trim() || undefined
+    }
+    const notifyEmail = text('notifyEmail', '通知邮箱')
+    if (notifyEmail && !/^[^\s@,;]+@[^\s@,;]+$/u.test(notifyEmail)) throw new Error('通知邮箱格式无效')
+    if (input.notifyEnabled !== undefined && typeof input.notifyEnabled !== 'boolean') throw new Error('账号通知开关必须为布尔值')
+    const notifyEnabled = input.notifyEnabled === undefined ? account?.notifyEnabled : input.notifyEnabled
+    // The key field is write-only in the form, so a blank means "keep". Turning the account's notifications off drops it.
+    const notifyServerChan = notifyEnabled === false ? undefined : input.notifyServerChan === '' ? account?.notifyServerChan : text('notifyServerChan', 'Server 酱 SendKey')
+    const notifyWebhook = text('notifyWebhook', 'Webhook 目标')
+    const shared = { ...account, id, scriptId, name, loginAccount, enabled, note, remainingDays, scriptBefore, scriptAfter,
+      notifyEnabled, notifyEmail, notifyServerChan, notifyWebhook }
     const spec = this.adapters.get(script.adapter)
     const planId = spec?.usesPlan ? optionalText(input.planId) : ''
     const plan = planId ? this.store.get('plans', planId) : undefined
@@ -348,6 +390,63 @@ export class ScriptManager {
       }
       this.store.put<Account>('accounts', { ...account, accountConfig: config })
     })
+  }
+
+  private requireIdle(scriptId: string, what: string) {
+    if (this.store.list<Row & { status: string; scriptId: string }>('runs').some(run => run.status === 'running' && run.scriptId === scriptId)) {
+      throw new Error(`${what}正在运行，请先停止`)
+    }
+  }
+
+  /** Removes a hosted script and its accounts. Refused while it runs or a queue still lists it. */
+  deleteScript(id: string) {
+    const script = this.requireScript(id)
+    this.requireIdle(id, `托管「${script.name}」`)
+    const queues = this.store.list<Row & { name: string; items?: Array<{ scriptId: string }>; scriptIds?: string[] }>('queues')
+      .filter(queue => queue.items?.some(item => item.scriptId === id) || queue.scriptIds?.includes(id))
+    if (queues.length) throw new Error(`托管「${script.name}」仍被队列使用：${queues.map(queue => queue.name).join('、')}。请先从队列中移除`)
+    for (const account of this.listAccounts(id)) this.store.remove('accounts', account.id)
+    this.store.remove('scripts', id)
+  }
+
+  deleteAccount(id: string) {
+    const account = this.getAccount(id)
+    if (!account) throw new Error('账号不存在')
+    this.requireIdle(account.scriptId, `账号「${account.name}」所属托管`)
+    this.store.remove('accounts', id)
+  }
+
+  /** Duplicates a script with its accounts. Run counters and last results start fresh in the copy. */
+  copyScript(id: string) {
+    const script = this.requireScript(id)
+    const copy = this.store.put('scripts', { ...structuredClone(script), id: randomUUID(), name: `${script.name} 副本`, order: undefined })
+    for (const account of this.listAccounts(id)) this.store.put('accounts', this.freshAccount(account, copy.id))
+    return copy
+  }
+
+  copyAccount(id: string) {
+    const account = this.getAccount(id)
+    if (!account) throw new Error('账号不存在')
+    return this.store.put('accounts', { ...this.freshAccount(account, account.scriptId), name: `${account.name} 副本`, order: undefined })
+  }
+
+  private freshAccount(account: Account, scriptId: string): Account {
+    const { proxyDay, proxyCount, lastStatus, lastRunAt, ...rest } = structuredClone(account)
+    void [proxyDay, proxyCount, lastStatus, lastRunAt]
+    return { ...rest, id: randomUUID(), scriptId, order: undefined } as Account
+  }
+
+  /** Moves a script or account one place up or down among its siblings (accounts of the same script). */
+  move(collection: 'scripts' | 'accounts', id: string, direction: 'up' | 'down') {
+    const rows: Array<Row & { order?: number }> = collection === 'scripts' ? this.list() : this.listAccounts(this.getAccount(id)?.scriptId)
+    const ordered = sortByOrder(rows)
+    const index = ordered.findIndex(row => row.id === id)
+    if (index < 0) throw new Error(collection === 'scripts' ? '托管不存在' : '账号不存在')
+    const target = index + (direction === 'up' ? -1 : 1)
+    if (target < 0 || target >= ordered.length) return
+    ;[ordered[index], ordered[target]] = [ordered[target], ordered[index]]
+    // Renumber the whole sibling list so ties and gaps never leave the order ambiguous.
+    ordered.forEach((row, place) => { if (row.order !== place + 1) this.store.put(collection, { ...row, order: place + 1 }) })
   }
 
   toggleAccount(id: string, enabled?: boolean) {

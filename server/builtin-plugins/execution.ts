@@ -1,9 +1,12 @@
 import type { AccessPrincipal } from '../access.ts'
+import { describeResult } from '../adapter-contract.ts'
 import type { Input } from '../ui.ts'
 import type { Context } from 'cordis'
 import type { AdapterCatalog } from '../adapters.ts'
 import type { DesktopSession } from '../desktop-session.ts'
-import { Runner } from '../execution.ts'
+import { Runner, type Account, type Run } from '../execution.ts'
+import { applyRun } from '../run-policy.ts'
+import type { MasDatabase } from '../database.ts'
 import { store, text, ui } from '../features.ts'
 import { runStageLabels, runStageStatusLabels } from '../run-lifecycle.ts'
 import { historyAccess } from '../history-access.ts'
@@ -28,9 +31,27 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
       return target
     }
     const logEventFailure = (error: unknown) => ctx.logger('execution').warn(error)
-    const executor = new Runner(store(ctx), publish, run => { void ctx.parallel('mas/run-finished', run).catch(logEventFailure) }, config, {
+    const database = ctx.get('mas.database') as MasDatabase
+    // The account row carries today's counter, remaining days and last verdict, so the host keeps them current.
+    const recordAccount = async (run: Run) => {
+      const accountId = run.accountId
+      if (!accountId) return
+      await database.transaction(async tx => {
+        const account = await tx.get<Account>('accounts', accountId)
+        if (!account) return
+        const next = applyRun(account, run)
+        if (next !== account) await tx.put('accounts', next)
+      })
+    }
+    const executor = new Runner(store(ctx), publish, run => {
+      void recordAccount(run).catch(logEventFailure)
+      void ctx.parallel('mas/run-finished', run).catch(logEventFailure)
+    }, config, {
       startsPaused: isReloading,
       taskLogParser: id => adapters.get(id)?.parseTaskLog,
+      logObserver: id => adapters.get(id)?.observeLog,
+      runDefaults: id => adapters.get(id)?.runDefaults,
+      notice: event => { void ctx.parallel('mas/run-notice', event).catch(logEventFailure) },
       snapshot: script => scripts.prepareRun(script),
       resourceKeys(script) {
         const keys = new Set(games.resourceKeys(script))
@@ -81,14 +102,19 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
         },
         'runs.timeline': async input => {
           const run = await executor.getAsync(text(input, 'id', '任务 ID'))
-          return run?.stages?.map(event => ({ ...event, stageLabel: event.taskLabel ?? runStageLabels[event.stage], statusLabel: runStageStatusLabels[event.status] })) ?? []
+          return run?.stages?.map(event => ({ ...event, stageLabel: event.taskLabel ?? runStageLabels[event.stage], statusLabel: runStageStatusLabels[event.status],
+            ...event.progress ? { progressLabel: event.progress.total === undefined ? String(event.progress.current) : `${event.progress.current}/${event.progress.total}` } : {} })) ?? []
+        },
+        'runs.result': async input => {
+          const result = (await executor.getAsync(text(input, 'id', '任务 ID')))?.result
+          return result ? describeResult(result) : []
         },
         'runs.output': async input => {
           const output = (await executor.getAsync(text(input, 'id', '任务 ID')))?.output
           return output === undefined ? [] : JSON.stringify(output, null, 2).split('\n')
         },
       }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { capability: 'workspace.manage',
-        queries: { 'runs.logs': byRun, 'runs.timeline': byRun, 'runs.output': byRun } })
+        queries: { 'runs.logs': byRun, 'runs.timeline': byRun, 'runs.output': byRun, 'runs.result': byRun } })
     })
   } } }
 }

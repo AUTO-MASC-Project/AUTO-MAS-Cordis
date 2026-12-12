@@ -41,7 +41,7 @@ export function filterRunHistory(rows: Row[], { scriptId, accounts, accountIds, 
     rows = rows.filter(row => typeof row.accountId === 'string' && typeof row.scriptId === 'string' && owners.get(row.accountId) === row.scriptId)
   }
   return queryRows(rows, { where, orderBy: { started: 'desc' }, offset, limit }).map(row => {
-    const { logs, stages, output, ...summary } = row
+    const { logs, stages, output, result, ...summary } = row
     return summary
   })
 }
@@ -130,7 +130,7 @@ export class Store {
       conditions.push("json_extract(value, '$.status') = ?")
       params.push(status)
     }
-    return this.db.prepare(`SELECT json_remove(value, '$.logs', '$.stages', '$.output') AS summary
+    return this.db.prepare(`SELECT json_remove(value, '$.logs', '$.stages', '$.output', '$.result') AS summary
       FROM entries WHERE ${conditions.join(' AND ')}
       ORDER BY ${started} DESC, rowid DESC LIMIT ? OFFSET ?`)
       .all(...params, limit, offset).map(row => JSON.parse(String(row.summary)))

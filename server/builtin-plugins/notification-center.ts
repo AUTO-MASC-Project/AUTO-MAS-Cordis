@@ -1,5 +1,7 @@
 import type { Context } from 'cordis'
-import { NotificationService } from '../notifications/service.ts'
+import { accountRoutes, noticeNotification, queueNotification, runNotification } from '../notifications/digest.ts'
+import type { Account } from '../execution.ts'
+import { NotificationService, type Notification } from '../notifications/service.ts'
 import { store, ui, type Feature, type FeatureRuntime } from '../features.ts'
 import type { Component } from '../ui.ts'
 import type { SettingsService } from '../settings.ts'
@@ -9,13 +11,18 @@ export default function createFeature({ publish }: FeatureRuntime): Feature {
     inject: ['mas.storage-core'], provide: ['mas.notifications'], apply(ctx: Context) {
       const service = new NotificationService(store(ctx), publish)
       ctx.provide('mas.notifications', service)
-      ctx.on('mas/run-finished', run => {
-        void service.dispatch({ id: run.id, type: 'task', title: `托管任务：${run.name}`,
-          text: `${run.name}\n运行结果：${run.status}${run.finished ? `\n结束时间：${run.finished}` : ''}`,
-          failed: run.status === 'error', time: run.finished ?? run.started,
-          payload: { type: 'run.finished', id: run.id, name: run.name, status: run.status, finished: run.finished },
-        })
-      })
+      const send = (notification: Notification | undefined) => { if (notification) void service.dispatch(notification) }
+      // An account can name its own recipients. They get this account's notifications on top of the shared channels.
+      const routed = (notification: Notification | undefined, accountId: string | undefined) => {
+        if (!notification) return undefined
+        const routes = accountId ? accountRoutes(store(ctx).get<Account>('accounts', accountId)) : []
+        return routes.length ? { ...notification, routes } : notification
+      }
+      ctx.on('mas/run-finished', run => send(routed(runNotification(run), run.accountId)))
+      ctx.on('mas/run-notice', event => send(routed(noticeNotification(event), event.accountId)))
+      ctx.on('mas/queue-finished', event => send(queueNotification(event)))
+      ctx.on('mas/queue-script-failed', event => send({ id: `${event.queueId}:${event.label}:${Date.now()}`, type: 'task', failed: true, time: new Date().toISOString(),
+        title: `${event.queueName} ${event.label}失败`, text: event.message, payload: { type: 'queue.script-failed', queueId: event.queueId } }))
       ctx.on('mas/community-signed', notification => { void service.dispatch(notification) })
       ctx.inject(['mas.ui'], scope => {
         const components: Component[] = [{ type: 'table', title: '通知渠道', query: 'notification-center.channels', columns: [

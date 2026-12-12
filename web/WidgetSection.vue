@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowRight, ArrowUp, Download, Files, Refresh, Tickets } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { act, errorMessage, query } from './api'
 import type { Field, FieldValue, Option, RowAction, TableColumn, Widget } from './api'
@@ -458,6 +458,9 @@ async function submitSchema() {
 
 async function runRowAction(action: RowAction, row: Row, index: number) {
   if (activeRowAction.value || !action.id) return
+  if (action.confirm) {
+    try { await ElMessageBox.confirm(action.confirm, action.label, { type: 'warning' }) } catch { return }
+  }
   activeRowAction.value = { action: action.id, index }
   try {
     await invokeAction(action.id, row, action.result)

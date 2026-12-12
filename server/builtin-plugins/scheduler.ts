@@ -2,6 +2,7 @@ import type { Context } from 'cordis'
 import type { MasDatabase } from '../database.ts'
 import type { DesktopSession } from '../desktop-session.ts'
 import { runner, store } from '../features.ts'
+import { QueueExtensions } from '../queue-extensions.ts'
 import { runPages } from '../run-pages.ts'
 import { Scheduler } from '../scheduler.ts'
 import { Schema } from '../schema.ts'
@@ -22,11 +23,15 @@ const schedulerConfig = Schema.intersect([
 ])
 
 export default function createFeature({ consumeSchedulerStartup, publish }: FeatureRuntime): Feature {
-  return { id: 'scheduler', name: '调度中心', description: '一次性任务、队列与工作流调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.database', 'mas.storage-core', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.workflow'], async apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
+  return { id: 'scheduler', name: '调度中心', description: '一次性任务、队列与工作流调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.database', 'mas.storage-core', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.workflow', 'mas.queue-extensions'], async apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
+    ctx.provide('mas.queue-extensions', new QueueExtensions())
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const database = ctx.get('mas.database') as MasDatabase
     const warn = (error: unknown) => ctx.logger('scheduler').warn(error)
     const engine = new Scheduler(store(ctx), runner(ctx), { ...config, changed: publish, database,
+      queueFinished: event => { void ctx.parallel('mas/queue-finished', event).catch(warn) },
+      schedulerIdle: event => { void ctx.parallel('mas/scheduler-idle', event).catch(warn) },
+      scriptFailed: event => { void ctx.parallel('mas/queue-script-failed', event).catch(warn) },
       startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', scripts, validateTarget(script) {
         if (script.executionTarget !== 'desktop-session') return
         const session = ctx.get('mas.desktop-session') as DesktopSession | undefined

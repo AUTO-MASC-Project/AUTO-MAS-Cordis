@@ -12,6 +12,10 @@ type QueueConfig = {
   name: string
   enabled: boolean
   executionTarget: 'desktop-session' | null
+  scriptBefore: string
+  scriptAfter: string
+  extensionFields: ExtensionField[]
+  extensions: Record<string, string | number | boolean>
   desktopEnabled: boolean
   items: QueueItem[]
   triggers: {
@@ -23,6 +27,19 @@ type QueueConfig = {
   nextInterval?: string
 }
 type Option = { label: string; value: string }
+type ExtensionField = { key: string; label: string; kind?: 'text' | 'number' | 'boolean' | 'select'; options?: Option[]; hint?: string
+  min?: number; max?: number; group?: string; visibleWhen?: { key: string; equals: string | number | boolean } }
+
+const extensionGroups = computed(() => {
+  const config = draft.value
+  const groups = new Map<string, ExtensionField[]>()
+  for (const field of config?.extensionFields ?? []) {
+    if (field.visibleWhen && config?.extensions[field.visibleWhen.key] !== field.visibleWhen.equals) continue
+    const name = field.group ?? '扩展设置'
+    groups.set(name, [...groups.get(name) ?? [], field])
+  }
+  return [...groups]
+})
 
 const props = defineProps<{ page: Page; refresh: number }>()
 const emit = defineEmits<{ changed: []; navigate: [path: string] }>()
@@ -115,7 +132,8 @@ async function saveQueue() {
   actionError.value = ''
   try {
     await act('queues.save', { id: config.id || undefined, name: config.name, enabled: config.enabled,
-      items: config.items, triggers: config.triggers, executionTarget: config.executionTarget })
+      items: config.items, triggers: config.triggers, executionTarget: config.executionTarget,
+      scriptBefore: config.scriptBefore, scriptAfter: config.scriptAfter, extensions: config.extensions })
     emit('changed')
     emit('navigate', '/queues/manage')
   } catch (error) {
@@ -259,6 +277,35 @@ async function deleteQueue() {
           <el-option label="Windows 桌面分身" value="desktop-session" :disabled="!saved?.desktopEnabled" />
         </el-select>
       </label>
+      <fieldset class="queue-fieldset">
+        <legend>队列脚本</legend>
+        <label class="queue-field">
+          <span>任务前脚本</span>
+          <el-input v-model="draft.scriptBefore" placeholder="留空表示不运行" />
+        </label>
+        <label class="queue-field">
+          <span>任务后脚本</span>
+          <el-input v-model="draft.scriptAfter" placeholder="留空表示不运行" />
+        </label>
+        <span class="queue-hint">前置脚本在队列开始处理第一个任务前运行一次，后置脚本在队列结束后运行一次，即使任务失败也会运行。脚本失败只记录日志，不会中断队列。</span>
+      </fieldset>
+      <fieldset v-for="[group, fields] in extensionGroups" :key="group" class="queue-fieldset">
+        <legend>{{ group }}</legend>
+        <template v-for="field in fields" :key="field.key">
+          <label v-if="field.kind === 'boolean'" class="queue-enabled">
+            <input v-model="draft.extensions[field.key]" type="checkbox" /> {{ field.label }}
+          </label>
+          <label v-else class="queue-field">
+            <span>{{ field.label }}</span>
+            <el-select v-if="field.kind === 'select'" v-model="draft.extensions[field.key]" :aria-label="field.label">
+              <el-option v-for="option in field.options" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
+            <el-input-number v-else-if="field.kind === 'number'" v-model="draft.extensions[field.key] as number" :min="field.min" :max="field.max" />
+            <el-input v-else v-model="draft.extensions[field.key] as string" />
+          </label>
+          <span v-if="field.hint" class="queue-hint">{{ field.hint }}</span>
+        </template>
+      </fieldset>
       <label class="queue-enabled">
         <input v-model="draft.enabled" type="checkbox" /> 启用自动调度
       </label>

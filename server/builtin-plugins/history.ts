@@ -4,8 +4,10 @@ import type { Input } from '../ui.ts'
 import { columns, field, runColumns, runner, store, text, ui } from '../features.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 import { replayDownload, replayReference } from '../replay-artifacts.ts'
+import { clearRuns, historyUsage, removeRun } from '../history-storage.ts'
+import type { MasDatabase } from '../database.ts'
 
-const stageColumns = columns(['sequence', '顺序'], ['stageLabel', '阶段'], ['statusLabel', '状态'], ['at', '发生时间'], ['message', '详情'])
+const stageColumns = columns(['sequence', '顺序'], ['stageLabel', '阶段'], ['statusLabel', '状态'], ['progressLabel', '进度'], ['at', '发生时间'], ['message', '详情'])
 
 function historyBoundary(value: unknown) {
   if (value === undefined) return undefined
@@ -15,7 +17,8 @@ function historyBoundary(value: unknown) {
 }
 
 export default function createFeature({ dataDir, historyQueries }: FeatureRuntime): Feature {
-  return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.storage-core'], apply(ctx) {
+  return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.storage-core', 'mas.database'], apply(ctx) {
+    const database = ctx.get('mas.database') as MasDatabase
     const executor = runner(ctx)
     const data = store(ctx)
     const access = historyAccess(ctx, executor)
@@ -50,19 +53,40 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
       }
       const result = await executor.getAsync(id)
       if (!result) return []
-      const { logs, stages, output, ...summary } = result
+      const { logs, stages, output, result: _verdict, ...summary } = result
       const { name, status, started, finished, error } = result
       const visible = !access.unrestricted(actor) ? { id, name, status, started, finished, error } : summary
       return [{ ...visible, replay: replayReference(data, id) }]
     }
     ui(ctx).scope(ctx, { id: 'history', view: 'builtin:history', title: '运行历史', icon: 'history', description: '检查每次运行的结果和日志', components: [
-      { type: 'table', title: '历史记录', query: 'history.list', columns: runColumns, rowActions: [{ label: '查看详情', href: '/history/run/{id}' }] },
+      { type: 'metrics', title: '历史占用', query: 'history.storage' },
+      { type: 'table', title: '历史记录', query: 'history.list', columns: runColumns, rowActions: [{ label: '查看详情', href: '/history/run/{id}' },
+        { id: 'history.remove', label: '删除', confirm: '删除这条运行记录及其失败回放？此操作不能撤销。' }] },
+      { type: 'form', title: '清理历史', action: 'history.clear', submitLabel: '清理', result: true, fields: [
+        { key: 'days', label: '清理多少天前的记录', kind: 'number', default: 30, hint: '只清理已结束的运行，连同各自的失败回放一并删除。填 0 清理全部已结束的记录。历史不会自动清理。' },
+        { key: 'confirmed', label: '确认清理，删除后不能恢复', kind: 'boolean' }] },
       { type: 'logs', title: '任务日志', query: 'runs.logs', fields: [field('id', '运行记录', { kind: 'select', source: 'history.options' })] },
     ] }, {
       'history.list': listHistory,
+      'history.storage': async () => {
+        const usage = await historyUsage(historyQueries, database, data)
+        const mb = (bytes: number) => (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1) + ' MB'
+        return [{ label: '运行记录', value: usage.runs, detail: usage.oldest ? `最早 ${usage.oldest}` : undefined },
+          { label: '记录与日志', value: mb(usage.recordBytes) }, { label: '失败回放', value: mb(usage.replayBytes) },
+          { label: '合计', value: mb(usage.recordBytes + usage.replayBytes) }]
+      },
       'history.options': async (_input, actor) => (await listHistory({}, actor)).map(run => ({ label: `${run.name} · ${run.started}`, value: run.id })),
-    }, {}, { capability: 'workspace.manage', delegatedRead: { capability: 'history.read' }, queries: {
-      'history.list': listGuard, 'history.options': (_input, actor) => access.listRule(actor),
+    }, {
+      'history.remove': async input => { await removeRun(database, data, dataDir, text(input, 'id', '运行记录')) },
+      'history.clear': async input => {
+        if (input.confirmed !== true) throw new Error('请先确认清理')
+        const days = Number(input.days ?? 30)
+        if (!Number.isInteger(days) || days < 0 || days > 36500) throw new Error('天数必须是 0 到 36500 的整数')
+        const before = days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined
+        return { 已清理: await clearRuns(historyQueries, database, data, dataDir, before) }
+      },
+    }, { capability: 'workspace.manage', delegatedRead: { capability: 'history.read' }, queries: {
+      'history.list': listGuard, 'history.storage': listGuard, 'history.options': (_input, actor) => access.listRule(actor),
     } })
     ui(ctx).pageRoutes(ctx, path => {
       const match = /^\/history\/run\/([\w-]+)$/.exec(path)
@@ -71,6 +95,7 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
       return { id: 'run-detail', path, nav: false, view: 'builtin:history-run', parent: '/history', title: run.name, description: '任务状态与完整运行日志', components: [
         { type: 'table', title: '本次任务', query: 'history.list', queryInput: { id: run.id }, columns: runColumns },
         { type: 'table', title: '运行步骤', query: 'runs.timeline', queryInput: { id: run.id }, columns: stageColumns },
+        ...(run.result ? [{ type: 'logs' as const, title: '专项结果', query: 'runs.result', queryInput: { id: run.id } }] : []),
         ...(run.output === undefined ? [] : [{ type: 'logs' as const, title: '节点输出', query: 'runs.output', queryInput: { id: run.id } }]),
         { type: 'logs', title: '任务日志', query: 'runs.logs', queryInput: { id: run.id } },
       ] }

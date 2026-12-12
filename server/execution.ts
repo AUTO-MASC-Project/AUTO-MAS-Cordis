@@ -3,14 +3,19 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
+import { contractLimits, normalizeNotice, normalizeRunResult } from './adapter-contract.ts'
 import { AdapterProgress, restoreTaskProgress } from './adapter-progress.ts'
+import { accountActive, planTasks, runPolicy, type PlanTasks } from './run-policy.ts'
+import { runUserScript } from './user-scripts.ts'
 import type { MasDatabase, ModelReference } from './database.ts'
 import type { Store, Row, RunStorageQueries } from './storage.ts'
-import { runPhases, type PreparedTargets, type RunOptions, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
+import { runPhases, type PreparedTargets, type RunOptions, type RunResult, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
 import type { WorkflowContext } from './workflow-model.ts'
 
 export type Script = Row & {
   name: string
+  /** Position in lists, set by moving rows up or down. */
+  order?: number
   adapter: string
   command?: string
   args?: string[]
@@ -24,6 +29,15 @@ export type Script = Row & {
   loginAccount?: string
   enabled?: boolean
   timeoutSeconds?: number
+  /** Attempts per run (original RunTimesLimit). Unset uses the adapter default. */
+  runTimesLimit?: number
+  /** Minutes without output before an attempt is stopped (original RunTimeLimit). 0 disables. */
+  runIdleMinutes?: number
+  /** Successful runs per account per day in queue runs (original ProxyTimesLimit). 0 is unlimited. */
+  proxyTimesLimit?: number
+  /** Program the user runs once before this account's first attempt, and after it ends (original ScriptBeforeTask/ScriptAfterTask). */
+  userScriptBefore?: string
+  userScriptAfter?: string
   executionTarget?: 'desktop-session'
   workflow?: WorkflowContext
 }
@@ -39,6 +53,8 @@ export type Run = Row & {
   logs: string[]
   stages?: RunStageEvent[]
   output?: unknown
+  /** What the adapter says about how the run ended, see RunResult. */
+  result?: RunResult
   executionTarget?: Script['executionTarget']
   workflow?: WorkflowContext
 }
@@ -52,7 +68,24 @@ declare module 'cordis' {
 export type Adapter = (script: Script, options: RunOptions) => Promise<void>
 
 export type Account = Row & { name: string; loginAccount?: string; scriptId: string; enabled: boolean; args?: string[]; planId?: string;
-  emulatorId?: string; emulatorInstance?: string }
+  emulatorId?: string; emulatorInstance?: string
+  /** Position in lists, set by moving rows up or down. Unset sorts last. */
+  order?: number
+  /** Free-form remark shown beside the account. */
+  note?: string
+  /** Per-account notification recipients. Used only while `notifyEnabled` is on. */
+  notifyEnabled?: boolean
+  notifyEmail?: string
+  notifyServerChan?: string
+  /** Id of a target set up in the Webhook notification plugin. */
+  notifyWebhook?: string
+  /** User programs run before and after this account's task. */
+  scriptBefore?: string
+  scriptAfter?: string
+  /** Days left on a paid account: -1 or unset is unlimited, 0 skips the account. */
+  remainingDays?: number
+  /** Counter state kept by the host: day key, successful runs that day, last verdict and time. */
+  proxyDay?: string; proxyCount?: number; lastStatus?: string; lastRunAt?: string }
 
 export const accountPlanReference: ModelReference = {
   path: 'planId', target: 'plans', sourceLabel: '账号', targetLabel: '计划',
@@ -60,17 +93,19 @@ export const accountPlanReference: ModelReference = {
 
 export function forAccount(store: Store, script: Script, account: Account): Script {
   if (account.scriptId !== script.id || account.enabled === false) throw new Error('账号已停用或不属于此托管')
+  if (!accountActive(account)) throw new Error(`账号「${account.name}」的剩余天数已用完`)
   const plan = account.planId ? store.get('plans', account.planId) : undefined
   if (account.planId && !plan) throw new Error(`账号「${account.name}」引用的计划「${account.planId}」不存在，请重新选择计划`)
   return { ...script, name: `${script.name} · ${account.name}`, accountId: account.id, accountConfig: account.accountConfig, loginAccount: account.loginAccount,
-    args: [...script.args ?? [], ...account.args ?? []], tasks: plan?.tasks ?? script.tasks,
+    userScriptBefore: account.scriptBefore, userScriptAfter: account.scriptAfter,
+    args: [...script.args ?? [], ...account.args ?? []], tasks: (planTasks(plan as PlanTasks | undefined) as Script['tasks'] | undefined) ?? script.tasks,
     ...(account.emulatorId ? { emulatorId: account.emulatorId, emulatorInstance: account.emulatorInstance } : {}) }
 }
 
 export function targetsFor(store: Store, script: Script): Script[] {
   const accounts = store.list<Account>('accounts').filter(account => account.scriptId === script.id)
   if (!accounts.length) return [script]
-  return accounts.filter(account => account.enabled !== false).map(account => forAccount(store, script, account))
+  return accounts.filter(accountActive).map(account => forAccount(store, script, account))
 }
 
 export function stopProcess(child: ChildProcess): void {
@@ -313,10 +348,13 @@ export class Runner {
       if (run.logs.length > (this.options.logLineLimit ?? 4000)) run.logs.shift()
       this.changed()
     }
-    const report = (stage: RunStageEvent['stage'], status: RunStageEvent['status'], message?: string, taskLabel?: string) => {
+    const report = (stage: RunStageEvent['stage'], status: RunStageEvent['status'], message?: string, taskLabel?: string,
+      extra: Pick<RunStageEvent, 'taskId' | 'progress' | 'detail'> = {}) => {
       const event = Object.freeze({ runId: run.id, scriptId: run.scriptId, adapter: original.adapter,
         sequence: stages.length + 1, stage, status, at: new Date().toISOString(), ...(message ? { message: message.slice(0, 2000) } : {}),
-        ...(taskLabel ? { taskLabel } : {}), ...(run.workflow ? { workflow: run.workflow } : {}) })
+        ...(taskLabel ? { taskLabel } : {}), ...(extra.taskId ? { taskId: extra.taskId } : {}),
+        ...(extra.progress ? { progress: extra.progress } : {}), ...(extra.detail ? { detail: extra.detail } : {}),
+        ...(run.workflow ? { workflow: run.workflow } : {}) })
       stages.push(event)
       const announce = () => {
         this.changed()
@@ -340,15 +378,28 @@ export class Runner {
     let acceptsStart = true
     let outcome: RunOutcome = 'success'
     const parse = this.lifecycle.taskLogParser?.(original.adapter)
-    const tasks = parse && new AdapterProgress(parse, (event, message) => {
+    // Log-driven adapters keep the older layout: complete-script opens after the last task. Others open it on start.
+    const logDriven = !!parse
+    let completeOpened = false
+    const openComplete = () => {
+      if (completeOpened) return
+      completeOpened = true
+      report('complete-script', 'started')
+    }
+    let observer: ReturnType<NonNullable<ReturnType<NonNullable<RunnerLifecycle['logObserver']>>>> | undefined
+    try { observer = this.lifecycle.logObserver?.(original.adapter)?.(original) } catch (error) { log(`专项日志观察器不可用：${String(error)}`) }
+    const notices = new Set<string>()
+    let userBeforeRan = false
+    let userScript: ((path: string | undefined, label: string, signal: AbortSignal) => Promise<void>) | undefined
+    const tasks = new AdapterProgress(parse, ({ id, label, status, message, progress, detail }) => {
       started()
-      report('adapter-task', event.status, message, event.label)
-    })
+      report('adapter-task', status, message, label, { taskId: id, progress, detail })
+    }, original)
     const started = (message?: string) => {
       if (!acceptsStart || progress.phase !== 'start-script') return
       report('start-script', 'completed', message)
       progress.phase = 'complete-script'
-      if (!tasks) report('complete-script', 'started')
+      if (!logDriven) openComplete()
     }
     try {
       report(progress.phase, 'started')
@@ -364,27 +415,79 @@ export class Runner {
       invoked = true
       this.executingScripts.add(run.id)
       this.changed()
-      const adapterOptions: RunOptions = { ...options, started, log: tasks ? line => {
+      const policy = runPolicy(original, this.lifecycle.runDefaults?.(original.adapter))
+      let lastActivity = Date.now()
+      const adapterOptions: RunOptions = { ...options, started, log: line => {
+        lastActivity = Date.now()
         log(line)
-        tasks.line(line)
-      } : log, output: value => {
+        if (logDriven) tasks.line(line)
+        try { observer?.line(line) } catch { /* a summary observer must not interrupt the script */ }
+      }, notice: value => {
+        if (!acceptsStart) return
+        try {
+          const notice = normalizeNotice(value)
+          if (notices.has(notice.key)) return
+          if (notices.size >= contractLimits.noticesPerRun) throw new TypeError(`每次运行最多发送 ${contractLimits.noticesPerRun} 条运行中通知`)
+          notices.add(notice.key)
+          this.lifecycle.notice?.({ ...notice, runId: run.id, name: run.name, scriptId: run.scriptId, accountId: run.accountId,
+            adapter: original.adapter, at: new Date().toISOString() })
+        } catch (error) { log(`运行中通知无效，已忽略：${error instanceof Error ? error.message : String(error)}`) }
+      }, task: event => {
+        if (!acceptsStart) return
+        lastActivity = Date.now()
+        try { tasks.push(event) } catch (error) { log(`专项事件无效，已忽略：${error instanceof Error ? error.message : String(error)}`) }
+      }, result: value => {
+        run.result = normalizeRunResult(value)
+      }, output: value => {
         const encoded = JSON.stringify(value)
         if (encoded === undefined || Buffer.byteLength(encoded) > 64 * 1024) throw new Error('运行结果必须是 64 KiB 以内的 JSON')
         run.output = JSON.parse(encoded)
       } }
-      if (this.lifecycle.execute) await this.lifecycle.execute(script, adapterOptions, adapter)
-      else if (script.executionTarget) throw new Error('任务执行位置不可用')
-      else await adapter(script, adapterOptions)
+      // Failure here only produces a notice. The account still runs, as in the original.
+      userScript = async (path, label, signal) => {
+        const failure = await runUserScript(path, label, { signal, log })
+        if (!failure) return
+        log(failure)
+        adapterOptions.notice?.({ key: `user-script:${label}`, title: `${run.name} ${label}失败`, text: failure, failed: true })
+      }
+      userBeforeRan = true
+      await userScript(original.userScriptBefore, '任务前脚本', signal)
+      signal.throwIfAborted()
+      const invoke = (attempt: RunOptions) => {
+        if (this.lifecycle.execute) return this.lifecycle.execute(script, attempt, adapter)
+        if (script.executionTarget) throw new Error('任务执行位置不可用')
+        return adapter(script, attempt)
+      }
+      // One run may take several attempts. Only the adapter call repeats, the prepared devices stay as they are.
+      for (let attempt = 1; ; attempt++) {
+        const stalled = new AbortController()
+        lastActivity = Date.now()
+        const idleMs = policy.idleMinutes * 60_000
+        const watch = idleMs > 0 ? setInterval(() => {
+          if (Date.now() - lastActivity > idleMs) stalled.abort(new Error(`日志超时：${policy.idleMinutes} 分钟没有新的输出`))
+        }, Math.max(1000, Math.min(15_000, idleMs / 4))) : undefined
+        watch?.unref()
+        try {
+          await invoke({ ...adapterOptions, signal: AbortSignal.any([signal, stalled.signal]) })
+          break
+        } catch (error) {
+          const failure = stalled.signal.aborted && !signal.aborted ? stalled.signal.reason : error
+          if (signal.aborted || attempt >= policy.attempts || (failure as { retryable?: unknown } | undefined)?.retryable === false) throw failure
+          const message = failure instanceof Error ? failure.message : String(failure)
+          log(`第 ${attempt}/${policy.attempts} 次尝试失败：${message}，准备重试`)
+          tasks.interrupt('failed', message)
+        } finally { clearInterval(watch) }
+      }
       signal.throwIfAborted()
       started('执行器已返回结果')
-      if (tasks) report('complete-script', 'started')
+      openComplete()
       report('complete-script', 'completed')
     } catch (error) {
       run.error = error instanceof Error ? error.message : String(error)
       outcome = signal.aborted && (this.hold?.state.runId === run.id || signal.reason?.message === '用户停止任务') ? 'cancelled' : 'error'
-      if (tasks && progress.phase === 'complete-script') {
+      if (progress.phase === 'complete-script') {
         run.error = tasks.interrupt(outcome === 'cancelled' ? 'cancelled' : 'failed', run.error)
-        report('complete-script', 'started')
+        openComplete()
       }
       report(progress.phase, outcome === 'cancelled' ? 'cancelled' : 'failed', run.error)
       if (progress.phase === 'prepare-game') report('start-script', 'skipped')
@@ -404,6 +507,8 @@ export class Runner {
       try {
         report('finish-task', 'started')
         if (invoked) await this.lifecycle.after?.(targets?.script ?? original, options, outcome)
+        // Paired with the before script: it runs once even when the task failed or was cancelled.
+        if (userBeforeRan) await userScript?.(original.userScriptAfter, '任务后脚本', options.signal.aborted ? new AbortController().signal : options.signal)
       } catch (error) {
         failures.push(error instanceof Error ? error.message : String(error))
       }
@@ -419,6 +524,12 @@ export class Runner {
           run.error = message
         }
       } else report('finish-task', 'completed')
+      if (observer && !run.result) {
+        try {
+          const summary = observer.finish(outcome)
+          if (summary) run.result = normalizeRunResult(summary)
+        } catch (error) { log(`专项摘要无效，已忽略：${error instanceof Error ? error.message : String(error)}`) }
+      }
       run.status = outcome
       await writing
     }
@@ -442,7 +553,7 @@ export class Runner {
   }
 
   summary() {
-    return this.list().map(({ logs, stages, output, ...summary }) => summary)
+    return this.list().map(({ logs, stages, output, result, ...summary }) => summary)
   }
 
   async listAsync(): Promise<Run[]> {
@@ -452,7 +563,7 @@ export class Runner {
   }
 
   async summaryAsync() {
-    return (await this.listAsync()).map(({ logs, stages, output, ...summary }) => summary)
+    return (await this.listAsync()).map(({ logs, stages, output, result, ...summary }) => summary)
   }
 
   get pauseState() { return this.hold?.state }

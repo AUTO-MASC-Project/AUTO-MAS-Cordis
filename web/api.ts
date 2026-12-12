@@ -33,6 +33,8 @@ export interface RowAction {
   label: string
   href?: string
   result?: boolean
+  /** Ask the user to confirm with this text before the action runs. */
+  confirm?: string
   visibleWhen?: { key: string; equals: FieldValue }
 }
 

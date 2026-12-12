@@ -1,32 +1,47 @@
-import type { Run } from './execution.ts'
-import type { RunStageEvent, TaskLogParser } from './run-lifecycle.ts'
+import { normalizeTaskEvent } from './adapter-contract.ts'
+import type { Run, Script } from './execution.ts'
+import type { AdapterTaskEvent, RunStageEvent, TaskLogParser } from './run-lifecycle.ts'
 
-type TaskEvent = NonNullable<ReturnType<TaskLogParser>>
-type RecordTask = (event: TaskEvent, message?: string) => void
+export type RecordedTask = AdapterTaskEvent & { id: string }
+type RecordTask = (event: RecordedTask) => void
 
-/** One tracker per script invocation, also used to read logs saved by older runners. */
+/**
+ * One tracker per script invocation. Events arrive either from a log parser or straight from the adapter,
+ * and both take the same path so the timeline cannot tell them apart.
+ */
 export class AdapterProgress {
-  private active?: string
+  private active?: { id: string; label: string }
   private failed?: string
   private stopped?: string
-  private last?: TaskEvent
+  private last?: { id: string; status: string }
 
-  private readonly parse: TaskLogParser
+  private readonly parse?: TaskLogParser
   private readonly record: RecordTask
+  private readonly script?: Readonly<Script>
 
-  constructor(parse: TaskLogParser, record: RecordTask) {
+  constructor(parse: TaskLogParser | undefined, record: RecordTask, script?: Readonly<Script>) {
     this.parse = parse
     this.record = record
+    this.script = script
   }
 
   line(line: string) {
-    let event: TaskEvent | undefined
-    try { event = this.parse(line) } catch { return } // A display parser must not interrupt the child process.
-    if (!event || (event.label === this.last?.label && event.status === this.last.status)) return
-    this.last = event
-    if (event.status === 'started') this.active = event.label
+    if (!this.parse) return
+    let events: AdapterTaskEvent | AdapterTaskEvent[] | undefined
+    try { events = this.parse(line, this.script && { script: this.script }) } catch { return } // A display parser must not interrupt the child process.
+    for (const event of events === undefined ? [] : Array.isArray(events) ? events : [events]) {
+      try { this.push(event) } catch { /* a bad marker is dropped, the run goes on */ }
+    }
+  }
+
+  /** Throws TypeError for an invalid event so direct callers can report it. */
+  push(input: AdapterTaskEvent) {
+    const event = normalizeTaskEvent(input)
+    if (event.id === this.last?.id && event.status === this.last.status) return
+    this.last = { id: event.id, status: event.status }
+    if (event.status === 'started') this.active = { id: event.id, label: event.label }
     else {
-      if (this.active === event.label) this.active = undefined
+      if (this.active?.id === event.id) this.active = undefined
       if (event.status === 'failed') this.failed = event.label
       if (event.status === 'cancelled') this.stopped = event.label
     }
@@ -34,8 +49,8 @@ export class AdapterProgress {
   }
 
   interrupt(status: 'failed' | 'cancelled', message: string, at?: string) {
-    const label = this.active ?? (status === 'failed' ? this.failed ?? this.stopped : this.stopped)
-    if (this.active) this.record({ label: this.active, status, at }, message)
+    const label = this.active?.label ?? (status === 'failed' ? this.failed ?? this.stopped : this.stopped)
+    if (this.active) this.record({ ...this.active, status, at, message })
     return label ? `${label}：${message}` : message
   }
 }
@@ -47,8 +62,8 @@ export function restoreTaskProgress(run: Run, parse: TaskLogParser): Run {
   if (start < 0 || end <= start || run.status === 'running' || stages.some(event => event.stage === 'adapter-task')) return run
   const steps: RunStageEvent[] = []
   const terminal = stages[end]
-  const tracker = new AdapterProgress(parse, ({ label, status, at }, message) => {
-    steps.push({ ...stages[start], stage: 'adapter-task', taskLabel: label, status, at: at ?? '', message })
+  const tracker = new AdapterProgress(parse, ({ id, label, status, at, message, progress, detail }) => {
+    steps.push({ ...stages[start], stage: 'adapter-task', taskLabel: label, taskId: id, status, at: at ?? '', message, progress, detail })
   })
   for (const line of run.logs ?? []) tracker.line(line)
   if (!steps.length) return run

@@ -5,6 +5,7 @@ import type { DesktopSession } from './desktop-session.ts'
 import { optionalText, textList } from './adapters.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { manualScriptQueue, startManualRun } from './manual-run.ts'
+import type { QueueExtensions } from './queue-extensions.ts'
 import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queue } from './queue-config.ts'
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
 import { accountSelectionId, schedulerTargetId } from './scheduler-target.ts'
@@ -35,6 +36,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
   const database = ctx.get('mas.database') as MasDatabase
   const runner = ctx.get('mas.runner') as Runner
   const desktop = () => ctx.get('mas.desktop-session') as DesktopSession | undefined
+  const extensions = () => ctx.get('mas.queue-extensions') as QueueExtensions | undefined
   const getScript = (id: string) => data.get<Script>('scripts', id)
   const getQueue = (id: string) => data.get<Queue>('queues', id)
   function editLink(script: Script, issue?: QueueIssue) {
@@ -125,6 +127,8 @@ export function runPages(ctx: Context, engine: Scheduler) {
       if (id && !queue) throw new Error('队列不存在')
       return { id, name: queue?.name ?? '', enabled: queue?.enabled !== false, items: queue ? queueItems(queue) : [],
         executionTarget: queue?.executionTarget ?? null, desktopEnabled: process.platform === 'win32' && !!desktop(),
+        scriptBefore: queue?.scriptBefore ?? '', scriptAfter: queue?.scriptAfter ?? '',
+        extensionFields: extensions()?.fields() ?? [], extensions: extensions()?.read(queue?.extensions) ?? {},
         triggers: queueTriggers(queue ?? { id: '', name: '' }), running: queue ? engine.running(id) : false,
         nextInterval: queue ? await engine.nextInterval(queue) : undefined }
     },
@@ -214,13 +218,22 @@ export function runPages(ctx: Context, engine: Scheduler) {
         throw new Error('队列执行位置无效')
       }
       const executionTarget = input.executionTarget === undefined ? existing?.executionTarget : input.executionTarget ?? undefined
+      const script = (value: unknown, label: string, prior: string | undefined) => {
+        if (value === undefined) return prior
+        if (typeof value !== 'string' || value.length > 1000) throw new Error(`${label}必须是不超过 1000 字的路径`)
+        return value.trim() || undefined
+      }
+      const scriptBefore = script(input.scriptBefore, '任务前脚本', existing?.scriptBefore)
+      const scriptAfter = script(input.scriptAfter, '任务后脚本', existing?.scriptAfter)
+      const registry = extensions()
+      const ext = registry ? registry.write(input.extensions, existing?.extensions) : existing?.extensions
       if (input.items !== undefined || input.triggers !== undefined) {
         const items = readQueueItems(input.items)
         const prior = new Map(existing ? queueItems(existing).map(item => [item.id, item.scriptId]) : [])
         if ((await Promise.all([...new Set(items.map(item => item.scriptId))].map(id => tx.get('scripts', id)))).some(script => !script)) throw new Error('请选择有效托管')
         if (items.some(item => prior.has(item.id) && prior.get(item.id) !== item.scriptId)) throw new Error('更换托管时需新建队列项')
         const triggers = readQueueTriggers(input.triggers)
-        return tx.put<Queue>('queues', { ...existing, id, name, enabled, items, triggers, executionTarget })
+        return tx.put<Queue>('queues', { ...existing, id, name, enabled, items, triggers, executionTarget, scriptBefore, scriptAfter, extensions: ext })
       }
       if (existing?.items || existing?.triggers) throw new Error('请刷新页面后编辑此队列')
       const scriptIds = [...new Set(textList(input.scriptIds))]

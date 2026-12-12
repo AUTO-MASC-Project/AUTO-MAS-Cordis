@@ -1,8 +1,9 @@
 import type { Context } from 'cordis'
+import { proxyDay } from './run-policy.ts'
 import { AdapterCatalog, optionalText, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
-import { supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
+import { sortByOrder, supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
 import { UiRegistry, type Component, type Field, type Input, type Page } from './ui.ts'
 
 type EditorValue = string | number | boolean | string[]
@@ -36,10 +37,18 @@ function initial(input: Input, fields: Field[]): Record<string, EditorValue> {
 }
 
 const basic: Field[] = [{ key: 'name', label: '托管名称', required: true }]
-const runtime: Field[] = [
-  { key: 'timeoutSeconds', label: '超时（秒）', kind: 'number', hint: '留空沿用任务执行插件的默认时限。' },
-  { key: 'enabled', label: '允许调度执行', kind: 'boolean', default: true },
-]
+/** The three run limits every adapter shares. The adapter's own defaults show as hints, not as saved values. */
+function runtimeFields(spec?: AdapterSpec): Field[] {
+  const attempts = spec?.runDefaults?.attempts
+  const idle = spec?.runDefaults?.idleMinutes
+  return [
+    { key: 'timeoutSeconds', label: '超时（秒）', kind: 'number', hint: '留空沿用任务执行插件的默认时限。' },
+    { key: 'runTimesLimit', label: '运行次数上限', kind: 'number', hint: `一次运行失败后整体重试，最多尝试几次。留空时${attempts ? `使用专项默认的 ${attempts} 次` : '不重试'}。` },
+    { key: 'runIdleMinutes', label: '日志超时（分钟）', kind: 'number', hint: `连续这么久没有任何输出就判为卡死并终止本次尝试，0 表示不检查。留空时${idle ? `使用专项默认的 ${idle} 分钟` : '不检查'}。` },
+    { key: 'proxyTimesLimit', label: '每日代理次数上限', kind: 'number', hint: '队列运行时，每个账号每天最多成功运行几次，0 表示不限。手动选择的单次运行不受限制。' },
+    { key: 'enabled', label: '允许调度执行', kind: 'boolean', default: true },
+  ]
+}
 const migratedPathLabels = {
   scriptDirectory: '原脚本目录', scriptExecutable: '原脚本程序', gameExecutable: '原游戏程序',
   emulatorExecutable: '原模拟器程序', adbExecutable: '原 ADB 程序',
@@ -51,6 +60,15 @@ function migrationPaths(script?: Script) {
     const path = source?.paths?.[key]
     return typeof path === 'string' && path ? [{ label, path }] : []
   })
+}
+
+/** Starting values for a migrated entry that was never configured for the adapter now chosen. */
+function legacyValues(spec: AdapterSpec | undefined, row: object, scope: 'script' | 'account'): Input {
+  const legacy = (row as { legacy?: unknown }).legacy as { type?: unknown; config?: unknown } | undefined
+  if (!spec?.fromLegacy || !legacy || typeof legacy.type !== 'string' || !legacy.config || typeof legacy.config !== 'object') return {}
+  const saved = row as { adapter?: string; adapterConfig?: unknown; accountConfig?: unknown }
+  if (scope === 'script' ? saved.adapter !== 'legacy' && saved.adapterConfig : saved.accountConfig) return {}
+  try { return spec.fromLegacy({ type: legacy.type, config: legacy.config as Input }, scope) } catch { return {} }
 }
 
 function migrationPanel(script?: Script): Component[] {
@@ -96,8 +114,11 @@ export function workspace(ctx: Context) {
       database.list('plans', { fields: ['name'] }),
     ])
     const names = new Map(plans.map(plan => [plan.id, plan.name]))
-    return accounts.map(({ id, name, enabled, scriptId, planId }) => (
-      { id, name, enabled: enabled !== false, scriptId, plan: planId && names.get(planId) }))
+    const today = proxyDay()
+    return sortByOrder(accounts).map(({ id, name, enabled, scriptId, planId, note, remainingDays, proxyDay: day, proxyCount, lastStatus, lastRunAt }) => (
+      { id, name, enabled: enabled !== false, scriptId, plan: planId && names.get(planId), note,
+        remaining: remainingDays == null || remainingDays < 0 ? '不限' : String(remainingDays),
+        proxied: day === today ? proxyCount ?? 0 : 0, lastStatus: lastStatus ?? '未知', lastRunAt }))
   }
   const summary = (script: Script, accounts = scripts.listAccounts(script.id).length) => {
     const spec = adapters.get(script.adapter)
@@ -108,7 +129,9 @@ export function workspace(ctx: Context) {
       accounts }
   }
   const accountsColumns = [
-    { key: 'name', label: '账号备注' }, { key: 'plan', label: '任务计划' }, { key: 'enabled', label: '参与调度', toggle: 'accounts.toggle' },
+    { key: 'name', label: '账号备注' }, { key: 'note', label: '备注说明' }, { key: 'plan', label: '任务计划' },
+    { key: 'remaining', label: '剩余天数' }, { key: 'proxied', label: '今日代理' }, { key: 'lastStatus', label: '上次状态' }, { key: 'lastRunAt', label: '上次运行' },
+    { key: 'enabled', label: '参与调度', toggle: 'accounts.toggle' },
   ]
 
   ui.scope(ctx, { id: 'scripts', path: '/scripts', view: 'builtin:scripts', title: '托管管理', icon: 'scripts', description: '管理各专项、执行配置和账号。',
@@ -117,14 +140,18 @@ export function workspace(ctx: Context) {
         { key: 'name', label: '托管名称' }, { key: 'adapter', label: '专项类型' }, { key: 'accounts', label: '账号数' }, { key: 'enabled', label: '启用', toggle: 'scripts.toggle' },
       ], rowActions: [{ label: '打开', href: '/scripts/{id}' }, { label: '配置', href: '/scripts/{id}/edit', visibleWhen: { key: 'canEdit', equals: true } },
         { label: '配置执行插件', href: '/scripts/{id}/reconfigure', visibleWhen: { key: 'canReconfigure', equals: true } },
-        { label: '运行', href: '/queues/new-run/script/{id}', visibleWhen: { key: 'runnable', equals: true } }, { id: 'scripts.toggle', label: '切换启用' }] },
+        { label: '运行', href: '/queues/new-run/script/{id}', visibleWhen: { key: 'runnable', equals: true } }, { id: 'scripts.toggle', label: '切换启用' },
+        { id: 'scripts.move-up', label: '上移' }, { id: 'scripts.move-down', label: '下移' }, { id: 'scripts.copy', label: '复制' },
+        { id: 'scripts.delete', label: '删除', confirm: '删除该托管及其全部账号？此操作不能撤销。' }] },
+      { type: 'form', title: '导入通用脚本模板', action: 'scripts.import-template', submitLabel: '导入为新托管', result: true,
+        fields: [{ key: 'template', label: '模板 JSON', kind: 'textarea', required: true, hint: '粘贴分享的模板，字段与通用脚本配置页一致。导入后请核对可执行文件和路径。' }] },
     ] }, {
     'scripts.list': async () => {
       const [scripts, accounts] = await Promise.all([database.list<Script>('scripts'),
         database.list<Account>('accounts', { fields: ['scriptId'] })])
       const counts = new Map<string, number>()
       for (const account of accounts) counts.set(account.scriptId, (counts.get(account.scriptId) ?? 0) + 1)
-      return scripts.map(script => summary(script, counts.get(script.id) ?? 0))
+      return sortByOrder(scripts).map(script => summary(script, counts.get(script.id) ?? 0))
     }, 'accounts.list': listAccounts,
     'scripts.workbench': async () => {
       const [allScripts, accounts, savedPlans] = await Promise.all([
@@ -157,6 +184,21 @@ export function workspace(ctx: Context) {
       const { id, name, adapter } = await scripts.save(input)
       return { id, name, adapter }
     },
+    // A shared template is plain JSON of the general script's own fields. Only those fields are read, nothing else is trusted.
+    'scripts.import-template': async input => {
+      const raw = typeof input.template === 'string' ? input.template.trim() : ''
+      if (!raw || raw.length > 20000) throw new Error('请粘贴 20000 字以内的模板 JSON')
+      let template: unknown
+      try { template = JSON.parse(raw) } catch { throw new Error('模板不是有效的 JSON') }
+      if (!template || typeof template !== 'object' || Array.isArray(template)) throw new Error('模板必须是 JSON 对象')
+      const spec = adapters.get('general')
+      if (!spec) throw new Error('通用脚本不可用')
+      const allowed = new Set(['name', ...spec.scriptFields.map(field => field.key)])
+      const values = Object.fromEntries(Object.entries(template as Record<string, unknown>).filter(([key]) => allowed.has(key)))
+      if (!Object.keys(values).length) throw new Error('模板里没有可识别的通用脚本字段')
+      const { id, name } = await scripts.save({ ...values, name: typeof values.name === 'string' && values.name.trim() ? values.name : '导入的通用脚本', adapter: 'general' })
+      return { id, name }
+    },
     'scripts.run': async input => {
       const snapshot = await scripts.snapshot(required(input, 'id', '托管'), runOptions(input))
       await scripts.validateRun(snapshot)
@@ -179,6 +221,14 @@ export function workspace(ctx: Context) {
       await scripts.validateRun(snapshot)
       return (await runner.startAsync(snapshot)).run
     },
+    'scripts.delete': input => scripts.deleteScript(required(input, 'id', '托管')),
+    'scripts.copy': input => ({ id: scripts.copyScript(required(input, 'id', '托管')).id }),
+    'scripts.move-up': input => scripts.move('scripts', required(input, 'id', '托管'), 'up'),
+    'scripts.move-down': input => scripts.move('scripts', required(input, 'id', '托管'), 'down'),
+    'accounts.delete': input => scripts.deleteAccount(required(input, 'id', '账号')),
+    'accounts.copy': input => ({ id: scripts.copyAccount(required(input, 'id', '账号')).id }),
+    'accounts.move-up': input => scripts.move('accounts', required(input, 'id', '账号'), 'up'),
+    'accounts.move-down': input => scripts.move('accounts', required(input, 'id', '账号'), 'down'),
     'accounts.toggle': input => {
       const value = input.value === undefined ? input.enabled : input.value
       if (value !== undefined && typeof value !== 'boolean') throw new Error('参与调度必须为布尔值')
@@ -190,14 +240,14 @@ export function workspace(ctx: Context) {
   function editor(path: string, adapter: string, script?: Script): Page | undefined {
     const spec = adapters.get(adapter)
     if (!spec) return undefined
-    const fields = [...basic, ...spec.scriptFields, ...associations(ui, script), ...runtime]
+    const fields = [...basic, ...spec.scriptFields, ...associations(ui, script), ...runtimeFields(spec)]
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
       links: [{ label: '返回', href: parent }, ...(['maafw', 'm9a', 'mss'].includes(adapter) ? [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }] : [])],
       components: [...migrationPanel(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', fields, fixed: { adapter, ...(script ? { id: script.id } : {}) },
-        initial: script ? initial({ ...script, ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
+        initial: script ? initial({ ...legacyValues(spec, script, 'script'), ...script, ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
           emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
@@ -246,14 +296,25 @@ export function workspace(ctx: Context) {
           ? { ...field, label: '账号单独使用的模拟器', hint: '留空时继承托管配置。' } : field)
         : []
       const fields: Field[] = [
-        { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' }, ...savedLoginField, ...adapterFields, ...deviceFields,
+        { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' },
+        { key: 'note', label: '备注说明', kind: 'textarea', hint: '仅用于自己查看，例如账号用途或到期时间。' },
+        { key: 'remainingDays', label: '剩余天数', kind: 'number', default: -1, hint: '-1 表示不限。每天首次成功运行后减 1，减到 0 时该账号不再参与调度。' },
+        { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', hint: '开启后，这个账号的运行结果会额外发给下面填写的收件人，不影响全局通知渠道。' },
+        { key: 'notifyEmail', label: '通知邮箱', hint: '需启用 SMTP 邮件通知插件，使用它配置的发件服务器。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+        { key: 'notifyServerChan', label: 'Server 酱 SendKey', kind: 'password', hint: '需启用 Server 酱通知插件。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+        { key: 'notifyWebhook', label: 'Webhook 目标编号', hint: '填写 Webhook 通知插件中已配置目标的编号。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+        { key: 'scriptBefore', label: '任务前脚本', hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
+        { key: 'scriptAfter', label: '任务后脚本', hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
+        ...savedLoginField, ...adapterFields, ...deviceFields,
         ...(spec?.usesPlan ? [{ key: 'planId', label: '任务计划', kind: 'select', source: 'accounts.plans' }] : []),
         { key: 'enabled', label: '参与调度', kind: 'boolean', default: true },
       ]
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
         components: [{ type: 'form', title: '账号配置', action: 'accounts.create', fields,
           fixed: { scriptId: id, ...(account ? { id: account.id } : {}) }, initial: account ? initial({
-            ...account, ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
+            ...legacyValues(spec, account, 'account'), ...account, ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
+            note: account.note, remainingDays: account.remainingDays ?? -1, scriptBefore: account.scriptBefore, scriptAfter: account.scriptAfter,
+            notifyEnabled: account.notifyEnabled, notifyEmail: account.notifyEmail, notifyServerChan: account.notifyServerChan, notifyWebhook: account.notifyWebhook,
           }, fields) : { name: '新账号' },
           submitLabel: account ? '保存账号' : '添加账号', successHref: base,
         }],
@@ -267,7 +328,9 @@ export function workspace(ctx: Context) {
         ...(runnable ? [{ label: '新建运行', href: `/queues/new-run/script/${id}` }] : []),
         ...(canReconfigure ? [{ label: '配置执行插件', href: `${base}/reconfigure` }] : [])],
       components: [...migrationPanel(script), ...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
-        rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' }],
+        rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' },
+          { id: 'accounts.move-up', label: '上移' }, { id: 'accounts.move-down', label: '下移' }, { id: 'accounts.copy', label: '复制' },
+          { id: 'accounts.delete', label: '删除', confirm: '删除该账号？此操作不能撤销。' }],
       }],
     }
   }, { match: () => ({ capability: 'workspace.manage' }) })

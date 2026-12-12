@@ -138,8 +138,9 @@ export function registerHostedAccess(ctx: Context) {
       .sort((a, b) => b.started.localeCompare(a.started)).slice(0, 200),
     'hosted-access.run-info': (input, actor) => [runSummary(requireRun(input, actor))],
     'hosted-access.run-logs': (input, actor) => requireRun(input, actor).logs ?? [],
-    'hosted-access.run-timeline': (input, actor) => requireRun(input, actor).stages?.map(({ sequence, stage, taskLabel, status, at }) =>
-      ({ sequence, stage: taskLabel ?? runStageLabels[stage], status: runStageStatusLabels[status], at })) ?? [],
+    'hosted-access.run-timeline': (input, actor) => requireRun(input, actor).stages?.map(({ sequence, stage, taskLabel, status, at, progress }) =>
+      ({ sequence, stage: taskLabel ?? runStageLabels[stage], status: runStageStatusLabels[status], at,
+        ...progress ? { progress: progress.total === undefined ? String(progress.current) : `${progress.current}/${progress.total}` } : {} })) ?? [],
   }, {
     'hosted-access.save-account': async (input, actor, isCurrent) => {
       const script = requireScript(input, actor, 'accounts.edit', isCurrent)

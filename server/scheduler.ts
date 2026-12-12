@@ -1,4 +1,6 @@
 import type { MasDatabase } from './database.ts'
+import { limitReached, runPolicy } from './run-policy.ts'
+import { runUserScript } from './user-scripts.ts'
 import { forAccount, Runner, targetsFor, type Account, type Script } from './execution.ts'
 import { localTimePattern, queueItems, queueTriggers, runsOnWeekday, type DailySlot, type Queue, type QueueItem } from './queue-config.ts'
 import type { ScriptManager } from './script-manager.ts'
@@ -20,7 +22,22 @@ type PlannedScript = { item: QueueItem; name: string; targets: Script[]; issue?:
 type PreparedQueue = { plan: PlannedScript[]; tasks: Array<{ script: Script; result: QueueResult }>; results: QueueResult[] }
 type PreflightStatus = 'ready' | 'blocked' | 'skipped'
 type PreflightRow = { itemId: string; scriptId: string; name: string; status: PreflightStatus; statusLabel: string; reason: string; accountId?: string; accountName?: string }
-export type QueueResult = { itemId?: string; scriptId: string; status: string; id?: string; error?: string; stage?: string; accountId?: string; paused?: boolean }
+export type QueueResult = { itemId?: string; scriptId: string; status: string; id?: string; error?: string; stage?: string; accountId?: string; paused?: boolean
+  /** Run name and the adapter's verdict, so a queue-level digest needs no second lookup. */
+  name?: string; outcome?: string; summary?: string }
+export type QueueFinished = { queueId: string; queueName: string; started: string; finished: string; triggers?: QueueRunTrigger[]; rows: QueueResult[] }
+
+/** Every queue and run has ended. `cancelled` is true when the last queue was stopped by the user. */
+export type SchedulerIdle = { at: string; cancelled: boolean }
+export type QueueScriptFailure = { queueId: string; queueName: string; label: string; message: string }
+
+declare module 'cordis' {
+  interface Events {
+    'mas/queue-finished'(event: Readonly<QueueFinished>): void | Promise<void>
+    'mas/scheduler-idle'(event: Readonly<SchedulerIdle>): void | Promise<void>
+    'mas/queue-script-failed'(event: Readonly<QueueScriptFailure>): void | Promise<void>
+  }
+}
 type QueueProgress = { started: string; finished?: string; triggers?: QueueRunTrigger[]; results: QueueResult[] }
 type ScheduleState = Row & { startupDay?: string; dailySlots?: string[]; intervalStarted?: number; intervalResetAt?: number; started?: number; slot?: string }
 
@@ -77,9 +94,16 @@ export class Scheduler {
   private readonly reservedStartups = new Set<string>()
   private readonly reserving = new Set<string>()
   private readonly changed: () => void
+  private readonly queueFinished?: (event: QueueFinished) => void
+  private readonly schedulerIdle?: (event: SchedulerIdle) => void
+  private readonly scriptFailed?: (event: QueueScriptFailure) => void
 
   constructor(store: Store, runner: Runner, options: { startupQueues?: 'enabled' | 'skip'; excludedStartupQueues?: string[]; scripts?: ScriptManager; changed?: () => void;
-    validateTarget?: (script: Script) => void; deferStartup?: Scheduler['deferStartup']; database?: MasDatabase } = {}) {
+    validateTarget?: (script: Script) => void; deferStartup?: Scheduler['deferStartup']; database?: MasDatabase; queueFinished?: (event: QueueFinished) => void;
+    schedulerIdle?: (event: SchedulerIdle) => void; scriptFailed?: (event: QueueScriptFailure) => void } = {}) {
+    this.queueFinished = options.queueFinished
+    this.schedulerIdle = options.schedulerIdle
+    this.scriptFailed = options.scriptFailed
     this.store = store
     this.database = options.database
     this.runner = runner
@@ -187,10 +211,17 @@ export class Scheduler {
     if (invalid.length) throw new QueuePreflightError(invalid)
     const tasks: Array<{ script: Script; result: QueueResult }> = []
     const results: QueueResult[] = []
+    // A one-off run the user picked by hand is not held to the daily limit, only whole-queue runs are.
+    const picked = !!(scope.scriptIds || scope.itemIds || scope.accounts || scope.accountsByItem)
     for (const { item, targets, skipped } of plan) {
       if (skipped) results.push({ itemId: item.id, scriptId: item.scriptId, status: 'skipped', error: skipped })
       for (const script of targets) {
         const accountId = typeof script.accountId === 'string' ? script.accountId : undefined
+        const account = accountId ? this.store.get<Account>('accounts', accountId) : undefined
+        if (!picked && account && limitReached(account, runPolicy(script).dailyLimit, now)) {
+          results.push({ itemId: item.id, scriptId: script.id, status: 'skipped', accountId, name: script.name, error: '今日代理次数已达上限，跳过该账号' })
+          continue
+        }
         const result = { itemId: item.id, scriptId: script.id, status: 'pending', accountId }
         results.push(result)
         tasks.push({ script, result })
@@ -223,7 +254,13 @@ export class Scheduler {
       }
       if (blocked.length) throw new QueuePreflightError(blocked)
     })
+    const queueScript = async (path: string | undefined, label: string) => {
+      const failure = await runUserScript(path, label, { signal: controller.signal.aborted ? new AbortController().signal : controller.signal, log: () => {} })
+        .catch(() => undefined)
+      if (failure) this.scriptFailed?.({ queueId: queue.id, queueName: queue.name, label, message: failure })
+    }
     const execute = checked.then(async () => {
+      await queueScript(queue.scriptBefore, '队列任务前脚本')
       for (const { script, result } of tasks) {
         if (admitted && !this.idleForManualStart(queue.id)) {
           admitted.reject(new Error('调度忙碌，请等待当前任务结束'))
@@ -247,7 +284,8 @@ export class Scheduler {
           try { run = await task.done } finally { controller.signal.removeEventListener('abort', stop) }
           const cleanupFailure = result.paused && run.stages?.find(stage => stage.stage === 'finish-task' && stage.status === 'failed')
           const failedStage = cleanupFailure || run.stages?.find(stage => stage.status === 'failed' || stage.status === 'cancelled')
-          Object.assign(result, { status: run.status, error: run.error, stage: failedStage?.taskLabel ?? failedStage?.stage })
+          Object.assign(result, { status: run.status, error: run.error, stage: failedStage?.taskLabel ?? failedStage?.stage,
+            name: run.name, outcome: run.result?.outcome, summary: run.result?.summary })
           if (cleanupFailure) break
         } catch (error) {
           admitted?.reject(error)
@@ -255,15 +293,19 @@ export class Scheduler {
             error: error instanceof Error ? error.message : String(error), stage: 'start' })
         }
       }
-      await this.recordProgress(queue.id, progress)
+      await queueScript(queue.scriptAfter, '队列任务后脚本')
+      await this.recordProgress(queue, progress)
     }, async error => {
       admitted?.reject(error)
       if (error instanceof QueuePreflightError) await this.recordBlocked(queue, started, triggers, error)
-      else if (controller.signal.aborted) await this.recordProgress(queue.id, progress)
+      else if (controller.signal.aborted) await this.recordProgress(queue, progress)
       else throw error
     }).finally(() => {
       this.active.delete(queue.id)
       this.changed()
+      if (!this.active.size && !this.closing && !this.runner.summary().some(run => run.status === 'running')) {
+        this.schedulerIdle?.({ at: new Date().toISOString(), cancelled: controller.signal.aborted })
+      }
     })
     this.active.set(queue.id, { done: execute, controller, progress })
     this.changed()
@@ -274,11 +316,24 @@ export class Scheduler {
     return admitted?.promise ?? checked
   }
 
-  private recordProgress(id: string, progress: QueueProgress) {
+  private recordProgress(queue: Pick<Queue, 'id' | 'name'>, progress: QueueProgress) {
     for (const result of progress.results) {
       if (result.status === 'pending') result.status = 'cancelled'
     }
-    return this.saveProgress({ id, ...progress, finished: new Date().toISOString() })
+    return this.saveAndAnnounce(queue, { id: queue.id, ...progress, finished: new Date().toISOString() })
+  }
+
+  private saveAndAnnounce(queue: Pick<Queue, 'id' | 'name'>, result: Row & QueueProgress) {
+    const announce = () => {
+      try {
+        this.queueFinished?.({ queueId: queue.id, queueName: queue.name, started: result.started, finished: result.finished ?? new Date().toISOString(),
+          triggers: result.triggers, rows: structuredClone(result.results) })
+      } catch (error) { console.error('队列结束事件处理失败', error) }
+    }
+    const saved = this.saveProgress(result)
+    if (saved instanceof Promise) return saved.then(value => { announce(); return value })
+    announce()
+    return saved
   }
 
   progress(id: string) {
@@ -310,7 +365,7 @@ export class Scheduler {
   }
 
   private recordBlocked(queue: Queue, started: string, triggers: QueueRunTrigger[], error: QueuePreflightError) {
-    return this.saveProgress(this.blockedResult(queue, started, triggers, error))
+    return this.saveAndAnnounce(queue, this.blockedResult(queue, started, triggers, error))
   }
 
   private blockedResult(queue: Queue, started: string, triggers: QueueRunTrigger[], error: QueuePreflightError): Row & QueueProgress {
@@ -369,6 +424,33 @@ export class Scheduler {
     const result = interval.anchor === 'finish' ? await source.get('queue-results', queue.id) : undefined
     const next = this.intervalDueAt(queue, state ?? { id: queue.id }, result?.finished)
     return next === undefined ? undefined : new Date(Math.max(now.getTime(), next)).toISOString()
+  }
+
+  /**
+   * When enabled queues will next start by themselves, soonest first. Plugins use it, for example,
+   * to wake the machine before a timed queue. Startup triggers have no fixed time and are left out.
+   */
+  async upcoming(now = new Date(), days = 8): Promise<Array<{ queueId: string; queueName: string; at: string; kind: 'daily' | 'interval' }>> {
+    const queues = this.database ? await this.database.list<Queue>('queues') : this.store.list<Queue>('queues')
+    const found: Array<{ queueId: string; queueName: string; at: string; kind: 'daily' | 'interval' }> = []
+    for (const queue of queues) {
+      if (queue.enabled === false) continue
+      const { daily } = queueTriggers(queue)
+      if (daily.enabled) {
+        for (let offset = 0; offset < days; offset++) {
+          const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
+          for (const slot of daily.slots) {
+            if (!slot.enabled || !localTimePattern.test(slot.time) || !runsOnWeekday(slot.weekdays, day.getDay())) continue
+            const [hours, minutes] = slot.time.split(':').map(Number)
+            const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes)
+            if (at.getTime() > now.getTime()) found.push({ queueId: queue.id, queueName: queue.name, at: at.toISOString(), kind: 'daily' })
+          }
+        }
+      }
+      const interval = await this.nextInterval(queue, now)
+      if (interval) found.push({ queueId: queue.id, queueName: queue.name, at: interval, kind: 'interval' })
+    }
+    return found.sort((left, right) => left.at.localeCompare(right.at))
   }
 
   async resetInterval(queue: Queue, now = new Date()): Promise<void> {

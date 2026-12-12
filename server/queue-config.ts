@@ -17,6 +17,11 @@ export type Queue = Row & {
   name: string
   enabled?: boolean
   executionTarget?: 'desktop-session'
+  /** Programs the user wants run once before the first and after the last task of a queue run. */
+  scriptBefore?: string
+  scriptAfter?: string
+  /** Values of fields other plugins add to the queue editor, see queue-extensions.ts. */
+  extensions?: Record<string, string | number | boolean>
   items?: QueueItem[]
   triggers?: QueueTriggers
   scriptIds?: string[]

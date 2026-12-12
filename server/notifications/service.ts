@@ -10,6 +10,11 @@ export type Notification = {
   failed?: boolean
   time: string
   payload?: unknown
+  /**
+   * Extra recipients chosen by whoever raised the notification, for example one account's own mailbox.
+   * Each is delivered on top of the normal fan-out, only through channels marked `routable`, and ignores that channel's event filters.
+   */
+  routes?: Array<{ channel: string; target: string }>
 }
 export type DeliveryOutcome = 'sent' | 'submitted' | 'skipped'
 export type NotificationChannel = {
@@ -17,6 +22,8 @@ export type NotificationChannel = {
   label: string
   events: NotificationType[]
   failureOnly?: boolean
+  /** The channel understands `target` as a recipient for real notifications, not just for tests. */
+  routable?: boolean
   send(notification: Notification, signal: AbortSignal, target?: string): Promise<DeliveryOutcome>
 }
 
@@ -85,7 +92,17 @@ export class NotificationService {
       if (this.deliveries.size > deliveryLimit) this.deliveries.delete(this.deliveries.keys().next().value!)
       return [promise]
     })
-    await Promise.allSettled(pending)
+    const routed = (notification.routes ?? []).flatMap(({ channel, target }) => {
+      const entry = this.channels.get(channel)
+      if (!entry?.channel.routable || !target || notification.type === 'test') return []
+      const key = `${notification.type}:${notification.id}:${channel}:${target}`
+      const previous = this.deliveries.get(key)
+      if (previous) return [previous]
+      const promise = this.deliver(entry, notification, target)
+      this.deliveries.set(key, promise)
+      return [promise]
+    })
+    await Promise.allSettled([...pending, ...routed])
   }
 
   async test(id: string, target?: string) {
