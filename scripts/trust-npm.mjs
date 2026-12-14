@@ -10,10 +10,12 @@ import { parseArgs } from 'node:util'
 // it covers the packages of this repository; pass plugin repository roots to
 // cover external plugins. npm only accepts packages that already exist, so a
 // new plugin needs one manual publish first. Each registration asks for 2FA.
+// --check lists what npm has registered for each package instead; reading the
+// list also asks for 2FA.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { file: { type: 'string', default: 'publish.yml' }, 'dry-run': { type: 'boolean' } },
+  options: { file: { type: 'string', default: 'publish.yml' }, 'dry-run': { type: 'boolean' }, check: { type: 'boolean' } },
 })
 // Trust settings live on the public registry, whatever mirror is configured.
 const registry = 'https://registry.npmjs.org/'
@@ -60,6 +62,15 @@ for (const directory of directories) {
   }
   if (!exists(name)) {
     failures.push(`${name}: not on npm yet; publish it once manually, then rerun`)
+    continue
+  }
+  if (values.check) {
+    console.log(`\n== ${name} expects ${repository}/${values.file}`)
+    try {
+      npm(['exec', '--yes', '--registry', registry, '--package', trustingNpm, '--', 'npm', 'trust', 'list', name], { stdio: 'inherit' })
+    } catch {
+      failures.push(`${name}: could not read its trust configuration`)
+    }
     continue
   }
   console.log(`trust ${name} <- ${repository}/${values.file}`)
