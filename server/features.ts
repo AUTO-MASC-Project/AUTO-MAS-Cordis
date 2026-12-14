@@ -8,7 +8,11 @@ import type { RunStorageQueries, Store } from './storage.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 
-export type Feature = { id: string; name: string; packageName?: string; description: string; component: CordisComponent; required?: boolean; adapter?: boolean }
+export type Feature = {
+  id: string; name: string; packageName?: string; description: string; component: CordisComponent; required?: boolean; adapter?: boolean
+  /** Services the plugin uses when they are present, through `ctx.inject([...], scope => …)`. Shown in the plugin centre only; assembly ignores it. */
+  optionalServices?: string[]
+}
 
 export type FeatureRuntime = {
   files: MasFiles

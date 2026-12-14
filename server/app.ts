@@ -857,7 +857,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const staticServices = pluginServices(id)
       const provides = [...new Set([...(staticServices?.provides ?? []), ...Array.from(fiber?.provisions ?? [], service => service.name)])].sort()
       const dependsOn = [...new Set([...(staticServices?.dependsOn ?? []), ...Object.keys(fiber?.inject ?? {})])].sort()
-      return { ...summary, href, provides, dependsOn, panels: placement ? [] : getUI().panels.get(id) ?? [],
+      const optionalServices = [...new Set(catalog.get(id)?.optionalServices ?? [])].filter(name => !dependsOn.includes(name)).sort()
+      return { ...summary, href, provides, dependsOn, optionalServices, panels: placement ? [] : getUI().panels.get(id) ?? [],
         profiles: configError ? undefined : profiles,
         credentialConfigured: credential?.configured, schema: wire, editable: !!schema && !configError &&
           (id !== 'setup' || database.get('plugins', 'setup')?.enabled === false),

@@ -83,6 +83,7 @@ export interface PluginDetail extends PluginSummary {
   credentialConfigured?: boolean
   provides?: string[]
   dependsOn?: string[]
+  optionalServices?: string[]
   panels?: Widget[]
 }
 

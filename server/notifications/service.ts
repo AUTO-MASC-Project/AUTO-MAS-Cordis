@@ -15,6 +15,8 @@ export type Notification = {
    * Each is delivered on top of the normal fan-out, only through channels marked `routable`, and ignores that channel's event filters.
    */
   routes?: Array<{ channel: string; target: string }>
+  /** Limits the normal fan-out to these channel IDs. Event filters of the channels still apply. */
+  channels?: string[]
 }
 export type DeliveryOutcome = 'sent' | 'submitted' | 'skipped'
 export type NotificationChannel = {
@@ -83,7 +85,8 @@ export class NotificationService {
   async dispatch(notification: Notification) {
     const pending = [...this.channels.values()].flatMap(entry => {
       if (notification.type === 'test' || !entry.channel.events.includes(notification.type)
-        || (entry.channel.failureOnly && !notification.failed)) return []
+        || (entry.channel.failureOnly && !notification.failed)
+        || (notification.channels?.length && !notification.channels.includes(entry.channel.id))) return []
       const key = `${notification.type}:${notification.id}:${entry.channel.id}`
       const previous = this.deliveries.get(key)
       if (previous) return [previous]
