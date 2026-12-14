@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util'
 // repository comes from each package's `repository` field. Without arguments
 // it covers the packages of this repository; pass plugin repository roots to
 // cover external plugins. npm only accepts packages that already exist, so a
-// new plugin needs one manual publish first.
+// new plugin needs one manual publish first. Each registration asks for 2FA.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -17,6 +17,9 @@ const { values, positionals } = parseArgs({
 })
 // Trust settings live on the public registry, whatever mirror is configured.
 const registry = 'https://registry.npmjs.org/'
+// The registry requires the permissions that `--allow-publish` sends, which npm only has since 11.21.
+// No caret: Windows runs this through cmd, which treats ^ as an escape.
+const trustingNpm = 'npm@11.21.3'
 const npm = (args, options) => execFileSync('npm', [...args, '--registry', registry], { shell: process.platform === 'win32', ...options })
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
 
@@ -44,15 +47,6 @@ function exists(name) {
   }
 }
 
-function trusted(name, repository) {
-  try {
-    const listed = npm(['trust', 'list', name, '--json'], { stdio: ['inherit', 'pipe', 'ignore'] }).toString()
-    return listed.includes(repository) && listed.includes(values.file)
-  } catch {
-    return false
-  }
-}
-
 const directories = positionals.length ? positionals.map(path => resolve(path)) : await ownDirectories()
 const failures = []
 for (const directory of directories) {
@@ -68,16 +62,13 @@ for (const directory of directories) {
     failures.push(`${name}: not on npm yet; publish it once manually, then rerun`)
     continue
   }
-  if (trusted(name, repository)) {
-    console.log(`ok    ${name} <- ${repository}/${values.file}`)
-    continue
-  }
   console.log(`trust ${name} <- ${repository}/${values.file}`)
   if (values['dry-run']) continue
   try {
-    npm(['trust', 'github', name, '--repository', repository, '--file', values.file, '--yes'], { stdio: 'inherit' })
+    npm(['exec', '--yes', '--registry', registry, '--package', trustingNpm, '--',
+      'npm', 'trust', 'github', name, '--repository', repository, '--file', values.file, '--allow-publish', '--yes'], { stdio: 'inherit' })
   } catch {
-    failures.push(`${name}: npm trust failed`)
+    failures.push(`${name}: npm trust failed (a package that is already trusted fails here too)`)
   }
 }
 if (failures.length) {

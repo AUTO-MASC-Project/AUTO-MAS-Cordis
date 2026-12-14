@@ -75,7 +75,7 @@ corepack yarn trust:npm
 corepack yarn trust:npm external/plugin-maa external/plugin-home
 ```
 
-不带参数时登记本仓的包，传入插件仓根目录时登记对应外仓插件。已登记的包会跳过，可重复运行。npm 只接受已存在的包，新插件需先在本机手动发布一次，再运行该命令。
+不带参数时登记本仓的包，传入插件仓根目录时登记对应外仓插件。npm 登记可信发布者需要声明发布权限，脚本固定调用支持该参数的 npm 11.21.3，本机 npm 无需升级。每登记一个包都要通过一次 2FA，已登记过的包会报错，可只传入需要补登的插件。npm 只接受已存在的包，新插件需先在本机手动发布一次，再运行该命令。
 
 发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime -- auto-masc`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `auto-masc`。已有脚本使用的 `auto-mas` 命令仍可启动程序。
 
