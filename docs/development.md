@@ -142,7 +142,7 @@ npm run plugin:new -- hello
 
 ### 插件管理的文件
 
-Runtime 的 `mas.files` 服务使用启动时选定的同一个数据目录。官方插件在工厂中使用 `runtime.files.forPlugin(id)`。普通 Cordis 插件声明 `inject: ['mas.files']` 后，可以使用 `ctx.get('mas.files').forPlugin('auto-mas-plugin-example')`。使用 TypeScript 时，SDK 0.1.1 的 `@auto-mas/plugin-sdk/server/files` 提供 `pluginFiles(ctx, id)`、`MasFiles` 和 `PluginFiles`。
+Runtime 的 `mas.files` 服务使用启动时选定的同一个数据目录。官方插件在工厂中使用 `runtime.files.forPlugin(id)`。普通 Cordis 插件声明 `inject: ['mas.files']` 后，可以使用 `ctx.get('mas.files').forPlugin('auto-mas-plugin-example')`。使用 TypeScript 时，SDK 0.1.1 的 `@auto-mas/plugin-sdk/server/files` 提供 `pluginFiles(ctx, id)`、`MasFiles` 和 `PluginFiles`。SDK 0.1.3 的 `@auto-mas/plugin-sdk/server/workflow` 提供工作流程序模型的类型和 `workflowNodes(ctx)`。
 
 | 调用 | 文件位置和用途 |
 | --- | --- |
@@ -359,15 +359,18 @@ Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺�
 
 ## 工作流与 Blockly 验收样例
 
-在仓库根目录构建 WebUI 并运行 `npm start`。如需与现有实例并行验证，请为新实例指定独立的 `MAS_DATA_DIR` 和 `MAS_PORT`。
+工作流是一段积木程序：每块开始积木带出一个线程，线程之间并行，由调度中心直接解释执行。编辑器在 Blockly 插件里，调度中心只负责保存、触发和运行，所以 Blockly 停用时工作流照常运行和查看，只是不能编辑。插件向工具箱贡献节点和触发器的约定见[工作流节点契约](workflow-node-contract.md)。
+
+在仓库根目录构建 WebUI 并运行 `npm start`。如需与现有实例并行验证，请为新实例指定独立的 `MAS_DATA_DIR` 和 `MAS_PORT`。Blockly 和 Node.js 执行插件需已安装并启用，联调本机检出时用 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向各自的仓库。
 
 1. 在「Blockly 节点编辑器」输入节点名称，点击「插入示例」。示例会写一条日志并返回收到的输入。保存草稿，刷新后重新打开，点击「预览 Node.js」和「发布节点」。
-2. 打开「调度中心 → 工作流 → 新建工作流」，添加两个已发布节点，均选择刚发布的 `v1`。第一个命名为「生成数据」，输入使用固定 JSON `{"count":2}`。第二个命名为「读取数量」，输入来源选择「生成数据」，路径填 `/count`。
-3. 在画布上把「生成数据」的成功出口连到「读取数量」。也可以在节点属性中选择出口。保存并运行。运行详情中，先后检查第一个节点输出 `{"count":2}`、第二个节点输入和输出 `2`，以及两者的日志。
-4. 将第二个节点的路径改为 `/missing`，为它加一个失败出口并连到第三个已发布节点。给第三个节点配置固定输入 `{"recovered":true}`。保存后重跑，第二个节点应报告路径缺失，第三个节点输出 `{"recovered":true}`。
-5. 将工作流设为后端时间的下一分钟并保存，关闭浏览器。到时再次打开工作流历史，应看到一次定时执行。发布节点的新版本后，运行仍使用流程中保存的版本，直到在节点属性里选用新版本。恢复备份后，导入的定时规则保留时刻，可在核对后重新启用。
+2. 打开「调度中心 → 工作流 → 新建工作流」，进入工作流工作区。在右侧「变量」里新建一个 JSON 变量「结果」。
+3. 从「流程」把「重复」拖到「当手动启动」下面，再从「数据」把「写日志」放进循环里。从「开始」再拖出一块「当手动启动」，在它下面接「托管与节点 → 调用节点」，选择刚发布的 `v1`，「输出存入」选「结果」。工作区上方应显示 2 个线程，没有「不会执行」的提示。
+4. 保存并运行。运行详情按线程列出步骤：线程 1 的日志有三行，线程 2 的「调用节点」步骤可查看输入、输出和日志，「变量」里能看到「结果」的终值。
+5. 把线程 2 的开始积木换成「当收到 HTTP 请求」，名称填 `deploy`，保存并在列表里启用。用宿主令牌请求 `POST /api/workflows/v1/hooks/<工作流 ID>/deploy`，应返回 202 并起一次运行，请求体可用「触发载荷」读到。运行尚未结束时再次请求返回 409。停用后该地址不再响应。
+6. 在线程里加入「等待」积木后运行，重启宿主，等待中的运行应在到点后继续。发布节点的新版本后，运行仍使用积木上选定的版本。恢复备份后，导入的工作流保持停用，核对后再启用。
 
-使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证分支、账号、收尾、定时去重和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流画布和 Blockly 发布。
+使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证多线程、变量类型、等待与重启、逾期策略、设备占用等待、触发器、节点贡献和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流工作区和 Blockly 发布。两组测试都需要 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向 Blockly 和 Node.js 执行插件的检出。
 
 ```js
 // example.mjs
