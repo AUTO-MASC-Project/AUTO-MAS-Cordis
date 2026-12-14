@@ -1,6 +1,11 @@
 {
   "name": "@auto-mas/auto-mas-plugin-webui",
   "version": "0.4.4",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
+    "directory": "packages/plugins/webui"
+  },
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",

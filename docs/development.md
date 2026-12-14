@@ -63,6 +63,20 @@ Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、�
 
 独立发布时先发布 SDK，再发布变更的插件。保留候选目录并运行 `corepack yarn prepare:plugins --promote`，脚本会从公共 npm 复核已发布的归档。随后运行 `corepack yarn install` 更新锁并用 `corepack yarn install --immutable` 复验，最后发布锁定该组合的 Runtime 和 Desktop。
 
+### npm 可信发布
+
+所有包经 GitHub Actions 的可信发布（Trusted Publishing）上传，不需要 npm 令牌和 2FA 验证码，并自动附带来源证明。本仓的 `.github/workflows/publish.yml` 构建全部归档，依次发布 SDK、本仓插件和 Runtime，npm 上已有的版本会跳过。已发布版本沿用 npm 上的原归档，因此不会误报摘要不一致。在 GitHub 的 Actions 页手动运行该工作流，或推送 `v*` 标签触发。外仓插件和脚手架生成的插件使用 `scripts/templates/publish.yml`，推送与 `package.json` 版本一致的 `v<版本>` 标签即可发布。
+
+每个包需要在 npm 上登记一次可信发布者，即它所在的 GitHub 仓库和 `publish.yml`。仓库地址取自包清单的 `repository`，必须与执行发布的仓库一致，否则 npm 拒绝上传。登录 npm 官方源后运行：
+
+```sh
+npm login --registry https://registry.npmjs.org/ --auth-type=web
+corepack yarn trust:npm
+corepack yarn trust:npm external/plugin-maa external/plugin-home
+```
+
+不带参数时登记本仓的包，传入插件仓根目录时登记对应外仓插件。已登记的包会跳过，可重复运行。npm 只接受已存在的包，新插件需先在本机手动发布一次，再运行该命令。
+
 发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime -- auto-masc`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `auto-masc`。已有脚本使用的 `auto-mas` 命令仍可启动程序。
 
 在侧栏的「插件市场」按完整包名和版本安装，也可上传官方插件的本地 `.tgz`。安装后重启后端并启用所需插件。更新沿用插件 ID、已保存配置和启停状态。过去以 `@auto-mas/<名称>` 或 `@auto-masc/<名称>` 安装的官方插件仍可加载和回退。可从市场撤销待更新版本，或回退到上一已暂存版本。若某个版本阻止后端启动，可设置 `MAS_IGNORE_PLUGIN_RELEASES=1` 启动，再选择回退。运行时通过 npm 更新，Electron 宿主或原生 ABI 更新时安装对应发行版。

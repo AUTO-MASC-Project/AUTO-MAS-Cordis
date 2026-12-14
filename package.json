@@ -22,6 +22,8 @@
     "build": "vite build",
     "build:packages": "node scripts/build-packages.mjs",
     "pack:plugins": "node scripts/pack-plugins.mjs",
+    "publish:npm": "node scripts/publish-npm.mjs",
+    "trust:npm": "node scripts/trust-npm.mjs",
     "plugin:new": "node scripts/create-plugin.mjs",
     "plugin:version": "node scripts/plugin-version.mjs",
     "workspace:new": "node scripts/create-workspace.mjs",
