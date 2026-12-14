@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/plugin-sdk",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Public server contracts and WebUI components for AUTO-MASC plugins",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -112,6 +112,10 @@
     "./server/updates": {
       "types": "./dist/types/packages/plugin-sdk/src/server/updates.d.ts",
       "import": "./dist/server/updates.js"
+    },
+    "./server/workflow": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/workflow.d.ts",
+      "import": "./dist/server/workflow.js"
     },
     "./web/api": "./dist/web/api.ts",
     "./web/WidgetSection.vue": "./dist/web/WidgetSection.vue",
