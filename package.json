@@ -36,7 +36,6 @@
     "@cordisjs/logger-console": "1.0.1",
     "@element-plus/icons-vue": "2.3.2",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@vue-flow/core": "1.48.2",
     "blockly": "13.5.0",
     "cordis": "4.0.0-rc.13",
     "element-plus": "2.14.8",

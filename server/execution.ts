@@ -65,6 +65,13 @@ declare module 'cordis' {
   }
 }
 
+/** The script, its directory or its device is held by another run. Callers may wait and try again. */
+export class ResourceBusyError extends Error {
+  readonly code = 'MAS_RESOURCE_BUSY'
+
+  constructor(message = '脚本、工作目录或设备已被占用') { super(message) }
+}
+
 export type Adapter = (script: Script, options: RunOptions) => Promise<void>
 
 export type Account = Row & { name: string; loginAccount?: string; scriptId: string; enabled: boolean; args?: string[]; planId?: string;
@@ -288,7 +295,7 @@ export class Runner {
     const handle = config?.windowHandle || script.windowHandle
     if (typeof handle === 'number' && handle > 0) keys.push(`win32:${handle}`)
     keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []))
-    if (keys.some(key => this.conflict(key))) throw new Error('脚本、工作目录或设备已被占用')
+    if (keys.some(key => this.conflict(key))) throw new ResourceBusyError()
     const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, accountId: script.accountId, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
       workflow: script.workflow && Object.freeze(script.workflow), executionTarget: script.executionTarget }
     if (!database) this.store.put('runs', run)

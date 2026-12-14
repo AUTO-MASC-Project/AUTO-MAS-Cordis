@@ -1,43 +1,52 @@
-export type WorkflowInput = { kind: 'literal'; value: unknown } | { kind: 'output'; nodeId: string; pointer: string }
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-export type WorkflowNode = {
-  id: string
-  label: string
-  position: { x: number; y: number }
-  kind: 'script' | 'published'
-  scriptId?: string
-  accountId?: string
-  nodeId?: string
-  version?: number
-  input?: WorkflowInput
-  success?: string
-  failure?: string
-}
+export type WorkflowTrigger = { kind: 'manual' | 'schedule' | 'http' | 'run-finished' | 'queue-finished' | 'scheduler-idle' | 'plugin'
+  times?: string[]; weekdays?: number[]; name?: string; trigger?: string }
+export type WorkflowThread = { id: string; label?: string; trigger: WorkflowTrigger; body: unknown[] }
+export type WorkflowVariable = { id: string; name: string; type: 'number' | 'string' | 'boolean' | 'json'; initial: Json }
 
+/** A row of `workflows.list`. The program is executed by the host; the editor lives in the Blockly plugin. */
 export type Workflow = {
   id: string
   name: string
   revision: number
-  entry: string
-  nodes: WorkflowNode[]
-  schedule?: { times: string[]; weekdays: number[]; enabled?: boolean }
+  enabled: boolean
+  program: { revision: 1; variables: WorkflowVariable[]; threads: WorkflowThread[] }
+  options?: { stopOnThreadFailure?: boolean; retrigger?: 'skip' | 'queue' }
+  editable?: boolean
+  running?: boolean
+  hooks?: string[]
 }
 
-export type WorkflowSources = {
-  scripts: { id: string; name: string; adapter: string; accounts: { id: string; name: string }[]; requiresAccount: boolean }[]
-  published: { id: string; name: string; versions: number[] }[]
+export type WorkflowStatus = 'queued' | 'running' | 'waiting' | 'success' | 'error' | 'cancelled' | 'interrupted' | 'skipped' | 'blocked'
+
+export type WorkflowThreadState = {
+  id: string
+  label?: string
+  trigger: WorkflowTrigger['kind']
+  status: 'running' | 'waiting' | 'success' | 'error' | 'cancelled' | 'interrupted'
+  error?: string
+  logs?: string[]
+  payload?: Json
+  wait?: { statementId: string; arrived: string; until?: number; event?: boolean; overdue?: boolean }
 }
 
 export type WorkflowStep = {
-  nodeId: string
+  id: string
+  seq: number
+  threadId: string
+  statementId: string
+  kind: string
   label: string
-  status: 'pending' | 'running' | 'success' | 'error' | 'cancelled' | 'skipped' | 'interrupted'
-  runId?: string
-  started?: string
+  status: 'running' | 'success' | 'error' | 'cancelled' | 'interrupted'
+  taskId?: string
+  started: string
   finished?: string
-  input?: unknown
-  output?: unknown
+  input?: Json
+  output?: Json
   error?: string
+  warning?: string
+  logs?: string[]
 }
 
 export type WorkflowRun = {
@@ -45,45 +54,50 @@ export type WorkflowRun = {
   workflowId: string
   revision: number
   name: string
-  trigger: 'manual' | 'daily'
-  status: WorkflowStep['status'] | 'blocked'
+  trigger: WorkflowTrigger['kind']
+  status: WorkflowStatus
   started: string
   finished?: string
   error?: string
-  steps: WorkflowStep[]
+  threads: WorkflowThreadState[]
+  variables?: Record<string, Json>
+  definition?: Workflow
+  stepList?: WorkflowStep[]
 }
 
-export type WorkflowBranch = 'success' | 'failure'
-
 export const workflowRoot = '/scheduler/workflows'
-export const workflowHref = (id: string) => `${workflowRoot}/${encodeURIComponent(id)}`
+export const workflowEditorRoot = '/blockly/workflows'
+export const workflowEditorHref = (id: string) => `${workflowEditorRoot}/${encodeURIComponent(id)}`
 export const workflowRunHref = (id: string) => `${workflowRoot}/runs/${encodeURIComponent(id)}`
 
 export const workflowStates = {
-  pending: { label: '待执行', type: 'info' },
+  queued: { label: '排队中', type: 'info' },
   running: { label: '执行中', type: 'primary' },
+  waiting: { label: '等待中', type: 'primary' },
   success: { label: '成功', type: 'success' },
   error: { label: '失败', type: 'danger' },
   cancelled: { label: '已取消', type: 'info' },
-  skipped: { label: '未执行', type: 'info' },
+  skipped: { label: '已跳过', type: 'info' },
   interrupted: { label: '已中断', type: 'warning' },
   blocked: { label: '执行受阻', type: 'warning' },
 } as const
 
-export const weekdays = [
-  { value: 1, label: '周一' }, { value: 2, label: '周二' }, { value: 3, label: '周三' },
-  { value: 4, label: '周四' }, { value: 5, label: '周五' }, { value: 6, label: '周六' }, { value: 0, label: '周日' },
-]
-
-export function newWorkflow(): Workflow {
-  return { id: '', name: '新工作流', revision: 0, entry: '', nodes: [] }
+export const triggerNames: Record<WorkflowTrigger['kind'], string> = {
+  manual: '手动', schedule: '定时', http: 'HTTP 请求', 'run-finished': '托管运行结束', 'queue-finished': '队列结束', 'scheduler-idle': '调度空闲', plugin: '插件事件',
 }
 
-export function newWorkflowNode(index: number): WorkflowNode {
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
-  return { id, label: `节点 ${index + 1}`, kind: 'script', position: { x: 36 + index % 3 * 255, y: 44 + Math.floor(index / 3) * 135 } }
+const weekdayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+export function describeTrigger(trigger: WorkflowTrigger) {
+  if (trigger.kind === 'schedule') {
+    const days = trigger.weekdays?.length ? ` ${trigger.weekdays.map(day => weekdayNames[day]).join('、')}` : ''
+    return `定时 ${trigger.times?.join('、') ?? ''}${days}`
+  }
+  if (trigger.kind === 'http') return `HTTP 请求 ${trigger.name ?? ''}`
+  if (trigger.kind === 'plugin') return `插件事件 ${trigger.trigger ?? ''}`
+  return triggerNames[trigger.kind]
 }
 
-export function workflowNodeName(node: WorkflowNode) {
-  return node.label.trim() || '未命名节点'
+export function threadName(thread: { id: string; label?: string }, index: number) {
+  return thread.label || `线程 ${index + 1}`
 }

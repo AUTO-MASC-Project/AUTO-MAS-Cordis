@@ -5,7 +5,7 @@ import type { Account, Script } from './execution.ts'
 import type { MarketItem } from './market.ts'
 import type { Row, Store } from './storage.ts'
 import { pageGrantId, type Component, type UiRegistry } from './ui.ts'
-import type { Workflow } from './workflow-model.ts'
+import { isWorkflow, walkStatements, type Workflow, type WorkflowStatement } from './workflow-model.ts'
 
 export const hostedHistoryTable: Component = {
   type: 'table', title: '运行记录', query: 'hosted-access.all-history',
@@ -82,9 +82,16 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
     'shared-access.community': () => ui.queries.get('community.calendar.games')?.({}) ?? [],
     'shared-access.workflows': (_input, actor) => {
       const accounts = new Map(allowedAccounts(actor).map(account => [account.id, account.scriptId]))
-      return store.list<Workflow>('workflows')
-        .filter(workflow => workflow.nodes.length > 0 && workflow.nodes.every(node => node.scriptId && node.accountId && accounts.get(node.accountId) === node.scriptId))
-        .map(workflow => ({ id: workflow.id, name: workflow.name, nodes: workflow.nodes.length, timed: workflow.schedule?.enabled ? '已启用' : '未启用' }))
+      return store.list<Workflow>('workflows').filter(isWorkflow).flatMap(workflow => {
+        const statements: WorkflowStatement[] = []
+        for (const thread of workflow.program.threads) walkStatements(thread.body, statement => { statements.push(statement) })
+        const hosted = statements.filter(statement => statement.kind === 'run-script')
+        // Only workflows made entirely of the actor's own accounts are listed.
+        if (!hosted.length || statements.some(statement => statement.kind === 'call-node' || statement.kind === 'plugin')
+          || hosted.some(statement => !statement.accountId || accounts.get(statement.accountId) !== statement.scriptId)) return []
+        const timed = workflow.program.threads.some(thread => thread.trigger.kind === 'schedule')
+        return [{ id: workflow.id, name: workflow.name, nodes: statements.length, timed: !timed ? '无' : workflow.enabled ? '已启用' : '未启用' }]
+      })
     },
     'shared-access.blockly': () => store.list<Row & { name: string; version: number }>(publishedNodeCollection)
       .map(({ id, name, version }) => ({ id, name, version })),

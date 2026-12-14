@@ -14,29 +14,13 @@
 .workflow-list h3 { font-size: 14px; }
 .workflow-list h3 a:hover { color: var(--mas-primary); text-decoration: underline; }
 .workflow-list p { margin-top: 4px; color: var(--mas-muted); font-size: 12px; }
+.workflow-list code { overflow-wrap: anywhere; font-size: 12px; }
 .workflow-item-copy { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .workflow-item-copy .management-icon { width: 34px; height: 34px; font-size: 17px; }
-.workflow-unsaved { color: var(--mas-warning); font-size: 12px; }
-.workflow-editor-body { display: grid; gap: 15px; padding: 0 16px 16px; }
-.workflow-definition-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.workflow-editor-grid { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(230px, 1fr); gap: 13px; align-items: start; }
-.workflow-diagram { display: grid; gap: 8px; min-width: 0; }
-.workflow-diagram-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 9px; min-height: 31px; }
-.workflow-diagram-toolbar h3, .workflow-inspector h3, .workflow-schedule h3 { margin: 0; font-size: 14px; }
-.workflow-inspector, .workflow-schedule {
-  display: grid;
-  gap: 11px;
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--mas-border);
-  border-radius: 10px;
-  background: var(--mas-surface);
-}
-.workflow-inspector-empty { color: var(--mas-muted); font-size: 13px; }
-.workflow-remove-node { justify-self: start; }
-.workflow-field { min-width: 0; display: grid; gap: 5px; color: var(--mas-text); font-size: 13px; }
-.workflow-field > span, .workflow-weekdays legend { font-weight: 610; }
-.workflow-field :is(input, select, textarea) {
+.workflow-hint { margin: 0; padding: 0 18px 14px; color: var(--mas-muted); font-size: 13px; line-height: 1.65; }
+.workflow-field { min-width: 0; display: grid; gap: 5px; margin-bottom: 12px; color: var(--mas-text); font-size: 13px; }
+.workflow-field > span { font-weight: 610; }
+.workflow-field :is(select, textarea) {
   width: 100%;
   min-width: 0;
   min-height: 35px;
@@ -47,18 +31,7 @@
   color: var(--mas-text);
   font: inherit;
 }
-.workflow-field :is(input, textarea)::placeholder { color: var(--mas-muted); }
 .workflow-field textarea { font-family: 'Cascadia Mono', Consolas, monospace; resize: vertical; }
-.workflow-check { display: inline-flex; align-items: center; gap: 5px; color: var(--mas-text); font-size: 13px; }
-.workflow-check input { margin: 0; accent-color: var(--mas-primary); }
-.workflow-weekdays { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 12px; margin: 0; padding: 0; border: 0; }
-.workflow-weekdays legend { padding-bottom: 6px; font-size: 13px; }
-.workflow-weekdays small { flex-basis: 100%; color: var(--mas-muted); }
-@media (max-width: 900px) {
-  .workflow-editor-grid { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 540px) {
-  .workflow-definition-fields { grid-template-columns: minmax(0, 1fr); }
-  .workflow-editor-body { padding-inline: 11px; }
   .workflow-list > li { padding-inline: 12px; }
 }
