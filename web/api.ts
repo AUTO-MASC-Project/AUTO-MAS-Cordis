@@ -127,6 +127,8 @@ export interface Page {
   nav?: boolean
   parent?: string
   view?: string
+  /** 'full' hands the page everything below the top bar, without the usual margins and width limit. */
+  layout?: 'full'
   viewModule?: string
   links?: PageLink[]
   tabs?: { id: string; label: string; href: string }[]
