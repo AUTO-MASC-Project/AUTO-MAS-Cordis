@@ -5,7 +5,8 @@ import { columns, field, runColumns, runner, store, text, ui } from '../features
 import type { Feature, FeatureRuntime } from '../features.ts'
 import { replayDownload, replayReference } from '../replay-artifacts.ts'
 import { clearRuns, historyUsage, removeRun } from '../history-storage.ts'
-import type { MasDatabase } from '../database.ts'
+import type { MasDatabase } from '../database.ts'
+import { Schema } from '../schema.ts'
 
 const stageColumns = columns(['sequence', '顺序'], ['stageLabel', '阶段'], ['statusLabel', '状态'], ['progressLabel', '进度'], ['at', '发生时间'], ['message', '详情'])
 
@@ -87,6 +88,12 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
       },
     }, { capability: 'workspace.manage', delegatedRead: { capability: 'history.read' }, queries: {
       'history.list': listGuard, 'history.storage': listGuard, 'history.options': (_input, actor) => access.listRule(actor),
+    }, workflow: {
+      'history.list': { name: '查询运行历史', category: '宿主数据', description: '列出运行记录的摘要，最新的在前。填了运行 ID 时只返回那一条。',
+        params: Schema.object({ id: Schema.string().default('').description('运行 ID，留空列出全部') }), output: '运行记录列表' },
+      'history.clear': { name: '清理运行历史', category: '宿主数据', description: '删除若干天前已结束的运行记录和它们的失败回放，不能恢复。',
+        params: Schema.object({ days: Schema.natural().max(36500).default(30).description('清理多少天前的记录'),
+          confirmed: Schema.boolean().default(false).description('确认清理') }), output: '清理结果' },
     } })
     ui(ctx).pageRoutes(ctx, path => {
       const match = /^\/history\/run\/([\w-]+)$/.exec(path)

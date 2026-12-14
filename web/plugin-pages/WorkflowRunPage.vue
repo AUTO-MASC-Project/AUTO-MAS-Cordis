@@ -67,7 +67,9 @@ const stepStates: Record<WorkflowStep['status'], { label: string; type: 'primary
 function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
   if (wait.overdue) return '唤醒时刻已过期，等待确认'
   const until = wait.until ? formatRunDate(new Date(wait.until).toISOString()) : ''
-  return wait.event ? `等待事件，最晚到 ${until}` : `等待到 ${until}`
+  // An event wait without a limit has no moment to show.
+  if (wait.event) return until ? `等待事件，最晚到 ${until}` : '等待事件，不限时'
+  return `等待到 ${until}`
 }
 </script>
 

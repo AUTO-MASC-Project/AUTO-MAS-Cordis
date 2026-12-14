@@ -28,6 +28,14 @@ export type WorkflowValue =
   | { kind: 'not'; value: WorkflowValue }
   /** True while the local wall clock is inside the window. A window may cross midnight. */
   | { kind: 'time-window'; from: string; to: string; weekdays?: number[] }
+  /** Lookups over JSON data. A missing key yields null instead of failing, unlike `path`. */
+  | { kind: 'json'; op: WorkflowJsonOp; args: WorkflowValue[] }
+
+export const workflowJsonOps = {
+  get: [2, 3], has: [2, 2], contains: [2, 2], keys: [1, 1], values: [1, 1], length: [1, 1], first: [1, 1], last: [1, 1], at: [2, 2],
+  find: [3, 3], filter: [3, 3], pluck: [2, 2], search: [2, 2], merge: [2, 2], omit: [2, 2], parse: [1, 1], stringify: [1, 1], join: [2, 2],
+} as const satisfies Record<string, readonly [number, number]>
+export type WorkflowJsonOp = keyof typeof workflowJsonOps
 
 export type WorkflowTrigger =
   | { kind: 'manual' }
@@ -46,9 +54,13 @@ export type WorkflowWait =
   | { mode: 'event'; trigger: Exclude<WorkflowTrigger, { kind: 'manual' | 'schedule' | 'http' }>; timeoutSeconds: number; onTimeout?: 'continue' | 'fail'; output?: string }
 
 export type WorkflowStatement = { id: string } & (
-  | { kind: 'run-script'; scriptId: string; accountId?: string; input?: WorkflowValue; output?: string; busyWaitSeconds?: number }
+  /**
+   * A hosted script always completes its step: the thread goes on whether the script succeeded or not.
+   * `result` names the variable that receives a WorkflowScriptResult, `output` the one that receives only the returned value.
+   */
+  | { kind: 'run-script'; scriptId: string; accountId?: string; input?: WorkflowValue; output?: string; result?: string; busyWaitSeconds?: number }
   | { kind: 'call-node'; nodeId: string; version: number; input?: WorkflowValue; output?: string; busyWaitSeconds?: number }
-  | { kind: 'plugin'; node: string; config?: Json; input?: WorkflowValue; output?: string }
+  | { kind: 'plugin'; node: string; config?: Json; input?: WorkflowValue; inputs?: Record<string, WorkflowValue>; output?: string }
   | { kind: 'set-variable'; variable: string; value: WorkflowValue }
   | { kind: 'if'; condition: WorkflowValue; then: WorkflowStatement[]; else?: WorkflowStatement[] }
   | { kind: 'repeat'; times: WorkflowValue; body: WorkflowStatement[] }
@@ -62,7 +74,22 @@ export type WorkflowStatement = { id: string } & (
 
 export type WorkflowThread = { id: string; label?: string; trigger: WorkflowTrigger; body: WorkflowStatement[] }
 export type WorkflowProgram = { revision: 1; variables: WorkflowVariable[]; threads: WorkflowThread[] }
-export type WorkflowOptions = { stopOnThreadFailure?: boolean; retrigger?: 'skip' | 'queue' }
+export type WorkflowOptions = {
+  stopOnThreadFailure?: boolean; retrigger?: 'skip' | 'queue'
+  /** How long a script step waits for a busy script, directory or device. Unset waits until it is free. */
+  busyWaitMinutes?: number
+  /** What a wait does when its moment passed while the back end was down. A statement's own setting wins. */
+  overdue?: 'continue' | 'fail' | 'pause'
+}
+
+/** What a `run-script` step stores. Everything the adapter reported about the run is here, including `sections` such as drops. */
+export type WorkflowScriptResult = {
+  success: boolean; status: 'success' | 'error' | 'cancelled'
+  outcome?: 'completed' | 'incomplete' | 'failed'; summary?: string; error?: string; output?: Json
+  fields?: Record<string, string | number | boolean>
+  sections?: { title: string; rows: { label: string; value: string | number | boolean }[] }[]
+  logs: string[]; logsTruncated?: boolean; runId?: string; started?: string; finished?: string; seconds?: number
+}
 
 export type Workflow = Row & {
   name: string; revision: number; enabled: boolean; program: WorkflowProgram; options?: WorkflowOptions
@@ -240,6 +267,13 @@ function readValue(source: unknown, reader: Reader, depth: number): WorkflowValu
       const days = weekdays(row.weekdays)
       return { kind: 'time-window', from: clockTime(row.from, '时间窗口起点'), to: clockTime(row.to, '时间窗口终点'), ...(days.length ? { weekdays: days } : {}) }
     }
+    case 'json': {
+      const name = typeof row.op === 'string' && Object.hasOwn(workflowJsonOps, row.op) ? row.op as WorkflowJsonOp : fail('数据操作无效')
+      const args = list('args')
+      const [least, most] = workflowJsonOps[name]
+      if (args.length < least || args.length > most) return fail('数据操作的参数数量不对')
+      return { kind: 'json', op: name, args }
+    }
     default: return fail('不支持的值积木')
   }
 }
@@ -269,14 +303,18 @@ function readStatement(source: unknown, reader: Reader, depth: number): Workflow
   switch (row.kind) {
     case 'run-script': {
       const accountId = optionalKey(row.accountId, '账号')
-      return { id, kind: 'run-script', scriptId: key(row.scriptId, '托管'), ...(accountId ? { accountId } : {}), ...optional('input'), ...variable('output', false), ...busy() } as WorkflowStatement
+      return { id, kind: 'run-script', scriptId: key(row.scriptId, '托管'), ...(accountId ? { accountId } : {}), ...optional('input'), ...variable('output', false), ...variable('result', false), ...busy() } as WorkflowStatement
     }
     case 'call-node':
       if (typeof row.version !== 'number' || !Number.isSafeInteger(row.version) || row.version < 1) return fail('请选择已发布版本')
       return { id, kind: 'call-node', nodeId: key(row.nodeId, '已发布节点'), version: row.version, ...optional('input'), ...variable('output', false), ...busy() } as WorkflowStatement
-    case 'plugin':
+    case 'plugin': {
+      const sockets = row.inputs === undefined ? undefined : Object.entries(record(row.inputs, '节点输入'))
+      if (sockets && sockets.length > 16) return fail('节点输入不能超过 16 个')
+      const inputs = sockets?.length ? { inputs: Object.fromEntries(sockets.map(([name, item]) => [safeKey(name, '节点输入名称'), readValue(item, reader, depth + 1)])) } : {}
       return { id, kind: 'plugin', node: key(row.node, '插件节点', nodeKey), ...(row.config === undefined ? {} : { config: copyWorkflowValue(row.config, '节点配置') }),
-        ...optional('input'), ...variable('output', false) } as WorkflowStatement
+        ...optional('input'), ...inputs, ...variable('output', false) } as WorkflowStatement
+    }
     case 'set-variable': return { id, kind: 'set-variable', ...variable('variable'), value: value('value') } as WorkflowStatement
     case 'if': return { id, kind: 'if', condition: value('condition'), then: body('then'), ...(row.else === undefined ? {} : { else: body('else') }) }
     case 'repeat': return { id, kind: 'repeat', times: value('times'), body: body('body') }
@@ -298,8 +336,8 @@ function readStatement(source: unknown, reader: Reader, depth: number): Workflow
       }
       if (wait.mode === 'until') return { id, kind: 'wait', wait: { mode: 'until', at: inner('at') }, ...overdue }
       if (wait.mode !== 'event') return fail('等待方式无效')
-      const timeoutSeconds = seconds(wait.timeoutSeconds, '等待事件的最长时限')
-      if (!timeoutSeconds) return fail('等待事件必须设置最长时限')
+      // Zero waits for the event without a limit.
+      const timeoutSeconds = seconds(wait.timeoutSeconds, '等待事件的最长时限', 0)
       if (wait.onTimeout !== undefined && wait.onTimeout !== 'continue' && wait.onTimeout !== 'fail') return fail('超时处理方式无效')
       const output = wait.output === undefined || wait.output === null || wait.output === '' ? undefined : key(wait.output, '变量', variableId)
       if (output && !reader.variables.has(output)) return fail('引用了未声明的变量')
@@ -366,6 +404,11 @@ export function readWorkflow(value: unknown): Workflow {
   const options = row.options === undefined ? {} : record(row.options, '工作流选项')
   if (options.retrigger !== undefined && options.retrigger !== 'skip' && options.retrigger !== 'queue') return fail('再次触发的处理方式无效')
   if (options.stopOnThreadFailure !== undefined && typeof options.stopOnThreadFailure !== 'boolean') return fail('线程失败选项无效')
+  if (options.overdue !== undefined && options.overdue !== 'continue' && options.overdue !== 'fail' && options.overdue !== 'pause') return fail('过期处理方式无效')
+  const busyWaitMinutes = options.busyWaitMinutes === undefined || options.busyWaitMinutes === null ? undefined : options.busyWaitMinutes
+  if (busyWaitMinutes !== undefined && (typeof busyWaitMinutes !== 'number' || !Number.isFinite(busyWaitMinutes) || busyWaitMinutes < 0 || busyWaitMinutes > 60 * 24 * 30)) {
+    return fail('资源占用的等待时限需要 0 到 43200 之间的分钟数')
+  }
   let workspace: Json | undefined
   if (row.workspace !== undefined && row.workspace !== null) {
     let encoded: string | undefined
@@ -374,7 +417,8 @@ export function readWorkflow(value: unknown): Workflow {
     workspace = JSON.parse(encoded) as Json
   }
   return { id, name, revision: row.revision, enabled: row.enabled === true, program: validateWorkflowProgram(row.program),
-    options: { ...(options.stopOnThreadFailure ? { stopOnThreadFailure: true } : {}), ...(options.retrigger === 'queue' ? { retrigger: 'queue' as const } : {}) },
+    options: { ...(options.stopOnThreadFailure ? { stopOnThreadFailure: true } : {}), ...(options.retrigger === 'queue' ? { retrigger: 'queue' as const } : {}),
+      ...(busyWaitMinutes === undefined ? {} : { busyWaitMinutes }), ...(options.overdue && options.overdue !== 'continue' ? { overdue: options.overdue as 'fail' | 'pause' } : {}) },
     ...(workspace === undefined ? {} : { workspace }) }
 }
 
@@ -395,7 +439,8 @@ export function statementBranches(statement: WorkflowStatement): WorkflowStateme
   }
 }
 
-export type WorkflowScope = { variables: Record<string, Json>; payload: Json; now: Date }
+/** `spend` is called once per data operation, so the engine can count them against the run's budget. */
+export type WorkflowScope = { variables: Record<string, Json>; payload: Json; now: Date; spend?(): void }
 
 const truthy = (value: Json) => value !== null && value !== false && value !== 0 && value !== ''
 
@@ -415,6 +460,87 @@ export function inTimeWindow(now: Date, from: string, to: string, days?: number[
   // A window that crosses midnight belongs to the day it started on.
   const day = start > end && current < end ? (now.getDay() + 6) % 7 : now.getDay()
   return days.includes(day)
+}
+
+const isObject = (value: Json): value is { [key: string]: Json } => value !== null && typeof value === 'object' && !Array.isArray(value)
+const same = (left: Json, right: Json) => JSON.stringify(left) === JSON.stringify(right)
+const searchDepth = 32
+const searchResults = 1000
+
+/** Reads one key. Lists take an index, negative ones count from the end. Anything missing is null. */
+function lookup(base: Json, name: Json): Json {
+  if (Array.isArray(base)) {
+    const index = typeof name === 'number' ? name : typeof name === 'string' && /^-?\d+$/u.test(name) ? Number(name) : NaN
+    return Number.isInteger(index) ? base.at(index) ?? null : null
+  }
+  if (!isObject(base) || typeof name !== 'string' && typeof name !== 'number') return null
+  const field = String(name)
+  return Object.hasOwn(base, field) ? base[field] : null
+}
+
+function entries(base: Json, label: string): Json[] {
+  if (Array.isArray(base)) return base
+  if (base === null) return []
+  return fail(`${label}需要列表`)
+}
+
+function evaluateJson(op: WorkflowJsonOp, args: Json[]): Json {
+  const [base, second, third] = args
+  switch (op) {
+    case 'get': {
+      const found = lookup(base, second)
+      return found === null && third !== undefined ? third : found
+    }
+    case 'has': return Array.isArray(base) ? lookup(base, second) !== null
+      : isObject(base) && (typeof second === 'string' || typeof second === 'number') && Object.hasOwn(base, String(second))
+    case 'contains':
+      if (typeof base === 'string') return typeof second === 'string' && base.includes(second)
+      if (Array.isArray(base)) return base.some(item => same(item, second))
+      return isObject(base) && Object.values(base).some(item => same(item, second))
+    case 'keys': return Array.isArray(base) ? base.map((_, index) => index) : isObject(base) ? Object.keys(base) : []
+    case 'values': return Array.isArray(base) ? base : isObject(base) ? Object.values(base) : []
+    case 'length': return typeof base === 'string' || Array.isArray(base) ? base.length : isObject(base) ? Object.keys(base).length : 0
+    case 'first': return entries(base, '取第一项')[0] ?? null
+    case 'last': return entries(base, '取最后一项').at(-1) ?? null
+    case 'at': {
+      // Counted from 1 as people do. Negative numbers count from the end.
+      const index = typeof second === 'number' && Number.isInteger(second) ? second : fail('第几项需要整数')
+      return index === 0 ? null : entries(base, '取第几项').at(index > 0 ? index - 1 : index) ?? null
+    }
+    case 'find': return entries(base, '查找').find(item => same(lookup(item, second), third)) ?? null
+    case 'filter': return entries(base, '筛选').filter(item => same(lookup(item, second), third))
+    case 'pluck': return entries(base, '取每一项的键').map(item => lookup(item, second))
+    case 'search': {
+      if (typeof second !== 'string' && typeof second !== 'number') return fail('深度查找需要键名')
+      const wanted = String(second)
+      const found: Json[] = []
+      const walk = (node: Json, depth: number) => {
+        if (node === null || typeof node !== 'object' || depth > searchDepth || found.length >= searchResults) return
+        for (const [name, child] of Array.isArray(node) ? node.entries() : Object.entries(node)) {
+          if (!Array.isArray(node) && name === wanted) found.push(child)
+          if (found.length >= searchResults) return
+          walk(child, depth + 1)
+        }
+      }
+      walk(base, 0)
+      return found
+    }
+    case 'merge':
+      if (Array.isArray(base) && Array.isArray(second)) return [...base, ...second]
+      if (isObject(base) && isObject(second)) return { ...base, ...second }
+      return fail('只能合并两个对象或两个列表')
+    case 'omit':
+      if (!isObject(base)) return fail('只能从对象删除键')
+      return Object.fromEntries(Object.entries(base).filter(([name]) => name !== String(second)))
+    case 'parse':
+      if (typeof base !== 'string') return fail('解析 JSON 需要文本')
+      let parsed: unknown
+      try { parsed = JSON.parse(base) } catch { return fail('文本不是有效的 JSON') }
+      return copyWorkflowValue(parsed, '解析结果')
+    case 'stringify': return JSON.stringify(base, null, 2)
+    case 'join': return entries(base, '连接').map(item => typeof item === 'string' ? item : item === null ? '' : JSON.stringify(item))
+      .join(typeof second === 'string' ? second : '')
+  }
 }
 
 export function evaluateWorkflowValue(value: WorkflowValue, scope: WorkflowScope): Json {
@@ -467,6 +593,9 @@ export function evaluateWorkflowValue(value: WorkflowValue, scope: WorkflowScope
     case 'logic': return value.op === 'AND' ? truthy(read(value.left)) && truthy(read(value.right)) : truthy(read(value.left)) || truthy(read(value.right))
     case 'not': return !truthy(read(value.value))
     case 'time-window': return inTimeWindow(scope.now, value.from, value.to, value.weekdays)
+    case 'json':
+      scope.spend?.()
+      return evaluateJson(value.op, value.args.map(read))
   }
 }
 

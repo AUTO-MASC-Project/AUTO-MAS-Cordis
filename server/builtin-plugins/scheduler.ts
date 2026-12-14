@@ -1,7 +1,8 @@
 import type { Context } from 'cordis'
 import type { MasDatabase } from '../database.ts'
 import type { DesktopSession } from '../desktop-session.ts'
-import { runner, store } from '../features.ts'
+import type { AdapterCatalog } from '../adapters.ts'
+import { runner, store, ui } from '../features.ts'
 import { QueueExtensions } from '../queue-extensions.ts'
 import { runPages } from '../run-pages.ts'
 import { Scheduler } from '../scheduler.ts'
@@ -9,8 +10,10 @@ import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 import { WorkflowEngine, type WorkflowNodeLibrary } from '../workflow-engine.ts'
+import { bridgeWorkflowMethods, registerHostDataNodes } from '../workflow-host-nodes.ts'
 import { WorkflowNodeRegistry } from '../workflow-nodes.ts'
 import { workflowPages } from '../workflow-pages.ts'
+import { accountNotifyFields } from '../workspace.ts'
 
 const schedulerConfig = Schema.intersect([
   Schema.object({
@@ -54,6 +57,10 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
     ctx.provide('mas.scheduler', engine)
     ctx.provide('mas.workflow', workflow)
     ctx.provide('mas.workflow-nodes', nodes)
+    // Operations that plugins opened to workflows, and the host's own records and plugin settings.
+    ctx.effect(() => bridgeWorkflowMethods(ui(ctx), nodes, warn))
+    ctx.effect(() => registerHostDataNodes(nodes, { database, ui: ui(ctx), changed: publish,
+      fields: () => [...accountNotifyFields, ...(ctx.get('mas.adapters') as AdapterCatalog).list().flatMap(spec => [...spec.scriptFields, ...spec.accountFields ?? []])] }))
     ctx.on('mas/run-finished', run => { workflow.emit('run-finished', run) })
     ctx.on('mas/queue-finished', event => { workflow.emit('queue-finished', event) })
     ctx.on('mas/scheduler-idle', event => { workflow.emit('scheduler-idle', event) })

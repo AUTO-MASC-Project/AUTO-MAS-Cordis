@@ -26,6 +26,8 @@ export type NotificationChannel = {
   failureOnly?: boolean
   /** The channel understands `target` as a recipient for real notifications, not just for tests. */
   routable?: boolean
+  /** What `target` means for this channel, shown wherever someone picks a recipient: a mailbox, a group ID and so on. */
+  target?: { label: string; placeholder?: string; required?: boolean }
   send(notification: Notification, signal: AbortSignal, target?: string): Promise<DeliveryOutcome>
 }
 
@@ -53,6 +55,7 @@ export class NotificationService {
   private readonly deliveries = new Map<string, Promise<DeliveryOutcome>>()
   private readonly store: Pick<Store, 'get' | 'put'>
   private readonly changed: () => void
+  private readonly watchers = new Set<() => void>()
 
   constructor(store: Pick<Store, 'get' | 'put'>, changed: () => void = () => {}) {
     this.store = store
@@ -65,10 +68,12 @@ export class NotificationService {
       const entry: ChannelEntry = { channel, stopped: new AbortController(), pending: new Set() }
       this.channels.set(channel.id, entry)
       this.changed()
+      this.announce()
       return async () => {
         if (this.channels.get(channel.id) === entry) this.channels.delete(channel.id)
         entry.stopped.abort()
         this.changed()
+        this.announce()
         await Promise.allSettled(entry.pending)
       }
     })
@@ -80,6 +85,30 @@ export class NotificationService {
 
   list() {
     return [...this.channels.values()].map(({ channel }) => ({ ...this.status(channel.id), id: channel.id, name: channel.label }))
+  }
+
+  /** The channels someone can address directly, with what each one calls its recipient. */
+  targets() {
+    return [...this.channels.values()].map(({ channel }) => ({ id: channel.id, name: channel.label,
+      ...(channel.routable ? { target: channel.target ?? { label: '发送目标' } } : {}) }))
+  }
+
+  /** Runs the listener whenever a channel appears or goes away. Returns a function that stops it. */
+  watch(listener: () => void) {
+    this.watchers.add(listener)
+    return () => { this.watchers.delete(listener) }
+  }
+
+  private announce() {
+    for (const listener of [...this.watchers]) listener()
+  }
+
+  /** Sends through one channel only, whatever events that channel subscribes to. `target` reaches channels that are `routable`. */
+  async sendTo(id: string, notification: Notification, target?: string): Promise<DeliveryOutcome> {
+    const entry = this.channels.get(id)
+    if (!entry) throw new NotificationError('通知渠道未启用')
+    if (target && !entry.channel.routable) throw new NotificationError('这个通知渠道不支持指定发送目标')
+    return this.deliver(entry, notification, target || undefined)
   }
 
   async dispatch(notification: Notification) {

@@ -208,7 +208,10 @@ export function registerAccessPages(ctx: Context) {
   ctx.inject(['mas.settings'], scope => {
     const settings = scope.get('mas.settings') as SettingsService
     settings.section(scope, 'access', { title: '服务与访问', components: [
-      { type: 'choices', title: '访问控制', items: [{ label: page.title, href: accessPath, access: manage }] },
+      { type: 'choices', title: '访问控制', items: [
+        { label: page.title, href: accessPath, access: manage },
+        { label: '配置控制台认证', href: '/plugins?plugin=auth', access: manage },
+      ] },
     ] })
   })
 

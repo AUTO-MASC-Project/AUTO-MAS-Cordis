@@ -13,15 +13,25 @@ export type WorkflowNodeSpec = {
   fields?: Schema
   /** One JSON value socket. */
   input?: { label: string }
+  /** Named value sockets, passed to `run` as `inputs`. Use these when a node takes more than one value. */
+  inputs?: { key: string; label: string }[]
+  /**
+   * A choice on the block that brings its own fields, for example a notification channel and its recipient.
+   * `list` is read whenever the toolbox is built. Call `refresh()` on the registry when its answer changes.
+   * The chosen value arrives in `config` under `key`, next to the fields of that option.
+   */
+  variants?: { key: string; label: string; list(): WorkflowNodeVariant[] }
   /** When declared, the block offers "store in variable". */
   output?: { label: string }
   /** Defaults to 60 seconds. */
   timeoutMs?: number
   run(args: {
-    config: unknown; input: unknown; signal: AbortSignal; log(line: string): void
+    config: unknown; input: unknown; inputs: Record<string, unknown>; signal: AbortSignal; log(line: string): void
     context: { workflowId: string; runId: string; threadId: string }
   }): Promise<{ output?: unknown } | void>
 }
+
+export type WorkflowNodeVariant = { value: string; label: string; fields?: Schema }
 
 export type WorkflowTriggerSpec = {
   /** Must start with "<plugin id>:". */
@@ -34,7 +44,11 @@ export type WorkflowTriggerSpec = {
   arm(config: unknown, fire: (payload?: unknown) => void): () => void
 }
 
-export type WorkflowNodeSummary = { id: string; name: string; category: string; description?: string; fields?: SchemaNode; input?: { label: string }; output?: { label: string } }
+export type WorkflowNodeSummary = {
+  id: string; name: string; category: string; description?: string; fields?: SchemaNode; input?: { label: string }; output?: { label: string }
+  inputs?: { key: string; label: string }[]
+  variants?: { key: string; label: string; options: { value: string; label: string; fields?: SchemaNode }[] }
+}
 export type WorkflowTriggerSummary = Pick<WorkflowNodeSummary, 'id' | 'name' | 'category' | 'description' | 'fields'>
 
 const validId = /^[\w.-]{1,64}:[\w.-]{1,64}$/u
@@ -78,14 +92,29 @@ export class WorkflowNodeRegistry {
   node(id: string) { return this.nodeSpecs.get(id) }
   trigger(id: string) { return this.triggerSpecs.get(id) }
 
-  /** Validates and normalises a block's static configuration. */
-  config(spec: { fields?: Schema }, value: unknown): unknown {
-    return spec.fields ? parseConfig(spec.fields, value ?? {}) : value ?? {}
+  /** Tells the editor that a node's variants changed. */
+  refresh() { this.changed() }
+
+  /** Validates and normalises a block's static configuration. With variants, the chosen option decides which further fields apply. */
+  config(spec: { fields?: Schema; variants?: WorkflowNodeSpec['variants'] }, value: unknown): unknown {
+    if (!spec.variants) return spec.fields ? parseConfig(spec.fields, value ?? {}) : value ?? {}
+    const given = value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+    const only = (schema: Schema | undefined) => {
+      if (!schema) return {}
+      const keys = Object.keys(describeSchema(schema).dict ?? {})
+      return parseConfig(schema, Object.fromEntries(keys.filter(key => Object.hasOwn(given, key)).map(key => [key, given[key]]))) as Record<string, unknown>
+    }
+    const chosen = given[spec.variants.key]
+    const variant = spec.variants.list().find(item => item.value === chosen)
+    if (!variant) throw new Error(chosen ? `「${spec.variants.label}」选择的 ${String(chosen)} 现在不可用` : `请选择「${spec.variants.label}」`)
+    return { ...only(spec.fields), ...only(variant.fields), [spec.variants.key]: variant.value }
   }
 
   nodes(): WorkflowNodeSummary[] {
-    return [...this.nodeSpecs.values()].map(({ id, name, category, description, fields, input, output }) => ({
-      id, name, category, description, fields: fields && describeSchema(fields), input, output }))
+    return [...this.nodeSpecs.values()].map(({ id, name, category, description, fields, input, output, inputs, variants }) => ({
+      id, name, category, description, fields: fields && describeSchema(fields), input, output, inputs,
+      variants: variants && { key: variants.key, label: variants.label,
+        options: variants.list().map(item => ({ value: item.value, label: item.label, fields: item.fields && describeSchema(item.fields) })) } }))
   }
 
   triggers(): WorkflowTriggerSummary[] {

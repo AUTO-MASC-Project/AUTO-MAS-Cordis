@@ -20,7 +20,15 @@ export const pageGrantId = (pageId: string) => pageGrantPrefix + pageId
 function assertDeclaredRouteId(id: string) {
   if (id.startsWith(pageGrantPrefix)) throw new Error('插件授权路由 ID 不能使用 page: 前缀')
 }
+/**
+ * Opens one query or action of this scope to workflows. The scheduler turns it into a block that calls the same handler
+ * as an administrator. `params` are the handler's input fields. Operations without a declaration stay out of reach.
+ */
+export type WorkflowMethod = { name: string; category?: string; description?: string; params?: Schema; output?: string }
+
 type ScopeAccess = {
+  /** Queries and actions of this scope that workflows may call, keyed by their ID. */
+  workflow?: Record<string, WorkflowMethod>
   /** Reuse the native view and explicitly listed read queries for signed-in page grantees. */
   delegatedRead?: { capability?: AccessRequirement['capability']; queries?: readonly string[] }
   capability?: AccessRequirement['capability']
@@ -86,6 +94,9 @@ export class UiRegistry {
   private readonly nativeReads = new Map<string, AccessRequirement>()
   private readonly nativeQueries = new Map<string, string>()
   private readonly shared = new Map<string, Component[]>()
+  /** Operations that plugins opened to workflows, see WorkflowMethod. */
+  readonly workflowMethods = new Map<string, WorkflowMethod>()
+  private readonly methodWatchers = new Set<() => void>()
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
   private readonly changed: () => void
@@ -372,7 +383,18 @@ export class UiRegistry {
     for (const [id, guard] of Object.entries(access?.actions ?? {})) {
       if (Object.hasOwn(actions, id)) entries.push([this.actionAccess, id, guard])
     }
+    for (const [id, method] of Object.entries(access?.workflow ?? {})) {
+      if (!Object.hasOwn(queries, id) && !Object.hasOwn(actions, id)) throw new Error(`向工作流开放的操作不在此作用域内: ${id}`)
+      if (!method.name?.trim()) throw new Error(`向工作流开放的操作缺少名称: ${id}`)
+      entries.push([this.workflowMethods, id, method])
+    }
     this.register(ctx, entries, queries, actions)
+  }
+
+  /** Runs the listener whenever the set of operations opened to workflows changes. Returns a function that stops it. */
+  watchWorkflowMethods(listener: () => void) {
+    this.methodWatchers.add(listener)
+    return () => { this.methodWatchers.delete(listener) }
   }
 
   private register(ctx: Context, entries: Registration[], queries: Record<string, Handler>, actions: Record<string, Handler>) {
@@ -382,7 +404,13 @@ export class UiRegistry {
       for (const [id, value] of Object.entries(actions)) pending.push([this.actions, id, value])
       for (const [map, id] of pending) if (map.has(id)) throw new Error(`重复注册页面或操作: ${id}`)
       for (const [map, id, value] of pending) map.set(id, value)
-      return () => { for (const [map, id] of pending) map.delete(id) }
+      const opened = pending.some(([map]) => map === this.workflowMethods)
+      const announce = () => { if (opened) for (const listener of [...this.methodWatchers]) listener() }
+      announce()
+      return () => {
+        for (const [map, id] of pending) map.delete(id)
+        announce()
+      }
     })
   }
 }

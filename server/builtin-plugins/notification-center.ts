@@ -28,24 +28,28 @@ export default function createFeature({ publish }: FeatureRuntime): Feature {
       ctx.on('mas/community-signed', notification => { void service.dispatch(notification) })
       // Optional: the node exists while both this plugin and the scheduler are enabled.
       ctx.inject(['mas.workflow-nodes'], scope => {
-        scope.effect(() => workflowNodes(scope).registerNode({
-          id: 'notification-center:send', name: '发送通知', category: '通知', description: '经已启用的通知渠道发送一条通知，正文取输入值。',
-          fields: Schema.object({
-            title: Schema.string().default('工作流通知').description('标题'),
-            channels: Schema.string().default('').description('渠道 ID，多个用逗号分隔，留空发往全部渠道'),
-            failed: Schema.boolean().default(false).description('按失败通知发送'),
-          }),
-          input: { label: '正文' }, output: { label: '送达的渠道数' },
-          async run({ config, input, context }) {
-            const { title, channels, failed } = config as { title: string; channels: string; failed: boolean }
-            const wanted = channels.split(/[,，\s]+/u).filter(Boolean)
-            const text = typeof input === 'string' ? input : input === undefined || input === null ? '' : JSON.stringify(input, null, 2)
-            const targets = service.list().filter(channel => !wanted.length || wanted.includes(channel.id))
-            if (!targets.length) throw new Error(wanted.length ? '没有匹配的通知渠道' : '没有已启用的通知渠道')
-            await service.dispatch({ id: `workflow:${context.runId}:${Date.now()}`, type: 'task', failed, time: new Date().toISOString(),
-              title: title.slice(0, 200), text: text.slice(0, 8000), channels: wanted.length ? wanted : undefined,
-              payload: { type: 'workflow.notification', workflowId: context.workflowId, runId: context.runId } })
-            return { output: targets.length }
+        const registry = workflowNodes(scope)
+        // The channel list on the block follows the channels that are enabled right now.
+        scope.effect(() => service.watch(() => registry.refresh()))
+        scope.effect(() => registry.registerNode({
+          id: 'notification-center:send', name: '发送通知', category: '通知', description: '经选定的通知渠道发送一条通知。',
+          variants: { key: 'channel', label: '渠道', list: () => service.targets().map(channel => ({
+            value: channel.id, label: channel.name,
+            // A channel that can address a recipient says what it calls one: a mailbox, a group ID and so on.
+            fields: channel.target ? Schema.object({ target: Schema.string().default('').description(channel.target.label) }) : undefined,
+          })) },
+          inputs: [{ key: 'title', label: '标题' }, { key: 'text', label: '正文' }],
+          output: { label: '是否送达' },
+          async run({ config, inputs, context }) {
+            const { channel, target } = config as { channel: string; target?: string }
+            const words = (value: unknown, fallback: string) => typeof value === 'string' ? value || fallback
+              : value === undefined || value === null ? fallback : JSON.stringify(value, null, 2)
+            const required = service.targets().find(item => item.id === channel)?.target?.required
+            if (required && !target?.trim()) throw new Error('这个通知渠道需要填写发送目标')
+            const outcome = await service.sendTo(channel, { id: `workflow:${context.runId}:${Date.now()}`, type: 'task', time: new Date().toISOString(),
+              title: words(inputs.title, '工作流通知').slice(0, 200), text: words(inputs.text, '').slice(0, 8000),
+              payload: { type: 'workflow.notification', workflowId: context.workflowId, runId: context.runId } }, target?.trim() || undefined)
+            return { output: outcome !== 'skipped' }
           },
         }))
       })

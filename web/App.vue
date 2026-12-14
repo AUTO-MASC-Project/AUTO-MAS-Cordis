@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { shortBuiltinPackageName } from '../server/builtin-sources'
@@ -110,7 +110,10 @@ const loggerVersion = ref(0)
 const connected = ref(false)
 const serviceAvailable = ref(false)
 const appearance = shallowRef<AppearanceSnapshot>()
-const railCollapsed = computed(() => railOverride.value ?? appearance.value?.preference.railCollapsed ?? false)
+// Collapsed rails expand while hovered, so that is the default desktop layout.
+const railCollapsed = computed(() => railOverride.value ?? appearance.value?.preference.railCollapsed ?? true)
+// Collapsing from the rail itself leaves the pointer on it; wait for it to leave before hover expands again.
+const railHoverSuppressed = ref(false)
 const themePreview = ref<ThemePreview>()
 const systemColor = window.matchMedia('(prefers-color-scheme: dark)')
 const systemDark = ref(systemColor.matches)
@@ -140,6 +143,7 @@ let reconnectTimer: number | undefined
 let refreshTimer: number | undefined
 let pollTimer: number | undefined
 let reconnectDelay = 1000
+let heartbeatTimer: number | undefined
 let appearanceWriteVersion = 0
 let desktopLocaleLoaded = false
 let authVersion = 0
@@ -200,7 +204,9 @@ function setRailCollapsed(collapsed: boolean) {
 }
 
 function toggleRail() {
-  setRailCollapsed(!railCollapsed.value)
+  const collapsing = !railCollapsed.value
+  railHoverSuppressed.value = collapsing
+  setRailCollapsed(collapsing)
 }
 
 function legacyPage(url: URL, entries: Page[]) {
@@ -231,7 +237,7 @@ function canonicalPluginRoute(url: URL) {
 function replaceLocation(href: string) {
   const target = internalUrl(href)
   if (!target) return
-  window.history.replaceState(null, '', target.href)
+  window.history.replaceState(window.history.state, '', target.href)
   location.value = target
 }
 
@@ -247,7 +253,20 @@ function changeSystemColor(event: MediaQueryListEvent) {
   systemDark.value = event.matches
 }
 
+// Entries pushed by the console carry their depth, so the back button knows whether browser history can take it back.
+function entryDepth() {
+  const depth = (window.history.state as { masDepth?: unknown } | null)?.masDepth
+  return typeof depth === 'number' ? depth : 0
+}
+const historyDepth = ref(entryDepth())
+
+function goBack() {
+  if (historyDepth.value > 0) window.history.back()
+  else if (parentPage.value) navigate(pageHref(parentPage.value))
+}
+
 function changeLocation() {
+  historyDepth.value = entryDepth()
   const updated = new URL(window.location.href)
   if (location.value.href === updated.href) return
   const last = location.value
@@ -272,7 +291,7 @@ function navigate(href: string) {
   if (!target) return
   mobileNav.value = false
   if (target.href === location.value.href) return
-  window.history.pushState(null, '', target.href)
+  window.history.pushState({ masDepth: historyDepth.value + 1 }, '', target.href)
   changeLocation()
 }
 
@@ -296,7 +315,7 @@ function canonicalLocation(page: Page, requested: URL, legacy?: Page) {
     }
   } else canonical.search ||= requested.search
   if (!legacy) canonical.hash ||= requested.hash
-  window.history.replaceState(null, '', canonical.href)
+  window.history.replaceState(window.history.state, '', canonical.href)
   location.value = canonical
 }
 
@@ -413,15 +432,44 @@ function refreshSoon() {
 
 function connectEvents() {
   if (disposed || needsLogin.value || delegated.value || socket) return
+  window.clearTimeout(reconnectTimer)
+  reconnectTimer = undefined
   const stream = new WebSocket(eventsUrl())
   socket = stream
+  // A ping left unanswered for a whole interval means the link is dead even though no close event arrived.
+  let awaitingReply = false
+  const lost = (code?: number) => {
+    if (socket !== stream) return
+    window.clearInterval(heartbeatTimer)
+    heartbeatTimer = undefined
+    connected.value = false
+    socket = undefined
+    if (code === 4001 || code === 1006) void refreshAuth(false)
+    reconnectTimer = window.setTimeout(connectEvents, reconnectDelay)
+    reconnectDelay = Math.min(reconnectDelay * 2, 5000)
+  }
   stream.addEventListener('message', (event) => {
     if (socket !== stream) return
+    awaitingReply = false
     try {
-      const type = JSON.parse(event.data)?.type
+      const message = JSON.parse(event.data)
+      const type = message?.type
+      if (type === 'pong') return
       if (type === 'snapshot') {
         connected.value = true
         reconnectDelay = 1000
+        // Older backends do not answer pings, so only watch the link when the backend announces support.
+        if (message.heartbeat === true && heartbeatTimer === undefined) {
+          heartbeatTimer = window.setInterval(() => {
+            if (awaitingReply) {
+              lost()
+              stream.close()
+              return
+            }
+            awaitingReply = true
+            if (stream.readyState === WebSocket.OPEN) stream.send('ping')
+          }, 10000)
+        }
       }
       if (type === 'auth-changed') {
         void refreshAuth()
@@ -434,14 +482,14 @@ function connectEvents() {
     } catch { /* Other messages simply trigger a refresh. */ }
     refreshSoon()
   })
-  stream.addEventListener('close', (event) => {
-    if (socket !== stream) return
-    connected.value = false
-    socket = undefined
-    if (event.code === 4001 || event.code === 1006) void refreshAuth(false)
-    reconnectTimer = window.setTimeout(connectEvents, reconnectDelay)
-    reconnectDelay = Math.min(reconnectDelay * 2, 15000)
-  })
+  stream.addEventListener('close', event => lost(event.code))
+}
+
+// Coming back to the window or regaining the network is a good moment to retry without waiting out the backoff.
+function retryEvents() {
+  if (document.visibilityState === 'hidden' || socket || reconnectTimer === undefined) return
+  reconnectDelay = 1000
+  connectEvents()
 }
 
 function connectUpdates() {
@@ -463,6 +511,8 @@ function stopUpdates() {
   window.clearTimeout(reconnectTimer)
   window.clearTimeout(refreshTimer)
   window.clearTimeout(pollTimer)
+  window.clearInterval(heartbeatTimer)
+  heartbeatTimer = undefined
   reconnectTimer = undefined
   refreshTimer = undefined
   pollTimer = undefined
@@ -624,6 +674,9 @@ onMounted(() => {
   window.addEventListener('popstate', changeLocation)
   window.addEventListener('keydown', closeMenu)
   window.addEventListener('cordis-auth-required', requireLogin)
+  window.addEventListener('focus', retryEvents)
+  window.addEventListener('online', retryEvents)
+  document.addEventListener('visibilitychange', retryEvents)
   void initialize()
 })
 
@@ -635,6 +688,9 @@ onUnmounted(() => {
   window.removeEventListener('popstate', changeLocation)
   window.removeEventListener('keydown', closeMenu)
   window.removeEventListener('cordis-auth-required', requireLogin)
+  window.removeEventListener('focus', retryEvents)
+  window.removeEventListener('online', retryEvents)
+  document.removeEventListener('visibilitychange', retryEvents)
   pageRequest?.abort()
   stopUpdates()
   applyTheme(resolveTheme(undefined, undefined, false))
@@ -716,7 +772,8 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
 
   <div v-else class="app-shell" :class="{ 'app-rail-collapsed': railCollapsed }" @click="followLink">
     <button v-if="mobileNav" class="nav-scrim" type="button" aria-label="关闭导航" @click="mobileNav = false" />
-    <aside id="main-navigation" class="side-rail" :class="{ 'side-rail-open': mobileNav }">
+    <aside id="main-navigation" class="side-rail" :class="{ 'side-rail-open': mobileNav, 'side-rail-hover-off': railHoverSuppressed }"
+      @mouseleave="railHoverSuppressed = false">
       <div class="side-rail-header">
         <a class="brand" :href="homePage ? pageHref(homePage) : '/'" aria-label="AUTO-MASC 首页" title="AUTO-MASC 首页">
           <ThemeIcon class="brand-icon" :src="asset('brand.avatar')">
@@ -747,28 +804,37 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
       </nav>
 
       <div class="rail-controls">
-        <button class="rail-toggle" type="button" :aria-label="tr(railCollapsed ? '展开侧栏' : '收起侧栏')"
-          :title="tr(railCollapsed ? '展开侧栏' : '收起侧栏')" @click="toggleRail">
+        <button class="rail-toggle" type="button" :aria-label="tr(railCollapsed ? '固定侧栏' : '收起侧栏')"
+          :title="tr(railCollapsed ? '固定侧栏' : '收起侧栏')" @click="toggleRail">
           <Expand v-if="railCollapsed" aria-hidden="true" /><Fold v-else aria-hidden="true" />
-          <span>{{ tr('收起侧栏') }}</span>
+          <span>{{ tr(railCollapsed ? '固定侧栏' : '收起侧栏') }}</span>
         </button>
       </div>
     </aside>
 
     <div class="main-shell">
       <header class="topbar">
-        <div class="breadcrumb">
+        <div class="page-heading">
           <button class="mobile-menu" type="button" :aria-label="tr('打开导航')" aria-controls="main-navigation" :aria-expanded="mobileNav" @click="mobileNav = true"><Menu /></button>
-          <a v-if="homePage" class="breadcrumb-root" :href="pageHref(homePage)">{{ tr('控制台') }}</a>
-          <span v-else class="breadcrumb-root">{{ tr('控制台') }}</span>
-          <template v-if="parentPage">
-            <ArrowRight aria-hidden="true" />
-            <a class="breadcrumb-parent" :href="pageHref(parentPage)">{{ tr(parentPage.title) }}</a>
+          <template v-if="currentPage && !dashboard">
+            <button v-if="parentPage" class="page-back" type="button" :aria-label="tr('返回')" :title="tr('返回')" @click="goBack"><ArrowLeft aria-hidden="true" /></button>
+            <span class="page-icon">
+              <ThemeIcon class="theme-icon" :src="headerThemeIcons.page" :fallback-src="headerThemeIcons.nav">
+                <component :is="pageIcon(currentPage.id === 'settings' ? currentPage.id : activeNav ?? currentPage.id, currentPage.icon || (parentPage && parentPage.icon))" aria-hidden="true" />
+              </ThemeIcon>
+            </span>
+            <h1 ref="pageTitle" tabindex="-1">{{ tr(currentPage.title) }}</h1>
+            <p v-if="currentPage.description" class="page-description" :title="tr(currentPage.description)">{{ tr(currentPage.description) }}</p>
           </template>
-          <ArrowRight v-if="currentPage" aria-hidden="true" />
-          <strong v-if="currentPage">{{ tr(currentPage.title) }}</strong>
         </div>
         <div class="topbar-actions">
+          <div v-if="!dashboard && pageLinks.length" class="page-links">
+            <el-button v-for="link in pageLinks" :key="link.href" tag="a" :href="link.href" :type="link.primary ? 'primary' : undefined"
+              :icon="link.external ? TopRight : link.primary ? ArrowRight : undefined"
+              :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
+              {{ tr(link.label) }}
+            </el-button>
+          </div>
           <span class="status-dot" role="status" :class="{ online }" :aria-label="connectionText" :title="connectionText" />
           <el-button v-if="guest" class="logout-button" :icon="Lock" @click="lockConsole">{{ tr('登录') }}</el-button>
           <el-button v-else-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"
@@ -803,25 +869,8 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
               <div class="orbit-core"><ThemeIcon class="theme-icon" :src="headerThemeIcons.page" :fallback-src="headerThemeIcons.nav"><Connection /></ThemeIcon></div>
             </div>
           </section>
-          <header v-else class="page-intro">
-            <div class="page-intro-copy">
-              <span class="page-icon">
-                <ThemeIcon class="theme-icon" :src="headerThemeIcons.page" :fallback-src="headerThemeIcons.nav">
-                  <component :is="pageIcon(currentPage.id === 'settings' ? currentPage.id : activeNav ?? currentPage.id, currentPage.icon || (parentPage && parentPage.icon))" aria-hidden="true" />
-                </ThemeIcon>
-              </span>
-              <div><h1 ref="pageTitle" tabindex="-1">{{ tr(currentPage.title) }}</h1><p v-if="currentPage.description">{{ tr(currentPage.description) }}</p></div>
-            </div>
-            <div v-if="pageLinks.length" class="page-links">
-              <el-button v-for="link in pageLinks" :key="link.href" tag="a" :href="link.href" :type="link.primary ? 'primary' : undefined"
-                :icon="link.external ? TopRight : link.primary ? ArrowRight : undefined"
-                :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
-                {{ tr(link.label) }}
-              </el-button>
-            </div>
-            <SettingsTabs v-if="currentPage.tabs?.length" :tabs="currentPage.tabs" :active="currentPage.activeTab"
-              :label="currentPage.id === 'settings' ? tr('设置分类') : `${currentPage.title}标签`" />
-          </header>
+          <SettingsTabs v-else-if="currentPage.tabs?.length" class="page-tabs" :tabs="currentPage.tabs" :active="currentPage.activeTab"
+            :label="currentPage.id === 'settings' ? tr('设置分类') : `${currentPage.title}标签`" />
 
           <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />
 

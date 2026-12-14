@@ -9,7 +9,7 @@ import {
   activeRunStatuses, copyWorkflowValue, encodeWorkflowValue, evaluateWorkflowValue, interruptWorkflowRun, isWorkflow, isWorkflowRun,
   matchesVariableType, readWorkflow, statementBranches, walkStatements, workflowLimits, workflowTruthy,
   type Json, type Workflow, type WorkflowFrame, type WorkflowRun, type WorkflowStatement, type WorkflowStep, type WorkflowThread,
-  type WorkflowThreadState, type WorkflowTrigger, type WorkflowValue,
+  type WorkflowScriptResult, type WorkflowThreadState, type WorkflowTrigger, type WorkflowValue,
 } from './workflow-model.ts'
 import type { WorkflowNodeRegistry } from './workflow-nodes.ts'
 
@@ -49,6 +49,31 @@ class LimitError extends Error {}
 
 const timestamp = () => new Date().toISOString()
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+/** Turns a finished script run into the value a workflow stores. Old log lines are dropped first when it would exceed the value limit. */
+function scriptResult(child: Run): WorkflowScriptResult {
+  let output: Json | undefined
+  let problem: string | undefined
+  if (child.output !== undefined) {
+    try { output = copyWorkflowValue(child.output, '脚本输出') } catch (error) { problem = message(error) }
+  }
+  const success = child.status === 'success' && !problem
+  const result: WorkflowScriptResult = {
+    success, status: success ? 'success' : child.status === 'cancelled' ? 'cancelled' : 'error',
+    ...(child.result?.outcome ? { outcome: child.result.outcome } : {}), ...(child.result?.summary ? { summary: child.result.summary } : {}),
+    ...(problem ?? child.error ? { error: problem ?? child.error } : {}), ...(output === undefined ? {} : { output }),
+    ...(child.result?.fields ? { fields: child.result.fields } : {}), ...(child.result?.sections ? { sections: child.result.sections } : {}),
+    logs: [...child.logs ?? []], runId: child.id, started: child.started, ...(child.finished ? { finished: child.finished } : {}),
+    ...(child.finished ? { seconds: Math.max(0, Math.round((Date.parse(child.finished) - Date.parse(child.started)) / 1000)) } : {}),
+  }
+  const size = () => Buffer.byteLength(JSON.stringify(result))
+  // Keep the newest lines: the end of a log says how the run finished.
+  while (result.logs.length && size() > workflowLimits.valueBytes) {
+    result.logs.splice(0, Math.max(1, Math.ceil(result.logs.length / 4)))
+    result.logsTruncated = true
+  }
+  return result
+}
 const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/u
 
 function payloadOf(value: unknown, fallback: Json = null): Json {
@@ -170,7 +195,11 @@ export class WorkflowEngine {
   }
 
   /** Verifies that everything the program refers to exists right now. Structure was checked by `readWorkflow`. */
-  private check(workflow: Workflow) {
+  /**
+   * Saving and enabling check everything. A run that is starting leaves scripts out: a script that has since been
+   * disabled or removed makes its step complete with a failed result, like any other script failure.
+   */
+  private check(workflow: Workflow, starting = false) {
     const available = this.runner.adapters()
     const library = this.options.library?.()
     const published = library?.list() ?? []
@@ -187,6 +216,7 @@ export class WorkflowEngine {
         trigger(thread.trigger)
         walkStatements(thread.body, statement => {
           if (statement.kind === 'run-script') {
+            if (starting) return
             const hosted = this.scripts.get(statement.scriptId)
             if (!hosted || hosted.enabled === false) throw new Error('托管已停用或不存在')
             if (!available.includes(hosted.adapter)) throw new Error(`托管「${hosted.name}」的执行插件未启用`)
@@ -471,7 +501,7 @@ export class WorkflowEngine {
     live.done = (async () => {
       try {
         if (!resumed) {
-          try { this.check(run.definition) } catch (error) {
+          try { this.check(run.definition, true) } catch (error) {
             run.status = 'blocked'
             run.error = message(error)
             for (const thread of run.threads) thread.status = 'cancelled'
@@ -561,7 +591,9 @@ export class WorkflowEngine {
   }
 
   private scope(live: Live, state: WorkflowThreadState) {
-    return { variables: live.run.variables, payload: state.payload ?? null, now: new Date() }
+    const { run } = live
+    return { variables: run.variables, payload: state.payload ?? null, now: new Date(),
+      spend: () => { if (++run.executed > workflowLimits.budget) throw new LimitError(`本次运行执行的语句超过 ${workflowLimits.budget} 条`) } }
   }
 
   private assign(run: WorkflowRun, id: string, value: unknown) {
@@ -723,17 +755,32 @@ export class WorkflowEngine {
           const input = read(statement.input)
           if (input !== undefined) record.input = input
           await Promise.all([store(), this.persist(run)])
-          const hosted = this.scripts.get(statement.scriptId)
-          if (!hosted || hosted.enabled === false) throw new Error('托管已停用或不存在')
-          // The configuration is captured here, not when the run began: a wait may have spanned a restart.
-          let target = await this.scripts.snapshot(hosted.id, { accountId: statement.accountId })
-          if (input !== undefined) {
-            if (target.adapter !== 'node-module') throw new Error('此托管不支持 JSON 输入')
-            target = { ...target, adapterConfig: { ...target.adapterConfig as object | undefined, nodeInput: encodeWorkflowValue(input, '节点输入') } }
+          // The step completes either way. Whatever goes wrong becomes a result the thread can inspect, and the thread goes on.
+          let result: WorkflowScriptResult
+          try {
+            const hosted = this.scripts.get(statement.scriptId)
+            if (!hosted || hosted.enabled === false) throw new Error('托管已停用或不存在')
+            // The configuration is captured here, not when the run began: a wait may have spanned a restart.
+            let target = await this.scripts.snapshot(hosted.id, { accountId: statement.accountId })
+            if (input !== undefined) {
+              if (target.adapter !== 'node-module') throw new Error('此托管不支持 JSON 输入')
+              target = { ...target, adapterConfig: { ...target.adapterConfig as object | undefined, nodeInput: encodeWorkflowValue(input, '节点输入') } }
+            }
+            await this.scripts.validateRun(target, signal)
+            result = scriptResult(await this.task(live, state, statement, record, target, store))
+          } catch (error) {
+            if (signal.aborted) throw error
+            result = { success: false, status: 'error', error: message(error), logs: [] }
           }
-          await this.scripts.validateRun(target, signal)
-          output = await this.task(live, state, statement, record, target, store)
-          break
+          signal.throwIfAborted()
+          if (result.output !== undefined) record.output = result.output
+          if (statement.output) this.assign(run, statement.output, result.output ?? null)
+          if (statement.result) this.assign(run, statement.result, result as unknown as Json)
+          record.status = result.success ? 'success' : 'error'
+          if (!result.success) record.error = result.error ?? (result.status === 'cancelled' ? '任务被取消' : '任务失败')
+          record.finished = timestamp()
+          await store()
+          return
         }
         case 'call-node': {
           // Only a block without an input gets the empty object. A computed null stays null.
@@ -744,15 +791,21 @@ export class WorkflowEngine {
           const library = this.options.library?.()
           if (!library) throw new Error('已发布节点服务不可用')
           const { modulePath, name } = await library.resolve(statement.nodeId, statement.version)
-          output = await this.task(live, state, statement, record, { id: `workflow-${run.id}-${record.seq}`, name, adapter: 'node-module',
+          const child = await this.task(live, state, statement, record, { id: `workflow-${run.id}-${record.seq}`, name, adapter: 'node-module',
             adapterConfig: { modulePath, nodeInput: encodeWorkflowValue(input, '节点输入') } }, store)
+          // A node is a function call: its failure fails the thread unless a try block catches it.
+          if (child.status !== 'success') throw new Error(child.error || (child.status === 'cancelled' ? '任务被取消' : '任务失败'))
+          output = child.output
           break
         }
         case 'plugin': {
           const input = read(statement.input)
+          const inputs = Object.fromEntries(Object.entries(statement.inputs ?? {}).map(([name, item]) => [name, read(item)!]))
+          // The step shows what went in: the single socket, or the named ones.
           if (input !== undefined) record.input = input
+          else if (Object.keys(inputs).length) record.input = inputs
           await Promise.all([store(), this.persist(run)])
-          output = await this.pluginNode(live, state, statement, record, input)
+          output = await this.pluginNode(live, state, statement, record, input, inputs)
           break
         }
         case 'wait':
@@ -791,7 +844,9 @@ export class WorkflowEngine {
     const { run } = live
     const signal = live.controller.signal
     const workflow = { workflowId: run.workflowId, workflowRunId: run.id, workflowNodeId: statement.id, workflowThreadId: state.id }
-    const deadline = Date.now() + (statement.busyWaitSeconds ?? this.options.busyWaitSeconds ?? 1800) * 1000
+    // Unset waits until the script, directory or device is free.
+    const minutes = run.definition.options?.busyWaitMinutes
+    const deadline = Date.now() + (statement.busyWaitSeconds ?? (minutes === undefined ? undefined : minutes * 60) ?? this.options.busyWaitSeconds ?? Infinity) * 1000
     let task: Awaited<ReturnType<Runner['startAsync']>>
     for (;;) {
       if (this.runner.pauseState) await this.runner.waitForResume(signal)
@@ -828,12 +883,11 @@ export class WorkflowEngine {
       })
       const child = await task.done
       signal.throwIfAborted()
-      if (child.status !== 'success') throw new Error(child.error || (child.status === 'cancelled' ? '任务被取消' : '任务失败'))
-      return child.output
+      return child
     } finally { signal.removeEventListener('abort', stop) }
   }
 
-  private async pluginNode(live: Live, state: WorkflowThreadState, statement: Extract<WorkflowStatement, { kind: 'plugin' }>, step: WorkflowStep, input: unknown) {
+  private async pluginNode(live: Live, state: WorkflowThreadState, statement: Extract<WorkflowStatement, { kind: 'plugin' }>, step: WorkflowStep, input: unknown, inputs: Record<string, unknown> = {}) {
     const registry = this.options.registry
     const spec = registry?.node(statement.node)
     if (!spec) throw new Error(`插件节点 ${statement.node} 不可用，提供它的插件可能已停用`)
@@ -847,7 +901,7 @@ export class WorkflowEngine {
     aborted.promise.catch(() => {})
     try {
       const result = await Promise.race([aborted.promise, Promise.resolve().then(() => spec.run({
-        config, input, signal,
+        config, input, inputs, signal,
         log: line => {
           const logs = step.logs ?? []
           if (logs.length < workflowLimits.logLines) step.logs = [...logs, String(line).slice(0, 4000)]
@@ -882,10 +936,12 @@ export class WorkflowEngine {
         if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) throw new Error('等待时长需要不小于 0 的秒数')
         until = (spec.from === 'run-start' ? Date.parse(run.started) : now) + seconds * 1000
       } else if (spec.mode === 'until') until = this.moment(evaluateWorkflowValue(spec.at, this.scope(live, state)), new Date(now))
-      else until = now + spec.timeoutSeconds * 1000
+      else until = spec.timeoutSeconds ? now + spec.timeoutSeconds * 1000 : Infinity
       // Already satisfied on arrival, for example a moment counted from the start of the run.
       if (until <= now) return
-      state.wait = { statementId: statement.id, step: step.seq, arrived: new Date(now).toISOString(), until, ...(spec.mode === 'event' ? { event: true } : {}) }
+      // An event wait without a limit has no moment to wake at.
+      state.wait = { statementId: statement.id, step: step.seq, arrived: new Date(now).toISOString(), ...(Number.isFinite(until) ? { until } : {}),
+        ...(spec.mode === 'event' ? { event: true } : {}) }
       state.status = 'waiting'
       this.refresh(live)
       await Promise.all([store(), this.persist(run)])
@@ -919,7 +975,7 @@ export class WorkflowEngine {
     if (result.kind === 'time') {
       const late = result.now - (pending.until ?? result.now)
       if (late > (this.options.overdueToleranceMs ?? 5 * 60_000)) {
-        const policy = statement.overdue ?? 'continue'
+        const policy = statement.overdue ?? run.definition.options?.overdue ?? 'continue'
         const note = `唤醒时刻已过去 ${Math.round(late / 60_000)} 分钟`
         if (policy === 'pause') {
           pending.overdue = true

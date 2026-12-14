@@ -18,6 +18,10 @@
 .workflow-item-copy { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .workflow-item-copy .management-icon { width: 34px; height: 34px; font-size: 17px; }
 .workflow-hint { margin: 0; padding: 0 18px 14px; color: var(--mas-muted); font-size: 13px; line-height: 1.65; }
+.workflow-hint-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.workflow-hint-action p { margin: 0; min-width: 0; flex: 1 1 260px; }
+.workflow-empty { display: grid; justify-items: center; gap: 10px; }
+.workflow-empty p { margin: 0; }
 .workflow-field { min-width: 0; display: grid; gap: 5px; margin-bottom: 12px; color: var(--mas-text); font-size: 13px; }
 .workflow-field > span { font-weight: 610; }
 .workflow-field :is(select, textarea) {

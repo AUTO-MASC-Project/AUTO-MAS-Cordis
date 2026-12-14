@@ -134,7 +134,7 @@ npm run plugin:new -- hello
 | `MAS_DATA_DIR` | SQLite 和本地插件目录，可以显式指定独立的测试配置 |
 | `MAS_WORK_ROOTS` | 允许浏览的后端目录，用系统路径列表分隔符连接。未设置时包含用户目录、数据目录、工作目录、Program Files，Windows 上还包含所有本地盘符 |
 | `MAS_TOKEN` | 设置 Runtime 直接访问地址的管理令牌，可作为 Bearer 凭据 |
-| `MAS_WEB_ORIGIN` | HTTPS 反向代理的访问地址，例如 `https://mas.example.com`。需要启用控制台账号认证 |
+| `MAS_WEB_ORIGIN` | HTTPS 反向代理的访问地址，例如 `https://mas.example.com`。多个地址用逗号分隔。需要启用控制台账号认证 |
 | `MAS_HEADLESS=1` | 保留调度和健康检查，关闭 Web 控制台 |
 | `MAS_DESKTOP_URL` | 桌面端连接已经运行的回环地址，桌面退出后独立后端继续运行 |
 
@@ -171,11 +171,34 @@ Windows、macOS 和 Linux 的独立 Desktop 宿主均以 Runtime 的数据根作
 
 Desktop、本机浏览器和 HTTPS 反代共用 Runtime 的监听。在「插件配置 → 控制台认证」可配置「Desktop 自动登录」，默认开启。启用控制台认证后关闭此项，Desktop 也会要求账号登录。管理员在「账号与权限」创建登录账号、编辑权限等级，并按游戏账号分配托管权限。
 
-在「全局设置 → 服务与访问 → Runtime 监听配置」设置监听地址、起始端口、后续尝试端口数和 HTTPS 反代地址。保存后重启 Runtime 生效。默认从 `127.0.0.1:5141` 开始，端口占用时依次尝试到 `5150`，用尽后启动失败。实际端口显示在 Runtime 连接信息中。同一数据目录仅允许一个 Runtime。
+在「全局设置 → 服务与访问 → Runtime 监听配置」设置监听地址、起始端口、后续尝试端口数和 HTTPS 反代地址。保存后重启 Runtime 生效。同一页的「当前访问地址」列出本机、局域网和域名各自可用的地址，起始端口被占用而改用后续端口时会在说明中标出。默认从 `127.0.0.1:5141` 开始，端口占用时依次尝试到 `5150`，用尽后启动失败。同一数据目录仅允许一个 Runtime。
 
 本机访问可绑定 `127.0.0.1`（IPv4）或 `::1`（IPv6）。`localhost` 使用系统优先解析到的回环地址。绑定 `0.0.0.0` 只监听所有 IPv4 网卡。绑定 `::` 监听所有 IPv6 网卡，在支持双栈套接字的系统上也接受 IPv4 连接。只需要 IPv6 时，开启「仅监听 IPv6」。浏览器应使用实际可达的地址，例如 `http://[::1]:5141`。IPv6 地址在 URL 中需要加方括号。
 
-有 HTTPS 反代时，先启用账号认证，再填写 HTTPS 地址、固定起始端口并将后续尝试端口数设为 `0`。反代上游使用对应的 Runtime 地址和端口，保留请求的 `Host`，转发 `/api/ui/v1/events` 的 WebSocket 升级。HTTPS 地址使用账号密码认证。
+Runtime 只提供一个 HTTP 监听，HTTPS 证书由 Caddy、Nginx 等反向代理或隧道负责。有 HTTPS 反代时，先启用账号认证，再填写 HTTPS 地址、固定起始端口并将后续尝试端口数设为 `0`。HTTPS 地址每行一个，可同时填写多个域名。反代上游使用对应的 Runtime 地址和端口，保留请求的 `Host`，转发 `/api/ui/v1/events` 的 WebSocket 升级。HTTPS 地址使用账号密码认证。
+
+反代与 Runtime 在同一台机器时，监听地址保持 `127.0.0.1` 即可。Caddy 自动申请和续期证书，默认保留 `Host`、转发 WebSocket 并写入 `X-Forwarded-For`：
+
+```caddyfile
+mas.example.com {
+	reverse_proxy 127.0.0.1:5141
+}
+```
+
+Nginx 需要显式写出这几项：
+
+```nginx
+location / {
+	proxy_pass http://127.0.0.1:5141;
+	proxy_set_header Host $host;
+	proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+	proxy_http_version 1.1;
+	proxy_set_header Upgrade $http_upgrade;
+	proxy_set_header Connection "upgrade";
+}
+```
+
+登录失败次数默认按连接来源限制。经本机反代访问时，Runtime 采信 `X-Forwarded-For` 的最后一项并按访客地址限制。反代在其他机器或未提供该请求头时，按登录账号限制。
 
 从旧的独立浏览器监听升级时，Runtime 会读取已启用配置里的 HTTPS 地址。可在全局设置中沿用旧浏览器监听的地址和端口，继续使用原反代上游。清空 HTTPS 地址并保存可关闭继承的地址。账号和授权继续使用原有数据目录。
 
@@ -248,7 +271,7 @@ Schema 也支持说明、隐藏或禁用、折叠、正则和范围，以及对�
 
 路径可用 `Schema.string().role('path', { filters: ['.json', 'directory'], allowCreate: true })` 声明。仓库内部也提供 `server/schema.ts` 中等价的 `Schema.path()`。浏览器选择器提供文件名或目录名，控制台用名称查找 `MAS_WORK_ROOTS` 下的候选路径。确认后表单使用后端校验过的绝对路径。浏览器也可直接浏览后端目录，整个选择流程只提交路径。
 
-从侧边栏「系统 → 全局设置」或直接访问 `/settings`，可以管理外观与语言、服务与访问、通知。控制台语言存于当前浏览器或桌面客户端，服务与访问可查看当前 Runtime 的监听地址、端口、数据目录及认证方式。
+从侧边栏「系统 → 全局设置」或直接访问 `/settings`，可以管理外观与语言、服务与访问、通知。控制台语言存于当前浏览器或桌面客户端，服务与访问用于配置 Runtime 监听、HTTPS 反代地址和访问控制。
 
 插件可通过 `mas.ui` 的 `panel(ctx, pluginId, components, queries?, actions?)` 在自身详情中登记控件及操作。`pluginId` 使用插件列表中的 ID。设置插件提供可选的 `mas.settings` 服务，业务插件可在 `ctx.inject(['mas.settings'], scope => …)` 内调用 `section(scope, id, { title, description?, aliases?, pluginId?, order?, components })`。每个设置分组 ID 对应设置页顶部的一个标签，同组插件声明的控件会依次显示在该标签下方。进入 `/settings` 时直接展示第一个标签，可通过 `/settings?tab=<id>` 分享具体设置。旧链接 `/settings/<id>` 和已登记别名也能定位到对应标签。`order` 较小的分组排在前面。声明 `pluginId` 时，设置插件会将该插件面板移至对应标签，停用设置后则恢复到插件详情。Webhook 通知采用此方式，通知发送由其业务插件负责。
 
@@ -369,8 +392,14 @@ Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺�
 4. 保存并运行。运行详情按线程列出步骤：线程 1 的日志有三行，线程 2 的「调用节点」步骤可查看输入、输出和日志，「变量」里能看到「结果」的终值。
 5. 把线程 2 的开始积木换成「当收到 HTTP 请求」，名称填 `deploy`，保存并在列表里启用。用宿主令牌请求 `POST /api/workflows/v1/hooks/<工作流 ID>/deploy`，应返回 202 并起一次运行，请求体可用「触发载荷」读到。运行尚未结束时再次请求返回 409。停用后该地址不再响应。
 6. 在线程里加入「等待」积木后运行，重启宿主，等待中的运行应在到点后继续。发布节点的新版本后，运行仍使用积木上选定的版本。恢复备份后，导入的工作流保持停用，核对后再启用。
+7. 托管的结果：在「当手动启动」下面接「托管与节点 → 运行托管」，选一个托管，「结果存入」选「结果」。再接「流程 → 如果」，把「托管与节点 → 运行结果」放进条件，它会自动选中「结果」并读取「是否成功」。运行后「变量」里的「结果」带有 `success`、`status`、`logs`、`output`，专项适配上报过结果时还有 `summary`、`fields` 和 `sections`（如掉落）。把托管停用后再运行，这一步记为失败，`success` 为 `false`，线程照常走到后面的积木。
+8. 通知：启用一个通知渠道插件（如 SMTP 邮件通知）并填好配置。把「通知 → 发送通知」放进「如果」里，「渠道」下拉选这个渠道，积木上会多出它的目标字段（SMTP 是「收件邮箱」），留空则发给渠道自己配置的收件人。停用该渠道插件后重新打开编辑器，下拉里不再有它，保存会提示这个渠道现在不可用。
+9. 宿主数据：从「宿主数据」拖出「读取记录」，集合选「账号」，填一个账号 ID，输出存入变量后运行，记录里的密码类字段显示为 `••••••`。「读取配置项」选一个插件并填配置项路径，可读到它当前的值。「查询运行历史」「列出托管」等积木来自各插件开放的操作，停用对应插件后它们从工具箱消失。
+10. JSON：用「JSON」分组的「在列表中找第一项」「每一项的键」「深度查找键」处理上一步的结果。键不存在时得到空值，线程不会因此失败。
 
-使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证多线程、变量类型、等待与重启、逾期策略、设备占用等待、触发器、节点贡献和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流工作区和 Blockly 发布。两组测试都需要 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向 Blockly 和 Node.js 执行插件的检出。
+「运行设置」里的「资源被占用时最多等」留空表示一直等到脚本、目录或设备空闲，「等待过期时」决定停机期间错过唤醒时刻的等待怎么处理。「等待」积木的单位可选分钟、秒和小时，「等待事件」的时限填 0 表示不限时。
+
+使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证多线程、变量类型、等待与重启、逾期策略、设备占用等待、托管结果、JSON 操作、触发器、节点贡献和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流工作区和 Blockly 发布。两组测试都需要 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向 Blockly、Node.js 执行和 SMTP 邮件通知插件的检出。
 
 ```js
 // example.mjs
@@ -420,7 +449,7 @@ profiles:
 
 MySQL 使用相同的连接字段，默认端口为 3306。MySQL 和 PostgreSQL 支持 `ssl: true`，也可使用 `userEnv` 引用用户名。MongoDB 使用 `backend: mongodb`，连接参数为 `uriEnv`、`database` 和可选的 `namespace`。每个后端进程需要能读取配置引用的环境变量。切回本地时使用 `target: sqlite`。
 
-- 「全局设置 → 服务与访问 → 数据库与迁移」显示当前后端、目标和最近一次启动的迁移结果。
+- 迁移进行中、失败或等待覆盖确认时，「全局设置 → 服务与访问 → 数据库与迁移」显示当前后端、目标和迁移结果。数据库正常连接时不显示。
 - 目标命名空间已有 MAS 数据时，把该页面显示的覆盖确认值填入顶层 `confirmOverwrite` 后重启。MAS 会在目标内建立新的数据版本。源数据与目标旧版本会保留，重复切换应重新核对确认值。
 - 恢复旧数据时，把 `target` 设为保留版本所在的配置，在顶层设置 `restoreGeneration: <版本 ID>` 后重启。使用「数据库与迁移」或启动日志提供的确认值再重启一次。恢复会把指定旧版本复制到一个新版本，当前数据仍保留。完成后可删除 `restoreGeneration` 和 `confirmOverwrite`。历次切换保留的版本信息在 `storage-snapshots/`。
 - 迁移按集合校验记录数量和 SHA-256 摘要，再提交本地的 `storage-state.json`。目标连接或校验失败时，Runtime 继续使用上次成功的数据库。已生效的数据库无法连接时，Runtime 会报告启动失败。切回 SQLite 时，新数据版本存放于同一数据目录。

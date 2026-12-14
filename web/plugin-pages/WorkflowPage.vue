@@ -96,11 +96,15 @@ const summary = (item: Workflow) => [...new Set(item.program.threads.map(thread 
           <h2>工作流列表</h2>
           <span v-if="definitions.rows.value.length" class="management-count">{{ definitions.rows.value.length }} 项</span>
         </div>
-        <el-button v-if="editor.available" tag="a" type="primary" :icon="CirclePlus" :href="`${workflowEditorRoot}/new`">新建工作流</el-button>
+        <div v-if="editor.available" class="management-actions">
+          <el-button tag="a" href="/blockly">节点工作区</el-button>
+          <el-button tag="a" type="primary" :icon="CirclePlus" :href="`${workflowEditorRoot}/new`">新建工作流</el-button>
+        </div>
       </header>
-      <p v-if="!editor.available" class="workflow-hint" role="note">
-        编辑工作流需要启用「Blockly 节点编辑器」插件。未启用时，已有的工作流仍可运行、启停和查看。
-      </p>
+      <div v-if="!editor.available" class="workflow-hint workflow-hint-action" role="note">
+        <p>新建和编辑工作流在「Blockly 节点编辑器」插件里进行，它现在没有启用。已有的工作流仍可运行、启停和查看。</p>
+        <el-button tag="a" type="primary" href="/plugins?plugin=blockly">去启用 Blockly 插件</el-button>
+      </div>
       <el-alert v-if="definitions.error.value" :title="definitions.error.value" type="error" :closable="false" class="management-error" />
       <ul v-if="definitions.rows.value.length" class="workflow-list">
         <li v-for="item in definitions.rows.value" :key="item.id">
@@ -128,9 +132,13 @@ const summary = (item: Workflow) => [...new Set(item.program.threads.map(thread 
           </div>
         </li>
       </ul>
-      <p v-else-if="!definitions.error.value" class="management-empty">
-        {{ definitions.loading.value ? '正在读取工作流…' : '暂无工作流。' }}
-      </p>
+      <div v-else-if="!definitions.error.value" class="management-empty workflow-empty">
+        <p>{{ definitions.loading.value ? '正在读取工作流…' : '暂无工作流。' }}</p>
+        <template v-if="editor.available && !definitions.loading.value">
+          <p>在工作流工作区里用积木把托管、节点和等待编排起来。</p>
+          <el-button tag="a" type="primary" :icon="CirclePlus" :href="`${workflowEditorRoot}/new`">新建工作流</el-button>
+        </template>
+      </div>
     </section>
 
     <section class="management-panel" aria-label="工作流运行历史">

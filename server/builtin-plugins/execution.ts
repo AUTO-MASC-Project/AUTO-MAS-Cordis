@@ -105,6 +105,13 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
           return run?.stages?.map(event => ({ ...event, stageLabel: event.taskLabel ?? runStageLabels[event.stage], statusLabel: runStageStatusLabels[event.status],
             ...event.progress ? { progressLabel: event.progress.total === undefined ? String(event.progress.current) : `${event.progress.current}/${event.progress.total}` } : {} })) ?? []
         },
+        // One run as data: what a workflow needs to judge a run it did not start itself.
+        'runs.read': async input => {
+          const run = await executor.getAsync(text(input, 'id', '任务 ID'))
+          if (!run) return null
+          const { stages: _stages, logs, ...rest } = run
+          return { ...rest, logs: logs.slice(-200), logLines: logs.length }
+        },
         'runs.result': async input => {
           const result = (await executor.getAsync(text(input, 'id', '任务 ID')))?.result
           return result ? describeResult(result) : []
@@ -114,7 +121,17 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
           return output === undefined ? [] : JSON.stringify(output, null, 2).split('\n')
         },
       }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { capability: 'workspace.manage',
-        queries: { 'runs.logs': byRun, 'runs.timeline': byRun, 'runs.output': byRun, 'runs.result': byRun } })
+        queries: { 'runs.logs': byRun, 'runs.timeline': byRun, 'runs.output': byRun, 'runs.result': byRun, 'runs.read': byRun },
+        workflow: {
+          'runs.read': { name: '读取一次运行', category: '宿主数据', description: '读出一次运行的状态、输出、专项上报的结果和最后 200 行日志，不存在时得到空值。',
+            params: Schema.object({ id: Schema.string().default('').description('运行 ID') }), output: '运行记录' },
+          'runs.logs': { name: '读取运行日志', category: '宿主数据', description: '读出一次运行的日志行。不填运行 ID 时取最近一次运行。',
+            params: Schema.object({ id: Schema.string().default('').description('运行 ID，留空取最近一次') }), output: '日志行列表' },
+          'runs.timeline': { name: '读取运行步骤', category: '宿主数据', description: '读出一次运行经过的阶段和专项上报的动作。',
+            params: Schema.object({ id: Schema.string().default('').description('运行 ID') }), output: '步骤列表' },
+          'runs.stop': { name: '停止运行', category: '宿主数据', description: '停止一个正在运行的任务。',
+            params: Schema.object({ id: Schema.string().default('').description('运行 ID') }), output: '停止结果' },
+        } })
     })
   } } }
 }

@@ -32,6 +32,7 @@ async function changeLanguage(value: unknown) {
         </el-form-item>
         <el-form-item :label="tr('侧栏布局')">
           <el-switch :model-value="collapsed" :aria-label="tr('收起侧栏')" @update:model-value="emit('layout', $event === true)" />
+          <p class="field-hint">{{ tr('收起后鼠标悬停在侧栏上会自动展开。') }}</p>
         </el-form-item>
       </div>
     </el-form>

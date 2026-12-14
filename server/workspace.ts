@@ -5,7 +5,8 @@ import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { legacyDraft } from './migration/convert.ts'
 import { sortByOrder, supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
-import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
+import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
+import { Schema } from './schema.ts'
 
 type EditorValue = string | number | boolean | string[]
 
@@ -40,6 +41,13 @@ function initial(input: Input, fields: Field[]): Record<string, EditorValue> {
 const basic: Field[] = [{ key: 'name', label: '托管名称', required: true }]
 /** Puts fields that do not name their own section into `title`. Adapter fields keep the sections they declare. */
 const inSection = (title: string, fields: Field[]): Field[] => fields.map(field => field.section ? field : { ...field, section: title })
+/** The host's own account fields that every adapter shares. Exported so that others can tell which of them hold credentials. */
+export const accountNotifyFields: Field[] = [
+  { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', hint: '开启后，这个账号的运行结果会额外发给下面填写的收件人，不影响全局通知渠道。' },
+  { key: 'notifyEmail', label: '通知邮箱', hint: '需启用 SMTP 邮件通知插件，使用它配置的发件服务器。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+  { key: 'notifyServerChan', label: 'Server 酱 SendKey', kind: 'password', hint: '需启用 Server 酱通知插件。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+  { key: 'notifyWebhook', label: 'Webhook 目标编号', hint: '填写 Webhook 通知插件中已配置目标的编号。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+]
 const scriptSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '执行插件读取的路径和运行选项。' },
   { title: '关联设备', description: '运行时使用的模拟器、实例和游戏。' },
@@ -248,7 +256,15 @@ export function workspace(ctx: Context) {
       const account = scripts.toggleAccount(required(input, 'id', '账号'), value)
       return { id: account.id, enabled: account.enabled !== false }
     },
-  }, { capability: 'workspace.manage' })
+  }, { capability: 'workspace.manage', workflow: {
+    'scripts.list': { name: '列出托管', category: '宿主数据', description: '列出全部托管的摘要。', output: '托管列表' },
+    'accounts.list': { name: '列出账号', category: '宿主数据', description: '列出一个托管下的账号摘要。',
+      params: Schema.object({ scriptId: Schema.string().default('').description('托管 ID') }), output: '账号列表' },
+    'scripts.toggle': { name: '启停托管', category: '宿主数据', description: '启用或停用一个托管。',
+      params: Schema.object({ id: Schema.string().default('').description('托管 ID'), value: Schema.boolean().default(true).description('启用') }), output: '托管' },
+    'accounts.toggle': { name: '启停账号', category: '宿主数据', description: '让一个账号参与或退出调度。',
+      params: Schema.object({ id: Schema.string().default('').description('账号 ID'), value: Schema.boolean().default(true).description('参与调度') }), output: '账号状态' },
+  } })
 
   function editor(path: string, adapter: string, script?: Script): Page | undefined {
     const spec = adapters.get(adapter)
@@ -324,12 +340,7 @@ export function workspace(ctx: Context) {
           { key: 'scriptBefore', label: '任务前脚本', hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
           { key: 'scriptAfter', label: '任务后脚本', hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
         ]),
-        ...inSection('单独通知', [
-          { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', hint: '开启后，这个账号的运行结果会额外发给下面填写的收件人，不影响全局通知渠道。' },
-          { key: 'notifyEmail', label: '通知邮箱', hint: '需启用 SMTP 邮件通知插件，使用它配置的发件服务器。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-          { key: 'notifyServerChan', label: 'Server 酱 SendKey', kind: 'password', hint: '需启用 Server 酱通知插件。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-          { key: 'notifyWebhook', label: 'Webhook 目标编号', hint: '填写 Webhook 通知插件中已配置目标的编号。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-        ]),
+        ...inSection('单独通知', accountNotifyFields),
       ]
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
         components: [{ type: 'form', title: '账号配置', action: 'accounts.create', fields, sections: [...spec?.accountSections ?? [], ...accountSections],

@@ -1,7 +1,8 @@
 import { lookup } from 'node:dns/promises'
 import { readFile } from 'node:fs/promises'
 import type { Server } from 'node:http'
-import { isIP } from 'node:net'
+import { isIP, type AddressInfo } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from 'cordis'
 import type { WebAuth } from './auth.ts'
@@ -41,6 +42,18 @@ export function httpsOrigin(value: unknown) {
   if (url && url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash) return url
 }
 
+// Several reverse-proxy origins are stored in one string, one per line. Commas and spaces also separate them.
+export function httpsOrigins(value: unknown) {
+  if (typeof value !== 'string') return
+  const origins: URL[] = []
+  for (const item of value.split(/[\s,]+/u).filter(Boolean)) {
+    const origin = httpsOrigin(item)
+    if (!origin) return
+    if (!origins.some(known => known.host === origin.host)) origins.push(origin)
+  }
+  return origins
+}
+
 function parse(input: Input): ListenerBinding {
   const { port, additionalPorts, ipv6Only = false, webOrigin } = input
   const host = typeof input.host === 'string' && normalizeHost(input.host)
@@ -49,8 +62,9 @@ function parse(input: Input): ListenerBinding {
   if (typeof additionalPorts !== 'number' || !Number.isInteger(additionalPorts) || additionalPorts < 0 ||
     additionalPorts > (port === 0 ? 0 : 65535 - port)) throw new Error('备用端口范围无效。自动选端口时，后续尝试数量须为 0')
   if (typeof ipv6Only !== 'boolean') throw new Error('仅监听 IPv6 须为布尔值')
-  if (webOrigin !== undefined && webOrigin !== '' && !httpsOrigin(webOrigin)) throw new Error('HTTPS 访问地址须为 HTTPS 源地址')
-  return { host, port, additionalPorts, ipv6Only, webOrigin: webOrigin === '' ? '' : httpsOrigin(webOrigin)?.origin }
+  const origins = webOrigin === undefined ? undefined : httpsOrigins(webOrigin)
+  if (webOrigin !== undefined && !origins) throw new Error('HTTPS 反代地址须为 https:// 开头的源地址，每行一个，例如 https://mas.example.com')
+  return { host, port, additionalPorts, ipv6Only, webOrigin: origins?.map(origin => origin.origin).join('\n') }
 }
 
 export async function loadListenerSettings(dataDir: string, env: NodeJS.ProcessEnv = {}) {
@@ -114,11 +128,42 @@ export async function listenRuntime(server: Server, { host, port, additionalPort
   throw Object.assign(new Error(`监听地址 ${host} 的端口 ${range} 已被占用`), { code: 'EADDRINUSE' })
 }
 
-export function registerListenerSettings(ctx: Context, config: ListenerSettings, auth: WebAuth, inheritedOrigin?: string) {
+type AddressRow = { id: string; scope: string; url: string; note?: string }
+
+/** Addresses other devices can open, derived from the socket the Runtime actually bound. */
+export function reachableAddresses(config: ListenerSettings, bound: AddressInfo | undefined, inheritedOrigin?: string): AddressRow[] {
+  if (!bound) return []
+  const { host, port: startPort, ipv6Only } = config.active
+  const url = (address: string) => listenerOrigin(address, bound.port)
+  const moved = startPort !== 0 && bound.port !== startPort ? `起始端口 ${startPort} 被占用，本次使用 ${bound.port}` : undefined
+  const rows: AddressRow[] = []
+  const add = (scope: string, address: string, note?: string) => {
+    if (!rows.some(row => row.url === address)) rows.push({ id: address, scope, url: address, note })
+  }
+  const any = host === '0.0.0.0' || host === '::'
+  if (any || isLoopback(host)) add('本机', url(host), moved)
+  if (any) {
+    for (const addresses of Object.values(networkInterfaces())) for (const item of addresses ?? []) {
+      if (item.internal) continue
+      if (item.family === 'IPv4' ? host === '::' && ipv6Only : host === '0.0.0.0' || /^fe80:/iu.test(item.address)) continue
+      add('局域网', url(item.address), moved)
+    }
+  } else if (!isLoopback(host)) add('局域网', url(host), moved)
+  for (const origin of httpsOrigins(config.active.webOrigin ?? inheritedOrigin) ?? []) {
+    add('域名', origin.origin, `反向代理的上游指向本机端口 ${bound.port}`)
+  }
+  return rows
+}
+
+export function registerListenerSettings(ctx: Context, config: ListenerSettings, auth: WebAuth, inheritedOrigin?: string,
+  bound: () => AddressInfo | undefined = () => undefined) {
   const settings = ctx.get('mas.settings') as SettingsService
   const ui = ctx.get('mas.ui') as UiRegistry
   const initial = { ...config.snapshot(), webOrigin: config.snapshot().webOrigin ?? inheritedOrigin ?? '' }
   settings.section(ctx, 'access', { title: '服务与访问', components: [
+    { type: 'table', title: '当前访问地址', query: 'settings.listener.addresses', columns: [
+      { key: 'scope', label: '范围' }, { key: 'url', label: '地址' }, { key: 'note', label: '说明' },
+    ] },
     { type: 'form', title: 'Runtime 监听配置', action: 'settings.listener.save', initial, submitLabel: '保存监听配置', fields: [
       { key: 'host', label: '监听地址', required: true,
         hint: '127.0.0.1 和 ::1 仅本机可访问。0.0.0.0 监听所有 IPv4 网卡，:: 监听所有 IPv6 网卡。' },
@@ -126,10 +171,13 @@ export function registerListenerSettings(ctx: Context, config: ListenerSettings,
         hint: '仅在监听地址为 :: 时生效。关闭后可在支持双栈的系统上同时接受 IPv4 和 IPv6 连接。' },
       { key: 'port', label: '起始端口', kind: 'number', required: true, hint: '填 0 由系统分配空闲端口。' },
       { key: 'additionalPorts', label: '后续尝试端口数', kind: 'number', required: true, hint: '例如 3 表示起始端口被占用时，依次尝试后面 3 个端口。' },
-      { key: 'webOrigin', label: 'HTTPS 反代地址', hint: '留空关闭 HTTPS 反代地址。使用固定端口的反代可将后续尝试端口数设为 0。' },
+      { key: 'webOrigin', label: 'HTTPS 反代地址', kind: 'textarea',
+        hint: '经 Caddy、Nginx 等反向代理访问时使用的地址，每行一个，例如 https://mas.example.com。留空关闭。HTTPS 证书由反向代理负责，并请将后续尝试端口数设为 0 以固定上游端口。' },
     ] },
   ] })
-  ui.scope(ctx, undefined, {}, {
+  ui.scope(ctx, undefined, {
+    'settings.listener.addresses': () => reachableAddresses(config, bound(), inheritedOrigin),
+  }, {
     'settings.listener.save': async input => {
       const next = parse({ ...input, webOrigin: input.webOrigin ?? '' })
       if (!isLoopback(next.host) && !auth.isEnabled() && !auth.hasApiToken()) throw new Error('监听非回环地址前，请启用控制台认证或配置 MAS_TOKEN')

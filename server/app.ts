@@ -30,7 +30,7 @@ import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema
 import { WebAuth, type AuthIdentity } from './auth.ts'
 import type { AccessPrincipal, AccessService } from './access.ts'
 import { registerAccess } from './access-plugin.ts'
-import { httpsOrigin, isLoopback, loadListenerSettings, registerListenerSettings, type ListenerSettings } from './runtime-listener.ts'
+import { httpsOrigins, isLoopback, loadListenerSettings, registerListenerSettings, type ListenerSettings } from './runtime-listener.ts'
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
 import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl, watchWorkspacePluginModules } from './plugin-hmr.ts'
 import { listWorkspacePlugins, officialWorkspaceOverrides, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
@@ -100,7 +100,7 @@ function setupPlatformIssue(id: string, desktopHost?: DesktopHost) {
 }
 
 export async function createApp(options: AppOptions) {
-  if (options.webOrigin && !httpsOrigin(options.webOrigin)) throw new Error('MAS_WEB_ORIGIN 必须是 HTTPS 源地址')
+  if (options.webOrigin && !httpsOrigins(options.webOrigin)) throw new Error('MAS_WEB_ORIGIN 必须是 HTTPS 源地址')
   const newDataDirectory = !['storage-state.json', 'storage.yml', 'mas.db'].some(name => existsSync(resolve(options.dataDir, name)))
   const listenerSettings = options.listenerSettings ?? await loadListenerSettings(options.dataDir)
   const storage = await startStorage(options.dataDir, status => {
@@ -122,8 +122,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   const { legacy: database, fresh } = storage
   const previousBrowser = database.get<Row & { enabled?: boolean; origin?: string }>('webui', 'browser-access')
   const inheritedOrigin = previousBrowser?.enabled ? previousBrowser.origin : undefined
-  const webOrigin = httpsOrigin(options.webOrigin ?? listenerSettings.active.webOrigin ?? inheritedOrigin)
-  const viaHttpsProxy = (request: IncomingMessage) => !!webOrigin && request.headers.host?.toLowerCase() === webOrigin.host
+  const webOrigins = httpsOrigins(options.webOrigin ?? listenerSettings.active.webOrigin ?? inheritedOrigin) ?? []
+  const proxyOrigin = (request: IncomingMessage) => {
+    const host = request.headers.host?.toLowerCase()
+    return webOrigins.find(origin => origin.host === host)
+  }
+  const viaHttpsProxy = (request: IncomingMessage) => !!proxyOrigin(request)
   const hmrCapable = options.hmrCapable ?? options.hmr ?? false
   if (options.loaderLogs || options.logWebAddress || hmrCapable) {
     await context.use(LoaderConsoleExporter, options.loaderLogs ? {} : { levels: { loader: -1 } })
@@ -156,7 +160,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     if (!registrationKey || auth.configuration().configured) return
     const trusted = !viaHttpsProxy(request) && auth.bearer(request)
     const peer = request.socket.remoteAddress
-    const local = fresh && newDataDirectory && !options.remote && !webOrigin && !tokenAdmin
+    const local = fresh && newDataDirectory && !options.remote && !webOrigins.length && !tokenAdmin
       && !!peer && isLoopback(peer) && !Object.keys(request.headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-'))
     return { tokenRequired: !trusted && !local }
   }
@@ -1243,7 +1247,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const host = request.headers.host
       if (!host) return false
       const origin = request.headers.origin
-      if (viaHttpsProxy(request)) return !origin || new URL(origin).origin === webOrigin?.origin
+      const proxied = proxyOrigin(request)
+      if (proxied) return !origin || new URL(origin).origin === proxied.origin
       if (!options.remote && !isLoopback(new URL(`http://${host}`).hostname.replace(/^\[|\]$/gu, ''))) return false
       if (!origin) return true
       const address = new URL(origin)
@@ -1502,7 +1507,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         timer.unref()
         client.once('close', () => clearTimeout(timer))
       }
-      client.send(JSON.stringify({ type: 'snapshot', revision }))
+      // The console pings so it can notice a link that died without a close frame.
+      client.on('message', data => {
+        if (data.toString() === 'ping' && client.readyState === WebSocket.OPEN) client.send('{"type":"pong"}')
+      })
+      client.send(JSON.stringify({ type: 'snapshot', revision, heartbeat: true }))
     })
   })
 
@@ -1515,7 +1524,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     else server.on('listening', announceAddress)
   }
   if (!options.headless) {
-    context.inject(['mas.settings', 'mas.ui'], ctx => registerListenerSettings(ctx, listenerSettings, auth, inheritedOrigin))
+    context.inject(['mas.settings', 'mas.ui'], ctx => registerListenerSettings(ctx, listenerSettings, auth, inheritedOrigin, () => {
+      const address = server.address()
+      return address && typeof address !== 'string' ? address : undefined
+    }))
   }
   let closing: Promise<void> | undefined
   const close = () => closing ??= (async () => {

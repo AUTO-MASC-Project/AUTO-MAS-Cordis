@@ -10,7 +10,8 @@ import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queu
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
 import { accountSelectionId, schedulerTargetId } from './scheduler-target.ts'
 import { Store, type Row } from './storage.ts'
-import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
+import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
+import { Schema } from './schema.ts'
 
 const choices = (items: [string, string][]) => items.map(([value, label]) => ({ value, label }))
 const timings = choices([['manual', '手动'], ['daily', '每周指定时段'], ['interval', '按间隔'], ['startup', '服务启动时']])
@@ -255,7 +256,13 @@ export function runPages(ctx: Context, engine: Scheduler) {
       const { queue, scope } = await runSelection(input)
       return startManualRun(ctx, engine, queue, scope)
     },
-  }, { capability: 'workspace.manage' })
+  }, { capability: 'workspace.manage', workflow: {
+    'queues.list': { name: '列出队列', category: '宿主数据', description: '列出调度队列和它们当前的状态。', output: '队列列表' },
+    'queues.run': { name: '启动队列', category: '宿主数据', description: '立即启动一个调度队列，不等它结束。',
+      params: Schema.object({ id: Schema.string().default('').description('队列 ID') }), output: '启动结果' },
+    'queues.stop': { name: '停止队列', category: '宿主数据', description: '停止一个正在运行的调度队列。',
+      params: Schema.object({ id: Schema.string().default('').description('队列 ID') }), output: '停止结果' },
+  } })
 
   ui.pageRoutes(ctx, path => {
     if (path === '/queues/manage') return { id: 'queue-manager', path, nav: false, parent: '/scheduler', title: '调度队列', description: '管理可反复运行的队列与触发规则。',

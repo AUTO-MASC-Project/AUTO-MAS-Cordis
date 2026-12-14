@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
+import { isIP } from 'node:net'
 import type { MasDatabase } from './database.ts'
+import { isLoopback } from './runtime-listener.ts'
 import { Schema } from './schema.ts'
 import type { Row, Store } from './storage.ts'
 
@@ -24,6 +26,15 @@ const cookieName = 'mas_session'
 const SESSION_SECONDS = 12 * 60 * 60
 const SESSION_LIMIT = 512
 const ATTEMPT_WINDOW = 60_000
+
+// A reverse proxy on this machine appends the client it saw as the last X-Forwarded-For entry, so that entry can be
+// trusted. Any other peer may have written the header itself; those attempts stay limited per account.
+function proxyAttemptKey(request: RequestAuth, username?: string) {
+  const forwarded = request.headers['x-forwarded-for']
+  const client = (Array.isArray(forwarded) ? forwarded.join(',') : forwarded)?.split(',').at(-1)?.trim()
+  const peer = request.socket.remoteAddress
+  return client && isIP(client) && peer && isLoopback(peer) ? `proxy-address:${client}` : `proxy-account:${username ?? ''}`
+}
 const LOCAL_ATTEMPTS = 8
 const GLOBAL_ATTEMPTS = 80
 const dummySalt = randomBytes(16)
@@ -367,7 +378,7 @@ export class WebAuth {
     for (const [key, attempt] of this.attempts) if (attempt.until <= now) this.attempts.delete(key)
     if (this.globalAttempts.until <= now) this.globalAttempts = { count: 0, until: now + ATTEMPT_WINDOW }
     if (this.globalAttempts.count >= GLOBAL_ATTEMPTS) return { retryAfter: Math.ceil((this.globalAttempts.until - now) / 1000) }
-    const key = passwordOnly ? `proxy-account:${username ?? ''}` : `address:${request.socket.remoteAddress ?? 'unknown'}`
+    const key = passwordOnly ? proxyAttemptKey(request, username) : `address:${request.socket.remoteAddress ?? 'unknown'}`
     const attempt = this.attempts.get(key) ?? { count: 0, until: now + ATTEMPT_WINDOW }
     if (attempt.count >= LOCAL_ATTEMPTS) return { retryAfter: Math.ceil((attempt.until - now) / 1000) }
     this.attempts.set(key, { ...attempt, count: attempt.count + 1 })

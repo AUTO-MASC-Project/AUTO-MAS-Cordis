@@ -29,8 +29,8 @@ watch([themeId, mode], () => emit('themePreview', { themeId: themeId.value, mode
       </el-form-item>
       <el-form-item label="侧栏布局">
         <el-select v-model="collapsed" aria-label="侧栏布局" :disabled="advancing">
-          <el-option :value="false" label="展开" />
-          <el-option :value="true" label="紧凑" />
+          <el-option :value="true" label="悬停展开" />
+          <el-option :value="false" label="固定展开" />
         </el-select>
       </el-form-item>
     </div>
