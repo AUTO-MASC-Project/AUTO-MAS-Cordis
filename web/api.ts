@@ -15,7 +15,11 @@ export interface Field {
   editorModule?: string
   key: string
   label: string
-  kind?: 'text' | 'number' | 'password' | 'select' | 'multiselect' | 'textarea' | 'boolean' | 'file' | 'hostpath' | 'json-object' | 'maa-task-settings'
+  kind?: 'text' | 'number' | 'password' | 'select' | 'multiselect' | 'textarea' | 'boolean' | 'file' | 'upload' | 'color' | 'hostpath' | 'json-object' | 'maa-task-settings'
+  /** For `upload` fields: the action that receives the file in pieces, plus the picker filter and size limit. */
+  upload?: string
+  accept?: string
+  maxBytes?: number
   required?: boolean
   options?: Option[]
   source?: string

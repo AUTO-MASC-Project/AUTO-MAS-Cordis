@@ -309,6 +309,45 @@ function moveSelection(field: Field, index: number, direction: number) {
   setField(field, selected)
 }
 
+const uploadProgress = reactive<Record<string, number>>({})
+const uploadedNames = reactive<Record<string, string>>({})
+
+// Sends the file to the field's upload action in base64 pieces and keeps the token the action returns as the value.
+async function uploadFile(field: Field, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  setField(field, undefined)
+  delete readingFiles[field.key]
+  delete uploadedNames[field.key]
+  delete fieldErrors[field.key]
+  if (!file || !field.upload) return
+  readingFiles[field.key] = file
+  uploadProgress[field.key] = 0
+  try {
+    if (field.maxBytes && file.size > field.maxBytes) throw new Error(`文件大小不能超过 ${Math.floor(field.maxBytes / 1024 / 1024)} MiB`)
+    const step = 2 * 1024 * 1024
+    let uploadId: string | undefined
+    for (let offset = 0; offset < file.size || offset === 0; offset += step) {
+      const bytes = new Uint8Array(await file.slice(offset, offset + step).arrayBuffer())
+      let binary = ''
+      for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+      const result = await act(field.upload, { uploadId, name: file.name, size: file.size, offset, data: btoa(binary) }) as { uploadId?: unknown } | undefined
+      if (readingFiles[field.key] !== file) return
+      if (typeof result?.uploadId !== 'string') throw new Error('上传未被接受')
+      uploadId = result.uploadId
+      uploadProgress[field.key] = Math.min(1, (offset + bytes.length) / Math.max(1, file.size))
+    }
+    setField(field, uploadId)
+    uploadedNames[field.key] = file.name
+  } catch (cause) {
+    if (readingFiles[field.key] !== file) return
+    fieldErrors[field.key] = errorMessage(cause)
+    input.value = ''
+  } finally {
+    if (readingFiles[field.key] === file) delete readingFiles[field.key]
+  }
+}
+
 async function readFile(field: Field, event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -592,6 +631,15 @@ onUnmounted(() => {
           <el-switch v-else-if="field.kind === 'boolean'" :model-value="fieldValue(field) === true" @update:model-value="setField(field, $event)" />
           <input v-else-if="field.kind === 'file' || field.kind === 'archive'" type="file" class="file-input" :aria-label="field.label"
             :accept="field.kind === 'archive' ? '.tgz,application/gzip' : '.json,application/json'" @change="readFile(field, $event)" />
+          <div v-else-if="field.kind === 'upload'" class="upload-field">
+            <input type="file" class="file-input" :aria-label="field.label" :accept="field.accept" @change="uploadFile(field, $event)" />
+            <span v-if="readingFiles[field.key]" class="upload-state" role="status">{{ tr('正在上传') }} {{ Math.round((uploadProgress[field.key] ?? 0) * 100) }}%</span>
+            <span v-else-if="uploadedNames[field.key]" class="upload-state">{{ tr('已上传') }} {{ uploadedNames[field.key] }}</span>
+          </div>
+          <div v-else-if="field.kind === 'color'" class="color-field">
+            <input type="color" :aria-label="field.label" :value="inputText(field) || '#4f5bd5'" @input="setField(field, ($event.target as HTMLInputElement).value)" />
+            <el-input :model-value="inputText(field)" placeholder="#RRGGBB" clearable @update:model-value="setField(field, $event)" />
+          </div>
           <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="inputText(field)" :label="field.label" :directory="field.directory" @update:model-value="setField(field, $event)" />
           <el-input v-else :model-value="inputText(field)" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
             :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" @update:model-value="setField(field, $event)" />

@@ -140,6 +140,8 @@ const english: Record<string, string> = {
   '服务未连接': 'Server disconnected',
   '打开导航': 'Open navigation',
   '返回': 'Back',
+  '正在上传': 'Uploading',
+  '已上传': 'Uploaded',
   '关闭导航': 'Close navigation',
   '收起侧栏': 'Collapse sidebar',
   '展开侧栏': 'Expand sidebar',

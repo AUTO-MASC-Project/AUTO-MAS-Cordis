@@ -386,6 +386,8 @@ export default {
 
 `mas.theme` 的 `register()` 返回 `{ update(manifest) }`。用对象注册的主题可在运行时调用它替换清单，例如用户修改了自定义主题的设置，ID 需保持不变。
 
+声明式表单新增两种字段：`kind: 'upload'` 将用户选择的文件分片提交给 `upload` 指定的动作，每次调用传入 `{ uploadId, name, size, offset, data }`，其中 `data` 为 Base64，动作返回 `{ uploadId }`，上传完成后该字段的值即为此 `uploadId`，可用 `accept` 和 `maxBytes` 限制类型和大小。`kind: 'color'` 提供取色器，值为 `#RRGGBB`。
+
 `surfaces` 可分别配置主面板（`panel`）、普通卡片（`card`）和内嵌卡片（`inset`）。`blur` 为 0–32 像素，`opacity` 为 0–1 的底色不透明度。单独设置非零模糊时，底色不透明度默认为 0.85。缺省的层级沿用原有样式。业务插件可在卡片元素上加 `data-mas-surface`，值为相应层级。
 
 主题可用 `nav.<页面键>` 覆盖指定的侧栏图标，用 `page.<页面键>` 单独设置页面标题图标。WebUI 优先查找页面声明的 `themeIcon`，其次使用页面注册的 `id`。例如，概览页的图标键为 `home`，可用 `nav.home` 覆盖，旧主题的 `nav.dashboard` 也能继续使用。缺省或图片加载失败时显示页面默认图标。铃兰黄使用页面默认侧栏图标。开发模式下修改 JSON 清单或图片会触发外观刷新，停用插件会回收对应资源。
