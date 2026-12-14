@@ -11,11 +11,12 @@ import ConsoleLanguage from './ConsoleLanguage.vue'
 import { consoleLocale, loadDesktopLocale, tr } from './locale'
 import { desktop } from './desktop'
 import ThemeIcon from './ThemeIcon.vue'
+import WorkspaceWallpaper from './WorkspaceWallpaper.vue'
 import WidgetSection from './WidgetSection.vue'
 import { pageIcon } from './icons'
 import { internalHref, internalUrl, pageHref } from './navigation'
 import { pluginViews } from './plugin-views'
-import { applyTheme, isAppearanceSnapshot, resolveTheme, themeAsset, type AppearanceSnapshot, type ThemePreview } from './theme'
+import { applyTheme, isAppearanceSnapshot, resolveTheme, themeAsset, wallpaperLayer, type AppearanceSnapshot, type ThemePreview } from './theme'
 
 const PluginManager = defineAsyncComponent(() => import('./PluginManager.vue'))
 const PluginClientPage = defineAsyncComponent(() => import('./PluginClientPage.vue'))
@@ -124,6 +125,7 @@ const appearanceScreen = computed(() => {
     (location.value.pathname === '/plugins' && shortBuiltinPackageName(selectedPlugin.value ?? '') === 'appearance')
 })
 const theme = computed(() => resolveTheme(appearance.value, appearanceScreen.value ? themePreview.value : undefined, systemDark.value))
+const wallpaper = computed(() => wallpaperLayer(theme.value))
 const themeIconLink = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
 const defaultFavicon = themeIconLink?.getAttribute('href') ?? '/masc-avatar.jpg'
 const defaultFaviconType = themeIconLink?.getAttribute('type')
@@ -813,6 +815,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
     </aside>
 
     <div class="main-shell">
+      <WorkspaceWallpaper v-if="wallpaper" v-bind="wallpaper" />
       <header class="topbar">
         <div class="page-heading">
           <button class="mobile-menu" type="button" :aria-label="tr('打开导航')" aria-controls="main-navigation" :aria-expanded="mobileNav" @click="mobileNav = true"><Menu /></button>

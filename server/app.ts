@@ -1373,10 +1373,29 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const asset = themeAsset ? (admin ? await getThemes()?.asset(url.pathname) : undefined) : await ui.viewAsset(url.pathname, access)
         if (!accepting()) return unavailable()
         if (!asset) return json(response, 404, { error: '页面资源不存在' })
-        response.writeHead(200, { 'content-type': asset.type, 'content-length': asset.size, 'cache-control': 'no-store',
-          'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' })
+        const headers = { 'content-type': asset.type, 'cache-control': 'no-store',
+          'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' }
+        const buffered = 'body' in asset && asset.body
+        // Video backgrounds are fetched in ranges; browsers need them to loop and to start before the file is complete.
+        const range = !buffered && asset.size > 0 ? /^bytes=(\d*)-(\d*)$/u.exec(request.headers.range ?? '') : null
+        if (range && (range[1] || range[2])) {
+          const last = asset.size - 1
+          const start = range[1] ? Number(range[1]) : Math.max(0, asset.size - Number(range[2]))
+          const end = range[1] && range[2] ? Math.min(Number(range[2]), last) : last
+          if (start > end || start > last) {
+            response.writeHead(416, { ...headers, 'content-range': `bytes */${asset.size}` })
+            response.end()
+            return
+          }
+          response.writeHead(206, { ...headers, 'accept-ranges': 'bytes', 'content-length': end - start + 1,
+            'content-range': `bytes ${start}-${end}/${asset.size}` })
+          if (method === 'HEAD') response.end()
+          else createReadStream(asset.path, { start, end }).on('error', error => response.destroy(error)).pipe(response)
+          return
+        }
+        response.writeHead(200, { ...headers, 'content-length': asset.size, ...(buffered ? {} : { 'accept-ranges': 'bytes' }) })
         if (method === 'HEAD') response.end()
-        else if ('body' in asset && asset.body) response.end(asset.body)
+        else if (buffered) response.end(buffered)
         else createReadStream(asset.path).on('error', error => response.destroy(error)).pipe(response)
         return
       }

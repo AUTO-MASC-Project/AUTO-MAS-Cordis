@@ -239,21 +239,36 @@ h1, h2, p { margin: 0; }
 }
 :root[data-mas-wallpaper] .main-shell {
   --workspace-wallpaper: var(--mas-workspace-image, none);
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--mas-background) 40%, transparent),
-    color-mix(in srgb, var(--mas-background) 56%, transparent)
-  ), var(--workspace-wallpaper);
+  --wallpaper-shade: linear-gradient(
+    color-mix(in srgb, var(--mas-background) var(--mas-wallpaper-dim, 40%), transparent),
+    color-mix(in srgb, var(--mas-background) var(--mas-wallpaper-dim, 56%), transparent)
+  );
+  background-image: var(--wallpaper-shade), var(--workspace-wallpaper);
   background-attachment: fixed;
   background-position: center top;
   background-repeat: no-repeat;
   background-size: cover;
 }
 :root[data-mas-mode='dark'][data-mas-wallpaper] .main-shell {
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--mas-background) 66%, transparent),
-    color-mix(in srgb, var(--mas-background) 78%, transparent)
-  ), var(--workspace-wallpaper);
+  --wallpaper-shade: linear-gradient(
+    color-mix(in srgb, var(--mas-background) var(--mas-wallpaper-dim, 66%), transparent),
+    color-mix(in srgb, var(--mas-background) var(--mas-wallpaper-dim, 78%), transparent)
+  );
 }
+/* Videos and blurred backgrounds render in a layer that stays in view while the page scrolls under the top bar. */
+:root[data-mas-wallpaper-layer] .main-shell { background-image: none; }
+.workspace-wallpaper { position: sticky; top: 0; z-index: 0; height: 100vh; margin-bottom: -100vh; overflow: hidden; pointer-events: none; }
+.workspace-wallpaper > :is(img, video) {
+  position: absolute;
+  inset: calc(var(--wallpaper-blur, 0px) * -2);
+  width: calc(100% + var(--wallpaper-blur, 0px) * 4);
+  height: calc(100% + var(--wallpaper-blur, 0px) * 4);
+  object-fit: cover;
+  object-position: center top;
+  filter: blur(var(--wallpaper-blur, 0px));
+}
+.workspace-wallpaper::after { content: ''; position: absolute; inset: 0; background-image: var(--wallpaper-shade); }
+.workspace-wallpaper ~ .main-content { position: relative; z-index: 1; }
 @media (orientation: portrait) {
   :root[data-mas-wallpaper] .main-shell {
     --workspace-wallpaper: var(--mas-workspace-portrait-image, var(--mas-workspace-image, none));

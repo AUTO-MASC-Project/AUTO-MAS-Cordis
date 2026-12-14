@@ -16,6 +16,11 @@ type Palettes = Partial<Record<'light' | 'dark', Palette>>
 type AssetKey = 'brand.avatar' | 'brand.favicon' | 'background.workspace' | `nav.${string}` | `page.${string}`
 type ThemeSurface = { blur?: number; opacity?: number }
 export type ThemeSurfaces = Partial<Record<'panel' | 'card' | 'inset', ThemeSurface>>
+/**
+ * `blur` softens the workspace background in pixels. `dim` is how strongly the page color covers it, from 0 to 1.
+ * `volume` is the sound level of a video background from 0 to 1; videos stay silent without it.
+ */
+export type ThemeWallpaper = { blur?: number; dim?: number; volume?: number }
 
 export type ThemeManifest = {
   schemaVersion: 1
@@ -25,6 +30,7 @@ export type ThemeManifest = {
   assets?: Partial<Record<AssetKey, string>>
   portraitBackground?: string
   surfaces?: ThemeSurfaces
+  wallpaper?: ThemeWallpaper
 }
 
 export type ThemeSnapshot = {
@@ -41,10 +47,12 @@ const colors = new Set<string>(themeColors)
 const imageTypes = new Map([
   ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.ico', 'image/vnd.microsoft.icon'],
 ])
+// Workspace backgrounds may also be looping videos. Animated WebP already counts as an image.
+const videoTypes = new Map([['.mp4', 'video/mp4'], ['.webm', 'video/webm']])
 const defaultTheme = { id: 'default', label: '内置默认' } as const
 const preferenceId = 'appearance'
 
-type Manifest = { id: string; label: string; palettes: Palettes; assets: Record<string, string>; surfaces?: ThemeSurfaces }
+type Manifest = { id: string; label: string; palettes: Palettes; assets: Record<string, string>; surfaces?: ThemeSurfaces; wallpaper?: ThemeWallpaper }
 type RegisteredTheme = { root: string; revision: string; manifest: Manifest }
 
 function isId(value: unknown): value is string {
@@ -75,6 +83,22 @@ function isAssetKey(key: string) {
 
 function isImagePath(path: unknown): path is string {
   return isLocalPath(path) && imageTypes.has(extname(path).toLowerCase())
+}
+
+function isBackgroundPath(path: unknown): path is string {
+  return isImagePath(path) || (isLocalPath(path) && videoTypes.has(extname(path).toLowerCase()))
+}
+
+function parseWallpaper(value: unknown): ThemeWallpaper {
+  if (!isRecord(value)) throw new Error('主题背景效果必须是对象')
+  const wallpaper: ThemeWallpaper = {}
+  for (const [name, amount] of Object.entries(value)) {
+    if (name !== 'blur' && name !== 'dim' && name !== 'volume') throw new Error('主题背景效果仅支持 blur、dim 和 volume')
+    const max = name === 'blur' ? 32 : 1
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0 || amount > max) throw new Error(`主题背景 ${name} 必须是 0 至 ${max} 之间的数字`)
+    wallpaper[name] = amount
+  }
+  return wallpaper
 }
 
 function parseSurfaces(value: unknown): ThemeSurfaces {
@@ -117,16 +141,19 @@ function parseManifest(value: unknown): Manifest {
   if (value.assets !== undefined) {
     if (!isRecord(value.assets)) throw new Error('主题图片必须是对象')
     for (const [key, path] of Object.entries(value.assets)) {
-      if (!isAssetKey(key) || !isImagePath(path)) throw new Error('主题图片名称或相对路径无效，仅支持 PNG、JPEG、WebP 和 ICO')
-      assets[key] = path
+      if (!isAssetKey(key) || !(key === 'background.workspace' ? isBackgroundPath(path) : isImagePath(path))) {
+        throw new Error('主题图片名称或相对路径无效。图片支持 PNG、JPEG、WebP 和 ICO，工作区背景另支持 MP4 和 WebM')
+      }
+      assets[key] = path as string
     }
   }
   if (value.portraitBackground !== undefined) {
-    if (!isImagePath(value.portraitBackground)) throw new Error('竖屏背景必须使用有效的本地图片路径')
+    if (!isBackgroundPath(value.portraitBackground)) throw new Error('竖屏背景必须使用有效的本地图片或视频路径')
     assets['background.workspace.portrait'] = value.portraitBackground
   }
   return { id: value.id, label, palettes, assets,
-    ...(value.surfaces === undefined ? {} : { surfaces: parseSurfaces(value.surfaces) }) }
+    ...(value.surfaces === undefined ? {} : { surfaces: parseSurfaces(value.surfaces) }),
+    ...(value.wallpaper === undefined ? {} : { wallpaper: parseWallpaper(value.wallpaper) }) }
 }
 
 function readManifest(root: string, relativePath: string) {
@@ -169,6 +196,18 @@ export class ThemeService {
       const theme = this.themes.get(id)
       if (theme) scope.effect(() => this.watch(scope, theme, manifestPath))
     })
+    return {
+      /** Replaces the manifest of a theme registered from an object, for themes whose content changes at runtime. */
+      update: (next: ThemeManifest) => {
+        const theme = this.themes.get(id)
+        if (!theme || theme.root !== root) throw new Error(`主题 ${id} 已停用`)
+        const manifest = parseManifest(next)
+        if (manifest.id !== id) throw new Error('主题 ID 变更需要重新注册')
+        theme.manifest = manifest
+        theme.revision = randomUUID()
+        this.changed()
+      },
+    }
   }
 
   snapshot(): ThemeSnapshot {
@@ -178,11 +217,12 @@ export class ThemeService {
     const railCollapsed = typeof saved?.railCollapsed === 'boolean' ? saved.railCollapsed : undefined
     const themes: ThemeSnapshot['themes'] = [{ ...defaultTheme, palettes: {}, assets: {} }]
     for (const [id, theme] of this.themes) {
-      const { label, palettes, assets, surfaces } = theme.manifest
+      const { label, palettes, assets, surfaces, wallpaper } = theme.manifest
       const prefix = `${themeAssetPrefix}${id}/${theme.revision}/`
       themes.push({ id, label, palettes: structuredClone(palettes),
         assets: Object.fromEntries(Object.entries(assets).map(([key, path]) => [key, `${prefix}${path}`])),
-        ...(surfaces === undefined ? {} : { surfaces: structuredClone(surfaces) }) })
+        ...(surfaces === undefined ? {} : { surfaces: structuredClone(surfaces) }),
+        ...(wallpaper === undefined ? {} : { wallpaper: { ...wallpaper } }) })
     }
     return { revision: this.revision, preference: { themeId, mode, ...(railCollapsed === undefined ? {} : { railCollapsed }) }, themes }
   }
@@ -206,7 +246,8 @@ export class ThemeService {
     const [id, revision, ...parts] = pathname.slice(themeAssetPrefix.length).split('/')
     const theme = this.themes.get(id)
     const name = parts.join('/')
-    const type = imageTypes.get(extname(name).toLowerCase())
+    const extension = extname(name).toLowerCase()
+    const type = imageTypes.get(extension) ?? videoTypes.get(extension)
     if (!theme || revision !== theme.revision || !type || !Object.values(theme.manifest.assets).includes(name)) return
     const path = await realpath(resolve(theme.root, name)).catch(() => undefined)
     if (!path || !inside(theme.root, path)) return

@@ -13,6 +13,7 @@ export interface ThemeDescription {
   palettes: Partial<Record<ColorMode, Record<string, string>>>
   assets: Record<string, string>
   surfaces?: SurfaceStyles
+  wallpaper?: { blur?: number; dim?: number; volume?: number }
 }
 
 export interface AppearanceSnapshot {
@@ -57,7 +58,25 @@ export function resolveTheme(snapshot: AppearanceSnapshot | undefined, preview: 
     assets: { ...base?.assets, ...selected?.assets },
     palette: { ...base?.palettes[mode], ...selected?.palettes[mode] },
     surfaces: selected?.surfaces,
+    wallpaper: selected?.wallpaper,
   }
+}
+
+const videoPath = /\.(?:mp4|webm)$/i
+export function isVideoAsset(url: string) {
+  return videoPath.test(new URL(url, window.location.href).pathname)
+}
+
+/**
+ * Plain images stay a CSS background. Videos and blurred backgrounds need a real element, so they render in a layer
+ * behind the workspace instead.
+ */
+export function wallpaperLayer(theme: ReturnType<typeof resolveTheme>) {
+  const src = themeAsset(theme.assets, 'background.workspace')
+  const portrait = themeAsset(theme.assets, 'background.workspace.portrait')
+  const blur = themeNumber(theme.wallpaper?.blur, 32) ?? 0
+  if (!(src || portrait) || !(blur || [src, portrait].some(url => url && isVideoAsset(url)))) return
+  return { src: src ?? portrait!, portrait: src ? portrait : undefined, blur, volume: themeNumber(theme.wallpaper?.volume, 1) ?? 0 }
 }
 
 function primaryForeground(color: string) {
@@ -96,7 +115,12 @@ export function applyTheme(theme: ReturnType<typeof resolveTheme>) {
   }
   const background = themeAsset(theme.assets, 'background.workspace')
   const portrait = themeAsset(theme.assets, 'background.workspace.portrait')
+  const layered = !!wallpaperLayer(theme)
   root.toggleAttribute('data-mas-wallpaper', !!(background || portrait))
+  root.toggleAttribute('data-mas-wallpaper-layer', layered)
+  const dim = themeNumber(theme.wallpaper?.dim, 1)
+  if (dim === undefined) root.style.removeProperty('--mas-wallpaper-dim')
+  else root.style.setProperty('--mas-wallpaper-dim', `${dim * 100}%`)
   if (background) root.style.setProperty('--mas-workspace-image', `url(${JSON.stringify(background)})`)
   else root.style.removeProperty('--mas-workspace-image')
   if (portrait) root.style.setProperty('--mas-workspace-portrait-image', `url(${JSON.stringify(portrait)})`)
