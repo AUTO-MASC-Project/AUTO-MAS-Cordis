@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { RowAction } from './api'
+import { evaluateCondition } from '../server/fields'
 import { expandHref } from './navigation'
 import { tr } from './locale'
 
@@ -13,8 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ execute: [action: RowAction] }>()
 
 const actions = computed(() => props.actions.flatMap(action => {
-  const condition = action.visibleWhen
-  if (condition && props.row[condition.key] !== condition.equals) return []
+  if (action.visibleWhen && !evaluateCondition(action.visibleWhen, key => props.row[key])) return []
   if (action.href) {
     const href = expandHref(action.href, props.row)
     return href ? [{ ...action, href }] : []

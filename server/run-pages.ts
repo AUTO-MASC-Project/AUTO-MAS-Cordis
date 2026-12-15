@@ -10,7 +10,8 @@ import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queu
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
 import { accountSelectionId, schedulerTargetId } from './scheduler-target.ts'
 import { Store, type Row } from './storage.ts'
-import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
+import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
+
 import { Schema } from './schema.ts'
 
 const choices = (items: [string, string][]) => items.map(([value, label]) => ({ value, label }))
@@ -26,7 +27,7 @@ const legacyQueueFields: Field[] = [
   { key: 'mode', label: '触发方式', kind: 'select', options: timings, default: 'manual' },
   { key: 'time', label: '运行时刻（HH:MM）', hint: '填写多个时刻时用逗号分隔。', visibleWhen: { key: 'mode', equals: 'daily' } },
   { key: 'weekdays', label: '指定星期', kind: 'multiselect', ordered: false, options: choices([['1', '周一'], ['2', '周二'], ['3', '周三'], ['4', '周四'], ['5', '周五'], ['6', '周六'], ['0', '周日']]), visibleWhen: { key: 'mode', equals: 'daily' } },
-  { key: 'intervalMinutes', label: '运行间隔（分钟）', kind: 'number', default: 60, visibleWhen: { key: 'mode', equals: 'interval' } },
+  { key: 'intervalMinutes', label: '运行间隔（分钟）', kind: 'number', min: 1, max: 10080, step: 1, default: 60, visibleWhen: { key: 'mode', equals: 'interval' } },
   { key: 'anchor', label: '间隔计时起点', kind: 'select', default: 'start', options: choices([['start', '上次开始'], ['finish', '上次结束']]), visibleWhen: { key: 'mode', equals: 'interval' } },
   { key: 'enabled', label: '启用调度', kind: 'boolean', default: true },
 ]

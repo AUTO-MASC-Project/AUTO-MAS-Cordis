@@ -10,10 +10,11 @@ export type KitField = {
 }
 export type KitBlock =
   | { type: 'task-list'; title?: string; description?: string; items: KitTask[]; onChange(items: KitTask[]): void }
-  | { type: 'fields'; title?: string; description?: string; collapsed?: boolean; fields: KitField[]
+  | { type: 'fields'; title?: string; description?: string; collapsed?: boolean; disabled?: boolean; fields: KitField[]
     values: Record<string, string | number | boolean | undefined>; onChange(values: Record<string, unknown>, valid: boolean): void }
   | { type: 'notice'; text: string; tone?: 'info' | 'warning' | 'error' | 'success' }
-  | { type: 'actions'; items: { label: string; onClick(): void; disabled?: boolean; loading?: boolean; primary?: boolean }[] }
+  /** An action with `confirm` asks the user first; `onClick` is not called when they cancel. */
+  | { type: 'actions'; items: { label: string; onClick(): void; disabled?: boolean; loading?: boolean; primary?: boolean; confirm?: string }[] }
 export type KitSpec = { blocks: KitBlock[] }
 
 export function isKitSpec(value: unknown): value is KitSpec {

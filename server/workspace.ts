@@ -38,7 +38,7 @@ function initial(input: Input, fields: Field[]): Record<string, EditorValue> {
   for (const field of fields) {
     const data = input[field.key]
     if (field.kind === 'password' || data == null) continue
-    if ((field.kind === 'textarea' || field.kind === 'json-object') && typeof data === 'object') value[field.key] = JSON.stringify(data, null, 2)
+    if ((field.kind === 'textarea' || field.kind === 'json-object' || field.kind === 'json') && typeof data === 'object') value[field.key] = JSON.stringify(data, null, 2)
     else if (typeof data === 'number' || typeof data === 'boolean' || typeof data === 'string') value[field.key] = data
     else if (Array.isArray(data) && data.every(item => typeof item === 'string')) value[field.key] = data
   }
@@ -51,9 +51,9 @@ const inSection = (title: string, fields: Field[]): Field[] => fields.map(field 
 /** The host's own account fields that every adapter shares. Exported so that others can tell which of them hold credentials. */
 export const accountNotifyFields: Field[] = [
   { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', hint: '开启后，这个账号的运行结果会额外发给下面填写的收件人，不影响全局通知渠道。' },
-  { key: 'notifyEmail', label: '通知邮箱', hint: '需启用 SMTP 邮件通知插件，使用它配置的发件服务器。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-  { key: 'notifyServerChan', label: 'Server 酱 SendKey', kind: 'password', hint: '需启用 Server 酱通知插件。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-  { key: 'notifyWebhook', label: 'Webhook 目标编号', hint: '填写 Webhook 通知插件中已配置目标的编号。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+  { key: 'notifyEmail', label: '通知邮箱', maxLength: 300, pattern: '[^\\s@,;]+@[^\\s@,;]+', patternHint: '形如 name@example.com', hint: '需启用 SMTP 邮件通知插件，使用它配置的发件服务器。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+  { key: 'notifyServerChan', label: 'Server 酱 SendKey', kind: 'password', maxLength: 300, hint: '需启用 Server 酱通知插件。', visibleWhen: { key: 'notifyEnabled', equals: true } },
+  { key: 'notifyWebhook', label: 'Webhook 目标编号', maxLength: 300, hint: '填写 Webhook 通知插件中已配置目标的编号。', visibleWhen: { key: 'notifyEnabled', equals: true } },
 ]
 const scriptSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '执行插件读取的路径和运行选项。' },
@@ -72,10 +72,10 @@ function runtimeFields(spec?: AdapterSpec): Field[] {
   const attempts = spec?.runDefaults?.attempts
   const idle = spec?.runDefaults?.idleMinutes
   return [
-    { key: 'timeoutSeconds', label: '超时（秒）', kind: 'number', hint: '留空沿用任务执行插件的默认时限。' },
-    { key: 'runTimesLimit', label: '运行次数上限', kind: 'number', hint: `一次运行失败后整体重试，最多尝试几次。留空时${attempts ? `使用专项默认的 ${attempts} 次` : '不重试'}。` },
-    { key: 'runIdleMinutes', label: '日志超时（分钟）', kind: 'number', hint: `连续这么久没有任何输出就判为卡死并终止本次尝试，0 表示不检查。留空时${idle ? `使用专项默认的 ${idle} 分钟` : '不检查'}。` },
-    { key: 'proxyTimesLimit', label: '每日代理次数上限', kind: 'number', hint: '队列运行时，每个账号每天最多成功运行几次，0 表示不限。手动选择的单次运行不受限制。' },
+    { key: 'timeoutSeconds', label: '超时（秒）', kind: 'number', min: 1, max: 86400, step: 1, hint: '留空沿用任务执行插件的默认时限。' },
+    { key: 'runTimesLimit', label: '运行次数上限', kind: 'number', min: 1, max: 99, step: 1, hint: `一次运行失败后整体重试，最多尝试几次。留空时${attempts ? `使用专项默认的 ${attempts} 次` : '不重试'}。` },
+    { key: 'runIdleMinutes', label: '日志超时（分钟）', kind: 'number', min: 0, max: 9999, step: 1, hint: `连续这么久没有任何输出就判为卡死并终止本次尝试，0 表示不检查。留空时${idle ? `使用专项默认的 ${idle} 分钟` : '不检查'}。` },
+    { key: 'proxyTimesLimit', label: '每日代理次数上限', kind: 'number', min: 0, max: 9999, step: 1, hint: '队列运行时，每个账号每天最多成功运行几次，0 表示不限。手动选择的单次运行不受限制。' },
     { key: 'enabled', label: '允许调度执行', kind: 'boolean', default: true },
   ]
 }
@@ -282,7 +282,7 @@ export function workspace(ctx: Context) {
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
-      links: [{ label: '返回', href: parent }, ...(['maafw', 'm9a', 'mss'].includes(adapter) ? [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }] : [])],
+      links: [{ label: '返回', href: parent }, ...spec.links ?? []],
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', fields: markSaved(fields, script?.adapterConfig as Input ?? {}), sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...(script ? { id: script.id } : {}) },
         initial: script ? initial({ ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
@@ -336,16 +336,16 @@ export function workspace(ctx: Context) {
       const fields: Field[] = [
         ...inSection('基本信息', [
           { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' },
-          { key: 'remainingDays', label: '剩余天数', kind: 'number', default: -1, hint: '-1 表示不限。每天首次成功运行后减 1，减到 0 时该账号不再参与调度。' },
-          { key: 'note', label: '备注说明', kind: 'textarea', hint: '仅用于自己查看，例如账号用途或到期时间。' },
+          { key: 'remainingDays', label: '剩余天数', kind: 'number', min: -1, max: 9999, step: 1, default: -1, hint: '-1 表示不限。每天首次成功运行后减 1，减到 0 时该账号不再参与调度。' },
+          { key: 'note', label: '备注说明', kind: 'textarea', maxLength: 500, hint: '仅用于自己查看，例如账号用途或到期时间。' },
           { key: 'enabled', label: '参与调度', kind: 'boolean', default: true },
         ]),
         ...inSection('登录凭证', savedLoginField), ...inSection('专项配置', [...adapterFields,
-          ...(spec?.usesPlan ? [{ key: 'planId', label: '任务计划', kind: 'select', source: 'accounts.plans' }] : [])]),
+          ...(spec?.usesPlan ? [{ key: 'planId', label: '任务计划', kind: 'select' as const, source: 'accounts.plans' }] : [])]),
         ...inSection('运行设备', deviceFields),
         ...inSection('前后脚本', [
-          { key: 'scriptBefore', label: '任务前脚本', hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
-          { key: 'scriptAfter', label: '任务后脚本', hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
+          { key: 'scriptBefore', label: '任务前脚本', maxLength: 1000, hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
+          { key: 'scriptAfter', label: '任务后脚本', maxLength: 1000, hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
         ]),
         ...inSection('单独通知', accountNotifyFields),
       ]

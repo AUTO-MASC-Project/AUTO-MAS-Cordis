@@ -773,7 +773,7 @@ const adbOnly = { visibleWhen: { key: 'kind', equals: 'adb' } } as const
 const mumuOnly = { visibleWhen: { key: 'kind', equals: 'mumu' } } as const
 const desktopOnly = { visibleWhen: { key: 'kind', equals: 'desktop' } } as const
 const starwardOnly = { visibleWhen: { key: 'kind', equals: 'starward' } } as const
-const basics = [makeField('name', '配置名称', { required: true })]
+const basics = [makeField('name', '配置名称', { required: true, maxLength: 100 })]
 const connectionFields = [makeField('address', 'ADB 设备地址', {
   hint: '支持 ADB 参数的专项会继承此地址。使用上游设备配置的启动器需要选择同一设备。',
 }), makeField('adbPath', 'ADB 可执行文件（可使用 PATH）', { kind: 'hostpath' })]
@@ -782,7 +782,7 @@ const programFields = [
   makeField('args', '启动参数（JSON 数组）', { kind: 'textarea' }), makeField('cwd', '工作目录', { kind: 'hostpath', directory: true,
     hint: '留空时使用数据目录内该配置的专属目录。启动程序需要从指定位置读取相对路径时，请选择该位置。' }),
 ]
-const timeout = makeField('timeoutSeconds', '就绪超时（秒）', { kind: 'number', default: 90 })
+const timeout = makeField('timeoutSeconds', '就绪超时（秒）', { kind: 'number', min: 1, max: 300, step: 1, default: 90 })
 
 function profile(input: Input, existing?: Profile): Profile {
   const name = optionalText(input.name)

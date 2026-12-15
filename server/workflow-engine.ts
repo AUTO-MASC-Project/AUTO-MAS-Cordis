@@ -220,7 +220,7 @@ export class WorkflowEngine {
             const hosted = this.scripts.get(statement.scriptId)
             if (!hosted || hosted.enabled === false) throw new Error('托管已停用或不存在')
             if (!available.includes(hosted.adapter)) throw new Error(`托管「${hosted.name}」的执行插件未启用`)
-            if (statement.input && hosted.adapter !== 'node-module') throw new Error(`托管「${hosted.name}」不支持 JSON 输入`)
+            if (statement.input && !this.scripts.jsonInputField(hosted.adapter)) throw new Error(`托管「${hosted.name}」不支持 JSON 输入`)
             const accounts = this.scripts.listAccounts(hosted.id)
             if (!statement.accountId && accounts.length) throw new Error(`请为托管「${hosted.name}」选择一个启用的账号`)
             if (statement.accountId && !accounts.some(account => account.id === statement.accountId && account.enabled !== false)) {
@@ -760,12 +760,12 @@ export class WorkflowEngine {
           try {
             const hosted = this.scripts.get(statement.scriptId)
             if (!hosted || hosted.enabled === false) throw new Error('托管已停用或不存在')
+            // The input goes to the adapter's `json` field as a run override, checked like any other override.
+            const inputField = input === undefined ? undefined : this.scripts.jsonInputField(hosted.adapter)
+            if (input !== undefined && !inputField) throw new Error('此托管不支持 JSON 输入')
+            const config = inputField ? { [inputField]: encodeWorkflowValue(input, '节点输入') } : undefined
             // The configuration is captured here, not when the run began: a wait may have spanned a restart.
-            let target = await this.scripts.snapshot(hosted.id, { accountId: statement.accountId })
-            if (input !== undefined) {
-              if (target.adapter !== 'node-module') throw new Error('此托管不支持 JSON 输入')
-              target = { ...target, adapterConfig: { ...target.adapterConfig as object | undefined, nodeInput: encodeWorkflowValue(input, '节点输入') } }
-            }
+            const target = await this.scripts.snapshot(hosted.id, { accountId: statement.accountId, ...config ? { config } : {} })
             await this.scripts.validateRun(target, signal)
             result = scriptResult(await this.task(live, state, statement, record, target, store))
           } catch (error) {

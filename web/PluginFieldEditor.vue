@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import type { FieldValue } from './api'
+import { act, query, type FieldValue } from './api'
 import PluginFieldKit from './PluginFieldKit.vue'
 import { isKitSpec, type KitSpec } from './plugin-field-kit'
 
@@ -17,6 +17,9 @@ const context = () => ({
   scriptId: props.scriptId, accountId: props.accountId, businessOnly: props.businessOnly, modelValue: props.modelValue,
   inputs: props.inputs,
   onChange: (value: string) => { if (!disposed) emit('change', value) },
+  /** Same as the console's own query and act, including the sign-in prompt when the session expired. */
+  query: (id: string, input?: unknown, signal?: AbortSignal) => query(id, input, signal),
+  act: (id: string, input?: unknown) => act(id, input),
   /** Draws console components below the editor's own element. Passing `undefined` clears them. */
   render: (spec?: KitSpec) => {
     if (disposed) return

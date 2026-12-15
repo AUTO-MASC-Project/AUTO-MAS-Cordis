@@ -28,7 +28,7 @@ async function copyBrowser(file) {
   browserFiles.add(file)
   if (!file.startsWith(join(root, 'web') + '/') && !file.startsWith(join(root, 'web') + '\\')) return
   const source = await readFile(file, 'utf8')
-  const publicSource = source.replace(/\r\n/gu, '\n').replace(/(['"])\.\.\/server\/(schema|ui)\1/gu, "'@auto-mas/plugin-sdk/server/$2'")
+  const publicSource = source.replace(/\r\n/gu, '\n').replace(/(['"])\.\.\/server\/(schema|ui|fields)\1/gu, "'@auto-mas/plugin-sdk/server/$2'")
   await write(join(dist, relative(root, file)), publicSource)
   // Vue SFCs can contain CSS @imports and Vite worker imports in addition to script imports.
   for (const [, specifier] of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|@import\s*)['"](\.[^'"]+)['"]/gu)) {

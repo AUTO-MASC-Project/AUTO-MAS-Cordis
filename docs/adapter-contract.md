@@ -133,7 +133,7 @@ options.notice?.({ key: 'sanity-low', title: '理智将尽', text: '剩余 1/210
 - 字段可声明 `section`，同名字段在托管或账号表单中合成一张可折叠卡片，卡片顺序取第一个声明它的字段。用 `scriptSections`、`accountSections` 为卡片补充 `description` 和默认 `collapsed`，适配器的声明优先于宿主默认值。
 - 宿主自带的卡片：托管表单为「基本信息、专项配置、关联设备、运行限制」，账号表单为「基本信息、登录凭证、专项配置、运行设备、前后脚本、单独通知」。未声明 `section` 的专项字段归入「专项配置」。账号、密码、服务器、UID 等登录信息放入「登录凭证」。
 - 覆盖档案、JSON 计划、调试和自动更新等少用的分组默认折叠。字段少于 5 个的表单可以不分组。
-- 字段组件（`editorModule`）的 `mount(element, context)` 可调用 `context.render({ blocks })`，由宿主用控制台组件绘制 `task-list`（可拖动排序并开关的任务）、`fields`（分组设置）、`notice` 和 `actions`。类型见 `web/plugin-field-kit.ts`，示例见 BetterGI 的一条龙队列。旧宿主没有 `render` 时应显示升级提示。
+- 声明式字段表达不了的界面才用插件自带的字段编辑器：用 `ui.fieldEditor(ctx, name, { root, entry, access?, parse?, hosted? })` 登记（浏览器模块以 `builtin:field.<name>` 发布），字段写 `kind`（值的形状，只能是 `text`、`textarea`、`select`、`json`、`json-object`）加 `editor: name`。用了 `editor` 的 `scriptFields` / `accountFields` 必须在 `exceptions` 里声明 `ui.editor` 并在 `scope` 列出字段键，否则专项登记失败。宿主先按 `kind` 做基础校验，再调用 `parse`（必须幂等）；实现 `hosted` 的编辑器字段才能列入 `hostedAccountFields`。模块导出的 `mount(element, context)` 可用 `context.query` / `context.act` 调用插件查询和动作，用 `context.render({ blocks })` 让宿主绘制 `task-list`、`fields`（可 `disabled`）、`notice` 和 `actions`（可带 `confirm`），类型见 `web/plugin-field-kit.ts`。完整规则见 [contracts/ui.md](contracts/ui.md) §2.6。
 
 ## 10. 原版配置导入
 

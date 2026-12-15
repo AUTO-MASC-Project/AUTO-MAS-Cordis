@@ -7,20 +7,21 @@ import type { MasDatabase } from './database.ts'
 import { managedEmulator } from './emulator-managers.ts'
 import { forAccount, targetsFor, type Account, type Script } from './execution.ts'
 import type { Feature } from './features.ts'
-import { mergeHostedMaaSettings, readHostedMaaSettings } from './game-plugins/maa-managed-tasks.ts'
 import { starwardSettings } from './starward.ts'
 import { Store, type Row } from './storage.ts'
 import { mumuIndex, selectedMumuInstance, type EmulatorProfile, type GameProfile } from './targets.ts'
-import type { Field, Input } from './ui.ts'
-import { clearedSecrets, isSealed, isSecretField, type FieldSecrets, type SealedField } from './field-secrets.ts'
+import { FieldError, fieldIssue, parseFields, visibleFields } from './fields.ts'
+import type { Field, Input, UiRegistry } from './ui.ts'
+import { clearedSecrets, isSealed, isSecretField, type FieldSecrets } from './field-secrets.ts'
 
 type ManagedScript = Script & { emulatorId?: string; gameId?: string; adapterConfig?: Input }
 type AssociationReader<T> = { get(id: string): (Partial<T> & { id: string; enabled?: boolean }) | undefined }
 type Associations = {
   emulators?: () => AssociationReader<EmulatorProfile> | undefined
   games?: () => AssociationReader<GameProfile> | undefined
+  /** The UI registry, for field editors' `parse` and `hosted` hooks. */
+  editors?: () => Pick<UiRegistry, 'editorFor'> | undefined
 }
-type EditorValue = string | number | boolean | string[] | SealedField
 type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game'; message: string; targetId?: string }
 
 export function supportsAccountEmulator(adapter: string) {
@@ -81,58 +82,6 @@ async function checkExecutable(program: string, label: string, cwd?: string) {
   throw new Error(`${label}未在 PATH 中找到`)
 }
 
-function pickFields(input: Input, fields: Field[]) {
-  const values: Record<string, EditorValue> = Object.create(null)
-  for (const field of fields) {
-    const value = input[field.key] ?? field.default
-    // A saved credential stays sealed; FieldSecrets.seal decides whether it may be kept.
-    if (isSecretField(field) && isSealed(value)) { values[field.key] = value; continue }
-    if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) {
-      if (field.required) throw new Error(`请填写${field.label}`)
-      continue
-    }
-    if (field.kind === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) throw new Error(`${field.label}需要数字`)
-    if (field.kind === 'boolean' && typeof value !== 'boolean') throw new Error(`${field.label}需要开关状态`)
-    if (field.kind === 'multiselect') {
-      values[field.key] = textList(value)
-      continue
-    }
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') values[field.key] = value
-    else if (Array.isArray(value) && value.every(item => typeof item === 'string')) values[field.key] = value
-    else throw new Error(`${field.label}格式无效`)
-  }
-  return values
-}
-
-function overrideValue(field: Field, value: unknown) {
-  if (field.kind === 'number') return typeof value === 'number' && Number.isFinite(value)
-  if (field.kind === 'boolean') return typeof value === 'boolean'
-  if (field.kind === 'select') return typeof value === 'string' && (!field.options || field.options.some(option => option.value === value))
-  if (field.kind === 'multiselect') {
-    return Array.isArray(value) && value.every(item => typeof item === 'string' && (!field.options || field.options.some(option => option.value === item)))
-  }
-  if (field.kind === 'textarea') {
-    if (field.key === 'nodeInput') {
-      return value === null || typeof value === 'string' || typeof value === 'boolean'
-        || (typeof value === 'number' && Number.isFinite(value)) || Array.isArray(value) || record(value)
-    }
-    return typeof value === 'string' || (Array.isArray(value) && value.every(item => typeof item === 'string'))
-      || (field.key === 'projectOptions' && record(value))
-  }
-  return typeof value === 'string'
-}
-
-function adapterValues(script: ManagedScript, fields: Field[], patch: Input) {
-  const values: Input = { ...script, ...script.adapterConfig, ...patch }
-  for (const field of fields) {
-    const value = values[field.key]
-    if (field.kind === 'textarea' && (record(value) || (field.key === 'nodeInput' && value !== undefined && typeof value !== 'string'))) {
-      values[field.key] = JSON.stringify(value)
-    }
-  }
-  return pickFields(values, fields)
-}
-
 function runtimeFields(adapter: string, config: Input) {
   return adapter === 'general' || adapter === 'maafw' ? config : {}
 }
@@ -176,6 +125,8 @@ export class ScriptManager {
     this.database = database
     this.secrets = secrets
   }
+
+  private readonly editor = (name: string) => this.associations.editors?.()?.editorFor(name)
 
   private async sealServerChan(raw: string, accountId: string) {
     if (!this.secrets) throw new Error('当前宿主未提供凭据加密，无法保存 Server 酱 SendKey')
@@ -235,7 +186,8 @@ export class ScriptManager {
     const name = required(input.name, '托管名称')
     const id = existing?.id ?? randomUUID()
     const previousConfig = existing?.adapter === adapter ? existing.adapterConfig : undefined
-    const values = await this.sealFields(spec.scriptFields, pickFields(input, spec.scriptFields), previousConfig, { kind: 'script', id }, input)
+    const values = await this.sealFields(spec.scriptFields, parseFields(spec.scriptFields, input, { context: input, editor: this.editor }),
+      previousConfig, { kind: 'script', id }, input)
     const adapterConfig = spec.prepare ? await spec.prepare(values, previousConfig) : values
     const timeoutSeconds = input.timeoutSeconds == null || input.timeoutSeconds === '' ? undefined : timeout(Number(input.timeoutSeconds))
     const runTimesLimit = optionalWhole(input.runTimesLimit, '运行次数上限', 1, 99)
@@ -331,7 +283,8 @@ export class ScriptManager {
     if (!spec) return persist(shared)
     if (planId && !plan) throw new Error('任务计划不存在')
     const accountFields = spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? []
-    const accountConfig = await this.sealFields(accountFields, pickFields(input, accountFields), record(account?.accountConfig) ? account.accountConfig : undefined,
+    const accountConfig = await this.sealFields(accountFields, parseFields(accountFields, input, { context: { ...input, scriptId }, editor: this.editor }),
+      record(account?.accountConfig) ? account.accountConfig : undefined,
       { kind: 'account', id }, input)
     const emulatorId = supportsAccountEmulator(script.adapter)
       ? this.linkedId(input, 'emulatorId', account?.emulatorId, this.associations.emulators?.(), '模拟器')
@@ -369,8 +322,14 @@ export class ScriptManager {
 
   hostedAccountFields(script: Script): Field[] {
     const spec = this.adapters.get(script.adapter)
-    return (spec?.accountFields ?? []).filter(field => spec?.hostedAccountFields?.includes(field.key)
-      && !field.source && !protectedFields.has(field.key) && ['boolean', 'select', 'maa-task-settings'].includes(field.kind ?? ''))
+    return (spec?.accountFields ?? []).filter(field => spec?.hostedAccountFields?.includes(field.key) && !field.source && !protectedFields.has(field.key)
+      && (field.editor ? !!this.editor(field.editor)?.hosted : field.kind === 'boolean' || field.kind === 'select'))
+  }
+
+  /** Key of the script field that takes a workflow's JSON input: the adapter's only overridable `json` field. */
+  jsonInputField(adapter: string): string | undefined {
+    const fields = this.adapters.get(adapter)?.scriptFields.filter(field => field.kind === 'json' && !protectedFields.has(field.key)) ?? []
+    return fields.length === 1 ? fields[0].key : undefined
   }
 
   hostedAccountValues(fields: Field[], account: Account): Input {
@@ -378,12 +337,13 @@ export class ScriptManager {
     const initial: Input = {}
     for (const field of fields) {
       const value = config[field.key]
-      if (field.kind === 'boolean' && typeof value === 'boolean') initial[field.key] = value
-      else if (field.kind === 'select' && field.options?.some(option => option.value === value)) initial[field.key] = value
-      else if (field.kind === 'maa-task-settings' && value !== undefined) {
-        try { initial[field.key] = readHostedMaaSettings(value) }
+      const hosted = field.editor ? this.editor(field.editor)?.hosted : undefined
+      if (hosted) {
+        if (value === undefined) continue
+        try { initial[field.key] = hosted.read(value) }
         catch { continue }
-      }
+      } else if (field.kind === 'boolean' && typeof value === 'boolean') initial[field.key] = value
+      else if (field.kind === 'select' && field.options?.some(option => option.value === value)) initial[field.key] = value
     }
     return initial
   }
@@ -395,9 +355,8 @@ export class ScriptManager {
     if (!account || account.scriptId !== script.id) throw new Error('账号不属于该托管')
     const spec = this.requireAdapter(script.adapter)
     const fields = this.hostedAccountFields(script)
-    for (const [key, value] of Object.entries(values)) {
-      const field = fields.find(item => item.key === key)
-      if (!field || !overrideValue(field, value)) throw new Error('包含不可编辑或无效的业务参数')
+    for (const key of Object.keys(values)) {
+      if (!fields.some(item => item.key === key)) throw new Error('包含不可编辑的业务参数')
     }
     if (!Object.keys(values).length) return
     const plan = account.planId ? this.store.get('plans', account.planId) : undefined
@@ -407,8 +366,21 @@ export class ScriptManager {
     for (const field of fields) {
       if (!Object.hasOwn(values, field.key)) continue
       const value = values[field.key]
-      updated[field.key] = field.kind === 'maa-task-settings'
-        ? mergeHostedMaaSettings(value === '' ? undefined : value, previous[field.key]) : value
+      const hosted = field.editor ? this.editor(field.editor)?.hosted : undefined
+      if (!hosted) { updated[field.key] = value; continue }
+      // The submitted business value gets the kind's base check before the editor merges it with the stored value.
+      const issue = fieldIssue(field, value)
+      if (issue) throw new FieldError(field.key, issue)
+      try { updated[field.key] = hosted.merge(value === '' ? undefined : value, previous[field.key]) }
+      catch (error) { throw new FieldError(field.key, error instanceof Error ? error.message : String(error)) }
+    }
+    // The merged values go through the same checks as the account form; only the submitted keys are taken from the result.
+    const parsed = parseFields(fields, updated, { context: { ...updated, scriptId }, editor: this.editor })
+    const shown = new Set(visibleFields(fields, updated, { ...updated, scriptId }).map(field => field.key))
+    for (const key of Object.keys(values)) {
+      if (!shown.has(key)) throw new FieldError(key, `${fields.find(field => field.key === key)!.label}当前不适用`)
+      if (Object.hasOwn(parsed, key)) updated[key] = parsed[key]
+      else delete updated[key]
     }
     const config = spec.prepareAccount ? await spec.prepareAccount(configuredScript, updated, previous) : updated
     await spec.validateAccount?.(configuredScript, config)
@@ -528,9 +500,14 @@ export class ScriptManager {
       for (const [key, value] of Object.entries(patch)) {
         const field = spec.scriptFields.find(entry => entry.key === key)
         if (!field || protectedFields.has(key) || field.kind === 'hostpath') throw new Error(`不能临时覆盖配置项：${key}`)
-        if (!overrideValue(field, value)) throw new Error(`临时覆盖配置格式无效：${field.label}`)
+        const issue = fieldIssue(field, value)
+        if (issue) throw new FieldError(key, `临时覆盖配置格式无效：${issue}`)
       }
-      const values = adapterValues(script, spec.scriptFields, patch)
+      const merged = { ...script, ...script.adapterConfig, ...patch }
+      const shown = new Set(visibleFields(spec.scriptFields, merged, merged).map(field => field.key))
+      const hidden = Object.keys(patch).find(key => !shown.has(key))
+      if (hidden) throw new FieldError(hidden, `临时覆盖配置项当前不适用：${hidden}`)
+      const values = parseFields(spec.scriptFields, merged, { context: merged, editor: this.editor })
       const adapterConfig = spec.prepare ? await spec.prepare(values, script.adapterConfig) : values
       const runtime = Object.fromEntries(Object.entries(runtimeFields(script.adapter, adapterConfig))
         .filter(([key]) => !protectedFields.has(key)))
@@ -643,6 +620,7 @@ export function createScriptManagerFeature(): Feature {
       ctx.provide('mas.scripts', new ScriptManager(ctx.get('mas.storage-core') as Store, adapters, {
         emulators: () => ctx.get('mas.emulators') as AssociationReader<EmulatorProfile> | undefined,
         games: () => ctx.get('mas.games') as AssociationReader<GameProfile> | undefined,
+        editors: () => ctx.get('mas.ui') as UiRegistry | undefined,
       }, ctx.get('mas.database') as MasDatabase, ctx.get('mas.field-secrets') as FieldSecrets))
     },
   } }

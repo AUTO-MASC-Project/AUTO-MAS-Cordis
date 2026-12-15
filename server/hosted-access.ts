@@ -31,11 +31,12 @@ function runSummary({ id, name, scriptId, accountId, status, started, finished }
   return { id, name, scriptId, accountId, rawStatus: status, status: Object.hasOwn(statuses, status) ? statuses[status] : '未知', started, finished }
 }
 
-const structuredFields = new Set(['password', 'textarea', 'json-object', 'maa-task-settings'])
+// Values these fields hold are secret, long or plugin-specific, so they are not shown as metrics.
+const structured = (field: Field) => !!field.editor || ['password', 'textarea', 'json-object', 'json'].includes(field.kind ?? 'text')
 
 function configMetrics(fields: Field[], values: Input, allowed?: readonly string[]) {
   return fields.flatMap(field => {
-    if (!allowed?.includes(field.key) || structuredFields.has(field.kind ?? '')) return []
+    if (!allowed?.includes(field.key) || structured(field)) return []
     const value = values[field.key]
     if (typeof value === 'boolean') return [{ label: field.label, value: value ? '是' : '否' }]
     if (typeof value !== 'string' && typeof value !== 'number' || value === '') return []

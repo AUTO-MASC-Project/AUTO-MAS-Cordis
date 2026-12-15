@@ -5,7 +5,8 @@ import { columns, field, runColumns, runner, store, text, ui } from '../features
 import type { Feature, FeatureRuntime } from '../features.ts'
 import { replayDownload, replayReference } from '../replay-artifacts.ts'
 import { clearRuns, historyUsage, removeRun } from '../history-storage.ts'
-import type { MasDatabase } from '../database.ts'
+import type { MasDatabase } from '../database.ts'
+
 import { Schema } from '../schema.ts'
 
 const stageColumns = columns(['sequence', '顺序'], ['stageLabel', '阶段'], ['statusLabel', '状态'], ['progressLabel', '进度'], ['at', '发生时间'], ['message', '详情'])
@@ -64,7 +65,7 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
       { type: 'table', title: '历史记录', query: 'history.list', columns: runColumns, rowActions: [{ label: '查看详情', href: '/history/run/{id}' },
         { id: 'history.remove', label: '删除', confirm: '删除这条运行记录及其失败回放？此操作不能撤销。' }] },
       { type: 'form', title: '清理历史', action: 'history.clear', submitLabel: '清理', result: true, fields: [
-        { key: 'days', label: '清理多少天前的记录', kind: 'number', default: 30, hint: '只清理已结束的运行，连同各自的失败回放一并删除。填 0 清理全部已结束的记录。历史不会自动清理。' },
+        { key: 'days', label: '清理多少天前的记录', kind: 'number', min: 0, max: 36500, step: 1, default: 30, hint: '只清理已结束的运行，连同各自的失败回放一并删除。填 0 清理全部已结束的记录。历史不会自动清理。' },
         { key: 'confirmed', label: '确认清理，删除后不能恢复', kind: 'boolean' }] },
       { type: 'logs', title: '任务日志', query: 'runs.logs', fields: [field('id', '运行记录', { kind: 'select', source: 'history.options' })] },
     ] }, {

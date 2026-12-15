@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowRight, ArrowUp, Download, Files, Refresh, Tickets } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { act, errorMessage, query } from './api'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { act, ApiError, errorMessage, query } from './api'
 import type { Field, FieldValue, Option, RowAction, TableColumn, Widget } from './api'
 import type { SchemaNode } from '../server/schema'
+import { fieldIssue, fieldKinds, formIssues, visibleFields as shownFields } from '../server/fields'
 import { desktop } from './desktop'
 import { tr } from './locale'
 import { metricIcon } from './icons'
@@ -15,7 +16,6 @@ import LogViewer from './LogViewer.vue'
 import PluginFieldEditor from './PluginFieldEditor.vue'
 import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
-const MaaTaskSettings = defineAsyncComponent(() => import('./plugin-pages/MaaTaskOverrides.vue'))
 const SettingsPluginConfig = defineAsyncComponent(() => import('./SettingsPluginConfig.vue'))
 
 type Row = Record<string, unknown>
@@ -32,6 +32,7 @@ const themeKeys = ['themeId', 'mode'] as const
 const themeForm = computed(() => props.widget.type === 'form' && props.widget.preview === 'theme' && props.appearancePreference !== undefined)
 const previewingTheme = ref(false)
 
+const root = ref<HTMLElement>()
 const data = ref<unknown>()
 const loading = ref(false)
 const error = ref('')
@@ -66,15 +67,10 @@ const download = computed(() => {
   }
 })
 
-const applicableFields = computed(() => (props.widget.fields ?? []).filter(field => {
-  if (field.sourceBy && sourceValue(field.sourceBy) === undefined) return false
-  const rule = field.visibleWhen
-  if (!rule) return true
-  if (Object.hasOwn(props.widget.fixed ?? {}, rule.key)) return props.widget.fixed?.[rule.key] === rule.equals
-  const controllingField = props.widget.fields?.find(candidate => candidate.key === rule.key)
-  const controllingValue = controllingField ? fieldValue(controllingField) : props.widget.initial?.[rule.key]
-  return controllingValue === rule.equals
-}))
+// Conditions see this form's fields first, then `fixed` and `initial` (docs/contracts/ui.md §2.3).
+const formContext = computed(() => ({ ...props.widget.initial, ...props.widget.fixed }))
+const currentValues = computed(() => Object.fromEntries((props.widget.fields ?? []).map(field => [field.key, fieldValue(field)])))
+const applicableFields = computed(() => shownFields(props.widget.fields ?? [], currentValues.value, formContext.value))
 const visibleFields = computed(() => applicableFields.value.filter(field => fieldOptions[field.key] !== null))
 type FieldGroup = { id: string; title?: string; description?: string; fields: Field[] }
 // Sections follow the first field that names them; `widget.sections` only adds descriptions. Unsectioned fields stay first.
@@ -194,7 +190,7 @@ function fieldValue(field: Field): FormValue {
   const value = isRecord(data.value) ? data.value[field.key] : undefined
   if (isFieldValue(value) || (Array.isArray(value) && value.every(isFieldValue))) return value
   return (Object.hasOwn(props.widget.initial ?? {}, field.key) ? props.widget.initial?.[field.key] : undefined)
-    ?? field.default ?? (field.kind === 'boolean' ? false : undefined)
+    ?? field.default as FormValue ?? (field.kind === 'boolean' ? false : undefined)
 }
 
 function setField(field: Field, value: FormValue) {
@@ -210,6 +206,8 @@ function setField(field: Field, value: FormValue) {
   }
   values[field.key] = value
   delete fieldErrors[field.key]
+  const issue = fieldIssue(field, value)
+  if (issue) fieldErrors[field.key] = issue
   actionError.value = ''
   if (previewingTheme.value && (field.key === 'themeId' || field.key === 'mode')) previewThemeDraft()
 }
@@ -479,23 +477,40 @@ async function invokeAction(id: string, input: Row, showResult?: boolean, succes
     else emit('changed')
     return true
   } catch (cause) {
-    actionError.value = errorMessage(cause)
+    if (cause instanceof ApiError && cause.field && visibleFields.value.some(field => field.key === cause.field)) {
+      fieldErrors[cause.field] = cause.message
+      void revealFieldErrors()
+    } else actionError.value = errorMessage(cause)
     return false
   }
 }
 
+/** Announces field errors through the alert banner and brings the first marked field into view. */
+async function revealFieldErrors() {
+  actionError.value = '请检查标红的字段'
+  await nextTick()
+  const item = root.value?.querySelector<HTMLElement>('.el-form-item.is-error')
+  if (!item) return
+  item.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  item.querySelector<HTMLElement>('input:not([type=hidden]), textarea, button, [tabindex]')?.focus({ preventScroll: true })
+}
+
 async function submitForm() {
   if (submitting.value || !canSubmit.value) return
+  const shown = new Set(visibleFields.value.map(field => field.key))
+  const issues = formIssues(props.widget.fields ?? [], currentValues.value, formContext.value,
+    { kept: field => Boolean(field.saved) && !clearingSecrets.has(field.key) })
+  for (const issue of issues) if (shown.has(issue.key) && !fieldErrors[issue.key]) fieldErrors[issue.key] = issue.message
   const input = Object.fromEntries(visibleFields.value.flatMap(field => {
     const value = fieldValue(field)
-    const empty = value == null || (typeof value === 'string' && value.trim() === '') || (Array.isArray(value) && !value.length)
-    const kept = field.saved && !clearingSecrets.has(field.key)
-    if (field.required && empty && !kept && !fieldErrors[field.key]) fieldErrors[field.key] = `请填写${field.label}`
     return value == null ? [] : [[field.key, value]]
   }))
   const cleared = visibleFields.value.filter(field => field.saved && clearingSecrets.has(field.key)).map(field => field.key)
   if (cleared.length) input.$clearSecrets = cleared
-  if (visibleFields.value.some(field => fieldErrors[field.key])) return
+  if (visibleFields.value.some(field => fieldErrors[field.key])) {
+    void revealFieldErrors()
+    return
+  }
 
   if (!props.widget.action) {
     queryInput = input
@@ -558,8 +573,9 @@ function busyAction(index: number) {
   return active?.index === index ? active.action : undefined
 }
 
-watch(() => [props.refresh, props.widget.query, props.widget.downloadAvailableQuery,
-  ...fieldSources.value.flatMap(field => [field.source, ...sourceInputKeys(field).map(sourceValue)])], refreshData)
+// Compared as text so that edits to fields no source depends on do not query again.
+const sourceKey = computed(() => JSON.stringify(fieldSources.value.flatMap(field => [field.key, field.source, ...sourceInputKeys(field).map(sourceValue)])))
+watch([() => props.refresh, () => props.widget.query, () => props.widget.downloadAvailableQuery, sourceKey], refreshData)
 onMounted(refreshData)
 onUnmounted(() => {
   disposed = true
@@ -569,7 +585,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="widget" :class="`widget-${widget.type}`" :data-mas-surface="widget.type === 'metrics' ? undefined : 'panel'"
+  <section ref="root" class="widget" :class="`widget-${widget.type}`" :data-mas-surface="widget.type === 'metrics' ? undefined : 'panel'"
     :aria-label="tr(widget.title)" :aria-busy="loading">
     <header class="widget-heading">
       <h2><Tickets v-if="widget.type === 'logs'" aria-hidden="true" />{{ tr(widget.title) }}</h2>
@@ -601,8 +617,13 @@ onUnmounted(() => {
         </button>
       <div v-show="sectionOpen(group)" class="form-fields">
         <el-form-item v-for="field in group.fields" :key="field.key" :label="tr(field.label)" :required="field.required" :error="fieldErrors[field.key]"
-          :class="{ 'form-field-wide': field.editorModule || ['textarea', 'multiselect', 'json-object', 'maa-task-settings'].includes(field.kind ?? '') }">
-          <template v-if="field.kind === 'select' || field.kind === 'multiselect'">
+          :class="{ 'form-field-wide': field.editorModule || fieldKinds[field.kind ?? 'text']?.wide }">
+          <PluginFieldEditor v-if="field.editorModule" :key="field.editorModule" :entry="field.editorModule"
+            :script-id="sourceText('scriptId') ?? (widget.action === 'scripts.create' ? sourceText('id') : undefined)"
+            :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
+            :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)" :inputs="editorInputs(field)"
+            @change="setField(field, $event)" />
+          <template v-else-if="field.kind === 'select' || field.kind === 'multiselect'">
             <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" :placeholder="tr('请选择')" :clearable="!field.required"
               :value-on-clear="field.kind === 'select' ? '' : undefined" :loading="Boolean(field.source && loading)"
               @update:model-value="setField(field, $event)">
@@ -622,18 +643,9 @@ onUnmounted(() => {
             <el-input v-else type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
             <el-button v-if="hasSchema(field)" size="small" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
           </template>
-          <PluginFieldEditor v-else-if="field.editorModule" :key="field.editorModule" :entry="field.editorModule"
-            :script-id="sourceText('scriptId') ?? (widget.action === 'scripts.create' ? sourceText('id') : undefined)"
-            :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
-            :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)" :inputs="editorInputs(field)"
-            @change="setField(field, $event)" />
-          <template v-else-if="field.kind === 'maa-task-settings'">
-            <MaaTaskSettings v-if="sourceText('scriptId')" :script-id="sourceText('scriptId')!"
-              :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
-              :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)"
-              @update:model-value="setField(field, $event)" />
-          </template>
-          <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" controls-position="right" @update:model-value="setField(field, $event)" />
+          <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" :min="field.min" :max="field.max" :step="field.step"
+            controls-position="right" @update:model-value="setField(field, $event)" />
+          <el-input v-else-if="field.kind === 'json'" type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
           <el-switch v-else-if="field.kind === 'boolean'" :model-value="fieldValue(field) === true" @update:model-value="setField(field, $event)" />
           <input v-else-if="field.kind === 'file' || field.kind === 'archive'" type="file" class="file-input" :aria-label="field.label"
             :accept="field.kind === 'archive' ? '.tgz,application/gzip' : '.json,application/json'" @change="readFile(field, $event)" />
@@ -654,7 +666,8 @@ onUnmounted(() => {
             <el-button v-else link type="danger" @click="setField(field, ''); clearingSecrets.add(field.key)">{{ tr('清除') }}</el-button>
           </div>
           <el-input v-else :model-value="inputText(field)" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
-            :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" @update:model-value="setField(field, $event)" />
+            :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" :maxlength="field.maxLength"
+            @update:model-value="setField(field, $event)" />
           <p v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</p>
         </el-form-item>
       </div>

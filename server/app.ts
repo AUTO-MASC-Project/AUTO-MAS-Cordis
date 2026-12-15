@@ -25,6 +25,7 @@ import { writeStorageFile } from './storage-config.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import { viewAssetPrefix, type UiAccess, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
+import { FieldError } from './fields.ts'
 import type { SettingsService } from './settings.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
@@ -47,6 +48,12 @@ const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json',
   '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.cur': 'image/x-icon', '.gif': 'image/gif',
+}
+
+/** Names the form field a FieldError belongs to. Plugins may load their own copy of the class, so the name is checked too. */
+function fieldOf(error: unknown) {
+  const field = error instanceof FieldError || error instanceof Error && error.name === 'FieldError' ? (error as FieldError).field : undefined
+  return typeof field === 'string' ? { field } : {}
 }
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -1597,7 +1604,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   options.primaryServer?.removeAllListeners('request')
   server.on('request', (request, response) => {
     void handle(request, response).catch(error => {
-      if (!response.headersSent && !response.destroyed) json(response, 400, { error: error instanceof Error ? error.message : String(error) })
+      if (!response.headersSent && !response.destroyed) json(response, 400, { error: error instanceof Error ? error.message : String(error),
+        ...fieldOf(error) })
       else response.destroy()
     })
   })

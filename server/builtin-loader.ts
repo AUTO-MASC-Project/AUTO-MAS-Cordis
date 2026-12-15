@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -31,8 +31,7 @@ export function prepareBuiltinConfig(component: Feature['component']) {
 function clientFeature(feature: Feature, packaged: PackageRelease): Feature {
   const component = feature.component
   const root = join(packaged.root, 'dist', 'client')
-  const maaEditor = packaged.id === 'maa' && existsSync(join(root, 'maa-task-settings.js'))
-  if (!packaged.views.length && !maaEditor) return feature
+  if (!packaged.views.length) return feature
   if (typeof component !== 'object') throw new Error(`Client feature ${packaged.name} must export a Cordis object component`)
   return { ...feature, component: { ...component, async apply(ctx: Context, config: unknown) {
     await component.apply(ctx, config)
@@ -41,7 +40,6 @@ function clientFeature(feature: Feature, packaged: PackageRelease): Feature {
       const workspace = ['scheduler', 'scripts', 'emulators', 'games', 'plans', 'history'].includes(feature.id)
       for (const view of packaged.views) ui.client(scope, `builtin:${view}`, { root, entry: 'index.js', ownerPage: feature.id,
         ...(workspace && { access: { capability: 'workspace.manage' } as const }) })
-      if (maaEditor) ui.client(scope, 'builtin:field.maa-task-settings', { root, entry: 'maa-task-settings.js', access: {} })
     })
   } } }
 }

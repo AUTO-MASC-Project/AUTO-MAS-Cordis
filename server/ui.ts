@@ -7,6 +7,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
 import type { AccessPrincipal, AccessRequirement } from './access.ts'
+import type { Field, FieldCondition } from './fields.ts'
 
 export type Input = Record<string, unknown>
 type Handler = (input: Input, actor?: AccessPrincipal, isCurrent?: () => boolean) => unknown | Promise<unknown>
@@ -38,11 +39,25 @@ type ScopeAccess = {
 }
 type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
 type ResolverAccess = { match: (path: string, actor?: AccessPrincipal) => AccessRequirement | undefined; routes?: DelegatedRoute[] }
-export type Field = { key: string; label: string; kind?: string; upload?: string; accept?: string; maxBytes?: number; editorModule?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; sourceBy?: string; sourceInputs?: string[]; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[]
-  /** Groups the field under a titled section of its form. Fields without a section stay at the top of the form. */
-  section?: string
-  /** Set by the host on a password field that already holds a sealed value: the form shows it as saved and offers to clear it. */
-  saved?: boolean }
+export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar } from './fields.ts'
+/**
+ * A browser editor for fields that name it in `Field.editor` (docs/contracts/ui.md §2.6). Its module is published as
+ * `builtin:field.<name>` and exports mount(element, context), see web/PluginFieldEditor.vue.
+ */
+export type FieldEditorSpec = {
+  root: string
+  entry: string
+  access?: AccessRequirement
+  /** Called by the server after the kind's base checks: throws a Chinese message when invalid, otherwise returns the value to store. */
+  parse?(value: unknown, field: Field): unknown
+  /** Lets fields using this editor be listed in hostedAccountFields, so shared hosted page editors can change them. */
+  hosted?: {
+    /** Turns the stored value into what a business editor sees. Throws when it cannot be shown; the host skips the field. */
+    read(stored: unknown): unknown
+    /** Merges the value a business editor submitted with the stored value. Throws when invalid. */
+    merge(submitted: unknown, stored: unknown): unknown
+  }
+}
 /** Optional title order, descriptions and initial collapse state for the sections a form's fields name. */
 export type FormSection = { title: string; description?: string; collapsed?: boolean }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
@@ -54,7 +69,7 @@ export type Component = {
   preview?: 'theme'
   schema?: SchemaNode; initialValue?: unknown
   items?: { label: string; href: string; description?: string; tag?: string; access?: AccessRequirement }[]
-  columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; confirm?: string; visibleWhen?: Field['visibleWhen'] }[]
+  columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; confirm?: string; visibleWhen?: FieldCondition }[]
 }
 export type PageTab = { id: string; label: string; href: string }
 export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; parentNavFallback?: true; view?: string; layout?: 'full'; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[] }
@@ -101,6 +116,7 @@ export class UiRegistry {
   private readonly methodWatchers = new Set<() => void>()
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
+  private readonly editors = new Map<string, FieldEditorSpec>()
   private readonly changed: () => void
 
   private readonly fieldOption: (id: string) => boolean
@@ -143,6 +159,22 @@ export class UiRegistry {
         }
       })
     })
+  }
+
+  /** Registers the field editor `name`; its browser module is published as `builtin:field.<name>` for the lifetime of the scope. */
+  fieldEditor(ctx: Context, name: string, spec: FieldEditorSpec) {
+    if (!viewId.test(name) || name.startsWith('builtin:')) throw new Error(`字段编辑器名称无效: ${name}`)
+    ctx.effect(() => {
+      if (this.editors.has(name)) throw new Error(`重复注册字段编辑器: ${name}`)
+      this.editors.set(name, spec)
+      return () => { this.editors.delete(name) }
+    })
+    this.client(ctx, `builtin:field.${name}`, { root: spec.root, entry: spec.entry, access: spec.access })
+  }
+
+  /** The registered editor `name`, for server-side hooks such as parse and hosted. */
+  editorFor(name: string): FieldEditorSpec | undefined {
+    return this.editors.get(name)
   }
 
   /** Publish one image owned by a plugin for the lifetime of its scope. */
@@ -189,7 +221,7 @@ export class UiRegistry {
       }
       if (!component.fields) return [component]
       const fields = component.fields.map(field => ({
-        ...field, editorModule: field.kind ? moduleFor(`builtin:field.${field.kind}`) : undefined,
+        ...field, editorModule: field.editor ? moduleFor(`builtin:field.${field.editor}`) : undefined,
       }))
       return [{ ...component, fields }]
     })

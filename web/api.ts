@@ -1,37 +1,16 @@
 import type { SchemaNode } from '../server/schema'
 import type { TableColumn } from '../server/ui'
+import type { Field, FieldCondition } from '../server/fields'
 import type { AppearanceSnapshot } from './theme'
 
 export type { TableColumn }
+export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar } from '../server/fields'
 
 export type FieldValue = string | number | boolean
 
 export interface Option {
   label: string
   value: FieldValue
-}
-
-export interface Field {
-  editorModule?: string
-  key: string
-  label: string
-  kind?: 'text' | 'number' | 'password' | 'select' | 'multiselect' | 'textarea' | 'boolean' | 'file' | 'upload' | 'color' | 'hostpath' | 'json-object' | 'maa-task-settings'
-  /** For `upload` fields: the action that receives the file in pieces, plus the picker filter and size limit. */
-  upload?: string
-  accept?: string
-  maxBytes?: number
-  required?: boolean
-  options?: Option[]
-  source?: string
-  sourceBy?: string
-  sourceInputs?: string[]
-  default?: FieldValue | FieldValue[]
-  directory?: boolean
-  ordered?: boolean
-  hint?: string
-  visibleWhen?: { key: string; equals: FieldValue }
-  section?: string
-  saved?: boolean
 }
 
 export interface FormSection {
@@ -47,7 +26,7 @@ export interface RowAction {
   result?: boolean
   /** Ask the user to confirm with this text before the action runs. */
   confirm?: string
-  visibleWhen?: { key: string; equals: FieldValue }
+  visibleWhen?: FieldCondition
 }
 
 export interface PageLink {
@@ -144,9 +123,13 @@ export interface Page {
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string) {
+  /** Key of the form field the error belongs to, when the server names one. */
+  readonly field?: string
+
+  constructor(readonly status: number, message: string, field?: string) {
     super(message)
     this.name = 'ApiError'
+    this.field = field
   }
 }
 
@@ -163,7 +146,7 @@ async function request<T>(path: string, body?: unknown, signal?: AbortSignal): P
     if (response.status === 401 && path !== '/api/auth' && !signal?.aborted) {
       window.dispatchEvent(new Event('cordis-auth-required'))
     }
-    throw new ApiError(response.status, result?.error ?? `请求失败（HTTP ${response.status}）`)
+    throw new ApiError(response.status, result?.error ?? `请求失败（HTTP ${response.status}）`, typeof result?.field === 'string' ? result.field : undefined)
   }
 
   if (result === null) throw new ApiError(response.status, '服务器返回了无效的数据。')

@@ -2,7 +2,8 @@
 import { ArrowDown, ArrowUp, Delete, Plus } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { computed, ref, watch } from 'vue'
-import { act, errorMessage, query, type Page } from '../api'
+import { act, errorMessage, query, type Field, type Page } from '../api'
+import { formIssues, visibleFields } from '../../server/fields'
 import type { QueueItem } from './scheduler-model'
 
 type Slot = { id: string; time: string; weekdays?: number[]; enabled: boolean }
@@ -27,19 +28,22 @@ type QueueConfig = {
   nextInterval?: string
 }
 type Option = { label: string; value: string }
-type ExtensionField = { key: string; label: string; kind?: 'text' | 'number' | 'boolean' | 'select'; options?: Option[]; hint?: string
-  min?: number; max?: number; group?: string; visibleWhen?: { key: string; equals: string | number | boolean } }
+type ExtensionField = Field & { kind?: 'text' | 'number' | 'boolean' | 'select' }
 
 const extensionGroups = computed(() => {
   const config = draft.value
   const groups = new Map<string, ExtensionField[]>()
-  for (const field of config?.extensionFields ?? []) {
-    if (field.visibleWhen && config?.extensions[field.visibleWhen.key] !== field.visibleWhen.equals) continue
-    const name = field.group ?? '扩展设置'
+  for (const field of visibleFields(config?.extensionFields ?? [], config?.extensions ?? {}) as ExtensionField[]) {
+    const name = field.section ?? '扩展设置'
     groups.set(name, [...groups.get(name) ?? [], field])
   }
   return [...groups]
 })
+// Required and constraint issues of the visible extension fields, checked the same way the server does.
+const extensionIssues = computed(() => new Map(formIssues(draft.value?.extensionFields ?? [], draft.value?.extensions ?? {})
+  .map(issue => [issue.key, issue.message])))
+const extensionIssue = (field: ExtensionField) => extensionIssues.value.get(field.key)
+const extensionsValid = computed(() => !extensionIssues.value.size)
 
 const props = defineProps<{ page: Page; refresh: number }>()
 const emit = defineEmits<{ changed: []; navigate: [path: string] }>()
@@ -127,7 +131,7 @@ function toggleDay(row: QueueItem | Slot, day: number, event: Event) {
 
 async function saveQueue() {
   const config = draft.value
-  if (!config || pending.value) return
+  if (!config || pending.value || !extensionsValid.value) return
   pending.value = true
   actionError.value = ''
   try {
@@ -298,11 +302,12 @@ async function deleteQueue() {
           <label v-else class="queue-field">
             <span>{{ field.label }}</span>
             <el-select v-if="field.kind === 'select'" v-model="draft.extensions[field.key]" :aria-label="field.label">
-              <el-option v-for="option in field.options" :key="option.value" :label="option.label" :value="option.value" />
+              <el-option v-for="option in field.options" :key="String(option.value)" :label="option.label" :value="option.value" />
             </el-select>
-            <el-input-number v-else-if="field.kind === 'number'" v-model="draft.extensions[field.key] as number" :min="field.min" :max="field.max" />
-            <el-input v-else v-model="draft.extensions[field.key] as string" />
+            <el-input-number v-else-if="field.kind === 'number'" v-model="draft.extensions[field.key] as number" :min="field.min" :max="field.max" :step="field.step" />
+            <el-input v-else v-model="draft.extensions[field.key] as string" :maxlength="field.maxLength" />
           </label>
+          <span v-if="extensionIssue(field)" class="queue-error" role="alert">{{ extensionIssue(field) }}</span>
           <span v-if="field.hint" class="queue-hint">{{ field.hint }}</span>
         </template>
       </fieldset>
@@ -310,7 +315,7 @@ async function deleteQueue() {
         <input v-model="draft.enabled" type="checkbox" /> 启用自动调度
       </label>
       <div class="queue-editor-actions">
-        <el-button type="primary" native-type="submit" :loading="pending">保存队列</el-button>
+        <el-button type="primary" native-type="submit" :loading="pending" :disabled="!extensionsValid">保存队列</el-button>
         <el-button tag="a" href="/queues/manage">取消</el-button>
         <el-button v-if="id" type="danger" plain :disabled="saved?.running" @click="deleteQueue">删除队列</el-button>
       </div>
@@ -334,5 +339,6 @@ async function deleteQueue() {
 .queue-time { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .queue-time input { min-width: 105px; padding: 5px; color: inherit; background: inherit; border: 1px solid var(--line); border-radius: 4px; }
 .queue-hint { color: var(--muted); }
+.queue-error { color: var(--el-color-danger); font-size: 12px; }
 </style>
 <style scoped src="./management.css"></style>

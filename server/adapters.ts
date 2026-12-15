@@ -8,6 +8,7 @@ import type { ContractException, IdleCheck, ManagedFilesService } from './manage
 import { isSealed, Redactor, type FieldSecrets, type RunCredentials } from './field-secrets.ts'
 import type { RunOptions } from './run-lifecycle.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
+import { checkFields } from './fields.ts'
 import { generalExtras, withGeneralExtras } from './general-extras.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
@@ -56,6 +57,8 @@ export type AdapterSpec = {
   usesAccountAdbTarget?: (account: Input) => boolean
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
   detailComponents?: (script: Script) => Component[]
+  /** Extra links shown next to「返回」on the script editor page, e.g. a related plugin page. */
+  links?: { label: string; href: string }[]
   supports?: () => string | undefined
   isolation: AdapterIsolation
   /** Where this adapter deviates from a contract because of the script's own limits. Listed to users. */
@@ -83,6 +86,15 @@ export class AdapterCatalog {
   register(spec: AdapterSpec) {
     if (this.entries.has(spec.id)) throw new Error(`专项已登记: ${spec.id}`)
     if (!['arguments', 'copy', 'managed'].includes(spec.isolation?.mode)) throw new Error(`专项 ${spec.id} 未声明配置隔离方式（isolation.mode），见 docs/contracts/isolation.md`)
+    for (const fields of [spec.scriptFields, spec.accountFields ?? []]) {
+      try { checkFields(fields) }
+      catch (error) { throw new Error(`专项 ${spec.id}：${(error as Error).message}`) }
+      for (const field of fields) {
+        if (field.editor && !spec.exceptions?.some(exception => exception.kind === 'ui.editor' && exception.scope?.includes(field.key))) {
+          throw new Error(`专项 ${spec.id} 的字段 ${field.key} 使用自定义编辑器，但没有声明 ui.editor 例外`)
+        }
+      }
+    }
     this.entries.set(spec.id, spec)
     return () => this.entries.delete(spec.id)
   }
@@ -178,7 +190,7 @@ const general: AdapterSpec = {
     { key: 'logPath', label: '日志文件（可选）', kind: 'hostpath', hint: '程序不向标准输出写日志、只写文件时填写，运行期间会读取新增内容并参与成败判定。' },
     { key: 'trackProcess', label: '追踪进程名（可选）', hint: '启动的程序退出后，继续等待此进程（如 game.exe）结束；取消运行时会结束它。' },
     { key: 'startupText', label: '启动确认日志（可选）', hint: '匹配一行中的固定文本后标记已启动。' },
-    { key: 'startupTimeout', label: '启动确认时限（秒）', kind: 'number', default: 30, hint: '填写启动确认日志后生效。' },
+    { key: 'startupTimeout', label: '启动确认时限（秒）', kind: 'number', min: 1, max: 300, step: 1, default: 30, hint: '填写启动确认日志后生效。' },
     { key: 'successText', label: '成功日志（可选）', hint: '退出码为 0 且本轮日志命中才算成功。匹配方式见下一项。' },
     { key: 'successMode', label: '成功日志匹配方式', kind: 'select', default: 'text', options: matchOptions },
     { key: 'failureText', label: '失败日志（可选）', hint: '本轮日志命中即终止并记录失败。' },

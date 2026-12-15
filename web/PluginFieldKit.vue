@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowRight, ArrowUp, Rank } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus'
 import { reactive, ref, watch } from 'vue'
 import { tr } from './locale'
 import type { KitBlock, KitField, KitSpec, KitTask } from './plugin-field-kit'
@@ -9,16 +10,19 @@ type Values = Record<string, string | number | boolean | undefined>
 
 const tasks = reactive(new Map<number, KitTask[]>())
 const values = reactive(new Map<number, Values>())
-const collapsed = reactive(new Map<number, boolean>())
+// Keyed by block title, so a redraw keeps what the user collapsed. A title seen for the first time starts as declared.
+const collapsed = reactive(new Map<string, boolean>())
 const dragging = ref<{ block: number; index: number }>()
 
 watch(() => props.spec, spec => {
-  tasks.clear(); values.clear(); collapsed.clear()
+  tasks.clear(); values.clear()
   spec.blocks.forEach((block, index) => {
     if (block.type === 'task-list') tasks.set(index, block.items.map(item => ({ ...item })))
     if (block.type === 'fields') {
       values.set(index, { ...block.values })
-      if (block.collapsed) collapsed.set(index, true)
+      if (block.title) {
+        if (!collapsed.has(block.title)) collapsed.set(block.title, block.collapsed === true)
+      }
     }
   })
 }, { immediate: true })
@@ -54,6 +58,15 @@ function drop(index: number, block: Extract<KitBlock, { type: 'task-list' }>, to
   dragging.value = undefined
 }
 
+type KitAction = Extract<KitBlock, { type: 'actions' }>['items'][number]
+
+async function runAction(action: KitAction) {
+  if (action.confirm) {
+    try { await ElMessageBox.confirm(tr(action.confirm), tr(action.label), { type: 'warning' }) } catch { return }
+  }
+  action.onClick()
+}
+
 function setValue(index: number, block: Extract<KitBlock, { type: 'fields' }>, field: KitField, value: unknown) {
   const next = { ...values.get(index), [field.key]: value as Values[string] }
   values.set(index, next)
@@ -86,21 +99,21 @@ function setValue(index: number, block: Extract<KitBlock, { type: 'fields' }>, f
       </section>
 
       <section v-else-if="block.type === 'fields'" class="form-section kit-fields">
-        <button v-if="block.title" type="button" class="form-section-header" :aria-expanded="!collapsed.get(index)" @click="collapsed.set(index, !collapsed.get(index))">
+        <button v-if="block.title" type="button" class="form-section-header" :aria-expanded="!collapsed.get(block.title)" @click="collapsed.set(block.title, !collapsed.get(block.title))">
           <ArrowRight class="form-section-chevron" aria-hidden="true" />
           <span class="form-section-title"><strong>{{ tr(block.title) }}</strong><small v-if="block.description">{{ tr(block.description) }}</small></span>
         </button>
-        <div v-show="!block.title || !collapsed.get(index)" class="form-fields kit-field-grid">
+        <div v-show="!block.title || !collapsed.get(block.title)" class="form-fields kit-field-grid">
           <label v-for="field in block.fields" :key="field.key" class="kit-field" :class="{ 'kit-field-switch': field.kind === 'boolean' }">
             <span class="kit-field-label">{{ tr(field.label) }}</span>
-            <el-switch v-if="field.kind === 'boolean'" :model-value="values.get(index)?.[field.key] === true" @update:model-value="setValue(index, block, field, $event === true)" />
-            <el-select v-else-if="field.options" :model-value="values.get(index)?.[field.key]" :placeholder="tr('请选择')" @update:model-value="setValue(index, block, field, $event)">
+            <el-switch v-if="field.kind === 'boolean'" :model-value="values.get(index)?.[field.key] === true" :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event === true)" />
+            <el-select v-else-if="field.options" :model-value="values.get(index)?.[field.key]" :placeholder="tr('请选择')" :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event)">
               <el-option v-for="option in optionsOf(field)" :key="String(option.value)" :label="tr(option.label)" :value="option.value" />
             </el-select>
             <el-input-number v-else-if="field.kind === 'number'" :model-value="values.get(index)?.[field.key] as number | undefined" :min="field.min" :max="field.max"
-              controls-position="right" @update:model-value="setValue(index, block, field, $event ?? undefined)" />
+              controls-position="right" :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event ?? undefined)" />
             <el-input v-else :model-value="String(values.get(index)?.[field.key] ?? '')" :placeholder="field.placeholder" :maxlength="field.maxLength"
-              @update:model-value="setValue(index, block, field, $event)" />
+              :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event)" />
             <small v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</small>
           </label>
         </div>
@@ -110,7 +123,7 @@ function setValue(index: number, block: Extract<KitBlock, { type: 'fields' }>, f
 
       <div v-else-if="block.type === 'actions'" class="kit-actions">
         <el-button v-for="action in block.items" :key="action.label" :type="action.primary ? 'primary' : undefined" :disabled="action.disabled"
-          :loading="action.loading" @click="action.onClick()">{{ tr(action.label) }}</el-button>
+          :loading="action.loading" @click="runAction(action)">{{ tr(action.label) }}</el-button>
       </div>
     </template>
   </div>

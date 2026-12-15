@@ -542,7 +542,7 @@ Windows 桌面安装和覆盖升级的验收流程见桌面项目。 [桌面项�
 
 插件可以在队列编辑页追加自己的字段，宿主只负责保存和校验，不解释含义。
 
-- `mas.queue-extensions`：`register([{ key, label, kind, options, default, min, max, hint, group, visibleWhen }])`，返回注销函数。`key` 要带插件前缀；值保存在队列的 `extensions` 中，插件卸载后原值保留。类型从 `@auto-mas/plugin-sdk/server/queue-extensions` 导入。
+- `mas.queue-extensions`：`register([{ key, label, kind, options, default, min, max, step, hint, section, visibleWhen }])`，返回注销函数。字段是 `Field`，`kind` 只能是 `text`、`number`、`boolean`、`select`，`section` 是所在分组；登记时按 `checkFields` 检查声明，保存时按 [contracts/ui.md](contracts/ui.md) §2.4 校验，隐藏字段只保存默认值。`key` 要带插件前缀；值保存在队列的 `extensions` 中，插件卸载后原值保留。类型从 `@auto-mas/plugin-sdk/server/queue-extensions` 导入。
 - 队列自带 `scriptBefore` / `scriptAfter`：队列开始前、结束后各运行一次，后置脚本在任务失败时也运行。脚本失败只发通知（`mas/queue-script-failed`），不中断队列。账号同名字段含义相同，按文件后缀选择启动方式，细节见 `server/user-scripts.ts`。
 - `mas/scheduler-idle`：所有队列与运行都结束时触发，带 `cancelled`（最后一个队列是否被用户停止）。电源动作等“全部做完之后”的功能订阅它。
 - `mas/queue-finished`：每个队列结束时触发。
