@@ -2,253 +2,337 @@
   {
     "id": "appearance",
     "name": "@auto-mas/auto-mas-plugin-appearance",
-    "version": "0.1.2",
-    "integrity": "sha512-6Hg4QggMjgL/1crZpqKq7fXyfm400jT1GjtlgrnHdLg7+6cn/a5+p3i9JQQpbld9c0qtatHQW7eiO32grrrw/Q=="
+    "version": "0.1.4",
+    "integrity": "sha512-lm4+wYeyEoLqS8tvqp2xxRfMKzciSkHkj683uGwp1pZ5syBsxt3Ga0112qGi/26qPs4QGD6DsKoQSZosdEYLSA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-appearance",
+    "commit": "823867e2942b3b320fafea2d517a19f60c02d1e9"
   },
   {
     "id": "baah",
     "name": "@auto-mas/auto-mas-plugin-adapter-baah",
     "version": "0.2.5",
-    "integrity": "sha512-6o/Xm0NsR6OrzKhyyoiDzH42GaLeyfxJ9uyVG2Zn+9An4ACu9jkvqTbr64fx0hAZf/XBPZ4suxBukybr9LGG3g=="
+    "integrity": "sha512-6o/Xm0NsR6OrzKhyyoiDzH42GaLeyfxJ9uyVG2Zn+9An4ACu9jkvqTbr64fx0hAZf/XBPZ4suxBukybr9LGG3g==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-baah",
+    "commit": "98589c6ab471c84ee575d0a51ed7ac672df92528"
   },
   {
     "id": "bettergi",
     "name": "@auto-mas/auto-mas-plugin-adapter-bettergi",
     "version": "0.2.5",
-    "integrity": "sha512-/v4JO3QfsvNVAkMdstAOEr4+vei9rgU2m55vUol8fJJxigFXLqYVmMmW7F2v01Sqn9c6QrrhRqP0g6zwhPOlUg=="
+    "integrity": "sha512-/v4JO3QfsvNVAkMdstAOEr4+vei9rgU2m55vUol8fJJxigFXLqYVmMmW7F2v01Sqn9c6QrrhRqP0g6zwhPOlUg==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-bettergi",
+    "commit": "8707398012d78cf8560b2652d7d92c7bff76ee2d"
   },
   {
     "id": "blockly",
     "name": "@auto-mas/auto-mas-plugin-blockly",
-    "version": "0.1.2",
-    "integrity": "sha512-gviHwpRRDt396LQF7bQRDxA3HCvMlFsDX5Dw3/Fov7ZfdS7N3fmdyqMUmi5yFrCHNvuF0VVo0hjLCkmm2AYrkQ=="
+    "version": "0.1.5",
+    "integrity": "sha512-/NaN2jl6tYsOS05jwSHsZ1fhm2ni9EOAYsH4rg9afaPPOjejW+wg3EP4pe55bGhTvNJ+hOVwiB85332c7Mdn2w==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-blockly",
+    "commit": "7aeeba907ba0a775f5840890140b72b97436a495"
   },
   {
     "id": "community",
     "name": "@auto-mas/auto-mas-plugin-community",
-    "version": "0.2.2",
-    "integrity": "sha512-WEkCscbjSBQJqvVt0pMYBXAutFaIm3Q9D3gZ8C7hFE2FNNnjU/O66EE3T+BYe6p7EilMtOgmTLA4CvaPIT9uhw=="
+    "version": "0.2.4",
+    "integrity": "sha512-AdzR3tOTf5jklsYOwrFxfsuiStnIAPZHjpfgKPCpGUIMTZ2gzhY8J9hX9NGTEchfBoBhN796gyG2o1wX73KawQ==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-community",
+    "commit": "706935877220ec9fd599692bde646574e5fdf8a1"
   },
   {
     "id": "desktop-session",
     "name": "@auto-mas/auto-mas-plugin-desktop-session",
-    "version": "0.1.2",
-    "integrity": "sha512-rbYW1PFJ52vUOIB+9xr2A6dPCgZBliQ4AZ9sAFyuApTh+Ar25sUwhPF7CsBIA823xiHjPJydlIQse6WXe2f6dQ=="
+    "version": "0.1.5",
+    "integrity": "sha512-x/PSdEZP/8FR0r5LPrh4GvzCQYeQBOp/f4/TH26r2LGB4+00V6ptqaG2awIeMa6PXFGcwSLU+wePsG2NBuxbIw==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-desktop-session",
+    "commit": "07426307f1c5b18260dcfa1732cb557024c2008f"
   },
   {
     "id": "devices",
     "name": "@auto-mas/auto-mas-plugin-devices",
-    "version": "0.1.2",
-    "integrity": "sha512-VDZbwLhspKV8mopw1lOpQfoKh1XFfA1U3a5cJv/9cEoGJZUudGuZksq36Z2ULN2dXpoeuFNFg2pEDC+pGCrS9A=="
+    "version": "0.1.4",
+    "integrity": "sha512-+XQ8vhItRfJfuXo5cAR+MXYE83rwamszc6UteYTwjgntAYCvdS5DQLIdMNicc5sy8CDpJsvWm3+LxKrMgUXVcg==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-devices",
+    "commit": "c00f36ef5c18c5643a53f6ad8a67b64642208512"
   },
   {
     "id": "emulator-ldplayer",
     "name": "@auto-mas/auto-mas-plugin-emulator-ldplayer",
-    "version": "0.1.1",
-    "integrity": "sha512-gJ5QfowUhTvEpRlzRiIiRyb8DxaQIdwQhkLo9Mo3sT5TgCn/1yFspBGDRTFHfSsJDQSMuQ8WhOWB93caAQEDhw=="
+    "version": "0.1.3",
+    "integrity": "sha512-wbAN7Us5c6ZJ8YTo/ZAsnTWIjWDywoN0M0+F9cntPX+rqaU43WSZ+v0FTnbqtd6UVspOiuKKXAxigWwy6rHD4A==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-emulator-ldplayer",
+    "commit": "96da4b85840c3cd93b880801c2a25501dd820f44"
   },
   {
     "id": "emulator-modavd",
     "name": "@auto-mas/auto-mas-plugin-emulator-modavd",
-    "version": "0.1.1",
-    "integrity": "sha512-h5T4doXVD9EgHo8Wx8ULvc1sSmJwPNXWXmKvmX3DtWuObRdIjOLKX9qCvHe+snTwlJ7dWzGhXu/hsge/q9DKGw=="
+    "version": "0.1.3",
+    "integrity": "sha512-o2Qd9VlJJJuefD5h6EOuCwVhPJ+0RYzXzHIYlMzXL+yPAuLlGUI80+s5v7aE9l3fe/DGDseHrMhpWJcZQt1toA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-emulator-modavd",
+    "commit": "27dbe8321d67413736967fc77268076504e15128"
   },
   {
     "id": "emulator-mumu",
     "name": "@auto-mas/auto-mas-plugin-emulator-mumu",
-    "version": "0.1.0",
-    "integrity": "sha512-icPGr51wl4HrRvTqGq/c8B5PYFUWbrnG+ny5V4r9K84Zo3QIOD1lcVJbYTJXVemv4OKbWngYb7vNvxmpB7dXvw=="
+    "version": "0.1.2",
+    "integrity": "sha512-PwH6OsUQucVTlNgIiRXrCXO+R0wxoGzQgdmCdQjQ3ruRSDzNFgHml3/szJea2mHLUZryXnulNnATpItkadweJA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-emulator-mumu",
+    "commit": "2c701cd90725310d4e2aa396ff82e41f6a7fda2f"
   },
   {
     "id": "home",
     "name": "@auto-mas/auto-mas-plugin-home",
-    "version": "0.1.2",
-    "integrity": "sha512-1Tag9dhe4hFaj0aV48Q9EXKlDdEOo/iAV7p2Wg3M2WebXJ+/PkKC79UceyIX8yNksmKOlS+AwaMP2A8Gu0XCug=="
+    "version": "0.1.4",
+    "integrity": "sha512-DFmjgU6HYNLp5xz+c7sAsjsKQdq5kUu7YKb2eBAJBs3AEQiSagwb5EktsXprhAz44EPlIFOOyEA2U1TVC0++9w==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-home",
+    "commit": "c6892ad2df0235752523af4f7deb844fec2f836e"
   },
   {
     "id": "hsr",
     "name": "@auto-mas/auto-mas-plugin-adapter-hsr",
     "version": "0.2.5",
-    "integrity": "sha512-84yudrfd02pswfHuo1zestVPbleSk6IO5qCQ3Zkm+oKyyixtXCSKOecMfzNL+svJk+FqNIvOG5Jyl3ohosUNMQ=="
+    "integrity": "sha512-84yudrfd02pswfHuo1zestVPbleSk6IO5qCQ3Zkm+oKyyixtXCSKOecMfzNL+svJk+FqNIvOG5Jyl3ohosUNMQ==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-hsr",
+    "commit": "18fa51e97836402dc3db92b29c6cb67b79f8e623"
   },
   {
     "id": "logger",
     "name": "@auto-mas/auto-mas-plugin-logger",
-    "version": "0.1.2",
-    "integrity": "sha512-vwPxZWtDZhJdY5M90T+mF0Gbylrz/G5csjsvAYSVgoG5HVaV8rjpnmTMS2Hr0cvFjIAqENKj4YXk7NHwkZcDxA=="
+    "version": "0.1.6",
+    "integrity": "sha512-65ib39RpTDwW9I8L92AhLAWq4U57YdR1uTnLyOeaFcvRJtWxndwDCcdp279bSJQRKb1eEVOh6jSIsjwTgXr24A==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-logger",
+    "commit": "b92d4b807fcc910312576fa814ea8e61443d507c"
   },
   {
     "id": "m9a",
     "name": "@auto-mas/auto-mas-plugin-adapter-m9a",
     "version": "0.2.5",
-    "integrity": "sha512-Cbq8I+wxqFPCUcWQ0fyT+ydpyleD8vCQPn1gNCa78Xi+clPnqXMoQ1lffra4pmoFEz91N8zcsPVr3AwxIBA67Q=="
+    "integrity": "sha512-Cbq8I+wxqFPCUcWQ0fyT+ydpyleD8vCQPn1gNCa78Xi+clPnqXMoQ1lffra4pmoFEz91N8zcsPVr3AwxIBA67Q==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-m9a",
+    "commit": "e557f726944fa9fa13d9caf59cfee9b4693dbc4f"
   },
   {
     "id": "maa",
     "name": "@auto-mas/auto-mas-plugin-adapter-maa",
     "version": "0.2.6",
-    "integrity": "sha512-WShtN1jqHzw2F02zuNCXgbfe6cz1T0BME5d7PN/OcVrI6s1cP3jRdMxATTv88kA+Dkb/yS9D8oEAJWaC2lNgqA=="
+    "integrity": "sha512-WShtN1jqHzw2F02zuNCXgbfe6cz1T0BME5d7PN/OcVrI6s1cP3jRdMxATTv88kA+Dkb/yS9D8oEAJWaC2lNgqA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-maa",
+    "commit": "f2823bc0c918ab87a6d7faae22f7718c0169f0a1"
   },
   {
     "id": "maa-updates",
     "name": "@auto-mas/auto-mas-plugin-maa-updates",
-    "version": "0.1.2",
-    "integrity": "sha512-N0gk6X0pp5NNd1QP95CwEdaTvMLe3pnyl9OgLJ1wBlcPL/NwSD2UsTDIvSRXnf4j0S1c05WuynTatr9dq5RLpA=="
+    "version": "0.1.5",
+    "integrity": "sha512-ejROO91DTmYd+QA+EbRtE6rqPKElgAyxJS8hvPZzxYoyCJmQ3vH4SdJUlK1Z3He6+t1UPWmRFd6w1rkUjkvZNQ==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-maa-updates",
+    "commit": "23708465051236d94cae4be057010a018818a374"
   },
   {
     "id": "maaend",
     "name": "@auto-mas/auto-mas-plugin-adapter-maaend",
     "version": "0.1.6",
-    "integrity": "sha512-bvtAp55ETBbw6ASmD6vfct6+spuiyQVlUTZl9K0kBdyZDlJdS5ARDBkxpk9BWgBHG7ypSRB6XMB7D4DL83EemQ=="
+    "integrity": "sha512-bvtAp55ETBbw6ASmD6vfct6+spuiyQVlUTZl9K0kBdyZDlJdS5ARDBkxpk9BWgBHG7ypSRB6XMB7D4DL83EemQ==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-maaend",
+    "commit": "e4baf3796252fe68d1a9885fb366ec314b65f3ff"
   },
   {
     "id": "maafw",
     "name": "@auto-mas/auto-mas-plugin-adapter-maafw",
     "version": "0.2.6",
-    "integrity": "sha512-MT0gnLsKL4EcYZ/PbB7njEt6xRrA+WcjUXpgSMPmCA+LciGr6aXWpPIBsMN7+e3OjMcriEqODTkc9GLuuDVBnA=="
+    "integrity": "sha512-MT0gnLsKL4EcYZ/PbB7njEt6xRrA+WcjUXpgSMPmCA+LciGr6aXWpPIBsMN7+e3OjMcriEqODTkc9GLuuDVBnA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-maafw",
+    "commit": "9210880ad9d5e0017f3b90d069eb2fa0baf0cbc7"
   },
   {
     "id": "maafw-projects",
     "name": "@auto-mas/auto-mas-plugin-maafw-projects",
-    "version": "0.2.2",
-    "integrity": "sha512-mlbl8TsXnEAByd/eqUVyd7/aBNtCNic79KBPaCuET0Drqd0Pr1Xe1GEKFCPycyUNDX9a01sWM7LE9lTtapAt3w=="
+    "version": "0.2.5",
+    "integrity": "sha512-T3MEGJh5SfcV3yCJ53TmRogjKLCaR7enr+gL1fCedLqK+HYv6H4Y56ei4MSiU3Eaa8k6h9MQbnWn3EeWBzmREQ==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-maafw-projects",
+    "commit": "1337aef2e019b2609e3872bf91b3b818ddec377c"
   },
   {
     "id": "market",
     "name": "@auto-mas/auto-mas-plugin-market",
-    "version": "0.3.0",
-    "integrity": "sha512-wSEc/KC2FuUxvq4h8ecIk125Z/dR6ggSAQ0dXhd/v2txTkoTD7idCCn/MvPsNlo8BBfcR2AgsEFSEFMRQXc+wA=="
+    "version": "0.4.0",
+    "integrity": "sha512-USge67332RCiHJBZZeJNXQnz7qObNgm9icJSSU5AoX1bRc0IGFWA7s9YyIcCa0xaocBirWtRegRqPUy1G9P3BA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-market",
+    "commit": "d246127ddbc39585cccfd80b6d68c4d87ba5dc72"
   },
   {
     "id": "mcp",
     "name": "@auto-mas/auto-mas-plugin-mcp",
-    "version": "0.1.2",
-    "integrity": "sha512-2LTicZCGnvoQkXYhGyCqak6d24Ay3EhRCGtnL47JuQGHJwXbO8KLYj/bWNIlrYhewHxKLuny6zOVnNsqlViPmA=="
+    "version": "0.1.4",
+    "integrity": "sha512-DwNnXdAYQCbc6VT8whWCVZ926s1TYxuR0Ly1SaiPmPzYoa1Z9AsKTkntXkuw4twOPxHFLWXmfMpTAtj7v0tkNA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-mcp",
+    "commit": "223e85e49f6e59e09c714360792dc85c06038865"
   },
   {
     "id": "mss",
     "name": "@auto-mas/auto-mas-plugin-adapter-mss",
     "version": "0.2.5",
-    "integrity": "sha512-oG93xtaQ4uIUUGFJ3GE5HPSgr6/OaGb62q5EGDsUsOxCMcBLkq0r/iUsxHsUZ5e71Lkfwx2FKMcdm9EAv3XK7g=="
+    "integrity": "sha512-oG93xtaQ4uIUUGFJ3GE5HPSgr6/OaGb62q5EGDsUsOxCMcBLkq0r/iUsxHsUZ5e71Lkfwx2FKMcdm9EAv3XK7g==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-mss",
+    "commit": "075265f044f83079c0a7007d99a96ea5b907a285"
   },
   {
     "id": "node-module",
     "name": "@auto-mas/auto-mas-plugin-adapter-node-module",
-    "version": "0.1.3",
-    "integrity": "sha512-Xfw6Qst6Z1/8GoA+DuyQDOusoa+GUZB0knzAEIgc41uTLHZPO1yZ4ufvl8Soz6euRZbOA3EXSqB/KDWbmth2XQ=="
+    "version": "0.1.6",
+    "integrity": "sha512-Qv+bDUhNLp+AJFKJijdNyaS9aKOFPg7R+oT7BMFEKKMxGXoUIDriyiWMQ62XcgMoTj11xYNs4qIEsKOFfvDuVw==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-node-module",
+    "commit": "e00fd1b96bf405db85d823a0c06481b4ae79c1e1"
   },
   {
     "id": "notification-cmcc",
     "name": "@auto-mas/auto-mas-plugin-notification-cmcc",
-    "version": "0.1.2",
-    "integrity": "sha512-J7KSpcdcDaCiHpCVxzLJc+Vl0S35Xln1xtJoEmaQcIP6o2TqP2NHRiX81Rx0ssTB5nj12ubwJwADHgPEu90UYA=="
+    "version": "0.1.5",
+    "integrity": "sha512-NkyZaCoI7z+FZVkSUkxx82Pc1vHINetrhvAwF0UFPUZeLv23b0D40DTVPv58DFnBYhj25UA0vzSlqTF5rL/Bbg==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-notification-cmcc",
+    "commit": "c142e58ebb24a7a2a31cb447a5085f83db0976cf"
   },
   {
     "id": "notification-qqbot",
     "name": "@auto-mas/auto-mas-plugin-notification-qqbot",
-    "version": "0.1.2",
-    "integrity": "sha512-qRSbNHOGuJJW42CSj9UHVVY66LWt8lnMQQBfRRs2c7cxUYE3GskOBlH8Xl6UFKPDIOHv4FN0l4dXslvqHMT5gQ=="
+    "version": "0.1.5",
+    "integrity": "sha512-aR/m8sRaY/did7QituCgM7QiK+W2xDN8N1vHWxAC3cV6X91WL19nK+njbRxP3CV8YrR1dUeN3dI/4Oa/7WFPZQ==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-notification-qqbot",
+    "commit": "078c6469ae8b56f0b424cd221c1be4b439906546"
   },
   {
     "id": "notification-satori",
     "name": "@auto-mas/auto-mas-plugin-notification-satori",
-    "version": "0.1.2",
-    "integrity": "sha512-YrT2JKXiPnFmdD+vUHQZ4IPj55xqDgJKEW6qET2fGKnouA/TzzHq3BwCRkSe7UM96B6UdYyQW4PhkQV0UIgJwQ=="
+    "version": "0.1.5",
+    "integrity": "sha512-ynGnG+BTewd/MZcrTwjkVW7IaGPI1ijvtNvT3c4SE28CGLZH480z4tPwCQGDwIOeRVtUZVSF/Yh4xQjwoU8UYg==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-notification-satori",
+    "commit": "c7e1ea243cac1dee3e5cd6dca49b3189b79cbfec"
   },
   {
     "id": "notification-serverchan",
     "name": "@auto-mas/auto-mas-plugin-notification-serverchan",
-    "version": "0.1.2",
-    "integrity": "sha512-OyDT5fjpXK4mw/+MK9NwvzFUkma0JTfiE8rCVisHf6o47go/4dmV3Y2LsRemCRZvJbWDkJfJso9gVMXMhhyxvw=="
+    "version": "0.1.5",
+    "integrity": "sha512-Ygpcuz99zu5yg6QROO8+TmsKW3uPHI6YaToqQF5OqW21uW7x7ZAvBA0XcJLpZQKxw1mTtRXWpAlNiuRzeVRExw==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-notification-serverchan",
+    "commit": "ac3d9d4a6d7bd19693afaed104a9fcc1df262405"
   },
   {
     "id": "notification-smtp",
     "name": "@auto-mas/auto-mas-plugin-notification-smtp",
-    "version": "0.1.2",
-    "integrity": "sha512-SvDOaI/TvPmOyVOxITohLARRuTRGDHOhFeynW4o3ngiyYQIznA+2V45sc1gEm/BlNmzg0uVvJB+d8nI6Lzw89g=="
+    "version": "0.1.5",
+    "integrity": "sha512-RTzZT7y5AUDtpynapkIA35CvUk9EfjrBcUn8jCxTRTlxrqsxafeRADiJwcA60vg1P7VSe0gLg31PEDU9HeOjbg==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-notification-smtp",
+    "commit": "e8075f0dbdb0c07c90ceab160b1f45b2cb69b813"
   },
   {
     "id": "notification-windows",
     "name": "@auto-mas/auto-mas-plugin-notification-windows",
-    "version": "0.1.2",
-    "integrity": "sha512-BnEn+US8oL3uWm698oTKc1sEV0fuyJXjavhpCuPa/WPbQB4OgFquQS7rEJAXVgyEFq2Yyw40PS0B33VtqZPxbw=="
+    "version": "0.1.5",
+    "integrity": "sha512-h1M8BV6aFVmZUYy/I+z/4qkvHeQ/lEKaHASnZzoYNQLNP0rzxPbUKn4Pb84Cq6xpcde00kUzR2X3l+Y5SjcOnA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-notification-windows",
+    "commit": "708d158e90c40f8c1e668640f3243bf357e99855"
   },
   {
     "id": "notifications",
     "name": "@auto-mas/auto-mas-plugin-notification-webhook",
-    "version": "0.2.2",
-    "integrity": "sha512-a6sttMGxj99fj3oRQWrunrzvtVq7q4NvwukeRgrfxb4Zs8+XOPoRD1caWcnvi8oQBotvAiX4o1m2CUbHhPI0Mw=="
+    "version": "0.2.5",
+    "integrity": "sha512-o3oopwozPQJ99zqSP0NH4GtbGjlmEAtPladd5AS0ArXWpaAuFJpQANEYB4v4dDfKJHrPD3iKMSdEQ0+/+bLkFw==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-notification-webhook",
+    "commit": "0caed7e00c05fde76fc3a6150ad2bf7fada1416d"
   },
   {
     "id": "obs-replay",
     "name": "@auto-mas/auto-mas-plugin-obs-replay",
-    "version": "0.1.2",
-    "integrity": "sha512-BntSotbH8skhAetmpaSouViUjqQR7xrr8CzkX+zhl2wcV8V5rvy8ytWL5/gvBfzB//zy9w3WC2beLkahtSdTog=="
+    "version": "0.1.4",
+    "integrity": "sha512-3kGR5dJQ/UvdbR1fqEIPM9eDl7Tg3CDBZwlEmr7X0HkJ7wvX33gcAt5J9LC4BajlSn80U2/O6brbjd7fePYYzg==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-obs-replay",
+    "commit": "8c3d627b14a3af5ea08ae68bdd9b78c1e19a8e3c"
   },
   {
     "id": "oknte",
     "name": "@auto-mas/auto-mas-plugin-adapter-oknte",
     "version": "0.2.5",
-    "integrity": "sha512-rV0qQAVddz58OqwIpoYtURRlQWP0Ln7R9rLMvSaTbaxKgAwAfLQK2MKmPkRL8g9PDQU4pQKDJGSyl04kcrHSKA=="
+    "integrity": "sha512-rV0qQAVddz58OqwIpoYtURRlQWP0Ln7R9rLMvSaTbaxKgAwAfLQK2MKmPkRL8g9PDQU4pQKDJGSyl04kcrHSKA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-oknte",
+    "commit": "052e087ba4e6dddeef5a3ad293e8ef9bcd4f1c48"
   },
   {
     "id": "okww",
     "name": "@auto-mas/auto-mas-plugin-adapter-okww",
     "version": "0.2.5",
-    "integrity": "sha512-8Dpr8ytk+eR66GRvzvj8bzPmqwehP+dJxyqjd6tN/7+sC9MfWfzFCqKNs6bTEcMokyJkvQr4GFd9jl/0y8TL0w=="
+    "integrity": "sha512-8Dpr8ytk+eR66GRvzvj8bzPmqwehP+dJxyqjd6tN/7+sC9MfWfzFCqKNs6bTEcMokyJkvQr4GFd9jl/0y8TL0w==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-okww",
+    "commit": "96d4799a41e143955cdffe590333c8201c78f173"
   },
   {
     "id": "settings",
     "name": "@auto-mas/auto-mas-plugin-settings",
-    "version": "0.1.2",
-    "integrity": "sha512-nvuYmrPLSsiPO11soUD7txfnfTFQLzN2Aa9ivS7zsO+tuiJVb8oseMBEcWEPxncqBYrqDGAlWBwzbsDkMgwnZw=="
+    "version": "0.1.5",
+    "integrity": "sha512-9ikW+nJgRSWe/yU+Vpa7sdzxP/fgBFh/wfjzFdKrd3kHu37w+1WVvHcCmr2V5jrXHmy4mBKPjNMaEVZin21lxw==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-settings",
+    "commit": "ce1b3f95b5e50d5af7dd4a75fa4bdf4dd8558bab"
   },
   {
     "id": "src",
     "name": "@auto-mas/auto-mas-plugin-adapter-src",
     "version": "0.1.6",
-    "integrity": "sha512-vJg4KjTcFRMaFpYMXlmMkSnHdRgVxWgSTvGDcN4Su5OBrPx40IfFIL0TJe9j/Uwzevn+4MIRtzNDUCPuY1M2tQ=="
+    "integrity": "sha512-vJg4KjTcFRMaFpYMXlmMkSnHdRgVxWgSTvGDcN4Su5OBrPx40IfFIL0TJe9j/Uwzevn+4MIRtzNDUCPuY1M2tQ==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-src",
+    "commit": "6916fd8ae864b3aa0095d3c6372268e74b6b0961"
   },
   {
     "id": "storage-mongodb",
     "name": "@auto-mas/auto-mas-plugin-storage-mongodb",
-    "version": "0.1.0",
-    "integrity": "sha512-JpVaJWMG6rC02gTGqAebeIU8xE72+ARm5AuTlI0GmAHNlYk036urQz0jDLATiUI21RrVyemgjSeLYPmm/FAOCA=="
+    "version": "0.1.2",
+    "integrity": "sha512-6kB4UQMG45EKdzz2RNoQrVCYECFlr0xrBg5IuRBCXLxK/cKeHnAbML8SIVtaEQ6CmPAeaJinN6fClsc582rLsg==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-storage-mongodb",
+    "commit": "828824e6a4ef3fa2deddf52f30d3f681d867ff34"
   },
   {
     "id": "storage-mysql",
     "name": "@auto-mas/auto-mas-plugin-storage-mysql",
-    "version": "0.1.0",
-    "integrity": "sha512-NRm8z0dYnP7C+iwHtlKDq4Mn2tNxjVQZi9pszhH6R3eK5GgWK4oJDN3lkFf2dG+Cxououf2AfEhJp1uyAa8V4g=="
+    "version": "0.1.2",
+    "integrity": "sha512-Zr7Wb0JbQ669IauTTSpyQmGI/o1zNaN46CSoDg9c8yBvk/oM6KlcQipJ3JmxUSKPy5yDzxAMrN9ViWxKzPpgxg==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-storage-mysql",
+    "commit": "db5488c7966852ef6070634df7ce0ef2c2280a81"
   },
   {
     "id": "storage-postgres",
     "name": "@auto-mas/auto-mas-plugin-storage-postgres",
-    "version": "0.1.0",
-    "integrity": "sha512-qVd5ECADLcWLZED6AoVURsw6Xct1hmWsdx/foiTkd8csm98Tosaom4J31k9B6N8B+hU5yl+qqb7UaOYJq6Ht0A=="
+    "version": "0.1.2",
+    "integrity": "sha512-lzRfQVPDMQ0hjlmPPkyoUmtpDQ21MLxHUdre0JoNXOk3UW5KbMCTBVgHdNTgwTI8LkwitupLR7MZyStmBZArOA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-storage-postgres",
+    "commit": "9f2d23dbed527c966ae463e39f70f731cd420369"
   },
   {
     "id": "theme-suzuran",
     "name": "@auto-mas/auto-mas-plugin-theme-suzuran",
-    "version": "0.1.2",
-    "integrity": "sha512-FskiNHGkXLmPCkc7Z8MtJ37PoBGR+W68W3zE5toU1e2LZYQYTZBirK2k5izUp8QJl1g4VcXEPiYkD5fuWn8u+Q=="
+    "version": "0.1.4",
+    "integrity": "sha512-GcK2vh+Xhci/hv6TfYB4Zc4EB++AkmEQlXyJgmHDVxo/3647CuFtf706Z5ZKgTNXQBFtJKy13LyEWYIVAz2erA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-theme-suzuran",
+    "commit": "80330074a3843e21e61d0f50fbc6fdadc240d466"
   },
   {
     "id": "virtual-display",
     "name": "@auto-mas/auto-mas-plugin-virtual-display",
-    "version": "0.1.2",
-    "integrity": "sha512-c59WECYEFRjJ3N2M2XlawfWyR3aRnrDR9RaeW2l6jU0Nm/sL92v/dXzx/l5IJK9bD8E3yKKXtnFiNAKleUhwYg=="
+    "version": "0.1.4",
+    "integrity": "sha512-f6gLS2O2W2Ll7Ia6ErdM49WNs8GvhMNXvQFPe/LEZHH+XXiUYE//x1rkMMlS4iID6pfa7izsFZKEgtwzOTOGAA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-virtual-display",
+    "commit": "eb1850fa9e34c7caec99c56996dd420a0a69e2a9"
   },
   {
     "id": "whimbox",
     "name": "@auto-mas/auto-mas-plugin-adapter-whimbox",
-    "version": "0.2.2",
-    "integrity": "sha512-PMnbyulCfizl/iicvX9+eitBYA+oH8aL0AokWywd67k0WkoN0jm5nTzj4y7P5oG0Y0ak2PY6Bl/czFKcIaSIFQ=="
+    "version": "0.2.5",
+    "integrity": "sha512-YApjfCOI+rDGJItxYL3cqAALl0b3z9SrFxdisnep0iHZE0D3eBsSThb9DityrYqGYLFp6JaeOEL9WQr9uuXjzA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-whimbox",
+    "commit": "17e0b2e157e1b0bee909e2d194cc7b1663ecf7cc"
   },
   {
     "id": "zenless",
     "name": "@auto-mas/auto-mas-plugin-adapter-zenless",
     "version": "0.2.5",
-    "integrity": "sha512-rOPgGerw6hg9WI11+krd8Qm4xj6dG3vKSjcl8hk87aKUMFNTMmXEe418yLZu/zWwdjlbamoDIbBrGdQNyGqdHA=="
+    "integrity": "sha512-rOPgGerw6hg9WI11+krd8Qm4xj6dG3vKSjcl8hk87aKUMFNTMmXEe418yLZu/zWwdjlbamoDIbBrGdQNyGqdHA==",
+    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-zenless",
+    "commit": "2a401cd2cb8a378eabc8d184df0e007b81a89cf0"
   }
 ]
