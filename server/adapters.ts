@@ -6,7 +6,8 @@ import type { RunPolicy } from './run-policy.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import type { ContractException, IdleCheck, ManagedFilesService } from './managed-files.ts'
 import { isSealed, Redactor, type FieldSecrets, type RunCredentials } from './field-secrets.ts'
-import type { RunOptions } from './run-lifecycle.ts'
+import type { RunOptions, TargetRunOptions } from './run-lifecycle.ts'
+import type { TargetPlan } from './targets.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
 import { checkFields } from './fields.ts'
 import { generalExtras, withGeneralExtras } from './general-extras.ts'
@@ -25,6 +26,52 @@ export type AdapterIsolation = {
   mode: 'arguments' | 'copy' | 'managed'
   /** Whether the script owning these files is idle, so changes a crashed run left behind can be undone. A string says why not. */
   idle?: IdleCheck
+}
+
+/** Where a script can run, see docs/contracts/targets.md. */
+export type TargetKind = 'emulator' | 'pc' | 'cloud' | 'other'
+/** Which game processes the host closes after a run: those it started, also borrowed ones, or none. */
+export type TargetClose = 'started' | 'always' | 'never'
+
+export type TargetSupport =
+  | { kind: 'emulator' }
+  /** `launch` defaults to 'host'. 'script' needs a `target.self-launch` exception whose scope names the kind. */
+  | { kind: 'pc' | 'cloud'; launch?: 'host' | 'script' }
+  /** Runs without a selected target. `note` explains the「上游托管」stage; without it the stage shows「跳过」. */
+  | { kind: 'other'; note?: string }
+
+export type AdapterTargets = {
+  supports: TargetSupport[]
+  /** Whether accounts can pick their own emulator and game. Defaults to true. */
+  perAccount?: boolean
+  /** Whether it can run in the Windows desktop session (every process must go through `options.launchProcess`). Defaults to false. */
+  desktopSession?: boolean
+  /** Whether a pc / cloud game the host launches must show its window before the adapter starts. Profiles with「等待主窗口」always wait. */
+  window?: (script: Readonly<Script>) => boolean | Promise<boolean>
+  /** Close policy when the script follows the adapter. Defaults to 'started'. */
+  close?: TargetClose | ((script: Readonly<Script>) => TargetClose)
+  /** After a successful run, how many seconds (0 to 3600) to wait for the game to exit by itself before applying the close policy. */
+  exitGraceSeconds?: number | ((script: Readonly<Script>) => number)
+  /** Called right before the host launches a pc game (not when it borrows a running one). Returned `args` replace the profile's arguments. */
+  beforeLaunch?: (plan: TargetPlan, options: TargetRunOptions) => Promise<{ args?: string[] } | void>
+}
+
+/** What an adapter without a `targets` declaration supports. Such adapters show no target selection. */
+export const defaultTargets: AdapterTargets = Object.freeze({ supports: Object.freeze([{ kind: 'other' }]) as TargetSupport[] })
+
+export function adapterTargets(spec: Pick<AdapterSpec, 'targets'> | undefined): AdapterTargets {
+  return spec?.targets ?? defaultTargets
+}
+
+export function targetSupport(targets: AdapterTargets, kind: TargetKind) {
+  return targets.supports.find(support => support.kind === kind)
+}
+
+/** Why a run cannot go to the Windows desktop session; checked before the session itself (docs/contracts/targets.md §2.8). */
+export function desktopSessionIssue(spec: Pick<AdapterSpec, 'targets'> | undefined, kind: TargetKind | undefined) {
+  if (spec?.targets?.desktopSession !== true) return '该专项不支持在桌面分身中运行'
+  if ((kind ?? 'other') !== 'other') return '桌面分身中只能运行未关联模拟器和游戏的托管'
+  return undefined
 }
 
 export type AdapterSpec = {
@@ -53,8 +100,6 @@ export type AdapterSpec = {
   prepare?: (input: Input, previous?: Input) => Input | Promise<Input>
   prepareAccount?: (script: Script, input: Input, previous?: Input) => Promise<Input>
   validateAccount?: (script: Script, config: Input) => void | Promise<void>
-  /** Use the linked emulator or Android game instead of the hosting script's static ADB settings. */
-  usesAccountAdbTarget?: (account: Input) => boolean
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
   detailComponents?: (script: Script) => Component[]
   /** Extra links shown next to「返回」on the script editor page, e.g. a related plugin page. */
@@ -63,6 +108,8 @@ export type AdapterSpec = {
   isolation: AdapterIsolation
   /** Where this adapter deviates from a contract because of the script's own limits. Listed to users. */
   exceptions?: ContractException[]
+  /** Targets the adapter runs on, see docs/contracts/targets.md. Omitted means `{ supports: [{ kind: 'other' }] }` and no target selection. */
+  targets?: AdapterTargets
 }
 
 export function optionalText(value: unknown) { return typeof value === 'string' ? value.trim() : '' }
@@ -92,6 +139,22 @@ export class AdapterCatalog {
       for (const field of fields) {
         if (field.editor && !spec.exceptions?.some(exception => exception.kind === 'ui.editor' && exception.scope?.includes(field.key))) {
           throw new Error(`专项 ${spec.id} 的字段 ${field.key} 使用自定义编辑器，但没有声明 ui.editor 例外`)
+        }
+      }
+    }
+    if (spec.targets) {
+      const { supports } = spec.targets
+      if (!supports?.length) throw new Error(`专项 ${spec.id} 声明了启动目标，但 supports 为空`)
+      const grace = spec.targets.exitGraceSeconds
+      if (typeof grace === 'number' && !(grace >= 0 && grace <= 3600)) throw new Error(`专项 ${spec.id} 的 exitGraceSeconds 必须介于 0 至 3600 秒`)
+      const kinds = new Set<string>()
+      for (const support of supports) {
+        if (!['emulator', 'pc', 'cloud', 'other'].includes(support.kind)) throw new Error(`专项 ${spec.id} 声明了未知的启动目标种类：${support.kind}`)
+        if (kinds.has(support.kind)) throw new Error(`专项 ${spec.id} 重复声明了启动目标种类：${support.kind}`)
+        kinds.add(support.kind)
+        if ((support.kind === 'pc' || support.kind === 'cloud') && support.launch === 'script'
+          && !spec.exceptions?.some(exception => exception.kind === 'target.self-launch' && exception.scope?.includes(support.kind))) {
+          throw new Error(`专项 ${spec.id} 的 ${support.kind} 目标由脚本启动，但没有声明 target.self-launch 例外`)
         }
       }
     }
@@ -181,6 +244,7 @@ const matchOptions = [{ label: '固定文本', value: 'text' }, { label: '关键
 
 const general: AdapterSpec = {
   id: 'general', title: '通用脚本', isolation: { mode: 'managed' }, description: '运行本机程序或命令行脚本，可为每个账号补充参数。', group: '通用',
+  targets: { supports: [{ kind: 'emulator' }, { kind: 'pc' }, { kind: 'cloud' }, { kind: 'other' }], desktopSession: true },
   hostedScriptFields: ['command', 'cwd', 'startupTimeout'],
   scriptFields: [
     { key: 'command', label: '可执行文件', kind: 'hostpath', required: true },

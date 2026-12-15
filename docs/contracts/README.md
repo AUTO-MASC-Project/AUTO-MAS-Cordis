@@ -1,6 +1,6 @@
 # 专项适配契约体系（总纲与路线图）
 
-> 状态：P0、P1、P2、P3 已实现；其余分册待写。
+> 状态：P0–P4 已实现；其余分册待写。
 > 现状数据来自 2026-12-15 对 server/、web/ 与 external/plugin-* 最新代码的审计。
 
 ## 0. 原则：尽量契约，允许例外
@@ -47,7 +47,7 @@ export type AdapterSpec = {
 | 运行上报 | [../adapter-contract.md](../adapter-contract.md) | 动作、结果、日志观察器、运行中通知（已有） | 已有，部分章节将迁入下面各分册 |
 | C1 配置隔离 | [isolation.md](isolation.md) | MASC 运行不得改变脚本单独打开时的行为 | 已实现 |
 | C2 声明式界面 | [ui.md](ui.md) | 各层级设置怎么声明、怎么渲染、怎么校验 | 已实现 |
-| C3 启动目标 | targets.md（待写） | 模拟器 / PC / 云游戏 / 启动器，谁负责启动、谁负责占用 | 待写 |
+| C3 启动目标 | [targets.md](targets.md) | 模拟器 / PC / 云游戏，谁负责启动、谁负责占用，游戏配置复用 | 已实现 |
 | C4 通知 | notifications.md（待写） | 专项通知目录、用户级开关、通知中心 | 待写 |
 | C5 凭据 | [credentials.md](credentials.md) | 密码类字段的密封、运行时取用、日志脱敏、跨插件账号 | 已实现 |
 | C6 选项源 | options.md（待写） | 下拉框的选项从脚本本地资源或云端读取，带缓存、兜底、过期提示和存量值校验 | 待写 |
@@ -94,7 +94,7 @@ export type AdapterSpec = {
 
 方案方向：
 
-- 专项声明自己支持的目标种类（android / desktop / cloud / launcher），以及每种由谁启动（宿主 / 专项 / 脚本自己）。
+- 专项声明自己支持的目标种类（emulator / pc / cloud / other），以及 pc / cloud 由谁启动（宿主，可带专项钩子 / 脚本自己）。
 - 宿主通过一个有类型的 `options.target` 交付目标信息，取代两处写入。
 - 新增 `cloud` 目标种类，由提供方插件实现。
 - 用声明取代所有按 id 的硬编码。

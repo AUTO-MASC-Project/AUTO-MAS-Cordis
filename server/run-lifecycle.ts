@@ -1,3 +1,4 @@
+import type { TargetClose } from './adapters.ts'
 import type { Adapter, Script } from './execution.ts'
 import type { RunCredentials } from './field-secrets.ts'
 import type { ManagedFiles } from './managed-files.ts'
@@ -52,11 +53,32 @@ export type RunOptions = {
   files?: ManagedFiles
   /** Password fields of the script and account, revealed on demand and masked in this run's output. Provided by `adapterFeature`. */
   credentials?: RunCredentials
+  /** The launch target the host resolved and prepared. Always set by the host; `{ kind: 'other' }` when nothing is selected. */
+  target?: RunTarget
 }
 
 export type RunProcessInput = Pick<Script, 'command' | 'args' | 'cwd' | 'env'> & { stdin?: string }
 
-export type PreparedTargets = { script: Script; close: () => Promise<void> }
+/** An ADB device prepared for the run. `env` points every process at the same ADB server when it is not the default one. */
+export type AdbEndpoint = { serial: string; adbPath: string; serverPort?: number; env?: Record<string, string> }
+/** A game process: `started` is false when the host borrowed one that was already running. */
+export type TargetProcess = { pid?: number; windowHandle?: number; started: boolean }
+
+/** The prepared target handed to the adapter as `options.target`, see docs/contracts/targets.md §2.5. */
+export type RunTarget =
+  | { kind: 'other' }
+  | { kind: 'emulator'; adb: AdbEndpoint
+      emulator?: { id: string; name: string; driver: string; instance?: string }
+      app?: { gameId: string; name: string; packageName?: string; activity?: string; started: boolean } }
+  | { kind: 'pc'; launch: 'host' | 'script'; close: TargetClose
+      game: { id: string; name: string; launcher: 'exe' | 'starward'; executable?: string; args: string[]; cwd?: string
+        windowExecutable?: string; installPath?: string; gameBiz?: string }
+      process?: TargetProcess }
+  | { kind: 'cloud'; launch: 'host' | 'script'; close: TargetClose
+      game: { id: string; name: string; service: string; executable?: string; args: string[] }
+      process?: TargetProcess; session?: Record<string, unknown> }
+
+export type PreparedTargets = { script: Script; target: RunTarget; close: (outcome: RunOutcome) => Promise<void> }
 export type TargetRunOptions = Pick<RunOptions, 'signal' | 'log' | 'report'> & { claimAdb?: (address: string, serverPort?: number) => void }
 
 export type RunnerLifecycle = {

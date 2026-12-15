@@ -17,7 +17,7 @@ export type QueueRunTrigger = 'manual' | 'startup' | 'daily' | 'interval'
 type DispatchContext = { now: Date; triggers: QueueRunTrigger[]; reserve?: () => void }
 type TickContext = { now: Date; previous?: Date; today: string; yesterday: string; startup: boolean }
 
-export type QueueIssue = { kind: 'script' | 'adapter' | 'emulator' | 'game'; message: string; targetId?: string }
+export type QueueIssue = { kind: 'script' | 'adapter' | 'emulator' | 'game' | 'target'; message: string; targetId?: string }
 type PlannedScript = { item: QueueItem; name: string; targets: Script[]; issue?: string; skipped?: string }
 type PreparedQueue = { plan: PlannedScript[]; tasks: Array<{ script: Script; result: QueueResult }>; results: QueueResult[] }
 type PreflightStatus = 'ready' | 'blocked' | 'skipped'

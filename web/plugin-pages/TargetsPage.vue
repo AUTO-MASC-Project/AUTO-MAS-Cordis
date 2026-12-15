@@ -15,7 +15,11 @@ type TargetEntry = {
   name: string
   enabled?: boolean
   target?: string
-  kind?: 'adb' | 'mumu' | 'ldplayer' | 'modavd' | 'desktop' | 'starward'
+  kind?: 'adb' | 'mumu' | 'ldplayer' | 'modavd'
+  platform?: 'android' | 'pc' | 'cloud'
+  launcher?: 'exe' | 'starward'
+  service?: string
+  windowExecutable?: string
   address?: string
   driverLabel?: string
   managed?: boolean
@@ -46,7 +50,7 @@ const removalOpen = computed({
 const entries = computed(() => {
   const term = keyword.value.trim().toLowerCase()
   if (!term) return rows.value
-  return rows.value.filter(entry => [entry.name, entry.address, entry.command, entry.gameBiz, entry.packageName, entry.target]
+  return rows.value.filter(entry => [entry.name, entry.address, entry.command, entry.windowExecutable, entry.gameBiz, entry.packageName, entry.target]
     .some(value => value?.toLowerCase().includes(term)))
 })
 
@@ -55,17 +59,23 @@ function mode(entry: TargetEntry) {
     if (entry.driverLabel) return entry.driverLabel
     return '通用模拟器'
   }
-  if (entry.kind === 'starward') return 'Starward'
-  return entry.kind === 'desktop' ? '桌面' : '安卓'
+  if (entry.platform === 'cloud') return '云游戏'
+  if (entry.platform === 'pc') return entry.launcher === 'starward' ? 'Starward' : '桌面'
+  return '安卓'
+}
+
+function desktopIcon(entry: TargetEntry) {
+  return !emulator.value && (entry.platform === 'pc' || entry.platform === 'cloud')
 }
 
 function primaryFact(entry: TargetEntry) {
   if (entry.managed) {
     return { label: entry.instanceIndex === undefined ? '管理程序' : `管理程序 · 默认实例 ${entry.instanceIndex}`, value: entry.command }
   }
-  if (entry.kind === 'starward') return { label: '游戏及区服', value: entry.target }
   if (emulator.value) return { label: 'ADB 地址', value: entry.address || entry.target }
-  if (entry.kind === 'desktop') return { label: '启动程序', value: entry.command || entry.target }
+  if (entry.platform === 'cloud') return { label: '云游戏服务', value: entry.target }
+  if (entry.platform === 'pc' && entry.launcher === 'starward') return { label: '游戏及区服', value: entry.target }
+  if (entry.platform === 'pc') return { label: '启动程序', value: entry.command || entry.target }
   return entry.packageName ? { label: '应用包名', value: entry.packageName } : { label: '启动方式', value: '由脚本启动' }
 }
 
@@ -124,7 +134,7 @@ async function discovered() {
     <ul v-if="entries.length" class="target-list">
       <li v-for="entry in entries" :key="entry.id" class="target-row">
         <div class="target-lead">
-          <span class="management-icon" aria-hidden="true"><component :is="entry.kind === 'desktop' ? Monitor : Cellphone" /></span>
+          <span class="management-icon" aria-hidden="true"><component :is="desktopIcon(entry) ? Monitor : Cellphone" /></span>
           <div class="target-identification">
             <h3>{{ entry.name }}</h3>
             <p>{{ mode(entry) }}</p>

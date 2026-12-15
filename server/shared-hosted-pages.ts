@@ -73,7 +73,11 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
       const defaults = new Map(scripts.map(script => [script.id, script.emulatorId]))
       return profiles('emulators', allowedAccounts(actor).map(account => account.emulatorId || defaults.get(account.scriptId)))
     },
-    'shared-access.games': (_input, actor) => profiles('games', allowedScripts(actor).map(script => script.gameId)),
+    'shared-access.games': (_input, actor) => {
+      const scripts = allowedScripts(actor)
+      const defaults = new Map(scripts.map(script => [script.id, script.gameId]))
+      return profiles('games', [...scripts.map(script => script.gameId), ...allowedAccounts(actor).map(account => account.gameId || defaults.get(account.scriptId))])
+    },
     'shared-access.plans': (_input, actor) => profiles('plans', allowedAccounts(actor).map(account => account.planId)),
     'shared-access.runtime': async () => {
       const rows = await ui.queries.get('settings.runtime')?.({}) as Array<{ label: string; value?: string | number }> | undefined

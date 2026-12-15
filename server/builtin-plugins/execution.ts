@@ -2,7 +2,7 @@ import type { AccessPrincipal } from '../access.ts'
 import { describeResult } from '../adapter-contract.ts'
 import type { Input } from '../ui.ts'
 import type { Context } from 'cordis'
-import type { AdapterCatalog } from '../adapters.ts'
+import { adapterTargets, desktopSessionIssue, type AdapterCatalog } from '../adapters.ts'
 import type { DesktopSession } from '../desktop-session.ts'
 import { Runner, type Account, type Run } from '../execution.ts'
 import { applyRun } from '../run-policy.ts'
@@ -59,9 +59,12 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
         return [...keys]
       },
       async prepare(script, options) {
+        const spec = adapters.get(script.adapter)
         if (script.executionTarget === 'desktop-session') {
+          const issue = desktopSessionIssue(spec, script.target?.kind)
+          if (issue) throw new Error(issue)
           desktop().ready(script)
-          return { script, close: async () => {} }
+          return { script, target: { kind: 'other' }, close: async () => {} }
         }
         const leases: (() => Promise<void>)[] = []
         const release = async () => {
@@ -71,9 +74,9 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
         }
         try {
           await ctx.serial('mas/before-targets', structuredClone(script), options, leases)
-          const targets = await games.prepare(script, options)
-          return { ...targets, async close() {
-            try { await targets.close() } finally { await release() }
+          const targets = await games.prepare(script, options, adapterTargets(spec))
+          return { ...targets, async close(outcome) {
+            try { await targets.close(outcome) } finally { await release() }
           } }
         } catch (error) {
           await release()

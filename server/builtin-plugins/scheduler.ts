@@ -1,7 +1,7 @@
 import type { Context } from 'cordis'
 import type { MasDatabase } from '../database.ts'
 import type { DesktopSession } from '../desktop-session.ts'
-import type { AdapterCatalog } from '../adapters.ts'
+import { desktopSessionIssue, type AdapterCatalog } from '../adapters.ts'
 import { runner, store, ui } from '../features.ts'
 import { QueueExtensions } from '../queue-extensions.ts'
 import { runPages } from '../run-pages.ts'
@@ -38,6 +38,8 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
       scriptFailed: event => { void ctx.parallel('mas/queue-script-failed', event).catch(warn) },
       startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', scripts, validateTarget(script) {
         if (script.executionTarget !== 'desktop-session') return
+        const issue = desktopSessionIssue((ctx.get('mas.adapters') as AdapterCatalog).get(script.adapter), scripts.prepareRun(script).target?.kind)
+        if (issue) throw new Error(issue)
         const session = ctx.get('mas.desktop-session') as DesktopSession | undefined
         if (!session) throw new Error('请先启用 Windows 桌面分身插件')
         session.ready(script)

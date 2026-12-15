@@ -83,9 +83,16 @@ export function gameProfile({ id, data }: LegacyEntry, scriptName: string): Lega
   const command = executable(path) ? path : ''
   const idSuffix = createHash('sha256').update(id).digest('hex').slice(0, 24)
   const name = text(config.Name) || scriptName
+  const pc = !!command || launch === 'Client'
+  const processName = text(config.ProcessName).trim().replace(/^[^\\/.]+$/u, bare => `${bare}.exe`)
+  const windowExecutable = processName && !/[\u0000-\u001f"<>|*?]/u.test(processName) && (posix.isAbsolute(processName) || win32.isAbsolute(processName) || !/[\\/]/u.test(processName))
+    ? processName : ''
+  const waited = Number(config.WaitTime)
+  const settleSeconds = Number.isSafeInteger(waited) && waited > 0 ? Math.min(waited, 300) : 0
   return {
-    id: `legacy-game-${idSuffix}`, name, kind: command || launch === 'Client' ? 'desktop' : 'adb', enabled: false,
-    timeoutSeconds: seconds(config.WaitTime), ...(command ? { command, cwd: parent(command), args: [] } : {}),
+    id: `legacy-game-${idSuffix}`, name, platform: pc ? 'pc' : 'android', ...(pc ? { launcher: 'exe' } : {}), enabled: false,
+    timeoutSeconds: 90, ...(settleSeconds ? { settleSeconds } : {}), ...(command ? { command, cwd: parent(command), args: [] } : {}),
+    ...(pc && windowExecutable ? { windowExecutable } : {}),
     ...(packageId ? { packageName: packageId } : {}),
     legacy: { type: launch, sourceScriptId: id, paths: pathMetadata({ gameExecutable: path }), omittedArguments: !!text(config.Arguments) },
   }

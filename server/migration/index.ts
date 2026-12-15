@@ -95,6 +95,7 @@ function script({ id, type, data }: LegacyEntry, emulators: Map<unknown, LegacyR
     enabled: false,
     ...(emulator ? { emulatorId: emulator.id } : {}),
     ...(game ? { gameId: game.id } : {}),
+    ...(game?.platform === 'pc' && gameConfig.IfForceClose === true ? { targetClose: 'always' } : {}),
     legacy: { type, paths, ...(device ? { device } : {}),
       ...(text(config.Arguments) || text(gameConfig.Arguments) ? { omittedArguments: true } : {}), config: scrub(raw) },
   }

@@ -1,3 +1,4 @@
+import type { TargetClose } from './adapters.ts'
 import type { SealedField } from './field-secrets.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -11,6 +12,7 @@ import { runUserScript } from './user-scripts.ts'
 import type { MasDatabase, ModelReference } from './database.ts'
 import type { Store, Row, RunStorageQueries } from './storage.ts'
 import { runPhases, type PreparedTargets, type RunOptions, type RunResult, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
+import type { TargetPlan } from './targets.ts'
 import type { WorkflowContext } from './workflow-model.ts'
 
 export type Script = Row & {
@@ -26,6 +28,10 @@ export type Script = Row & {
   emulatorId?: string
   emulatorInstance?: string
   gameId?: string
+  /** Close policy for the game after the run. Unset follows the adapter's declaration. */
+  targetClose?: TargetClose
+  /** The resolved launch target, set by the run snapshot (ScriptManager.prepareRun). */
+  target?: TargetPlan
   accountId?: string
   loginAccount?: string
   enabled?: boolean
@@ -76,7 +82,7 @@ export class ResourceBusyError extends Error {
 export type Adapter = (script: Script, options: RunOptions) => Promise<void>
 
 export type Account = Row & { name: string; loginAccount?: string; scriptId: string; enabled: boolean; args?: string[]; planId?: string;
-  emulatorId?: string; emulatorInstance?: string
+  emulatorId?: string; emulatorInstance?: string; gameId?: string
   /** Position in lists, set by moving rows up or down. Unset sorts last. */
   order?: number
   /** Free-form remark shown beside the account. */
@@ -108,7 +114,24 @@ export function forAccount(store: Store, script: Script, account: Account): Scri
   return { ...script, name: `${script.name} · ${account.name}`, accountId: account.id, accountConfig: account.accountConfig, loginAccount: account.loginAccount,
     userScriptBefore: account.scriptBefore, userScriptAfter: account.scriptAfter,
     args: [...script.args ?? [], ...account.args ?? []], tasks: (planTasks(plan as PlanTasks | undefined) as Script['tasks'] | undefined) ?? script.tasks,
-    ...(account.emulatorId ? { emulatorId: account.emulatorId, emulatorInstance: account.emulatorInstance } : {}) }
+    ...accountTarget(script, account, id => store.get<Row & { platform?: string }>('games', id)?.platform) }
+}
+
+type TargetSelection = { emulatorId?: string; emulatorInstance?: string; gameId?: string }
+
+/**
+ * The selection an account runs with: its own emulator or game replaces the script's. A game of another kind
+ * than the inherited half drops that half, so an account can switch between an emulator and a pc / cloud game.
+ */
+export function accountTarget(script: TargetSelection, account: TargetSelection, platformOf: (gameId: string) => string | undefined): TargetSelection {
+  const desktop = (id: string | undefined) => !!id && ['pc', 'cloud'].includes(platformOf(id) ?? '')
+  const emulatorId = account.emulatorId || (desktop(account.gameId) ? undefined : script.emulatorId)
+  const emulatorInstance = account.emulatorId ? account.emulatorInstance : emulatorId ? script.emulatorInstance : undefined
+  const gameId = account.gameId || (account.emulatorId && desktop(script.gameId) ? undefined : script.gameId)
+  const result: TargetSelection = { emulatorId, emulatorInstance, gameId }
+  // Keys neither side set stay absent rather than explicitly undefined.
+  for (const key of ['emulatorId', 'emulatorInstance', 'gameId'] as const) if (result[key] === undefined && script[key] === undefined) delete result[key]
+  return result
 }
 
 export function targetsFor(store: Store, script: Script): Script[] {
@@ -292,10 +315,6 @@ export class Runner {
     const keys = [`script:${script.id}`]
     if (typeof directory === 'string' && directory) keys.push(`path:${canonicalPath(directory)}`)
     if (typeof script.device === 'string' && script.device) keys.push(`device:${script.device}`)
-    const address = config?.address || script.address
-    if (typeof address === 'string' && address) keys.push(`adb:${address.trim().toLowerCase()}`)
-    const handle = config?.windowHandle || script.windowHandle
-    if (typeof handle === 'number' && handle > 0) keys.push(`win32:${handle}`)
     keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []))
     if (keys.some(key => this.conflict(key))) throw new ResourceBusyError()
     const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, accountId: script.accountId, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
@@ -426,7 +445,7 @@ export class Runner {
       this.changed()
       const policy = runPolicy(original, this.lifecycle.runDefaults?.(original.adapter))
       let lastActivity = Date.now()
-      const adapterOptions: RunOptions = { ...options, started, log: line => {
+      const adapterOptions: RunOptions = { ...options, target: targets?.target ?? { kind: 'other' }, started, log: line => {
         lastActivity = Date.now()
         log(line)
         if (logDriven) tasks.line(line)
@@ -521,7 +540,7 @@ export class Runner {
       } catch (error) {
         failures.push(error instanceof Error ? error.message : String(error))
       }
-      try { await targets?.close() } catch (error) {
+      try { await targets?.close(outcome) } catch (error) {
         failures.push(error instanceof Error ? error.message : String(error))
       }
       if (failures.length) {

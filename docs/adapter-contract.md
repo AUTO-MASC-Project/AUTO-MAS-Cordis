@@ -10,6 +10,8 @@
 | 运行中通知 | 脚本还在跑时提醒用户 | 去重、限量后分发 | `options.notice` |
 | 通知 | 不直接参与 | 读取运行记录和队列结果后分发 | 无，由结果自动驱动 |
 
+模拟器、ADB 设备和游戏由宿主按专项的 `AdapterSpec.targets` 声明准备，结果通过 `options.target` 交给专项，见[启动目标契约](contracts/targets.md)。
+
 三者之间只通过运行记录里的数据相连：适配器不知道通知，通知不知道适配器。
 
 类型来自 `@auto-mas/plugin-sdk/server/run-lifecycle`：`AdapterTaskEvent`、`RunResult`、`TaskLogParser`。校验的纯函数在 `server/adapter-contract.ts`。
