@@ -1,7 +1,5 @@
 import { spawn } from 'node:child_process'
-import { cp, mkdtemp, open, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { open, stat } from 'node:fs/promises'
 import type { Adapter, Script } from './execution.ts'
 import type { RunOptions } from './run-lifecycle.ts'
 import { optionalText } from './adapters.ts'
@@ -23,30 +21,16 @@ export function generalExtras(input: Record<string, unknown>): GeneralExtras {
 const exists = (path: string) => stat(path).then(() => true, () => false)
 
 /**
- * Swaps an account's own configuration into the script's configuration path for the run.
- * The original content is kept aside and put back afterwards; whatever the script changed is saved back to the account source.
- * `source` and `target` may both be files or both be folders.
+ * Swaps an account's own configuration into the script's configuration path for the run. The host's managed-files
+ * session keeps the original aside, saves what the script wrote back to the account source and restores the original,
+ * also after a crash. `source` and `target` may both be files or both be folders.
  */
-async function withAccountConfig(target: string, source: string, log: (line: string) => void, run: () => Promise<void>) {
+async function withAccountConfig(target: string, source: string, options: RunOptions, run: () => Promise<void>) {
   if (!(await exists(source))) throw new Error(`账号配置不存在：${source}`)
-  const keep = await mkdtemp(join(tmpdir(), 'mas-general-config-'))
-  const backup = join(keep, 'original')
-  const hadTarget = await exists(target)
-  try {
-    if (hadTarget) await cp(target, backup, { recursive: true })
-    await rm(target, { recursive: true, force: true })
-    await cp(source, target, { recursive: true })
-    log(`已载入账号配置：${source}`)
-    try { await run() } finally {
-      // Keep what the script wrote as the account's configuration for next time, then restore the shared one.
-      try { await rm(source, { recursive: true, force: true }); await cp(target, source, { recursive: true }); log('账号配置已保存') }
-      catch (error) { log(`账号配置保存失败：${error instanceof Error ? error.message : String(error)}`) }
-    }
-  } finally {
-    await rm(target, { recursive: true, force: true }).catch(() => {})
-    if (hadTarget) await cp(backup, target, { recursive: true }).catch(() => {})
-    await rm(keep, { recursive: true, force: true }).catch(() => {})
-  }
+  if (!options.files) throw new Error('当前宿主未提供托管文件会话，无法换入账号配置')
+  await options.files.swap(target, source)
+  options.log(`已载入账号配置：${source}`)
+  await run()
 }
 
 /** Follows a log file the program writes instead of stdout. Starts at the current end, so old lines are not replayed. */
@@ -117,6 +101,6 @@ export async function withGeneralExtras(script: Script, options: RunOptions, dis
       if (trackProcess) await trackUntilGone(trackProcess, options)
     } finally { await stopFollowing?.() }
   }
-  if (configPath && source) return withAccountConfig(configPath, source, options.log, run)
+  if (configPath && source) return withAccountConfig(configPath, source, options, run)
   return run()
 }

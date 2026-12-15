@@ -4,11 +4,25 @@ import type { Feature } from './features.ts'
 import type { LogObserver, TaskLogParser } from './run-lifecycle.ts'
 import type { RunPolicy } from './run-policy.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
+import type { ContractException, IdleCheck, ManagedFilesService } from './managed-files.ts'
+import { NonRetryableError } from './run-lifecycle.ts'
 import { generalExtras, withGeneralExtras } from './general-extras.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
 
 export type AccountTag = { text: string; tone?: 'info' | 'primary' | 'success' | 'warning' }
+
+/**
+ * How an adapter hands its configuration to the script (docs/contracts/isolation.md):
+ * - `arguments`: command line, environment or stdin only; nothing is written.
+ * - `copy`: files are written only under MASC's data or work folders and the script is pointed there.
+ * - `managed`: the script's own folder is written, only through `options.files`, and undone when the run ends.
+ */
+export type AdapterIsolation = {
+  mode: 'arguments' | 'copy' | 'managed'
+  /** Whether the script owning these files is idle, so changes a crashed run left behind can be undone. A string says why not. */
+  idle?: IdleCheck
+}
 
 export type AdapterSpec = {
   id: string; title: string; description: string; group?: string; icon?: string
@@ -41,6 +55,9 @@ export type AdapterSpec = {
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
   detailComponents?: (script: Script) => Component[]
   supports?: () => string | undefined
+  isolation: AdapterIsolation
+  /** Where this adapter deviates from a contract because of the script's own limits. Listed to users. */
+  exceptions?: ContractException[]
 }
 
 export function optionalText(value: unknown) { return typeof value === 'string' ? value.trim() : '' }
@@ -63,6 +80,7 @@ export class AdapterCatalog {
 
   register(spec: AdapterSpec) {
     if (this.entries.has(spec.id)) throw new Error(`专项已登记: ${spec.id}`)
+    if (!['arguments', 'copy', 'managed'].includes(spec.isolation?.mode)) throw new Error(`专项 ${spec.id} 未声明配置隔离方式（isolation.mode），见 docs/contracts/isolation.md`)
     this.entries.set(spec.id, spec)
     return () => this.entries.delete(spec.id)
   }
@@ -70,19 +88,36 @@ export class AdapterCatalog {
 
 export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[]; provide?: string[]; apply?(ctx: Context): void; icon?: URL }): Feature {
   return { id: spec.id, name: spec.title, description: spec.description, adapter: true, component: {
-    inject: ['mas.runner', 'mas.adapters', ...options?.inject ?? []],
+    inject: ['mas.runner', 'mas.adapters', 'mas.managed-files', ...options?.inject ?? []],
     provide: options?.provide,
     apply(ctx: Context) {
       const catalog = ctx.get('mas.adapters') as AdapterCatalog
       const runner = ctx.get('mas.runner') as Runner
+      const managed = ctx.get('mas.managed-files') as ManagedFilesService
+      const logger = ctx.logger(spec.id)
       const file = options?.icon
       let icon: string | undefined
       ctx.effect(() => {
         const deregister = catalog.register(file ? { ...spec, get icon() { return icon ?? spec.icon } } : spec)
-        const removeRunner = runner.register(spec.id, (script, options) => {
+        if (spec.isolation.mode === 'managed') void managed.recover(spec.id, spec.isolation.idle, line => logger.info(line)).catch(error => logger.warn(error))
+        const removeRunner = runner.register(spec.id, async (script, options) => {
           const unavailable = spec.supports?.()
           if (unavailable) throw new Error(unavailable)
-          return spec.run(script, options)
+          if (spec.isolation.mode !== 'managed') return spec.run(script, options)
+          const remaining = await managed.recover(spec.id, spec.isolation.idle, options.log)
+          if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}`)
+          const files = await managed.open(spec.id, spec.exceptions)
+          try {
+            return await spec.run(script, { ...options, files })
+          } finally {
+            const report = await files.restore()
+            for (const item of report.kept) options.log(`脚本在运行中改动了 ${item.file}${item.path ? ` 的 ${item.path.join('.')}` : ''}，保留脚本的值`)
+            if (report.failed.length) {
+              const text = report.failed.map(item => `${item.file}：${item.error}`).join('\n')
+              options.log(`配置未能还原，将在下次启动或运行前重试：\n${text}`)
+              options.notice?.({ key: 'managed-files-restore', title: '脚本配置未能还原', text, failed: true })
+            }
+          }
         })
         return () => { removeRunner(); deregister() }
       })
@@ -103,7 +138,7 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
 const matchOptions = [{ label: '固定文本', value: 'text' }, { label: '关键字（用 | 分隔，任一命中）', value: 'keywords' }, { label: '正则表达式', value: 'regex' }]
 
 const general: AdapterSpec = {
-  id: 'general', title: '通用脚本', description: '运行本机程序或命令行脚本，可为每个账号补充参数。', group: '通用',
+  id: 'general', title: '通用脚本', isolation: { mode: 'managed' }, description: '运行本机程序或命令行脚本，可为每个账号补充参数。', group: '通用',
   hostedScriptFields: ['command', 'cwd', 'startupTimeout'],
   scriptFields: [
     { key: 'command', label: '可执行文件', kind: 'hostpath', required: true },
