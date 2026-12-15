@@ -40,7 +40,9 @@ type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
 type ResolverAccess = { match: (path: string, actor?: AccessPrincipal) => AccessRequirement | undefined; routes?: DelegatedRoute[] }
 export type Field = { key: string; label: string; kind?: string; upload?: string; accept?: string; maxBytes?: number; editorModule?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; sourceBy?: string; sourceInputs?: string[]; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[]
   /** Groups the field under a titled section of its form. Fields without a section stay at the top of the form. */
-  section?: string }
+  section?: string
+  /** Set by the host on a password field that already holds a sealed value: the form shows it as saved and offers to clear it. */
+  saved?: boolean }
 /** Optional title order, descriptions and initial collapse state for the sections a form's fields name. */
 export type FormSection = { title: string; description?: string; collapsed?: boolean }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */

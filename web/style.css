@@ -502,6 +502,8 @@ h1, h2, p { margin: 0; }
 .choice-tag { margin-top: auto; padding: 3px 7px; border-radius: 5px; background: var(--mas-selected); color: var(--mas-primary); font-size: 11px; }
 .upload-field { display: grid; gap: 5px; width: 100%; }
 .upload-state { color: var(--muted); font-size: 12px; }
+.secret-field { display: flex; gap: 8px; align-items: center; width: 100%; }
+.secret-field .el-input { flex: 1; }
 .color-field { display: flex; align-items: center; gap: 9px; width: 100%; }
 .color-field input[type='color'] { width: 38px; height: 31px; flex: none; padding: 2px; border: 1px solid var(--line); border-radius: 7px; background: var(--mas-surface); cursor: pointer; }
 .file-input { width: 100%; color: var(--mas-secondary-text); font: inherit; }

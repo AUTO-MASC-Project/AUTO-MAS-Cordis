@@ -1,11 +1,13 @@
 import type { Context } from 'cordis'
+import { isSealed } from './field-secrets.ts'
 import { proxyDay } from './run-policy.ts'
 import { AdapterCatalog, optionalText, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { legacyDraft } from './migration/convert.ts'
 import { sortByOrder, supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
-import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
+import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
+
 import { Schema } from './schema.ts'
 
 type EditorValue = string | number | boolean | string[]
@@ -24,6 +26,11 @@ function required(input: Input, key: string, label: string) {
   const value = optionalText(input[key])
   if (!value) throw new Error(`请填写${label}`)
   return value
+}
+
+/** Marks password fields that hold a sealed value, so the form can say so without ever receiving the value. */
+function markSaved(fields: Field[], stored: Input): Field[] {
+  return fields.map(field => field.kind === 'password' && isSealed(stored[field.key]) ? { ...field, saved: true } : field)
 }
 
 function initial(input: Input, fields: Field[]): Record<string, EditorValue> {
@@ -243,11 +250,11 @@ export function workspace(ctx: Context) {
       return (await runner.startAsync(snapshot)).run
     },
     'scripts.delete': input => scripts.deleteScript(required(input, 'id', '托管')),
-    'scripts.copy': input => ({ id: scripts.copyScript(required(input, 'id', '托管')).id }),
+    'scripts.copy': async input => ({ id: (await scripts.copyScript(required(input, 'id', '托管'))).id }),
     'scripts.move-up': input => scripts.move('scripts', required(input, 'id', '托管'), 'up'),
     'scripts.move-down': input => scripts.move('scripts', required(input, 'id', '托管'), 'down'),
     'accounts.delete': input => scripts.deleteAccount(required(input, 'id', '账号')),
-    'accounts.copy': input => ({ id: scripts.copyAccount(required(input, 'id', '账号')).id }),
+    'accounts.copy': async input => ({ id: (await scripts.copyAccount(required(input, 'id', '账号'))).id }),
     'accounts.move-up': input => scripts.move('accounts', required(input, 'id', '账号'), 'up'),
     'accounts.move-down': input => scripts.move('accounts', required(input, 'id', '账号'), 'down'),
     'accounts.toggle': input => {
@@ -277,7 +284,7 @@ export function workspace(ctx: Context) {
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
       links: [{ label: '返回', href: parent }, ...(['maafw', 'm9a', 'mss'].includes(adapter) ? [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }] : [])],
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
-        type: 'form' as const, title: '托管配置', action: 'scripts.create', fields, sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...(script ? { id: script.id } : {}) },
+        type: 'form' as const, title: '托管配置', action: 'scripts.create', fields: markSaved(fields, script?.adapterConfig as Input ?? {}), sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...(script ? { id: script.id } : {}) },
         initial: script ? initial({ ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
           emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
@@ -343,7 +350,8 @@ export function workspace(ctx: Context) {
         ...inSection('单独通知', accountNotifyFields),
       ]
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
-        components: [{ type: 'form', title: '账号配置', action: 'accounts.create', fields, sections: [...spec?.accountSections ?? [], ...accountSections],
+        components: [{ type: 'form', title: '账号配置', action: 'accounts.create',
+          fields: markSaved(fields, { ...account?.accountConfig as Input | undefined, notifyServerChan: account?.notifyServerChan }), sections: [...spec?.accountSections ?? [], ...accountSections],
           fixed: { scriptId: id, ...(account ? { id: account.id } : {}) }, initial: account ? initial({
             ...account, ...legacyValues(spec, account, 'account'), ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
             note: account.note, remainingDays: account.remainingDays ?? -1, scriptBefore: account.scriptBefore, scriptAfter: account.scriptAfter,

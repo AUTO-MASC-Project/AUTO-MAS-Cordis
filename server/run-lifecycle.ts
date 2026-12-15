@@ -1,4 +1,5 @@
 import type { Adapter, Script } from './execution.ts'
+import type { RunCredentials } from './field-secrets.ts'
 import type { ManagedFiles } from './managed-files.ts'
 import type { RunPolicy } from './run-policy.ts'
 import type { WorkflowContext } from './workflow-model.ts'
@@ -49,6 +50,8 @@ export type RunOptions = {
   launchProcess?: (input: RunProcessInput, options: RunOptions) => Promise<void>
   /** Writes into the script's own folder, undone when the run ends. Present for adapters declaring `isolation.mode: 'managed'`. */
   files?: ManagedFiles
+  /** Password fields of the script and account, revealed on demand and masked in this run's output. Provided by `adapterFeature`. */
+  credentials?: RunCredentials
 }
 
 export type RunProcessInput = Pick<Script, 'command' | 'args' | 'cwd' | 'env'> & { stdin?: string }

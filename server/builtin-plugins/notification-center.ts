@@ -1,6 +1,7 @@
 import type { Context } from 'cordis'
 import { accountRoutes, noticeNotification, queueNotification, runNotification } from '../notifications/digest.ts'
 import type { Account } from '../execution.ts'
+import type { FieldSecrets } from '../field-secrets.ts'
 import { NotificationService, type Notification } from '../notifications/service.ts'
 import { store, ui, type Feature, type FeatureRuntime } from '../features.ts'
 import type { Component } from '../ui.ts'
@@ -15,13 +16,17 @@ export default function createFeature({ publish }: FeatureRuntime): Feature {
       ctx.provide('mas.notifications', service)
       const send = (notification: Notification | undefined) => { if (notification) void service.dispatch(notification) }
       // An account can name its own recipients. They get this account's notifications on top of the shared channels.
-      const routed = (notification: Notification | undefined, accountId: string | undefined) => {
-        if (!notification) return undefined
-        const routes = accountId ? accountRoutes(store(ctx).get<Account>('accounts', accountId)) : []
+      const routed = async (notification: Notification | undefined, accountId: string | undefined) => {
+        if (!notification || !accountId) return notification
+        const account = store(ctx).get<Account>('accounts', accountId)
+        const secrets = ctx.get('mas.field-secrets') as FieldSecrets | undefined
+        const serverChan = account?.notifyServerChan && secrets
+          ? await secrets.reveal(account.notifyServerChan, { kind: 'account', id: accountId }, 'notifyServerChan').catch(() => undefined) : undefined
+        const routes = accountRoutes(account, serverChan)
         return routes.length ? { ...notification, routes } : notification
       }
-      ctx.on('mas/run-finished', run => send(routed(runNotification(run), run.accountId)))
-      ctx.on('mas/run-notice', event => send(routed(noticeNotification(event), event.accountId)))
+      ctx.on('mas/run-finished', run => { void routed(runNotification(run), run.accountId).then(send) })
+      ctx.on('mas/run-notice', event => { void routed(noticeNotification(event), event.accountId).then(send) })
       ctx.on('mas/queue-finished', event => send(queueNotification(event)))
       ctx.on('mas/queue-script-failed', event => send({ id: `${event.queueId}:${event.label}:${Date.now()}`, type: 'task', failed: true, time: new Date().toISOString(),
         title: `${event.queueName} ${event.label}失败`, text: event.message, payload: { type: 'queue.script-failed', queueId: event.queueId } }))

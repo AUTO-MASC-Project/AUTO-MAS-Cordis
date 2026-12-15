@@ -5,6 +5,8 @@ import type { LogObserver, TaskLogParser } from './run-lifecycle.ts'
 import type { RunPolicy } from './run-policy.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import type { ContractException, IdleCheck, ManagedFilesService } from './managed-files.ts'
+import { isSealed, Redactor, type FieldSecrets, type RunCredentials } from './field-secrets.ts'
+import type { RunOptions } from './run-lifecycle.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
 import { generalExtras, withGeneralExtras } from './general-extras.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
@@ -88,21 +90,23 @@ export class AdapterCatalog {
 
 export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[]; provide?: string[]; apply?(ctx: Context): void; icon?: URL }): Feature {
   return { id: spec.id, name: spec.title, description: spec.description, adapter: true, component: {
-    inject: ['mas.runner', 'mas.adapters', 'mas.managed-files', ...options?.inject ?? []],
+    inject: ['mas.runner', 'mas.adapters', 'mas.managed-files', 'mas.field-secrets', ...options?.inject ?? []],
     provide: options?.provide,
     apply(ctx: Context) {
       const catalog = ctx.get('mas.adapters') as AdapterCatalog
       const runner = ctx.get('mas.runner') as Runner
       const managed = ctx.get('mas.managed-files') as ManagedFilesService
+      const secrets = ctx.get('mas.field-secrets') as FieldSecrets
       const logger = ctx.logger(spec.id)
       const file = options?.icon
       let icon: string | undefined
       ctx.effect(() => {
         const deregister = catalog.register(file ? { ...spec, get icon() { return icon ?? spec.icon } } : spec)
         if (spec.isolation.mode === 'managed') void managed.recover(spec.id, spec.isolation.idle, line => logger.info(line)).catch(error => logger.warn(error))
-        const removeRunner = runner.register(spec.id, async (script, options) => {
+        const removeRunner = runner.register(spec.id, async (script, input) => {
           const unavailable = spec.supports?.()
           if (unavailable) throw new Error(unavailable)
+          const options = withCredentials(script, input, secrets)
           if (spec.isolation.mode !== 'managed') return spec.run(script, options)
           const remaining = await managed.recover(spec.id, spec.isolation.idle, options.log)
           if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}`)
@@ -133,6 +137,32 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
       options?.apply?.(ctx)
     },
   } }
+}
+
+/** Gives the run its sealed fields and masks every revealed value in what the run reports. */
+function withCredentials(script: Script, options: RunOptions, secrets: FieldSecrets): RunOptions {
+  const redactor = new Redactor()
+  const account = (script.accountConfig ?? {}) as Input
+  const config = (script.adapterConfig ?? {}) as Input
+  const credentials: RunCredentials = {
+    has: key => isSealed(account[key]) || isSealed(config[key]),
+    async reveal(key) {
+      const value = isSealed(account[key]) && script.accountId
+        ? await secrets.reveal(account[key], { kind: 'account', id: script.accountId }, key)
+        : await secrets.reveal(config[key], { kind: 'script', id: script.id }, key)
+      if (value) redactor.add(value)
+      return value
+    },
+    mask: value => redactor.add(value),
+  }
+  return {
+    ...options, credentials,
+    log: line => options.log(redactor.text(line)),
+    ...options.task ? { task: event => options.task!(redactor.deep(event)) } : {},
+    ...options.result ? { result: report => options.result!(redactor.deep(report)) } : {},
+    ...options.notice ? { notice: notice => options.notice!(redactor.deep(notice)) } : {},
+    ...options.output ? { output: value => options.output!(redactor.deep(value)) } : {},
+  }
 }
 
 const matchOptions = [{ label: '固定文本', value: 'text' }, { label: '关键字（用 | 分隔，任一命中）', value: 'keywords' }, { label: '正则表达式', value: 'regex' }]

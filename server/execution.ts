@@ -1,3 +1,4 @@
+import type { SealedField } from './field-secrets.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
@@ -83,7 +84,8 @@ export type Account = Row & { name: string; loginAccount?: string; scriptId: str
   /** Per-account notification recipients. Used only while `notifyEnabled` is on. */
   notifyEnabled?: boolean
   notifyEmail?: string
-  notifyServerChan?: string
+  /** Sealed for this account; see FieldSecrets. */
+  notifyServerChan?: SealedField
   /** Id of a target set up in the Webhook notification plugin. */
   notifyWebhook?: string
   /** User programs run before and after this account's task. */

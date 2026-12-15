@@ -31,6 +31,7 @@ export interface Field {
   hint?: string
   visibleWhen?: { key: string; equals: FieldValue }
   section?: string
+  saved?: boolean
 }
 
 export interface FormSection {

@@ -44,6 +44,8 @@ const fieldOptions = reactive<Partial<Record<string, Option[] | null>>>({})
 const fieldSchemas = reactive<Partial<Record<string, SchemaNode | null>>>({})
 const jsonMode = reactive<Record<string, boolean>>({})
 const objectValid = reactive<Record<string, boolean>>({})
+// Saved credentials the user asked to drop on the next save. The host never sends their values back.
+const clearingSecrets = reactive(new Set<string>())
 const fieldErrors = reactive<Record<string, string>>({})
 const readingFiles = reactive<Record<string, File>>({})
 const canSubmit = computed(() => !Object.keys(readingFiles).length && dependentSourcesReady.value && visibleFields.value.every(field =>
@@ -487,9 +489,12 @@ async function submitForm() {
   const input = Object.fromEntries(visibleFields.value.flatMap(field => {
     const value = fieldValue(field)
     const empty = value == null || (typeof value === 'string' && value.trim() === '') || (Array.isArray(value) && !value.length)
-    if (field.required && empty && !fieldErrors[field.key]) fieldErrors[field.key] = `请填写${field.label}`
+    const kept = field.saved && !clearingSecrets.has(field.key)
+    if (field.required && empty && !kept && !fieldErrors[field.key]) fieldErrors[field.key] = `请填写${field.label}`
     return value == null ? [] : [[field.key, value]]
   }))
+  const cleared = visibleFields.value.filter(field => field.saved && clearingSecrets.has(field.key)).map(field => field.key)
+  if (cleared.length) input.$clearSecrets = cleared
   if (visibleFields.value.some(field => fieldErrors[field.key])) return
 
   if (!props.widget.action) {
@@ -504,6 +509,7 @@ async function submitForm() {
       for (const field of props.widget.fields ?? []) {
         if (field.kind === 'password' && Object.hasOwn(values, field.key)) setField(field, '')
       }
+      clearingSecrets.clear()
     }
   } finally {
     submitting.value = false
@@ -641,6 +647,12 @@ onUnmounted(() => {
             <el-input :model-value="inputText(field)" placeholder="#RRGGBB" clearable @update:model-value="setField(field, $event)" />
           </div>
           <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="inputText(field)" :label="field.label" :directory="field.directory" @update:model-value="setField(field, $event)" />
+          <div v-else-if="field.kind === 'password' && field.saved" class="secret-field">
+            <el-input :model-value="inputText(field)" type="password" show-password :disabled="clearingSecrets.has(field.key)"
+              :placeholder="clearingSecrets.has(field.key) ? tr('保存后清除') : tr('已保存，留空保持不变')" @update:model-value="setField(field, $event)" />
+            <el-button v-if="clearingSecrets.has(field.key)" link type="primary" @click="clearingSecrets.delete(field.key)">{{ tr('撤销') }}</el-button>
+            <el-button v-else link type="danger" @click="setField(field, ''); clearingSecrets.add(field.key)">{{ tr('清除') }}</el-button>
+          </div>
           <el-input v-else :model-value="inputText(field)" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
             :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" @update:model-value="setField(field, $event)" />
           <p v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</p>

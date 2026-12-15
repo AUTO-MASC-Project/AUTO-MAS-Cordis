@@ -12,6 +12,7 @@ import { starwardSettings } from './starward.ts'
 import { Store, type Row } from './storage.ts'
 import { mumuIndex, selectedMumuInstance, type EmulatorProfile, type GameProfile } from './targets.ts'
 import type { Field, Input } from './ui.ts'
+import { clearedSecrets, isSealed, isSecretField, type FieldSecrets, type SealedField } from './field-secrets.ts'
 
 type ManagedScript = Script & { emulatorId?: string; gameId?: string; adapterConfig?: Input }
 type AssociationReader<T> = { get(id: string): (Partial<T> & { id: string; enabled?: boolean }) | undefined }
@@ -19,7 +20,7 @@ type Associations = {
   emulators?: () => AssociationReader<EmulatorProfile> | undefined
   games?: () => AssociationReader<GameProfile> | undefined
 }
-type EditorValue = string | number | boolean | string[]
+type EditorValue = string | number | boolean | string[] | SealedField
 type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game'; message: string; targetId?: string }
 
 export function supportsAccountEmulator(adapter: string) {
@@ -84,6 +85,8 @@ function pickFields(input: Input, fields: Field[]) {
   const values: Record<string, EditorValue> = Object.create(null)
   for (const field of fields) {
     const value = input[field.key] ?? field.default
+    // A saved credential stays sealed; FieldSecrets.seal decides whether it may be kept.
+    if (isSecretField(field) && isSealed(value)) { values[field.key] = value; continue }
     if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) {
       if (field.required) throw new Error(`请填写${field.label}`)
       continue
@@ -164,11 +167,26 @@ export class ScriptManager {
   private readonly associations: Associations
   private readonly database?: MasDatabase
 
-  constructor(store: Store, adapters: AdapterCatalog, associations: Associations = {}, database?: MasDatabase) {
+  private readonly secrets?: FieldSecrets
+
+  constructor(store: Store, adapters: AdapterCatalog, associations: Associations = {}, database?: MasDatabase, secrets?: FieldSecrets) {
     this.store = store
     this.adapters = adapters
     this.associations = associations
     this.database = database
+    this.secrets = secrets
+  }
+
+  private async sealServerChan(raw: string, accountId: string) {
+    if (!this.secrets) throw new Error('当前宿主未提供凭据加密，无法保存 Server 酱 SendKey')
+    return this.secrets.sealValue(raw, { kind: 'account', id: accountId }, 'notifyServerChan')
+  }
+
+  /** Seals password fields; without the service (tests, tools) a password field is refused rather than stored in plain text. */
+  private async sealFields(fields: readonly Field[], values: Input, previous: Input | undefined, owner: { kind: 'script' | 'account'; id: string }, input: Input) {
+    if (this.secrets) return this.secrets.seal(fields, values, previous, owner, clearedSecrets(input))
+    if (fields.some(field => isSecretField(field) && typeof values[field.key] === 'string')) throw new Error('当前宿主未提供凭据加密，无法保存密码类字段')
+    return values
   }
 
   list() { return this.store.list<ManagedScript>('scripts') }
@@ -215,13 +233,14 @@ export class ScriptManager {
     if (existing && existing.adapter !== 'legacy' && existing.adapter !== adapter) throw new Error('已配置托管的专项类型不可更改')
     const spec = this.requireAdapter(adapter)
     const name = required(input.name, '托管名称')
-    const values = pickFields(input, spec.scriptFields)
-    const adapterConfig = spec.prepare ? await spec.prepare(values, existing?.adapter === adapter ? existing.adapterConfig : undefined) : values
+    const id = existing?.id ?? randomUUID()
+    const previousConfig = existing?.adapter === adapter ? existing.adapterConfig : undefined
+    const values = await this.sealFields(spec.scriptFields, pickFields(input, spec.scriptFields), previousConfig, { kind: 'script', id }, input)
+    const adapterConfig = spec.prepare ? await spec.prepare(values, previousConfig) : values
     const timeoutSeconds = input.timeoutSeconds == null || input.timeoutSeconds === '' ? undefined : timeout(Number(input.timeoutSeconds))
     const runTimesLimit = optionalWhole(input.runTimesLimit, '运行次数上限', 1, 99)
     const runIdleMinutes = optionalWhole(input.runIdleMinutes, '日志超时', 0, 9999)
     const proxyTimesLimit = optionalWhole(input.proxyTimesLimit, '每日代理次数上限', 0, 9999)
-    const id = existing?.id ?? randomUUID()
     const emulatorId = this.linkedId(input, 'emulatorId', existing?.emulatorId, this.associations.emulators?.(), '模拟器')
     const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
     let emulatorInstance: string | undefined
@@ -257,7 +276,7 @@ export class ScriptManager {
     return this.store.put('scripts', { ...script, enabled: enabled ?? (script.enabled === false) })
   }
 
-  saveAccount(input: Input) {
+  async saveAccount(input: Input) {
     const scriptId = required(input.scriptId, '所属托管')
     const script = this.requireScript(scriptId)
     const id = optionalText(input.id) || randomUUID()
@@ -278,7 +297,7 @@ export class ScriptManager {
     }
     const scriptBefore = pathField('scriptBefore', '任务前脚本')
     const scriptAfter = pathField('scriptAfter', '任务后脚本')
-    const text = (key: 'notifyEmail' | 'notifyServerChan' | 'notifyWebhook', label: string) => {
+    const text = (key: 'notifyEmail' | 'notifyWebhook', label: string) => {
       const value = input[key]
       if (value === undefined) return account?.[key]
       if (typeof value !== 'string' || value.length > 300) throw new Error(`${label}必须是不超过 300 字的文本`)
@@ -289,7 +308,12 @@ export class ScriptManager {
     if (input.notifyEnabled !== undefined && typeof input.notifyEnabled !== 'boolean') throw new Error('账号通知开关必须为布尔值')
     const notifyEnabled = input.notifyEnabled === undefined ? account?.notifyEnabled : input.notifyEnabled
     // The key field is write-only in the form, so a blank means "keep". Turning the account's notifications off drops it.
-    const notifyServerChan = notifyEnabled === false ? undefined : input.notifyServerChan === '' ? account?.notifyServerChan : text('notifyServerChan', 'Server 酱 SendKey')
+    const rawServerChan = input.notifyServerChan
+    if (rawServerChan !== undefined && (typeof rawServerChan !== 'string' || rawServerChan.length > 300)) throw new Error('Server 酱 SendKey必须是不超过 300 字的文本')
+    const serverChanText = typeof rawServerChan === 'string' ? rawServerChan.trim() : ''
+    const notifyServerChan = notifyEnabled === false || clearedSecrets(input).has('notifyServerChan') ? undefined
+      : serverChanText ? await this.sealServerChan(serverChanText, id)
+      : isSealed(account?.notifyServerChan) ? account.notifyServerChan : undefined
     const notifyWebhook = text('notifyWebhook', 'Webhook 目标')
     const shared = { ...account, id, scriptId, name, loginAccount, enabled, note, remainingDays, scriptBefore, scriptAfter,
       notifyEnabled, notifyEmail, notifyServerChan, notifyWebhook }
@@ -306,7 +330,9 @@ export class ScriptManager {
     }) : this.store.put('accounts', row)
     if (!spec) return persist(shared)
     if (planId && !plan) throw new Error('任务计划不存在')
-    const accountConfig = pickFields(input, spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? [])
+    const accountFields = spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? []
+    const accountConfig = await this.sealFields(accountFields, pickFields(input, accountFields), record(account?.accountConfig) ? account.accountConfig : undefined,
+      { kind: 'account', id }, input)
     const emulatorId = supportsAccountEmulator(script.adapter)
       ? this.linkedId(input, 'emulatorId', account?.emulatorId, this.associations.emulators?.(), '模拟器')
       : undefined
@@ -421,23 +447,38 @@ export class ScriptManager {
   }
 
   /** Duplicates a script with its accounts. Run counters and last results start fresh in the copy. */
-  copyScript(id: string) {
+  async copyScript(id: string) {
     const script = this.requireScript(id)
-    const copy = this.store.put('scripts', { ...structuredClone(script), id: randomUUID(), name: `${script.name} 副本`, order: undefined })
-    for (const account of this.listAccounts(id)) this.store.put('accounts', this.freshAccount(account, copy.id))
-    return copy
+    const copyId = randomUUID()
+    const adapterConfig = await this.rebind(script.adapterConfig, { kind: 'script', id }, { kind: 'script', id: copyId })
+    const accounts = await Promise.all(this.listAccounts(id).map(account => this.freshAccount(account, copyId)))
+    return this.store.transaction(() => {
+      const copy = this.store.put('scripts', { ...structuredClone(script), id: copyId, adapterConfig, name: `${script.name} 副本`, order: undefined })
+      for (const account of accounts) this.store.put('accounts', account)
+      return copy
+    })
   }
 
-  copyAccount(id: string) {
+  async copyAccount(id: string) {
     const account = this.getAccount(id)
     if (!account) throw new Error('账号不存在')
-    return this.store.put('accounts', { ...this.freshAccount(account, account.scriptId), name: `${account.name} 副本`, order: undefined })
+    return this.store.put('accounts', { ...await this.freshAccount(account, account.scriptId), name: `${account.name} 副本`, order: undefined })
   }
 
-  private freshAccount(account: Account, scriptId: string): Account {
+  /** Sealed values are bound to their owner, so a copy gets them sealed again for itself. */
+  private async rebind<T>(values: T, from: { kind: 'script' | 'account'; id: string }, to: { kind: 'script' | 'account'; id: string }): Promise<T> {
+    if (!record(values) || !this.secrets) return structuredClone(values)
+    return await this.secrets.rebind(values, from, to) as T
+  }
+
+  private async freshAccount(account: Account, scriptId: string): Promise<Account> {
     const { proxyDay, proxyCount, lastStatus, lastRunAt, ...rest } = structuredClone(account)
     void [proxyDay, proxyCount, lastStatus, lastRunAt]
-    return { ...rest, id: randomUUID(), scriptId, order: undefined } as Account
+    const id = randomUUID()
+    const from = { kind: 'account' as const, id: account.id }, to = { kind: 'account' as const, id }
+    const accountConfig = await this.rebind(account.accountConfig, from, to)
+    const { notifyServerChan } = await this.rebind({ notifyServerChan: account.notifyServerChan }, from, to)
+    return { ...rest, id, scriptId, accountConfig, notifyServerChan, order: undefined } as Account
   }
 
   /** Moves a script or account one place up or down among its siblings (accounts of the same script). */
@@ -595,14 +636,14 @@ export class ScriptManager {
 
 export function createScriptManagerFeature(): Feature {
   return { id: 'script-manager', name: '脚本管理服务', description: '提供托管、账号和执行快照', required: true, component: {
-    inject: ['mas.storage-core', 'mas.database'], provide: ['mas.scripts', 'mas.adapters'],
+    inject: ['mas.storage-core', 'mas.database', 'mas.field-secrets'], provide: ['mas.scripts', 'mas.adapters'],
     apply(ctx: Context) {
       const adapters = new AdapterCatalog()
       ctx.provide('mas.adapters', adapters)
       ctx.provide('mas.scripts', new ScriptManager(ctx.get('mas.storage-core') as Store, adapters, {
         emulators: () => ctx.get('mas.emulators') as AssociationReader<EmulatorProfile> | undefined,
         games: () => ctx.get('mas.games') as AssociationReader<GameProfile> | undefined,
-      }, ctx.get('mas.database') as MasDatabase))
+      }, ctx.get('mas.database') as MasDatabase, ctx.get('mas.field-secrets') as FieldSecrets))
     },
   } }
 }

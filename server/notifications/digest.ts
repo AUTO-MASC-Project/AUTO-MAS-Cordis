@@ -7,11 +7,12 @@ import type { Notification } from './service.ts'
 /** Pure builders from host records to notifications. They know no game, only the generic result shapes. */
 
 /** The extra recipients an account asked for. Channel ids are those of the notification plugins that accept a recipient. */
-export function accountRoutes(account: Pick<Account, 'notifyEnabled' | 'notifyEmail' | 'notifyServerChan' | 'notifyWebhook'> | undefined): NonNullable<Notification['routes']> {
+/** `serverChan` is the account's revealed SendKey; the account only keeps it sealed. */
+export function accountRoutes(account: Pick<Account, 'notifyEnabled' | 'notifyEmail' | 'notifyWebhook'> | undefined, serverChan?: string): NonNullable<Notification['routes']> {
   if (!account?.notifyEnabled) return []
   return [
     ...account.notifyEmail?.trim() ? [{ channel: 'notification-smtp', target: account.notifyEmail.trim() }] : [],
-    ...account.notifyServerChan?.trim() ? [{ channel: 'notification-serverchan', target: account.notifyServerChan.trim() }] : [],
+    ...serverChan?.trim() ? [{ channel: 'notification-serverchan', target: serverChan.trim() }] : [],
     ...account.notifyWebhook?.trim() ? [{ channel: 'notifications', target: account.notifyWebhook.trim() }] : [],
   ]
 }
