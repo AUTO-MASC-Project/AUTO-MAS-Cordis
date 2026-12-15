@@ -14,7 +14,7 @@ type LoginAttempt = { key: string; credentials?: Credentials } | { retryAfter: n
 type Session = { expiry: number; userId?: string }
 type LoginResult = { status: 200; cookie: string; identity: AuthIdentity } | { status: 401 } | { status: 429; retryAfter: number }
 type AuthOptions = { token?: string; desktopToken?: string; secure?: boolean; changed?: () => void; now?: () => number }
-type AuthStorage = { database: MasDatabase; credentials?: Credentials; users: Map<string, UserCredentials> }
+type AuthStorage = { database: MasDatabase; credentials?: Credentials; users: Map<string, UserCredentials>; sessions?: Row[] }
 
 export type AuthIdentity = { kind: 'trusted' } | { kind: 'account'; userId: string; username: string }
 export type AuthAccount = { id: string; username: string; enabled: boolean }
@@ -22,6 +22,8 @@ export type AuthStatus = { required: boolean; authenticated: boolean; methods: {
 
 export const primaryAccountId = 'credentials'
 const userCollection = 'auth-users'
+// Account sessions survive a restart. Rows are keyed by the digest of the cookie, so they cannot be replayed as one.
+const sessionCollection = 'auth-sessions'
 const cookieName = 'mas_session'
 const SESSION_SECONDS = 12 * 60 * 60
 const SESSION_LIMIT = 512
@@ -114,10 +116,10 @@ export class WebAuth {
   private verifying = 0
 
   static async load(store: Store, database: MasDatabase, options: AuthOptions = {}) {
-    const [credentials, users] = await Promise.all([
-      database.get<Credentials>('auth', primaryAccountId), database.list<UserCredentials>(userCollection),
+    const [credentials, users, sessions] = await Promise.all([
+      database.get<Credentials>('auth', primaryAccountId), database.list<UserCredentials>(userCollection), database.list(sessionCollection),
     ])
-    return new WebAuth(store, options, { database, credentials, users: new Map(users.map(user => [user.id, user])) })
+    return new WebAuth(store, options, { database, credentials, users: new Map(users.map(user => [user.id, user])), sessions })
   }
 
   constructor(privateStore: Store, options: AuthOptions = {}, storage?: AuthStorage) {
@@ -131,6 +133,38 @@ export class WebAuth {
     const saved = storage ? storage.credentials : this.store.get<Credentials>('auth', primaryAccountId)
     if (saved && !validCredentials(saved)) throw new Error('保存的超级管理员凭据无法读取，请从备份恢复认证配置。')
     this.credentials = saved
+    this.savedSessions = storage?.sessions
+  }
+
+  private savedSessions?: Row[]
+  private sessionWrites = Promise.resolve()
+
+  private persist(work: (database: MasDatabase) => Promise<unknown>) {
+    const database = this.storage?.database
+    if (database) this.sessionWrites = this.sessionWrites.then(() => work(database)).then(() => {}, () => {})
+  }
+
+  // Ties a stored session to the password it was opened with, so a credential restored or changed elsewhere ends it.
+  private sessionStamp(userId: string) {
+    const verifier = userId === primaryAccountId ? this.credentials?.verifier : this.userCredentials(userId)?.verifier
+    return verifier === undefined ? undefined : digest(verifier).toString('hex').slice(0, 32)
+  }
+
+  private dropSession(key: string) {
+    const existed = this.sessions.delete(key)
+    if (existed) this.persist(database => database.remove(sessionCollection, key))
+    return existed
+  }
+
+  private restoreSessions(saved: Row[]) {
+    const now = this.now()
+    for (const { id, expiry, userId, stamp } of saved) {
+      const valid = this.enabled && this.sessions.size < SESSION_LIMIT && /^[0-9a-f]{64}$/u.test(id)
+        && typeof expiry === 'number' && expiry > now && typeof userId === 'string'
+        && this.account(userId)?.enabled === true && stamp === this.sessionStamp(userId)
+      if (valid) this.sessions.set(id, { expiry: expiry as number, userId: userId as string })
+      else this.persist(database => database.remove(sessionCollection, id))
+    }
   }
 
   private readonly store: Store
@@ -303,14 +337,24 @@ export class WebAuth {
 
   setEnabled(enabled: boolean) {
     if (enabled) this.assertConfigured()
-    if (this.enabled === enabled) return
-    this.enabled = enabled
-    this.invalidate()
+    // The first call is the startup decision: it restores stored sessions instead of discarding them.
+    const saved = this.savedSessions
+    this.savedSessions = undefined
+    if (this.enabled !== enabled) {
+      this.enabled = enabled
+      this.invalidate(saved === undefined)
+    }
+    if (saved) this.restoreSessions(saved)
   }
 
-  private invalidate() {
+  private invalidate(forget = true) {
     this.generation++
     this.sessions.clear()
+    if (forget) {
+      this.persist(async database => {
+        for (const row of await database.list(sessionCollection)) await database.remove(sessionCollection, row.id)
+      })
+    }
     this.attempts.clear()
     this.globalAttempts = { count: 0, until: 0 }
     this.changed()
@@ -318,7 +362,7 @@ export class WebAuth {
 
   private invalidateAccount(id: string) {
     this.accountRevisions.set(id, (this.accountRevisions.get(id) ?? 0) + 1)
-    for (const [key, session] of this.sessions) if (session.userId === id) this.sessions.delete(key)
+    for (const [key, session] of this.sessions) if (session.userId === id) this.dropSession(key)
     this.changed()
   }
 
@@ -338,7 +382,7 @@ export class WebAuth {
     const key = sessionKey(request)
     const session = key ? this.sessions.get(key) : undefined
     if (!key || !session) return
-    if (session.expiry <= this.now()) { this.sessions.delete(key); return }
+    if (session.expiry <= this.now()) { this.dropSession(key); return }
     return session
   }
 
@@ -420,19 +464,24 @@ export class WebAuth {
 
   private openSession(request: RequestAuth, identity: AuthIdentity, passwordOnly: boolean) {
     const replaced = sessionKey(request)
-    let revoked = !!replaced && this.sessions.delete(replaced)
-    for (const [key, existing] of this.sessions) if (existing.expiry <= this.now()) this.sessions.delete(key)
-    if (this.sessions.size >= SESSION_LIMIT) revoked = this.sessions.delete(this.sessions.keys().next().value!) || revoked
+    let revoked = !!replaced && this.dropSession(replaced)
+    for (const [key, existing] of this.sessions) if (existing.expiry <= this.now()) this.dropSession(key)
+    if (this.sessions.size >= SESSION_LIMIT) revoked = this.dropSession(this.sessions.keys().next().value!) || revoked
     const session = randomBytes(32).toString('base64url')
-    this.sessions.set(digest(session).toString('hex'), { expiry: this.now() + SESSION_SECONDS * 1000,
-      userId: identity.kind === 'account' ? identity.userId : undefined })
+    const key = digest(session).toString('hex')
+    const expiry = this.now() + SESSION_SECONDS * 1000
+    const userId = identity.kind === 'account' ? identity.userId : undefined
+    this.sessions.set(key, { expiry, userId })
+    // Token logins are not stored: they depend on a startup token that may differ next time.
+    const stamp = userId === undefined ? undefined : this.sessionStamp(userId)
+    if (userId !== undefined && stamp) this.persist(database => database.put(sessionCollection, { id: key, expiry, userId, stamp }))
     if (revoked) this.changed()
     return { status: 200 as const, cookie: this.cookie(session, SESSION_SECONDS, passwordOnly), identity }
   }
 
   logout(request: RequestAuth, passwordOnly = false) {
     const key = sessionKey(request)
-    if (key && this.sessions.delete(key)) this.changed()
+    if (key && this.dropSession(key)) this.changed()
     return this.cookie('', 0, passwordOnly)
   }
 }
