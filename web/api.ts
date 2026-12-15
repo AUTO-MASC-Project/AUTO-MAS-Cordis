@@ -59,6 +59,8 @@ export interface PageLink {
 export interface PluginSummary {
   version?: string
   pendingVersion?: string
+  /** How the pending version takes effect: after running tasks, by an automatic restart, or by a manual restart. */
+  pendingApply?: 'idle-switch' | 'auto-restart' | 'restart'
   id: string
   name: string
   label?: string

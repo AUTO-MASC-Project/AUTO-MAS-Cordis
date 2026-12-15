@@ -431,7 +431,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       ? plugin.pending?.name.match(/@([^@]+)$/u)?.[1]
       : pendingBuiltinVersion(feature.id)
     const sourceManaged = plugin ? !marketplaceName(plugin) : builtins.usingSource(feature.id)
-    return { id: feature.id, name: feature.name, packageName, sourceManaged, version, pendingVersion, ...displayPreferences(database, feature.id, group),
+    return { id: feature.id, name: feature.name, packageName, sourceManaged, version, pendingVersion,
+      pendingApply: pendingVersion ? pendingApply(feature.id) : undefined, ...displayPreferences(database, feature.id, group),
       description: feature.description, enabled: !entry?.disabled, canUninstall: !!plugin, marketInstalled: !!(plugin && marketplaceName(plugin)),
       required: feature.required === true, status,
       canManageProfiles: schemas.has(feature.id) && feature.id !== 'setup' && feature.id !== 'auth' && !unreadableConfigs.has(feature.id),
@@ -625,6 +626,74 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       (context.get('mas.workflow') as WorkflowEngine | undefined)?.busy()
   }
 
+  // Staged versions that could not switch at once. Live switches wait for running tasks
+  // (and for the market request that replaces the market itself); restart-only versions
+  // staged by this process restart the Runtime once it is idle. Versions found pending at
+  // startup already failed to load, so they never trigger an automatic restart.
+  const idleSwitches = new Set<string>()
+  const idleRestarts = new Set<string>()
+  const updateHolds = new Set<symbol>()
+  let switchTimer: ReturnType<typeof setTimeout> | undefined
+  function scheduleSwitches(delay = 2000) {
+    if (switchTimer || !publishing || !idleSwitches.size && !idleRestarts.size) return
+    switchTimer = setTimeout(() => {
+      switchTimer = undefined
+      void applyIdleSwitches().catch(error => context.logger('loader').warn(error))
+    }, delay)
+    switchTimer.unref()
+  }
+  function switchWhenIdle(id: string) {
+    idleRestarts.delete(id)
+    idleSwitches.add(id)
+    scheduleSwitches()
+    return { restartRequired: false, deferred: true }
+  }
+  function restartWhenIdle(id: string) {
+    idleSwitches.delete(id)
+    if (!options.restartRuntime) return { restartRequired: true }
+    idleRestarts.add(id)
+    scheduleSwitches()
+    return { restartRequired: false, autoRestart: true }
+  }
+  function pendingApply(id: string) {
+    return idleSwitches.has(id) ? 'idle-switch' as const : idleRestarts.has(id) ? 'auto-restart' as const : 'restart' as const
+  }
+  const hasPendingVersion = (id: string) => external.has(id) ? !!external.get(id)!.pending : pendingBuiltinVersion(id) !== undefined
+  const switchesBlocked = () => !pluginsReady || hotReloading || adding.size > 0 || updateHolds.size > 0 || !!setup?.busy || !!restartLease || tasksRunning()
+  async function applyIdleSwitches() {
+    if (!publishing) return
+    for (const id of [...idleSwitches]) {
+      if (switchesBlocked()) return scheduleSwitches(5000)
+      idleSwitches.delete(id)
+      if (!hasPendingVersion(id)) continue
+      adding.add(id)
+      try {
+        const plugin = external.get(id)
+        if (plugin) await switchExternalPending(id, plugin)
+        else await applyBuiltinSelection(id, database.get<ReleaseSelection>(releaseCollection, id), true)
+      } catch (error) {
+        context.logger('loader').warn(`插件 ${id} 切换到待应用版本失败，已保留当前版本，重启后会再次尝试。${(error as Error).message}`)
+      } finally {
+        adding.delete(id)
+        publish()
+      }
+    }
+    for (const id of idleRestarts) if (!hasPendingVersion(id)) idleRestarts.delete(id)
+    if (!idleRestarts.size || idleSwitches.size) return scheduleSwitches(5000)
+    if (switchesBlocked() || setup?.status().phase === 'pending-restart') return scheduleSwitches(5000)
+    context.logger('loader').info(`正在重启 Runtime 以应用 ${[...idleRestarts].join('、')} 的新版本`)
+    requestRuntimeRestart()
+  }
+  async function switchExternalPending(id: string, plugin: External) {
+    if (!plugin.pending) return
+    const next = { ...plugin, ...plugin.pending, pending: undefined, previous: { name: plugin.name, source: plugin.source } }
+    const switched = await replaceEntry(id, () => { external.set(id, next) }, () => external.set(id, plugin),
+      () => database.put('external-plugins', next))
+    if (!switched) {
+      if (tasksRunning()) switchWhenIdle(id); else restartWhenIdle(id)
+    }
+  }
+
   // A new entry imports the selected module. Restarting the old fiber would reuse its component.
   async function replaceEntry(id: string, activate: () => void | Promise<void>, restore: () => void, commit = () => {}) {
     const old = ids.get(id)
@@ -670,17 +739,19 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     if (builtins.usingSource(id) || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') throw new Error('当前正在联调源码或忽略发行版本，无法切换市场版本')
   }
 
-  async function applyBuiltinSelection(id: string, prior: ReleaseSelection | undefined) {
+  async function applyBuiltinSelection(id: string, prior: ReleaseSelection | undefined, idle = false) {
     try {
       const selection = database.get<ReleaseSelection>(releaseCollection, id)
       const release = selection ? selectedRelease(options.dataDir, selection) : builtins.bundledRelease(id)
       const version = release?.version ?? builtins.bundledVersion(id)
       const old = catalog.get(id)
-      // Bootstrap services and the market running this request need a fresh host.
-      if (old?.required || ['auth', 'hmr', 'setup', 'market'].includes(id) || storage.activeDriver?.id === id ||
-        tasksRunning() || builtins.release(id)?.restartRequired || release?.restartRequired || unreadableConfigs.has(id)) {
-        return { id, version, restartRequired: true }
+      // Bootstrap services need a fresh host.
+      if (old?.required || ['auth', 'hmr', 'setup'].includes(id) || storage.activeDriver?.id === id ||
+        builtins.release(id)?.restartRequired || release?.restartRequired || unreadableConfigs.has(id)) {
+        return { id, version, ...restartWhenIdle(id) }
       }
+      // The market may be serving this very request, so it switches after the request settles.
+      if (tasksRunning() || id === 'market' && !idle) return { id, version, ...switchWhenIdle(id) }
       const next = release && await builtins.releasedFeature(release)
       let undo: (() => void) | undefined
       const switched = await replaceEntry(id, async () => {
@@ -692,7 +763,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         undo?.()
         if (old) catalog.set(id, old); else catalog.delete(id)
       })
-      return { id, version, restartRequired: !switched }
+      if (switched) return { id, version, restartRequired: false }
+      return { id, version, ...(tasksRunning() ? switchWhenIdle(id) : restartWhenIdle(id)) }
     } catch (error) {
       if (prior) database.put(releaseCollection, prior); else database.remove(releaseCollection, id)
       throw error
@@ -718,10 +790,22 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       },
     })
   } })
+  function applyMessage(result: { restartRequired: boolean; deferred?: boolean; autoRestart?: boolean }, switched: string) {
+    return result.deferred ? '已暂存，任务结束后自动切换到新版本' : result.autoRestart ? '已暂存，空闲时自动重启以应用新版本'
+      : result.restartRequired ? '已暂存，重启后应用新版本' : switched
+  }
   const pluginManager = {
     restartForUpdates() {
       if (!this.list().some(p => p.pendingVersion)) throw new Error('没有等待重启的插件更新')
       return requestRuntimeRestart()
+    },
+    /** Keeps pending versions from switching or restarting the Runtime while the caller works. */
+    holdUpdates() {
+      const hold = Symbol('update-hold')
+      updateHolds.add(hold)
+      return () => {
+        if (updateHolds.delete(hold)) scheduleSwitches()
+      }
     },
     builtinId: builtinPluginId,
     async retainOptionalBundle() {
@@ -760,7 +844,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const staged = await stageBuiltinRelease(database, options.dataDir, id, version,
           archive ? Buffer.from(archive, 'base64') : undefined, { name, activeKey: active?.key })
         const applied = await applyBuiltinSelection(id, prior)
-        return { ...staged, ...applied, message: applied.restartRequired ? staged.message : '已切换版本' }
+        return { ...staged, ...applied, message: applyMessage(applied, '已切换版本') }
       }
       finally { adding.delete(id); publish() }
     },
@@ -811,7 +895,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       ...database.list<ReleaseSelection>(releaseCollection).filter(release => !catalog.has(release.id)).map(release => ({
         id: release.id, name: builtinPackageName(release.id), packageName: builtinPackageName(release.id),
         ...displayPreferences(database, release.id, builtinPluginGroup(release.id)),
-        status: '待重启或加载失败', enabled: false, pendingVersion: release.version,
+        status: '待重启或加载失败', enabled: false, pendingVersion: release.version, pendingApply: 'restart' as const,
         description: '重启服务后加载已暂存的插件版本。若仍不可用，请检查系统日志。',
       }))],
     groups: () => customPluginGroups(database),
@@ -1088,7 +1172,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
           const old = await pluginModule(previous.source).catch(() => undefined)
           const activeEntry = ids.get(id)
           const unknownActive = !old && activeEntry && loader.resolve(activeEntry).innerFiber?.state === 2
-          if (!unknownActive && !unreadableConfigs.has(id) && !requiresRestart(old?.metadata) && !requiresRestart(metadata)) {
+          const live = !unknownActive && !unreadableConfigs.has(id) && !requiresRestart(old?.metadata) && !requiresRestart(metadata)
+          if (live && !tasksRunning()) {
             const next = { ...previous, name, source, pending: undefined, previous: { name: previous.name, source: previous.source } }
             const switched = await replaceEntry(id, () => { external.set(id, next) }, () => external.set(id, previous),
               () => database.put('external-plugins', next))
@@ -1097,7 +1182,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
           const staged = { ...previous, pending: { name, source } }
           database.put('external-plugins', staged)
           external.set(id, staged)
-          return { id, restartRequired: true }
+          return { id, ...(live && tasksRunning() ? switchWhenIdle(id) : restartWhenIdle(id)) }
         } finally { adding.delete(id); publish() }
       }
       if (external.has(id)) throw new Error('插件已登记')
@@ -1554,6 +1639,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     clearTimeout(eventTimer)
     clearTimeout(logEventTimer)
     clearTimeout(restartLease)
+    clearTimeout(switchTimer)
     await setup?.close()
     const hmrEntry = ids.get('hmr')
     if (hmrEntry && !loader.resolve(hmrEntry).disabled) {
