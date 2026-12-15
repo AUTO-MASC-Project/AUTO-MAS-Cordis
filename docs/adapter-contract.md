@@ -120,7 +120,7 @@ options.notice?.({ key: 'sanity-low', title: '理智将尽', text: '剩余 1/210
 切换游戏账号（登录、换号）由各专项自己完成，宿主不规定做法，只约定它怎么被看见：
 
 - 切号作为一个动作上报，`options.task({ id: 'account-switch', label: '切换账号', status })`，失败时 `failed` 并写明原因；这样历史、调度中心和通知里的表现一致。
-- 凭据只放在账号的密码类字段里（密封存储）。不写进日志、动作详情、结果或通知；`loginAccount` 用于展示时要打码。
+- 凭据只放在密码类字段里，由宿主密封保存；运行时用 `options.credentials.reveal()` 取用，取出的值由宿主自动打码，见[凭据契约](contracts/credentials.md)。`loginAccount` 用于展示时要打码。
 - 切号失败不应让后续账号一起失败：抛出的错误只结束当前账号，重试由宿主按次数处理。确定重试也无济于事时抛 `NonRetryableError`。
 - 运行中写进脚本目录的配置、登录态等，一律通过 `options.files` 交给宿主托管，由宿主在运行结束和崩溃后还原。每个专项必须声明 `isolation`，做不到时声明例外，见[配置隔离契约](contracts/isolation.md)。
 
