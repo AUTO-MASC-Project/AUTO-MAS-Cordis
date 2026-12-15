@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { officialPluginIds, externalPluginRepositories, defaultPluginIds } from '../server/builtin-sources.ts'
 import { archiveFilename, readBuiltArchive } from './external-plugin-archives.mjs'
-import { npmPackageArchive } from './npm-package-archive.mjs'
+import { npmPackageArchive, sameArchiveContents } from './npm-package-archive.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = join(root, 'release', 'npm')
@@ -36,6 +36,11 @@ async function pack(path, pkg, expected, entries) {
     if (published) {
       const digest = `sha512-${createHash('sha512').update(published).digest('base64')}`
       if (digest !== expected.integrity) throw new Error(`Published archive digest disagrees with the release lock: ${filename}`)
+      // The published archive only stands in for a build that ships the same files. Changed code needs a new version.
+      if (!await sameArchiveContents(archive, published)) {
+        mismatches.push(`${pkg.name}@${pkg.version}`)
+        return
+      }
       archive = published
       integrity = digest
     }
