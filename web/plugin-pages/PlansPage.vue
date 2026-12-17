@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CopyDocument, Delete, Plus } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElDialog, ElMessage, ElMessageBox, ElRadio, ElRadioGroup } from 'element-plus'
 import { computed, ref } from 'vue'
 import { act, errorMessage, query, type Page } from '../api'
 import { tr } from '../locale'

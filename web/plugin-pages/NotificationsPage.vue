@@ -4,7 +4,7 @@
  * filters in a right sidebar that starts collapsed.
  */
 import { CircleCheck, CircleClose, Expand, Fold, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon, ElMessage, ElMessageBox } from 'element-plus'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { act, errorMessage, query, type Page } from '../api'
 import { tr, trf } from '../locale'

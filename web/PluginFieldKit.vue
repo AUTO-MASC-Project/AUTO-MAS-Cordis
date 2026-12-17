@@ -96,7 +96,7 @@ type KitAction = Extract<KitBlock, { type: 'actions' }>['items'][number]
 
 async function runAction(action: KitAction) {
   if (action.confirm) {
-    try { await ElMessageBox.confirm(tr(action.confirm), tr(action.label), { type: 'warning' }) } catch { return }
+    try { await ElMessageBox.confirm(tr(action.confirm), tr(action.label), { type: 'warning', confirmButtonText: tr('确定'), cancelButtonText: tr('取消') }) } catch { return }
   }
   action.onClick()
 }

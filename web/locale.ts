@@ -169,6 +169,7 @@ const english: Record<string, string> = {
   '导入': 'Import',
   '该专项没有提供导入方式。': 'This adapter offers no import.',
   '确定': 'OK',
+  '取消': 'Cancel',
   '清除覆盖': 'Clear override',
   '读取的托管': 'Script to read',
   '账号（可选）': 'Account (optional)',

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowRight, CirclePlus, Connection, VideoPlay } from '@element-plus/icons-vue'
+import { ElDialog } from 'element-plus'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { act, errorMessage, query, type Page } from '../api'
 import WorkflowRunPage from './WorkflowRunPage.vue'

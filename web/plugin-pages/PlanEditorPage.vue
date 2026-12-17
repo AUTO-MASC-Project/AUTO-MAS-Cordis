@@ -4,7 +4,7 @@
  * with the plan's settings, bindings, preview and imports in a right sidebar that starts collapsed.
  */
 import { Close, Fold, Expand, Plus } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElDatePicker, ElDialog, ElMessage, ElMessageBox, ElPopover, ElRadio, ElRadioGroup } from 'element-plus'
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { act, errorMessage, query, type Field, type FieldScalar, type Page, type Widget } from '../api'
 import FieldInput from '../FieldInput.vue'

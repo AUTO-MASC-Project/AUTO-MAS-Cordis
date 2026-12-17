@@ -4,7 +4,7 @@
  * area, with the explanation and pruning in a right sidebar that starts collapsed.
  */
 import { Expand, Fold } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElCheckbox, ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { act, errorMessage, query, type Page } from '../api'
 import { tr, trf } from '../locale'

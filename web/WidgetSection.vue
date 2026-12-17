@@ -404,7 +404,10 @@ async function revealFieldErrors() {
   const item = root.value?.querySelector<HTMLElement>('.el-form-item.is-error')
   if (!item) return
   item.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  item.querySelector<HTMLElement>('input:not([type=hidden]), textarea, button, [tabindex]')?.focus({ preventScroll: true })
+  // Prefer the real text control; Element Plus wrappers carry tabindex="-1" and come first in document order.
+  const control = item.querySelector<HTMLElement>('input:not([type=hidden]), textarea')
+    ?? item.querySelector<HTMLElement>('button, [tabindex]:not([tabindex="-1"])')
+  control?.focus({ preventScroll: true })
 }
 
 async function submitForm() {
@@ -457,7 +460,7 @@ async function submitSchema() {
 async function runRowAction(action: RowAction, row: Row, index: number) {
   if (activeRowAction.value || !action.id) return
   if (action.confirm) {
-    try { await ElMessageBox.confirm(action.confirm, action.label, { type: 'warning' }) } catch { return }
+    try { await ElMessageBox.confirm(action.confirm, action.label, { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }) } catch { return }
   }
   activeRowAction.value = { action: action.id, index }
   try {
