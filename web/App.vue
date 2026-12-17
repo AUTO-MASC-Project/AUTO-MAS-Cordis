@@ -698,6 +698,18 @@ async function enterAsGuest() {
   await initialize()
 }
 
+// Plugin pages place sticky toolbars below the top bar, which grows when its actions wrap.
+const topbar = ref<HTMLElement>()
+let topbarSize: ResizeObserver | undefined
+watch(topbar, element => {
+  topbarSize?.disconnect()
+  topbarSize = undefined
+  const root = document.documentElement.style
+  if (!element) return root.removeProperty('--mas-topbar-height')
+  topbarSize = new ResizeObserver(() => root.setProperty('--mas-topbar-height', `${element.offsetHeight}px`))
+  topbarSize.observe(element)
+})
+
 onMounted(() => {
   tableLayout.addEventListener('change', changeTableLayout)
   systemColor.addEventListener('change', changeSystemColor)
@@ -713,6 +725,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
+  topbarSize?.disconnect()
   tableLayout.removeEventListener('change', changeTableLayout)
   systemColor.removeEventListener('change', changeSystemColor)
   window.removeEventListener('hashchange', changeLocation)
@@ -847,7 +860,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
 
     <div class="main-shell">
       <WorkspaceWallpaper v-if="wallpaper" v-bind="wallpaper" />
-      <header class="topbar">
+      <header ref="topbar" class="topbar">
         <div class="page-heading">
           <button class="mobile-menu" type="button" :aria-label="tr('打开导航')" aria-controls="main-navigation" :aria-expanded="mobileNav" @click="mobileNav = true"><Menu /></button>
           <template v-if="currentPage && !dashboard">
