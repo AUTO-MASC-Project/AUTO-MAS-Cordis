@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { builtinPluginId, externalPluginRepositories } from './builtin-sources.ts'
@@ -18,8 +17,7 @@ export function workspaceFolder(source: string) {
 }
 
 export function workspacePluginId(root: string, folder: string) {
-  const fingerprint = createHash('sha256').update(root).digest('hex')
-  return `local:workspace:${fingerprint}/${folder}`
+  return `local:${basename(root)}/${folder}`
 }
 
 export function pathInWorkspace(root: string, path: string) {
@@ -78,7 +76,7 @@ export async function listWorkspacePlugins(root: string) {
 }
 
 // Only the process owner can select an official workspace. Browser-managed
-// external/ registrations always keep their local:workspace identity.
+// external/ registrations always keep their local:<workspace>/<folder> identity.
 export async function officialWorkspaceOverrides() {
   const overrides = new Map<string, { repository: string; release: PackageRelease }>()
   const configured = process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
