@@ -26,6 +26,11 @@ type QueueConfig = {
   }
   running: boolean
   nextInterval?: string
+  /** Queue plans, at most one per adapter (docs/contracts/plans.md §2.5). */
+  planIds: string[]
+  scriptAdapters: Record<string, string>
+  planAdapters: { id: string; title: string }[]
+  plans: { id: string; name: string; adapter: string }[]
 }
 type Option = { label: string; value: string }
 type ExtensionField = Field & { kind?: 'text' | 'number' | 'boolean' | 'select' }
@@ -117,6 +122,27 @@ const triggers = computed<Trigger[]>({
   },
 })
 
+// One plan select per adapter that has plannable fields and appears in the queue.
+const planGroups = computed(() => {
+  const config = draft.value
+  if (!config) return []
+  const present = new Set(config.items.map(item => config.scriptAdapters[item.scriptId]).filter(Boolean))
+  return config.planAdapters.filter(adapter => present.has(adapter.id))
+    .map(adapter => ({ ...adapter, plans: config.plans.filter(plan => plan.adapter === adapter.id) }))
+})
+
+function planFor(adapter: string) {
+  const config = draft.value
+  return config?.planIds.find(id => config.plans.find(plan => plan.id === id)?.adapter === adapter) ?? ''
+}
+
+function setPlan(adapter: string, planId: string) {
+  const config = draft.value
+  if (!config) return
+  config.planIds = config.planIds.filter(id => config.plans.find(plan => plan.id === id)?.adapter !== adapter)
+  if (planId) config.planIds.push(planId)
+}
+
 function move<T>(rows: T[], index: number, step: number) {
   const next = index + step
   if (next >= 0 && next < rows.length) [rows[index], rows[next]] = [rows[next], rows[index]]
@@ -139,7 +165,9 @@ async function saveQueue() {
   pending.value = true
   actionError.value = ''
   try {
-    await act('queues.save', { id: config.id || undefined, name: config.name, enabled: config.enabled,
+    const present = new Set(planGroups.value.map(group => group.id))
+    const planIds = config.planIds.filter(id => present.has(config.plans.find(plan => plan.id === id)?.adapter ?? ''))
+    await act('queues.save', { id: config.id || undefined, name: config.name, enabled: config.enabled, planIds,
       items: config.items, triggers: config.triggers, executionTarget: config.executionTarget,
       scriptBefore: config.scriptBefore, scriptAfter: config.scriptAfter, extensions: config.extensions })
     emit('changed')
@@ -211,7 +239,8 @@ async function deleteQueue() {
               <el-button :icon="Delete" :aria-label="'移除第 ' + (index + 1) + ' 项托管'" @click="draft.items.splice(index, 1)" />
             </div>
           </div>
-          <div class="queue-days" role="group" :aria-label="'第 ' + (index + 1) + ' 项托管执行星期'">
+          <div class="queue-days" role="group" :aria-label="'第 ' + (index + 1) + ' 项托管指定星期（按各游戏的游戏日）'">
+            <span class="queue-hint">指定星期（按各游戏的游戏日）</span>
             <label v-for="day in weekdayChoices" :key="day.value">
               <input type="checkbox" :checked="(item.weekdays ?? allDays).includes(day.value)" @change="toggleDay(item, day.value, $event)" />
               {{ day.label }}
@@ -219,6 +248,18 @@ async function deleteQueue() {
           </div>
         </div>
         <el-button :icon="Plus" @click="draft.items.push(newItem())">添加托管</el-button>
+      </fieldset>
+
+      <fieldset v-if="planGroups.length" class="queue-fieldset">
+        <legend>队列计划</legend>
+        <small class="queue-hint">只在本队列运行时生效，优先级低于托管和账号的计划。每个专项最多选择一个。</small>
+        <label v-for="group in planGroups" :key="group.id" class="queue-field">
+          <span>{{ group.title }}</span>
+          <el-select :model-value="planFor(group.id)" :aria-label="group.title + '的队列计划'" clearable placeholder="不使用计划" value-on-clear=""
+            @update:model-value="value => setPlan(group.id, value ?? '')">
+            <el-option v-for="plan in group.plans" :key="plan.id" :value="plan.id" :label="plan.name" />
+          </el-select>
+        </label>
       </fieldset>
 
       <label class="queue-field">

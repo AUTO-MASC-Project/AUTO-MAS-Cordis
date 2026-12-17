@@ -32,7 +32,7 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
   ui.sharedPage(ctx, 'queues', [{ ...hostedHistoryTable, title: '运行中', queryInput: { active: true } }, hostedHistoryTable])
   ui.sharedPage(ctx, 'emulators', [projectTable('关联模拟器', 'shared-access.emulators')])
   ui.sharedPage(ctx, 'games', [projectTable('关联游戏', 'shared-access.games')])
-  ui.sharedPage(ctx, 'plans', [projectTable('关联任务计划', 'shared-access.plans')])
+  ui.sharedPage(ctx, 'plans', [projectTable('关联计划表', 'shared-access.plans')])
   ui.sharedPage(ctx, 'settings', [{ type: 'metrics', title: 'Runtime 连接状态', query: 'shared-access.runtime' }])
   ui.sharedPage(ctx, 'community', [{
     type: 'table', title: '支持的游戏', query: 'shared-access.community', columns: [{ key: 'label', label: '游戏' }],
@@ -78,7 +78,9 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
       const defaults = new Map(scripts.map(script => [script.id, script.gameId]))
       return profiles('games', [...scripts.map(script => script.gameId), ...allowedAccounts(actor).map(account => account.gameId || defaults.get(account.scriptId))])
     },
-    'shared-access.plans': (_input, actor) => profiles('plans', allowedAccounts(actor).map(account => account.planId)),
+    // Plans bound to the actor's scripts and accounts, read-only (docs/contracts/plans.md §2.11).
+    'shared-access.plans': (_input, actor) => profiles('plans', [...allowedScripts(actor).map(script => script.planId),
+      ...allowedAccounts(actor).map(account => account.planId)]),
     'shared-access.runtime': async () => {
       const rows = await ui.queries.get('settings.runtime')?.({}) as Array<{ label: string; value?: string | number }> | undefined
       return rows?.filter(({ label }) => label === '监听端口' || label === '控制台认证') ?? []

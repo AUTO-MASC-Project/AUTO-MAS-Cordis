@@ -5,6 +5,11 @@ export const queueScriptReference: ModelReference = {
   path: 'items[].scriptId', fallbackPath: 'scriptIds[]', target: 'scripts', sourceLabel: '队列', targetLabel: '托管',
 }
 
+/** Per adapter at most one plan, applied only while this queue runs (docs/contracts/plans.md §2.5). */
+export const queuePlanReference: ModelReference = {
+  path: 'planIds[]', target: 'plans', sourceLabel: '队列', targetLabel: '计划',
+}
+
 export type QueueItem = { id: string; scriptId: string; weekdays?: number[] }
 export type DailySlot = { id: string; time: string; enabled: boolean; weekdays?: number[] }
 export type QueueTriggers = {
@@ -24,6 +29,8 @@ export type Queue = Row & {
   extensions?: Record<string, string | number | boolean>
   items?: QueueItem[]
   triggers?: QueueTriggers
+  /** Plans used while this queue runs, at most one per adapter. */
+  planIds?: string[]
   scriptIds?: string[]
   mode?: 'manual' | 'daily' | 'interval' | 'startup'
   time?: string

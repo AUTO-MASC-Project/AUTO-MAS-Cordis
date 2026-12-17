@@ -185,6 +185,16 @@ function showWindow() {
       if (!sameOrigin(event.url) || (!event.isMainFrame && !['/kuro-verification.html', '/jiaojiaojiao-verification.html', '/miyoushe-verification.html'].includes(new URL(event.url).pathname))) event.preventDefault()
     })
   }
+  // A page with unsaved changes cancels unloading; Electron shows no prompt of its own, so ask here. When the app is
+  // quitting the backend is already stopping, so the window closes without asking.
+  mainWindow.webContents.on('will-prevent-unload', event => {
+    const leave = quitting || dialog.showMessageBoxSync(mainWindow, {
+      type: 'warning', title: appName, message: '当前页面有未保存的修改，确定离开？',
+      buttons: ['离开', '留下'], defaultId: 1, cancelId: 1, noLink: true,
+    }) === 0
+    // preventDefault() here ignores the page's beforeunload and leaves.
+    if (leave) event.preventDefault()
+  })
   mainWindow.on('close', event => {
     if (quitting || !capabilities.shouldHideOnClose() || !tray || tray.isDestroyed()) return
     event.preventDefault()

@@ -116,6 +116,7 @@ export function registerHostedAccess(ctx: Context) {
         { label: '执行环境', value: script.executionTarget === 'desktop-session' ? '桌面分身' : '当前主机' },
         ...(script.emulatorId ? [{ label: '关联模拟器', value: nameOf('emulators', script.emulatorId) ?? '不可用' }] : []),
         ...(script.gameId ? [{ label: '关联游戏', value: nameOf('games', script.gameId) ?? '不可用' }] : []),
+        ...(script.planId ? [{ label: '计划表', value: nameOf('plans', script.planId) ?? '不可用' }] : []),
         ...configMetrics(spec?.scriptFields ?? [], config, spec?.hostedScriptFields),
       ]
     },
@@ -197,7 +198,7 @@ export function registerHostedAccess(ctx: Context) {
     const components: Component[] = [
       { type: 'metrics', title: '托管配置', query: 'hosted-access.config', queryInput: { scriptId } },
       { type: 'table', title: '账号列表', query: 'hosted-access.accounts', queryInput: { scriptId }, columns: [
-        { key: 'name', label: '账号备注' }, { key: 'plan', label: '任务计划' }, { key: 'enabled', label: '调度状态' }, { key: 'config', label: '账号配置' },
+        { key: 'name', label: '账号备注' }, { key: 'plan', label: '计划表' }, { key: 'enabled', label: '调度状态' }, { key: 'config', label: '账号配置' },
       ] },
     ]
     const fields = hasBusinessEditor ? scripts.hostedAccountFields(script) : []

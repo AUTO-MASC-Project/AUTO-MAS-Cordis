@@ -1,4 +1,5 @@
 import type { Account, Run, Script } from './execution.ts'
+import type { GameDay } from './game-clock.ts'
 
 /**
  * Account counters and per-run limits shared by every adapter. Pure functions only, so the
@@ -8,22 +9,10 @@ import type { Account, Run, Script } from './execution.ts'
 export type ProxyStatus = '未知' | '成功' | '失败' | '维护中' | '运行中'
 export const proxyStatuses: readonly ProxyStatus[] = ['未知', '成功', '失败', '维护中', '运行中']
 
-/** The original counts a day in UTC+4, so a fresh day starts at 04:00 China time. */
-export function proxyDay(now = new Date()): string {
-  return new Date(now.getTime() + 4 * 3600_000).toISOString().slice(0, 10)
-}
+/** A game day, either a 'YYYY-MM-DD' string or a GameDay. Callers take it from the account's game clock (docs/contracts/plans.md §2.7). */
+export type DayKey = string | Pick<GameDay, 'date'>
 
-/** A plan lists tasks once, or per weekday. A weekday with no list of its own uses the general one. */
-export type PlanTasks = { tasks?: unknown; weekly?: unknown }
-
-export function planTasks(plan: PlanTasks | undefined, now = new Date()): unknown {
-  if (!plan) return undefined
-  const weekly = plan.weekly && typeof plan.weekly === 'object' && !Array.isArray(plan.weekly) ? plan.weekly as Record<string, unknown> : undefined
-  // Same day boundary as the daily limit: the weekday changes at 04:00 China time.
-  const day = new Date(now.getTime() + 4 * 3600_000).getUTCDay()
-  const own = weekly?.[String(day)]
-  return Array.isArray(own) && own.length ? own : plan.tasks
-}
+function dayKey(day: DayKey) { return typeof day === 'string' ? day : day.date }
 
 export type RunPolicy = {
   /** Total attempts for one run, at least 1. */
@@ -61,24 +50,24 @@ export function accountActive(account: Pick<Account, 'enabled' | 'remainingDays'
 }
 
 /** Runs already counted for this account today. A counter from an earlier day reads as zero. */
-export function proxiedToday(account: Pick<Account, 'proxyDay' | 'proxyCount'>, now = new Date()): number {
-  return account.proxyDay === proxyDay(now) && typeof account.proxyCount === 'number' ? account.proxyCount : 0
+export function proxiedToday(account: Pick<Account, 'proxyDay' | 'proxyCount'>, day: DayKey): number {
+  return account.proxyDay === dayKey(day) && typeof account.proxyCount === 'number' ? account.proxyCount : 0
 }
 
-export function limitReached(account: Pick<Account, 'proxyDay' | 'proxyCount'>, limit: number, now = new Date()): boolean {
-  return limit > 0 && proxiedToday(account, now) >= limit
+export function limitReached(account: Pick<Account, 'proxyDay' | 'proxyCount'>, limit: number, day: DayKey): boolean {
+  return limit > 0 && proxiedToday(account, day) >= limit
 }
 
 /**
  * Applies a finished run to the account counters. Only a successful run counts, and the first success
  * of a day spends one remaining day. Cancelled runs leave everything alone.
  */
-export function applyRun(account: Account, run: Pick<Run, 'status' | 'finished' | 'started' | 'result'>, now = new Date()): Account {
+export function applyRun(account: Account, run: Pick<Run, 'status' | 'finished' | 'started' | 'result'>, day: DayKey): Account {
   if (run.status === 'cancelled') return account
   const finished = run.finished ?? run.started
   if (run.status !== 'success') return { ...account, lastStatus: '失败', lastRunAt: finished }
-  const today = proxyDay(now)
-  const before = proxiedToday(account, now)
+  const today = dayKey(day)
+  const before = proxiedToday(account, today)
   const left = daysLeft(account)
   const verdict: ProxyStatus = run.result?.outcome === 'failed' ? '失败' : '成功'
   return { ...account, proxyDay: today, proxyCount: before + 1, lastStatus: verdict, lastRunAt: finished,

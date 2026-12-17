@@ -3,6 +3,9 @@ import { limitReached, runPolicy } from './run-policy.ts'
 import { runUserScript } from './user-scripts.ts'
 import { forAccount, Runner, targetsFor, type Account, type Script } from './execution.ts'
 import { localTimePattern, queueItems, queueTriggers, runsOnWeekday, type DailySlot, type Queue, type QueueItem } from './queue-config.ts'
+import { defaultGameClock, gameDay, type GameDay } from './game-clock.ts'
+import { weekdayLabel } from './plans.ts'
+import { sourceQueueId } from './scheduler-target.ts'
 import type { ScriptManager } from './script-manager.ts'
 import { Store, type Row } from './storage.ts'
 
@@ -18,7 +21,9 @@ type DispatchContext = { now: Date; triggers: QueueRunTrigger[]; reserve?: () =>
 type TickContext = { now: Date; previous?: Date; today: string; yesterday: string; startup: boolean }
 
 export type QueueIssue = { kind: 'script' | 'adapter' | 'emulator' | 'game' | 'target'; message: string; targetId?: string }
-type PlannedScript = { item: QueueItem; name: string; targets: Script[]; issue?: string; skipped?: string }
+type PlannedScript = { item: QueueItem; name: string; targets: Script[]; issue?: string; skipped?: string
+  /** Targets the item weekdays or a plan keep from running today (docs/contracts/plans.md §2.7). */
+  resting?: { target: Script; reason: string }[] }
 type PreparedQueue = { plan: PlannedScript[]; tasks: Array<{ script: Script; result: QueueResult }>; results: QueueResult[] }
 type PreflightStatus = 'ready' | 'blocked' | 'skipped'
 type PreflightRow = { itemId: string; scriptId: string; name: string; status: PreflightStatus; statusLabel: string; reason: string; accountId?: string; accountName?: string }
@@ -124,7 +129,28 @@ export class Scheduler {
     return issues.concat((this.scripts?.configurationIssues(script) ?? []).filter(issue => registered || issue.kind !== 'adapter'))
   }
 
+  /**
+   * A target's game day: by its adapter's clock (docs/contracts/plans.md §2.7). A broken adapter clock fails the target's own
+   * run (PlanService.apply); deciding skips and limits here falls back to the default clock so it cannot stop the whole queue.
+   */
+  private dayOf(target: Script, now: Date): GameDay {
+    if (!this.scripts) return gameDay(defaultGameClock, now)
+    try { return this.scripts.plans.dayFor(target, now) } catch { return gameDay(defaultGameClock, now) }
+  }
+
+  /** The game day of a script without a target (its static or script-level clock), for items that cannot resolve targets. */
+  private scriptDay(script: Script | undefined, now: Date): GameDay {
+    return gameDay(script && this.scripts ? this.scripts.plans.adapterClock(script.adapter, script) : defaultGameClock, now)
+  }
+
+  /** Runs the user picked by hand are not held to daily limits or plans' rest days, only whole-queue runs are. */
+  private static picked(scope: RunScope) {
+    return !!(scope.scriptIds || scope.itemIds || scope.accounts || scope.accountsByItem)
+  }
+
   private plan(queue: Queue, scope: RunScope, now: Date): PlannedScript[] {
+    const queueId = sourceQueueId(queue.id)
+    const picked = Scheduler.picked(scope)
     const items = queueItems(queue)
     const start = scope.startAtItemId ? items.findIndex(item => item.id === scope.startAtItemId)
       : scope.startAt ? items.findIndex(item => item.scriptId === scope.startAt) : 0
@@ -135,21 +161,50 @@ export class Scheduler {
       (!scope.scriptIds || scope.scriptIds.includes(item.scriptId))).map(item => {
       const { scriptId } = item
       const script = this.scripts ? this.scripts.get(scriptId) : this.store.get<Script>('scripts', scriptId)
-      const entry = { item, name: script?.name ?? scriptId, targets: [] as Script[] }
-      if (!runsOnWeekday(item.weekdays, now.getDay())) return { ...entry, skipped: '此队列项今天不执行。' }
-      if (!script) return { ...entry, issue: '托管已不存在，请编辑队列。' }
+      const entry: PlannedScript = { item, name: script?.name ?? scriptId, targets: [] as Script[] }
+      const offDay = (day: GameDay) => `此队列项今天（游戏日 ${weekdayLabel(day.weekday)}）不执行。`
+      // An item that cannot resolve its targets is judged by the script-level game day, so a broken item that would
+      // not run today anyway is skipped instead of blocking the whole queue.
+      const problem = (issue: string): PlannedScript => {
+        if (item.weekdays === undefined) return { ...entry, issue }
+        const day = this.scriptDay(script, now)
+        return runsOnWeekday(item.weekdays, day.weekday) ? { ...entry, issue } : { ...entry, skipped: offDay(day) }
+      }
+      if (!script) return problem('托管已不存在，请编辑队列。')
       const selected = scope.accountsByItem?.get(item.id) ?? scope.accounts?.get(scriptId)
       if (selected && !selected.length) return { ...entry, skipped: '本次未选择账号。' }
       const issues = this.configurationIssues(script)
       if (script.enabled === false && !scope.scriptIds && !scope.itemIds) return { ...entry, skipped: issues.map(issue => issue.message).join(' ') }
-      if (issues.length) return { ...entry, issue: issues.map(issue => issue.message).join(' ') }
+      if (issues.length) return problem(issues.map(issue => issue.message).join(' '))
       try {
-        entry.targets = this.selectedAccounts(script, selected).map(target => queue.executionTarget
-          ? { ...target, executionTarget: queue.executionTarget } : target)
+        entry.targets = this.selectedAccounts(script, selected).map(target => ({ ...target,
+          ...queue.executionTarget ? { executionTarget: queue.executionTarget } : {}, ...queueId ? { queueId } : {} }))
       } catch (error) {
-        return { ...entry, issue: error instanceof Error ? error.message : '无法读取账号范围。' }
+        return problem(error instanceof Error ? error.message : '无法读取账号范围。')
       }
-      return entry.targets.length ? entry : { ...entry, issue: '没有启用的账号。' }
+      if (!entry.targets.length) return problem('没有启用的账号。')
+      const resting: { target: Script; reason: string }[] = []
+      // Item weekdays follow each target's own game day, so accounts on different servers may differ.
+      if (item.weekdays !== undefined) {
+        const days = entry.targets.map(target => this.dayOf(target, now))
+        const kept = entry.targets.filter((_, index) => runsOnWeekday(item.weekdays, days[index].weekday))
+        if (!kept.length) return { ...entry, targets: [], skipped: offDay(days[0]) }
+        entry.targets.forEach((target, index) => { if (!kept.includes(target)) resting.push({ target, reason: offDay(days[index]) }) })
+        entry.targets = kept
+      }
+      if (!picked && this.scripts) {
+        entry.targets = entry.targets.filter(target => {
+          let resolution
+          // A missing plan or a broken clock is reported by the preflight of the target itself.
+          try { resolution = this.scripts!.plans.resolve(target, now) } catch { return true }
+          if (resolution.run !== false) return true
+          const source = resolution.runSource?.plan.name
+          resting.push({ target, reason: `计划「${source ?? ''}」设为今天（${weekdayLabel(resolution.day.weekday)}）不运行` })
+          return false
+        })
+      }
+      if (resting.length) entry.resting = resting
+      return entry
     })
   }
 
@@ -175,6 +230,7 @@ export class Scheduler {
         rows.push(entry.issue ? this.row(entry, 'blocked', entry.issue) : this.row(entry, 'skipped', entry.skipped))
         continue
       }
+      for (const { target, reason } of entry.resting ?? []) rows.push(this.row(entry, 'skipped', reason, target))
       for (const target of entry.targets) {
         signal?.throwIfAborted()
         try {
@@ -211,14 +267,17 @@ export class Scheduler {
     if (invalid.length) throw new QueuePreflightError(invalid)
     const tasks: Array<{ script: Script; result: QueueResult }> = []
     const results: QueueResult[] = []
-    // A one-off run the user picked by hand is not held to the daily limit, only whole-queue runs are.
-    const picked = !!(scope.scriptIds || scope.itemIds || scope.accounts || scope.accountsByItem)
-    for (const { item, targets, skipped } of plan) {
+    const picked = Scheduler.picked(scope)
+    for (const { item, targets, skipped, resting } of plan) {
       if (skipped) results.push({ itemId: item.id, scriptId: item.scriptId, status: 'skipped', error: skipped })
+      for (const { target, reason } of resting ?? []) {
+        results.push({ itemId: item.id, scriptId: target.id, status: 'skipped', accountId: target.accountId, name: target.name, error: reason })
+      }
       for (const script of targets) {
         const accountId = typeof script.accountId === 'string' ? script.accountId : undefined
         const account = accountId ? this.store.get<Account>('accounts', accountId) : undefined
-        if (!picked && account && limitReached(account, runPolicy(script).dailyLimit, now)) {
+        const limit = runPolicy(script).dailyLimit
+        if (!picked && account && limit > 0 && limitReached(account, limit, this.dayOf(script, now))) {
           results.push({ itemId: item.id, scriptId: script.id, status: 'skipped', accountId, name: script.name, error: '今日代理次数已达上限，跳过该账号' })
           continue
         }
@@ -227,8 +286,8 @@ export class Scheduler {
         tasks.push({ script, result })
       }
     }
-    if (!tasks.length && (triggers.includes('manual') || !plan.some(entry => entry.skipped))) {
-      throw new QueuePreflightError(plan.map(entry => this.row(entry, 'blocked', entry.skipped ?? '队列没有可执行的托管。')))
+    if (!tasks.length && (triggers.includes('manual') || !plan.some(entry => entry.skipped || entry.resting?.length))) {
+      throw new QueuePreflightError(plan.map(entry => this.row(entry, 'blocked', entry.skipped ?? entry.resting?.[0]?.reason ?? '队列没有可执行的托管。')))
     }
     return { plan, tasks, results }
   }

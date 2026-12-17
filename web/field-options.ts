@@ -5,9 +5,12 @@
  */
 import { onBeforeUnmount, reactive } from 'vue'
 import { errorMessage, options as queryOptions } from './api'
-import type { FieldOption, FieldScalar, OptionResult } from './api'
+import type { FieldOption, FieldScalar, FieldValue, OptionResult } from './api'
 import { mergeOptions } from '../server/fields'
 import { trf } from './locale'
+
+/** A form value as the field controls exchange it. */
+export type FormValue = FieldValue | FieldValue[] | null | undefined
 
 /** What the shared select needs to know about a field. */
 export type OptionField = { label: string; kind?: string; options?: FieldOption[]; source?: string; allowCustom?: boolean }

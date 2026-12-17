@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
 import type { MasDatabase } from './database.ts'
 import type { DesktopSession } from './desktop-session.ts'
-import { optionalText, textList } from './adapters.ts'
+import { optionalText, textList, type AdapterCatalog } from './adapters.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { manualScriptQueue, startManualRun } from './manual-run.ts'
 import type { QueueExtensions } from './queue-extensions.ts'
@@ -97,6 +97,36 @@ export function runPages(ctx: Context, engine: Scheduler) {
       startAt: optionalText(input.startAt), scriptIds, accounts } }
   }
 
+  /** What the queue editor needs to offer one plan per adapter: script adapters, adapter titles and plans. */
+  async function planChoices() {
+    const [scripts, plans] = await Promise.all([database.list<Script>('scripts', { fields: ['adapter'] }), database.list<Row & { name?: string; adapter?: string }>('plans', { fields: ['name', 'adapter'] })])
+    const adapters = ctx.get('mas.adapters') as AdapterCatalog | undefined
+    return { scriptAdapters: Object.fromEntries(scripts.map(script => [script.id, script.adapter])),
+      planAdapters: [...new Set(scripts.map(script => script.adapter))].flatMap(id => {
+        const spec = adapters?.get(id)
+        return spec && [...spec.scriptFields, ...spec.accountFields ?? []].some(field => field.plannable) ? [{ id, title: spec.title }] : []
+      }),
+      plans: plans.filter(plan => typeof plan.adapter === 'string').map(plan => ({ id: plan.id, name: String(plan.name ?? plan.id), adapter: plan.adapter })) }
+  }
+
+  /** A queue's plans: at most one per adapter, each for an adapter of a script in the queue. */
+  async function readPlanIds(tx: Pick<MasDatabase, 'get'>, value: unknown, scriptIds: string[]) {
+    const ids = [...new Set(textList(value))]
+    const adapters = new Set<string>()
+    for (const scriptId of new Set(scriptIds)) {
+      const script = await tx.get<Script>('scripts', scriptId)
+      if (script) adapters.add(script.adapter)
+    }
+    const used = new Set<string>()
+    for (const planId of ids) {
+      const plan = await tx.get<Row & { adapter?: string; name?: string }>('plans', planId)
+      if (!plan || typeof plan.adapter !== 'string' || !adapters.has(plan.adapter)) throw new Error('队列计划不存在或不属于队列中的专项')
+      if (used.has(plan.adapter)) throw new Error('每个专项只能选择一个队列计划')
+      used.add(plan.adapter)
+    }
+    return ids
+  }
+
   const columns = [{ key: 'name', label: '托管' }, { key: 'status', label: '状态' }, { key: 'started', label: '开始时间' }, { key: 'error', label: '结果详情' }]
   const observation = { capability: 'queue.observe', routeId: 'page:queues' } as const
   ui.observationPage?.(ctx, 'queues', observation, [{ type: 'metrics', title: '当前调度', query: 'scheduler.observation' }])
@@ -132,7 +162,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
         scriptBefore: queue?.scriptBefore ?? '', scriptAfter: queue?.scriptAfter ?? '',
         extensionFields: extensions()?.fields() ?? [], extensions: extensions()?.read(queue?.extensions) ?? {},
         triggers: queueTriggers(queue ?? { id: '', name: '' }), running: queue ? engine.running(id) : false,
-        nextInterval: queue ? await engine.nextInterval(queue) : undefined }
+        nextInterval: queue ? await engine.nextInterval(queue) : undefined, planIds: queue?.planIds ?? [], ...await planChoices() }
     },
     'runs.active': async () => (await runner.summaryAsync()).filter(run => run.status === 'running'),
     'scheduler.targets': async () => {
@@ -233,7 +263,9 @@ export function runPages(ctx: Context, engine: Scheduler) {
         if ((await Promise.all([...new Set(items.map(item => item.scriptId))].map(id => tx.get('scripts', id)))).some(script => !script)) throw new Error('请选择有效托管')
         if (items.some(item => prior.has(item.id) && prior.get(item.id) !== item.scriptId)) throw new Error('更换托管时需新建队列项')
         const triggers = readQueueTriggers(input.triggers)
-        return tx.put<Queue>('queues', { ...existing, id, name, enabled, items, triggers, executionTarget, scriptBefore, scriptAfter, extensions: ext })
+        const planIds = input.planIds === undefined ? existing?.planIds ?? [] : await readPlanIds(tx, input.planIds, items.map(item => item.scriptId))
+        return tx.put<Queue>('queues', { ...existing, id, name, enabled, items, triggers, executionTarget, scriptBefore, scriptAfter, extensions: ext,
+          planIds: planIds.length ? planIds : undefined })
       }
       if (existing?.items || existing?.triggers) throw new Error('请刷新页面后编辑此队列')
       const scriptIds = [...new Set(textList(input.scriptIds))]

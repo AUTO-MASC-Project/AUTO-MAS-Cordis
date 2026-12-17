@@ -8,3 +8,13 @@ export function schedulerTargetId(target: SchedulerTarget) {
     ? `scope:${JSON.stringify([base, target.itemId ?? '', target.accountId ?? ''])}`
     : base
 }
+
+/** The stored queue behind a scheduler target id, or undefined for manual script runs and selections. */
+export function sourceQueueId(id: string): string | undefined {
+  if (id === accountSelectionId || id.startsWith('manual:')) return undefined
+  if (!id.startsWith('scope:')) return id
+  try {
+    const [base] = JSON.parse(id.slice('scope:'.length)) as unknown[]
+    return typeof base === 'string' && !base.startsWith('manual:') ? base : undefined
+  } catch { return undefined }
+}

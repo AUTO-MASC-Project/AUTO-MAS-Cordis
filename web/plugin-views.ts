@@ -11,6 +11,7 @@ export const pluginViews = new Map<string, Component>([
   ['builtin:emulators', targets],
   ['builtin:games', targets],
   ['builtin:plans', defineAsyncComponent(() => import('./plugin-pages/PlansPage.vue'))],
+  ['builtin:plan-editor', defineAsyncComponent(() => import('./plugin-pages/PlanEditorPage.vue'))],
   ['builtin:history', defineAsyncComponent(() => import('./plugin-pages/HistoryPage.vue'))],
   ['builtin:history-run', defineAsyncComponent(() => import('./plugin-pages/HistoryRunPage.vue'))],
 ])

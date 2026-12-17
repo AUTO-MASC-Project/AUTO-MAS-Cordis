@@ -95,6 +95,8 @@ export type Field = {
   editorModule?: string
   /** Set by the host on a password field that already holds a sealed value: the form shows it as saved and offers to clear it. */
   saved?: boolean
+  /** Can be overridden per day in a plan (docs/contracts/plans.md). */
+  plannable?: boolean
 }
 
 export type FieldIssue = { key: string; message: string }
@@ -116,6 +118,8 @@ const optionKinds = new Set<FieldKind>(['select', 'multiselect'])
 const byteKinds = new Set<FieldKind>(['upload', 'file', 'archive'])
 // Field editors exchange text with the form, so they only edit kinds whose value is text.
 const editorKinds = new Set<FieldKind>(['text', 'textarea', 'select', 'json', 'json-object'])
+// Secrets and file payloads cannot be scheduled per day (docs/contracts/plans.md §2.3).
+const unplannableKinds = new Set<FieldKind>(['password', 'file', 'archive', 'upload'])
 
 function record(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false
@@ -453,6 +457,8 @@ export function checkFields(fields: readonly Field[]): void {
     if (kind === 'upload' && !field.upload) throw new Error(`字段 ${name} 是上传字段，但没有声明 upload 动作`)
     if (field.editor !== undefined && (typeof field.editor !== 'string' || !field.editor)) throw new Error(`字段 ${name} 的编辑器名无效`)
     if (field.editor !== undefined && !editorKinds.has(kind)) misplaced('editor')
+    if (field.plannable !== undefined && typeof field.plannable !== 'boolean') throw new Error(`字段 ${name} 的 plannable 必须是布尔值`)
+    if (field.plannable && unplannableKinds.has(kind)) misplaced('plannable')
     for (const constraint of ['min', 'max', 'step', 'maxLength', 'maxBytes'] as const) {
       const value = field[constraint]
       if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) throw new Error(`字段 ${name} 的 ${constraint} 必须是数字`)

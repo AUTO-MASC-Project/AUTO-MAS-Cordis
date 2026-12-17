@@ -14,6 +14,8 @@ import type { OptionSourceSpec } from './option-sources.ts'
 import { generalExtras, withGeneralExtras } from './general-extras.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
+import { checkGameClock, clockFromDayReset, dayResetField, type GameClock } from './game-clock.ts'
+import { scopeLabels, weekdayLabel, type PlanBody, type PlanImporter } from './plans.ts'
 
 export type AccountTag = { text: string; tone?: 'info' | 'primary' | 'success' | 'warning' }
 
@@ -77,7 +79,7 @@ export function desktopSessionIssue(spec: Pick<AdapterSpec, 'targets'> | undefin
 
 export type AdapterSpec = {
   id: string; title: string; description: string; group?: string; icon?: string
-  scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
+  scriptFields: Field[]; accountFields?: Field[]; run: Adapter
   /**
    * Descriptions and initial collapse state for the sections named by `scriptFields` / `accountFields` (`Field.section`).
    * Fields without a section are shown under the host's「专项配置」section.
@@ -116,7 +118,26 @@ export type AdapterSpec = {
    * adapterFeature registers them with `adapter: id` and `exceptions`.
    */
   optionSources?: Record<string, OptionSourceSpec>
+  /**
+   * Game clock (docs/contracts/plans.md §2.2). The function form gets the script and account configuration before plans
+   * apply, e.g. to tell servers apart. Defaults to defaultGameClock. Fields that decide the clock must not be plannable.
+   */
+  gameClock?: GameClock | ((config: Readonly<{ script: Input; account: Input }>) => GameClock)
+  /** Plan imports and conversion of original AUTO-MAS plans (docs/contracts/plans.md §2.9). */
+  plans?: {
+    /** One-off imports the user starts: the script's own per-day settings become a MASC plan. */
+    importers?: PlanImporter[]
+    /**
+     * Original AUTO-MAS migration: scope 'plan' receives an old plan table (a PlanConfig entry); scope 'account' receives
+     * an old account configuration and returns a plan when the account kept per-day settings of its own.
+     */
+    fromLegacy?(legacy: { type: string; config: Input }, scope: 'plan' | 'account'): PlanBody | undefined
+  }
 }
+
+/** Script field keys copied to the top level of a run, and keys the host keeps for itself: never plannable. */
+const unplannableKeys = new Set(['command', 'args', 'cwd', 'env', 'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig',
+  'emulatorId', 'emulatorInstance', 'gameId', 'projectPath', 'installRoot', 'device', 'planId', 'queueId', 'runOverrides', 'day', 'plan', 'target'])
 
 export function optionalText(value: unknown) { return typeof value === 'string' ? value.trim() : '' }
 
@@ -147,6 +168,24 @@ export class AdapterCatalog {
           throw new Error(`专项 ${spec.id} 的字段 ${field.key} 使用自定义编辑器，但没有声明 ui.editor 例外`)
         }
       }
+    }
+    for (const field of [...spec.scriptFields, ...spec.accountFields ?? []]) {
+      if (field.plannable && unplannableKeys.has(field.key)) throw new Error(`专项 ${spec.id} 的字段 ${field.key} 由宿主使用，不能标记 plannable`)
+    }
+    if (spec.gameClock && typeof spec.gameClock !== 'function') {
+      try { checkGameClock(spec.gameClock) }
+      catch (error) { throw new Error(`专项 ${spec.id} 的游戏时钟无效：${(error as Error).message}`) }
+    }
+    const importers = new Set<string>()
+    for (const importer of spec.plans?.importers ?? []) {
+      if (typeof importer?.id !== 'string' || !importer.id.startsWith(`${spec.id}.`) || importer.id.length <= spec.id.length + 1) {
+        throw new Error(`专项 ${spec.id} 的计划导入器 ${String(importer?.id)} 必须以 ${spec.id}. 开头`)
+      }
+      if (importers.has(importer.id)) throw new Error(`专项 ${spec.id} 重复声明了计划导入器 ${importer.id}`)
+      importers.add(importer.id)
+      if (typeof importer.read !== 'function') throw new Error(`计划导入器 ${importer.id} 缺少 read`)
+      try { checkFields(importer.fields ?? []) }
+      catch (error) { throw new Error(`计划导入器 ${importer.id}：${(error as Error).message}`) }
     }
     for (const name of Object.keys(spec.optionSources ?? {})) {
       if (!name.startsWith(`${spec.id}.`)) throw new Error(`专项 ${spec.id} 的选项源 ${name} 必须以 ${spec.id}. 开头`)
@@ -191,6 +230,8 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
           const unavailable = spec.supports?.()
           if (unavailable) throw new Error(unavailable)
           const options = withCredentials(script, input, secrets)
+          const today = planLine(spec, script)
+          if (today) options.log(today)
           if (spec.isolation.mode !== 'managed') return spec.run(script, options)
           const remaining = await managed.recover(spec.id, spec.isolation.idle, options.log)
           if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}`)
@@ -226,6 +267,19 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
       options?.apply?.(ctx)
     },
   } }
+}
+
+/** The「今日计划」line written before the adapter runs (docs/contracts/plans.md §2.6). */
+export function planLine(spec: Pick<AdapterSpec, 'scriptFields' | 'accountFields'>, script: Pick<Script, 'day' | 'plan'>): string | undefined {
+  const { day, plan } = script
+  if (!day) return undefined
+  const date = `游戏日 ${day.date} ${weekdayLabel(day.weekday)}`
+  const notRun = plan?.run === false ? '。计划设为今天不运行，本次为手动或工作流运行，照常执行' : ''
+  if (!plan?.sources.length) return `${date}（${day.clock.label} 换日）${notRun}`
+  const label = (key: string) => [...spec.scriptFields, ...spec.accountFields ?? []].find(field => field.key === key)?.label ?? key
+  const parts = plan.sources.map(source => `${scopeLabels[source.scope]}计划「${source.name}」· ${source.slots.join('、')}${source.keys.length
+    ? ` → ${source.keys.map(label).join('、')}` : ''}`)
+  return `今日计划（${date}，${day.clock.label} 换日）：${parts.join('；')}${notRun}`
 }
 
 /** Gives the run its sealed fields and masks every revealed value in what the run reports. */
@@ -274,10 +328,13 @@ const general: AdapterSpec = {
     { key: 'failureText', label: '失败日志（可选）', hint: '本轮日志命中即终止并记录失败。' },
     { key: 'failureMode', label: '失败日志匹配方式', kind: 'select', default: 'text', options: matchOptions },
     { key: 'pushLog', label: '推送日志（可选）', kind: 'textarea', hint: '每行一条正则表达式，命中的日志行会作为运行中通知发出，每次运行最多 10 条。' },
+    dayResetField(),
   ],
   accountFields: [{ key: 'args', label: '账号额外参数', kind: 'textarea', hint: '附加到托管的启动参数之后。' },
-    { key: 'configSource', label: '账号配置来源（可选）', kind: 'hostpath', hint: '此账号自己的配置文件或文件夹，类型须与托管的“配置文件或文件夹”一致。' }],
-  prepare: input => ({ command: optionalText(input.command), args: textList(input.args), cwd: optionalText(input.cwd), ...generalExtras(input), ...generalResultRules(input) }),
+    { key: 'configSource', label: '账号配置来源（可选）', kind: 'hostpath', plannable: true, hint: '此账号自己的配置文件或文件夹，类型须与托管的“配置文件或文件夹”一致。可在计划表中按天换用不同的配置。' }],
+  gameClock: ({ script }) => clockFromDayReset(script.dayReset),
+  prepare: input => ({ command: optionalText(input.command), args: textList(input.args), cwd: optionalText(input.cwd), ...generalExtras(input), ...generalResultRules(input),
+    ...typeof input.dayReset === 'string' ? { dayReset: input.dayReset } : {} }),
   run: (script, options) => withGeneralExtras(script, options, (inner, attempt) => withGeneralResult(inner, attempt, runProcess)),
 }
 

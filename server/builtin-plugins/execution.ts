@@ -4,7 +4,8 @@ import type { Input } from '../ui.ts'
 import type { Context } from 'cordis'
 import { adapterTargets, desktopSessionIssue, type AdapterCatalog } from '../adapters.ts'
 import type { DesktopSession } from '../desktop-session.ts'
-import { Runner, type Account, type Run } from '../execution.ts'
+import { Runner, type Account, type Run, type Script } from '../execution.ts'
+import { defaultGameClock, gameDay, type GameDay } from '../game-clock.ts'
 import { applyRun } from '../run-policy.ts'
 import type { MasDatabase } from '../database.ts'
 import { store, text, ui } from '../features.ts'
@@ -39,7 +40,12 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
       await database.transaction(async tx => {
         const account = await tx.get<Account>('accounts', accountId)
         if (!account) return
-        const next = applyRun(account, run)
+        // Counted on the game day of the account's own clock, falling back to the default clock.
+        const script = await tx.get<Script>('scripts', account.scriptId)
+        let day: GameDay
+        try { day = script ? scripts.plans.dayFor({ adapter: script.adapter, adapterConfig: script.adapterConfig, accountConfig: account.accountConfig }) : gameDay(defaultGameClock) }
+        catch { day = gameDay(defaultGameClock) }
+        const next = applyRun(account, run, day)
         if (next !== account) await tx.put('accounts', next)
       })
     }

@@ -7,7 +7,9 @@ import { resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { contractLimits, normalizeNotice, normalizeRunResult } from './adapter-contract.ts'
 import { AdapterProgress, restoreTaskProgress } from './adapter-progress.ts'
-import { accountActive, planTasks, runPolicy, type PlanTasks } from './run-policy.ts'
+import { accountActive, runPolicy } from './run-policy.ts'
+import type { GameDay } from './game-clock.ts'
+import type { PlanTrace } from './plans.ts'
 import { runUserScript } from './user-scripts.ts'
 import type { MasDatabase, ModelReference } from './database.ts'
 import type { Store, Row, RunStorageQueries } from './storage.ts'
@@ -47,6 +49,16 @@ export type Script = Row & {
   userScriptAfter?: string
   executionTarget?: 'desktop-session'
   workflow?: WorkflowContext
+  /** Plan bound to the script (docs/contracts/plans.md §2.5). */
+  planId?: string
+  /** Set by the scheduler for queue runs, so the queue's plan applies. */
+  queueId?: string
+  /** Script field keys a manual run overrides; plans do not override them. */
+  runOverrides?: string[]
+  /** Run snapshot: the game day of this run. */
+  day?: GameDay
+  /** Run snapshot: how plans applied. */
+  plan?: PlanTrace
 }
 
 export type Run = Row & {
@@ -106,14 +118,16 @@ export const accountPlanReference: ModelReference = {
   path: 'planId', target: 'plans', sourceLabel: '账号', targetLabel: '计划',
 }
 
+export const scriptPlanReference: ModelReference = {
+  path: 'planId', target: 'plans', sourceLabel: '托管', targetLabel: '计划',
+}
+
 export function forAccount(store: Store, script: Script, account: Account): Script {
   if (account.scriptId !== script.id || account.enabled === false) throw new Error('账号已停用或不属于此托管')
   if (!accountActive(account)) throw new Error(`账号「${account.name}」的剩余天数已用完`)
-  const plan = account.planId ? store.get('plans', account.planId) : undefined
-  if (account.planId && !plan) throw new Error(`账号「${account.name}」引用的计划「${account.planId}」不存在，请重新选择计划`)
   return { ...script, name: `${script.name} · ${account.name}`, accountId: account.id, accountConfig: account.accountConfig, loginAccount: account.loginAccount,
     userScriptBefore: account.scriptBefore, userScriptAfter: account.scriptAfter,
-    args: [...script.args ?? [], ...account.args ?? []], tasks: (planTasks(plan as PlanTasks | undefined) as Script['tasks'] | undefined) ?? script.tasks,
+    args: [...script.args ?? [], ...account.args ?? []],
     ...accountTarget(script, account, id => store.get<Row & { platform?: string }>('games', id)?.platform) }
 }
 

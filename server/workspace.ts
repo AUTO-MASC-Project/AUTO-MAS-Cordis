@@ -1,6 +1,6 @@
 import type { Context } from 'cordis'
 import { isSealed } from './field-secrets.ts'
-import { proxyDay } from './run-policy.ts'
+import { defaultGameClock, gameDay, type GameClock } from './game-clock.ts'
 import { AdapterCatalog, optionalText, targetSupport, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
@@ -58,12 +58,14 @@ export const accountNotifyFields: Field[] = [
 const scriptSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '执行插件读取的路径和运行选项。' },
   { title: '关联设备', description: '运行时使用的模拟器、实例和游戏。' },
+  { title: '计划表', description: '按游戏日覆盖托管和账号设置，托管下所有账号都会使用。' },
   { title: '运行限制', description: '超时、重试和每日次数，留空沿用专项默认值。', collapsed: true },
 ]
 const accountSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '这个账号运行的内容，留空时继承托管配置。' },
   { title: '登录凭证', description: '切换账号所需的登录信息，已保存的密码不会回显。' },
   { title: '运行设备', description: '留空时继承托管配置。' },
+  { title: '计划表', description: '按游戏日覆盖设置，优先于托管和队列的计划。' },
   { title: '前后脚本', description: '每次运行前后执行的本机脚本。', collapsed: true },
   { title: '单独通知', description: '额外发给这个账号的运行结果通知。', collapsed: true },
 ]
@@ -162,6 +164,12 @@ function cloudOptions(spec: AdapterSpec | undefined): Component[] {
   return lines.length ? [{ type: 'text', title: '选项来自网络', text: `${lines.join('\n')}\n网络不可用时使用上次读取的结果，并在字段下提示选项可能不是最新。` }] : []
 }
 
+/** The plan select of the script and account editors (docs/contracts/plans.md §2.10). */
+function planField(clock: GameClock, scope: 'script' | 'account'): Field {
+  return { key: 'planId', label: '计划表', kind: 'select', source: 'plans.options', sourceBy: scope === 'script' ? 'adapter' : 'scriptId', section: '计划表',
+    hint: `按${clock.label}换日。留空表示不使用计划，在「计划」页面新建和编辑计划。` }
+}
+
 function runOptions(input: Input) {
   const overrides = input.overrides
   if (overrides !== undefined && (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))) throw new Error('运行覆盖必须是 JSON 对象')
@@ -177,16 +185,26 @@ export function workspace(ctx: Context) {
 
   async function listAccounts(input: Input) {
     const scriptId = optionalText(input.scriptId)
-    const [accounts, plans] = await Promise.all([
+    const [accounts, plans, owners] = await Promise.all([
       database.list<Account>('accounts', { where: scriptId ? { scriptId } : undefined }),
       database.list('plans', { fields: ['name'] }),
+      scriptId ? database.get<Script>('scripts', scriptId).then(script => script ? [script] : []) : database.list<Script>('scripts'),
     ])
     const names = new Map(plans.map(plan => [plan.id, plan.name]))
-    const today = proxyDay()
-    return sortByOrder(accounts).map(({ id, name, enabled, scriptId, planId, note, remainingDays, proxyDay: day, proxyCount, lastStatus, lastRunAt }) => (
-      { id, name, enabled: enabled !== false, scriptId, plan: planId && names.get(planId), note,
+    const scriptById = new Map(owners.map(script => [script.id, script]))
+    const now = new Date()
+    // 「今日代理」counts on each account's own game day.
+    const today = (account: Account) => {
+      const script = scriptById.get(account.scriptId)
+      try { return script ? scripts.plans.dayFor({ adapter: script.adapter, adapterConfig: script.adapterConfig, accountConfig: account.accountConfig }, now).date : gameDay(defaultGameClock, now).date }
+      catch { return gameDay(defaultGameClock, now).date }
+    }
+    return sortByOrder(accounts).map(account => {
+      const { id, name, enabled, scriptId, planId, note, remainingDays, proxyDay: day, proxyCount, lastStatus, lastRunAt } = account
+      return { id, name, enabled: enabled !== false, scriptId, plan: planId && names.get(planId), note,
         remaining: remainingDays == null || remainingDays < 0 ? '不限' : String(remainingDays),
-        proxied: day === today ? proxyCount ?? 0 : 0, lastStatus: lastStatus ?? '未知', lastRunAt }))
+        proxied: day === today(account) ? proxyCount ?? 0 : 0, lastStatus: lastStatus ?? '未知', lastRunAt }
+    })
   }
   const summary = (script: Script, accounts = scripts.listAccounts(script.id).length) => {
     const spec = adapters.get(script.adapter)
@@ -197,13 +215,11 @@ export function workspace(ctx: Context) {
       accounts }
   }
   const accountsColumns = [
-    { key: 'name', label: '账号备注' }, { key: 'note', label: '备注说明' }, { key: 'plan', label: '任务计划' },
+    { key: 'name', label: '账号备注' }, { key: 'note', label: '备注说明' }, { key: 'plan', label: '计划表' },
     { key: 'remaining', label: '剩余天数' }, { key: 'proxied', label: '今日代理' }, { key: 'lastStatus', label: '上次状态' }, { key: 'lastRunAt', label: '上次运行' },
     { key: 'enabled', label: '参与调度', toggle: 'accounts.toggle' },
   ]
 
-  ui.optionSource(ctx, 'accounts.plans', { cache: false, access: { capability: 'workspace.manage' },
-    resolve: async () => (await database.list('plans', { fields: ['name'] })).map(plan => ({ label: String(plan.name), value: plan.id })) })
   ui.scope(ctx, { id: 'scripts', path: '/scripts', view: 'builtin:scripts', title: '托管管理', icon: 'scripts', description: '管理各专项、执行配置和账号。',
     links: [{ label: '新建托管', href: '/scripts/new', primary: true }], components: [
       { type: 'table', title: '托管列表', query: 'scripts.list', columns: [
@@ -316,16 +332,18 @@ export function workspace(ctx: Context) {
     const spec = adapters.get(adapter)
     if (!spec) return undefined
     const runtime = runtimeFields(spec)
+    const plannable = scripts.plans.fields(adapter)
+    const plan = plannable.script.length || plannable.account.length ? [planField(scripts.plans.adapterClock(adapter, script), 'script')] : []
     const fields = [...inSection('基本信息', [...basic, ...runtime.filter(field => field.key === 'enabled')]), ...inSection('专项配置', spec.scriptFields),
-      ...inSection('关联设备', associations(ui, spec, script)), ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
+      ...inSection('关联设备', associations(ui, spec, script)), ...plan, ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
-      links: [{ label: '返回', href: parent }, ...spec.links ?? []],
+      links: [{ label: '返回', href: parent }, ...script?.planId ? [{ label: '编辑计划', href: `/plans/${script.planId}` }] : [], ...spec.links ?? []],
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', fields: markSaved(fields, script?.adapterConfig as Input ?? {}), sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec), ...(script ? { id: script.id } : {}) },
         initial: script ? initial({ ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
-          emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, targetClose: script.targetClose ?? followAdapterClose }, fields)
+          emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
       }])],
@@ -372,6 +390,10 @@ export function workspace(ctx: Context) {
         ? associations(ui, spec, account, 'account').map(field => field.key === 'emulatorId' ? { ...field, label: '账号单独使用的模拟器', hint: '留空时继承托管配置。托管使用桌面或云游戏时，选择模拟器后不再继承该游戏。' }
           : field.key === 'gameId' ? { ...field, label: '账号单独使用的游戏', hint: '留空时继承托管配置。选择桌面或云游戏时不再继承托管的模拟器。' } : field)
         : []
+      const plannable = scripts.plans.fields(script.adapter)
+      let clock = defaultGameClock
+      try { clock = scripts.plans.clockFor({ adapter: script.adapter, adapterConfig: script.adapterConfig, accountConfig: account?.accountConfig }) } catch { /* default */ }
+      const plan = plannable.script.length || plannable.account.length ? [planField(clock, 'account')] : []
       const fields: Field[] = [
         ...inSection('基本信息', [
           { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' },
@@ -379,9 +401,8 @@ export function workspace(ctx: Context) {
           { key: 'note', label: '备注说明', kind: 'textarea', maxLength: 500, hint: '仅用于自己查看，例如账号用途或到期时间。' },
           { key: 'enabled', label: '参与调度', kind: 'boolean', default: true },
         ]),
-        ...inSection('登录凭证', savedLoginField), ...inSection('专项配置', [...adapterFields,
-          ...(spec?.usesPlan ? [{ key: 'planId', label: '任务计划', kind: 'select' as const, source: 'accounts.plans' }] : [])]),
-        ...inSection('运行设备', deviceFields),
+        ...inSection('登录凭证', savedLoginField), ...inSection('专项配置', adapterFields),
+        ...inSection('运行设备', deviceFields), ...plan,
         ...inSection('前后脚本', [
           { key: 'scriptBefore', label: '任务前脚本', maxLength: 1000, hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
           { key: 'scriptAfter', label: '任务后脚本', maxLength: 1000, hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
@@ -389,6 +410,7 @@ export function workspace(ctx: Context) {
         ...inSection('单独通知', accountNotifyFields),
       ]
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
+        links: account?.planId ? [{ label: '编辑计划', href: `/plans/${account.planId}` }] : undefined,
         components: [{ type: 'form', title: '账号配置', action: 'accounts.create',
           fields: markSaved(fields, { ...account?.accountConfig as Input | undefined, notifyServerChan: account?.notifyServerChan }), sections: [...spec?.accountSections ?? [], ...accountSections],
           fixed: { scriptId: id, ...targetPlatforms(spec), ...(account ? { id: account.id } : {}) }, initial: account ? initial({

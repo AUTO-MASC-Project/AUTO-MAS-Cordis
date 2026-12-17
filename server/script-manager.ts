@@ -13,6 +13,7 @@ import { mumuIndex, selectedMumuInstance, type CloudProvider, type EmulatorProfi
 import { FieldError, fieldIssue, parseFields, visibleFields } from './fields.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 import { clearedSecrets, isSealed, isSecretField, type FieldSecrets } from './field-secrets.ts'
+import { PlanService } from './plans.ts'
 
 type ManagedScript = Script & { emulatorId?: string; gameId?: string; adapterConfig?: Input }
 type AssociationReader<T> = { get(id: string): (Partial<T> & { id: string; enabled?: boolean }) | undefined }
@@ -148,13 +149,27 @@ export class ScriptManager {
   private readonly database?: MasDatabase
 
   private readonly secrets?: FieldSecrets
+  /** Plans applied to every run snapshot (docs/contracts/plans.md §2.6). */
+  readonly plans: PlanService
 
-  constructor(store: Store, adapters: AdapterCatalog, associations: Associations = {}, database?: MasDatabase, secrets?: FieldSecrets) {
+  constructor(store: Store, adapters: AdapterCatalog, associations: Associations = {}, database?: MasDatabase, secrets?: FieldSecrets, plans?: PlanService) {
     this.store = store
     this.adapters = adapters
     this.associations = associations
     this.database = database
     this.secrets = secrets
+    this.plans = plans ?? new PlanService(store, adapters, { ui: () => associations.editors?.() })
+  }
+
+  /** The plan a script or account binds: empty is none, otherwise it must exist and belong to the adapter. */
+  private planId(input: Input, adapter: string, current: string | undefined) {
+    if (!Object.hasOwn(input, 'planId')) return current
+    const value = input.planId
+    if (value == null || value === '') return undefined
+    if (typeof value !== 'string') throw new FieldError('planId', '计划不存在或不属于该专项')
+    const plan = this.plans.get(value)
+    if (!plan || plan.adapter !== adapter) throw new FieldError('planId', '计划不存在或不属于该专项')
+    return value
   }
 
   private readonly editor = (name: string) => this.associations.editors?.()?.editorFor(name)
@@ -258,8 +273,9 @@ export class ScriptManager {
     const gameId = offered.game ? this.linkedId(input, 'gameId', existing?.gameId, this.associations.games?.(), '游戏') : undefined
     this.checkSelection(spec, emulatorId, gameId)
     const close = !offered.close ? undefined : Object.hasOwn(input, 'targetClose') ? targetClose(input.targetClose) : existing?.targetClose
+    const planId = this.planId(input, adapter, existing?.adapter === adapter ? existing.planId : undefined)
     const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds, runTimesLimit, runIdleMinutes, proxyTimesLimit,
-      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId, targetClose: close }
+      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId, targetClose: close, planId }
     // An imported AUTO-MAS record is converted once. After it is saved for a real adapter only the new configuration remains.
     if (adapter !== 'legacy') delete (script as { legacy?: unknown }).legacy
     if (this.database) return this.database.transaction(async tx => {
@@ -325,18 +341,15 @@ export class ScriptManager {
     const shared = { ...account, id, scriptId, name, loginAccount, enabled, note, remainingDays, scriptBefore, scriptAfter,
       notifyEnabled, notifyEmail, notifyServerChan, notifyWebhook }
     const spec = this.adapters.get(script.adapter)
-    const planId = spec?.usesPlan ? optionalText(input.planId) : ''
-    const plan = planId ? this.store.get('plans', planId) : undefined
+    const planId = this.planId(input, script.adapter, account?.planId)
     const persist = (row: Account) => this.database ? this.database.transaction(async tx => {
       if (JSON.stringify(await tx.get('scripts', scriptId)) !== JSON.stringify(script) ||
-          JSON.stringify(await tx.get('accounts', id)) !== JSON.stringify(account) ||
-          planId && JSON.stringify(await tx.get('plans', planId)) !== JSON.stringify(plan)) {
-        throw new Error('托管、账号或计划已变化，请重新加载后保存')
+          JSON.stringify(await tx.get('accounts', id)) !== JSON.stringify(account)) {
+        throw new Error('托管或账号已变化，请重新加载后保存')
       }
       return tx.put('accounts', row)
     }) : this.store.put('accounts', row)
-    if (!spec) return persist(shared)
-    if (planId && !plan) throw new Error('任务计划不存在')
+    if (!spec) return persist({ ...shared, planId })
     const accountFields = spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? []
     await this.checkSourced(accountFields, input, { ...input, scriptId, ...account ? { accountId: id } : {} }, account?.accountConfig)
     const accountConfig = await this.sealFields(accountFields, parseFields(accountFields, input, { context: { ...input, scriptId }, editor: this.editor }),
@@ -359,7 +372,6 @@ export class ScriptManager {
         ?? mumuIndex(emulator?.instanceIndex)
       if (emulatorInstance === undefined) throw new Error('请选择账号使用的模拟器实例')
     }
-    const configuredScript = plan?.tasks !== undefined ? { ...script, tasks: plan.tasks } : script
     const save = (config: Input) => {
       const args = script.adapter === 'general' ? textList(config.args) : []
       const row: Account & { legacy?: unknown } = { ...shared, args, planId, accountConfig: config, emulatorId, emulatorInstance, gameId }
@@ -368,17 +380,16 @@ export class ScriptManager {
     }
     const saveIfUnchanged = (config: Input) => {
       if (this.database) return save(config)
-      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(id)) !== JSON.stringify(account) ||
-          (planId && JSON.stringify(this.store.get('plans', planId)) !== JSON.stringify(plan))) {
-        throw new Error('托管、账号或计划已变化，请重新加载后保存')
+      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(id)) !== JSON.stringify(account)) {
+        throw new Error('托管或账号已变化，请重新加载后保存')
       }
       return save(config)
     }
-    if (spec.prepareAccount) return spec.prepareAccount(configuredScript, accountConfig, record(account?.accountConfig) ? account.accountConfig : undefined).then(async config => {
-      await spec.validateAccount?.(configuredScript, config)
+    if (spec.prepareAccount) return spec.prepareAccount(script, accountConfig, record(account?.accountConfig) ? account.accountConfig : undefined).then(async config => {
+      await spec.validateAccount?.(script, config)
       return saveIfUnchanged(config)
     })
-    const validation = spec.validateAccount?.(configuredScript, accountConfig)
+    const validation = spec.validateAccount?.(script, accountConfig)
     return validation ? validation.then(() => saveIfUnchanged(accountConfig)) : save(accountConfig)
   }
 
@@ -421,8 +432,6 @@ export class ScriptManager {
       if (!fields.some(item => item.key === key)) throw new Error('包含不可编辑的业务参数')
     }
     if (!Object.keys(values).length) return
-    const plan = account.planId ? this.store.get('plans', account.planId) : undefined
-    const configuredScript = plan?.tasks !== undefined ? { ...script, tasks: plan.tasks } : script
     const previous = record(account.accountConfig) ? account.accountConfig : {}
     const updated = { ...previous }
     for (const field of fields) {
@@ -444,13 +453,12 @@ export class ScriptManager {
       if (Object.hasOwn(parsed, key)) updated[key] = parsed[key]
       else delete updated[key]
     }
-    const config = spec.prepareAccount ? await spec.prepareAccount(configuredScript, updated, previous) : updated
-    await spec.validateAccount?.(configuredScript, config)
+    const config = spec.prepareAccount ? await spec.prepareAccount(script, updated, previous) : updated
+    await spec.validateAccount?.(script, config)
     this.store.transaction(() => {
       authorize()
-      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(accountId)) !== JSON.stringify(account) ||
-          (account.planId && JSON.stringify(this.store.get('plans', account.planId)) !== JSON.stringify(plan))) {
-        throw new Error('托管、账号或计划已变化，请重新加载后保存')
+      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(accountId)) !== JSON.stringify(account)) {
+        throw new Error('托管或账号已变化，请重新加载后保存')
       }
       this.store.put<Account>('accounts', { ...account, accountConfig: config })
     })
@@ -578,14 +586,21 @@ export class ScriptManager {
       script = { ...script, ...runtime, adapterConfig }
     }
     const snapshot = accountId ? this.forAccount(script, accountId) : script
-    if (script.adapterConfig && Object.hasOwn(patch, 'tasks')) snapshot.tasks = script.adapterConfig.tasks
-    return structuredClone({ ...snapshot, ...params })
+    // Plans never replace what the user overrode for this run.
+    const runOverrides = Object.keys(patch)
+    return structuredClone({ ...snapshot, ...params, ...runOverrides.length ? { runOverrides } : {} })
   }
 
-  /** The run snapshot: the selection resolved into `script.target` against the adapter's declaration (docs/contracts/targets.md §2.4). */
-  prepareRun(script: Script): Script {
+  /**
+   * The run snapshot: today's plans merged in (docs/contracts/plans.md §2.6), then the selection resolved into `script.target`
+   * against the adapter's declaration (docs/contracts/targets.md §2.4).
+   */
+  prepareRun(script: Script, now = new Date()): Script {
     const snapshot = structuredClone(script)
     delete snapshot.target
+    delete snapshot.day
+    delete snapshot.plan
+    this.plans.apply(snapshot, now)
     const targets = adapterTargets(this.adapters.get(snapshot.adapter))
     const emulatorId = optionalText(snapshot.emulatorId)
     const gameId = optionalText(snapshot.gameId)
@@ -688,15 +703,19 @@ export class ScriptManager {
 
 export function createScriptManagerFeature(): Feature {
   return { id: 'script-manager', name: '脚本管理服务', description: '提供托管、账号和执行快照', required: true, component: {
-    inject: ['mas.storage-core', 'mas.database', 'mas.field-secrets'], provide: ['mas.scripts', 'mas.adapters'],
+    inject: ['mas.storage-core', 'mas.database', 'mas.field-secrets'], provide: ['mas.scripts', 'mas.adapters', 'mas.plans'],
     apply(ctx: Context) {
       const adapters = new AdapterCatalog()
+      const store = ctx.get('mas.storage-core') as Store
+      const editors = () => ctx.get('mas.ui') as UiRegistry | undefined
+      const plans = new PlanService(store, adapters, { ui: editors })
       ctx.provide('mas.adapters', adapters)
-      ctx.provide('mas.scripts', new ScriptManager(ctx.get('mas.storage-core') as Store, adapters, {
+      ctx.provide('mas.plans', plans)
+      ctx.provide('mas.scripts', new ScriptManager(store, adapters, {
         emulators: () => ctx.get('mas.emulators') as AssociationReader<EmulatorProfile> | undefined,
         games: () => ctx.get('mas.games') as GameReader | undefined,
-        editors: () => ctx.get('mas.ui') as UiRegistry | undefined,
-      }, ctx.get('mas.database') as MasDatabase, ctx.get('mas.field-secrets') as FieldSecrets))
+        editors,
+      }, ctx.get('mas.database') as MasDatabase, ctx.get('mas.field-secrets') as FieldSecrets, plans))
     },
   } }
 }

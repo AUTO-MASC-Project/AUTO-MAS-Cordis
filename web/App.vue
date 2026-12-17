@@ -14,7 +14,7 @@ import ThemeIcon from './ThemeIcon.vue'
 import WorkspaceWallpaper from './WorkspaceWallpaper.vue'
 import WidgetSection from './WidgetSection.vue'
 import { pageIcon } from './icons'
-import { internalHref, internalUrl, pageHref } from './navigation'
+import { internalHref, internalUrl, mayLeavePage, pageHref } from './navigation'
 import { pluginViews } from './plugin-views'
 import { applyTheme, isAppearanceSnapshot, resolveTheme, themeAsset, wallpaperLayer, type AppearanceSnapshot, type ThemePreview } from './theme'
 
@@ -263,8 +263,20 @@ function entryDepth() {
 const historyDepth = ref(entryDepth())
 
 function goBack() {
-  if (historyDepth.value > 0) window.history.back()
+  if (historyDepth.value > 0) {
+    if (mayLeavePage()) window.history.back()
+  }
   else if (parentPage.value) navigate(pageHref(parentPage.value))
+}
+
+/** Browser back / forward: a page with unsaved changes may keep the user, which puts the left entry back. */
+function changeHistory() {
+  const updated = new URL(window.location.href)
+  if (updated.pathname !== location.value.pathname && !mayLeavePage()) {
+    window.history.pushState({ masDepth: historyDepth.value }, '', location.value.href)
+    return
+  }
+  changeLocation()
 }
 
 function changeLocation() {
@@ -293,6 +305,7 @@ function navigate(href: string) {
   if (!target) return
   mobileNav.value = false
   if (target.href === location.value.href) return
+  if (target.pathname !== location.value.pathname && !mayLeavePage()) return
   window.history.pushState({ masDepth: historyDepth.value + 1 }, '', target.href)
   changeLocation()
 }
@@ -673,7 +686,7 @@ onMounted(() => {
   tableLayout.addEventListener('change', changeTableLayout)
   systemColor.addEventListener('change', changeSystemColor)
   window.addEventListener('hashchange', changeLocation)
-  window.addEventListener('popstate', changeLocation)
+  window.addEventListener('popstate', changeHistory)
   window.addEventListener('keydown', closeMenu)
   window.addEventListener('cordis-auth-required', requireLogin)
   window.addEventListener('focus', retryEvents)
@@ -687,7 +700,7 @@ onUnmounted(() => {
   tableLayout.removeEventListener('change', changeTableLayout)
   systemColor.removeEventListener('change', changeSystemColor)
   window.removeEventListener('hashchange', changeLocation)
-  window.removeEventListener('popstate', changeLocation)
+  window.removeEventListener('popstate', changeHistory)
   window.removeEventListener('keydown', closeMenu)
   window.removeEventListener('cordis-auth-required', requireLogin)
   window.removeEventListener('focus', retryEvents)

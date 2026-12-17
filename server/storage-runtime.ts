@@ -5,8 +5,8 @@ import { Store, type RunHistoryFilter, type StoreBridge } from './storage.ts'
 import type { PackageRelease } from './plugin-releases.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import { stageStorageTransaction } from './storage-transaction.ts'
-import { queueScriptReference } from './queue-config.ts'
-import { accountPlanReference } from './execution.ts'
+import { queuePlanReference, queueScriptReference } from './queue-config.ts'
+import { accountPlanReference, scriptPlanReference } from './execution.ts'
 import type { StorageCommand, StorageReply, StorageRequest } from './storage-transport.ts'
 
 const requestTimeout = 30_000
@@ -178,8 +178,9 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
   // Install core schemas on upgrade even when the owning features are disabled.
   const orm = new MasDatabase(connection)
   try {
-    await orm.registerModel('queues', { fields: {}, references: [queueScriptReference] })
+    await orm.registerModel('queues', { fields: {}, references: [queueScriptReference, queuePlanReference] })
     await orm.registerModel('accounts', { fields: {}, references: [accountPlanReference] })
+    await orm.registerModel('scripts', { fields: {}, references: [scriptPlanReference] })
   } catch (error) {
     await connection.close()
     throw error

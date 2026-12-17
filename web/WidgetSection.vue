@@ -1,26 +1,23 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowRight, ArrowUp, Download, Files, Refresh, Tickets } from '@element-plus/icons-vue'
+import { ArrowRight, Download, Files, Refresh, Tickets } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { act, ApiError, errorMessage, query } from './api'
+import FieldInput from './FieldInput.vue'
 import type { Field, FieldValue, RowAction, TableColumn, Widget } from './api'
 import { fieldIssue, fieldKinds, formIssues, visibleFields as shownFields } from '../server/fields'
-import { currentValues as selectedScalars, displayOptions, optionHints, useOptionSources } from './field-options'
-import FieldOptionSelect from './FieldOptionSelect.vue'
+import { currentValues as selectedScalars, useOptionSources, type FormValue } from './field-options'
 import { desktop } from './desktop'
 import { tr } from './locale'
 import { metricIcon } from './icons'
 import { expandHref, internalHref } from './navigation'
 import RowActionButtons from './RowActionButtons.vue'
-import PathPicker from './PathPicker.vue'
 import LogViewer from './LogViewer.vue'
-import PluginFieldEditor from './PluginFieldEditor.vue'
 import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
 const SettingsPluginConfig = defineAsyncComponent(() => import('./SettingsPluginConfig.vue'))
 
 type Row = Record<string, unknown>
-type FormValue = FieldValue | FieldValue[] | null | undefined
 
 const props = defineProps<{ widget: Widget; refresh: number; compactTables: boolean; appearancePreference?: ThemePreference }>()
 const emit = defineEmits<{
@@ -45,14 +42,14 @@ const values = reactive<Record<string, FormValue>>(Object.create(null))
 // Option source results per field key (docs/contracts/options.md §2.7).
 const sources = useOptionSources()
 const refreshingOptions = ref(false)
-const jsonMode = reactive<Record<string, boolean>>({})
 const objectValid = reactive<Record<string, boolean>>({})
 // Saved credentials the user asked to drop on the next save. The host never sends their values back.
 const clearingSecrets = reactive(new Set<string>())
 const fieldErrors = reactive<Record<string, string>>({})
-const readingFiles = reactive<Record<string, File>>({})
-const canSubmit = computed(() => !Object.keys(readingFiles).length && dependentSourcesReady.value && visibleFields.value.every(field =>
-  field.kind !== 'json-object' || !useSchema(field) || objectValid[field.key] !== false))
+const readingFiles = reactive<Record<string, true>>({})
+// Only shown fields count: a field hidden while it reads a file can no longer report that it finished.
+const canSubmit = computed(() => !visibleFields.value.some(field => readingFiles[field.key]) && dependentSourcesReady.value && visibleFields.value.every(field =>
+  field.kind !== 'json-object' || objectValid[field.key] !== false))
 const schemaDraft = ref(props.widget.initialValue)
 const schemaEdited = ref(false)
 const schemaValid = ref(true)
@@ -74,6 +71,10 @@ const formContext = computed(() => ({ ...props.widget.initial, ...props.widget.f
 const currentValues = computed(() => Object.fromEntries((props.widget.fields ?? []).map(field => [field.key, fieldValue(field)])))
 const applicableFields = computed(() => shownFields(props.widget.fields ?? [], currentValues.value, formContext.value))
 const visibleFields = computed(() => applicableFields.value.filter(field => sources.results[field.key]?.applicable !== false))
+watch(visibleFields, fields => {
+  const shown = new Set(fields.map(field => field.key))
+  for (const key of Object.keys(readingFiles)) if (!shown.has(key)) delete readingFiles[key]
+})
 type FieldGroup = { id: string; title?: string; description?: string; fields: Field[] }
 // Sections follow the first field that names them; `widget.sections` only adds descriptions. Unsectioned fields stay first.
 const fieldGroups = computed<FieldGroup[]>(() => {
@@ -266,28 +267,19 @@ function cancelThemePreview() {
   emit('themePreview', undefined)
 }
 
-function inputText(field: Field) {
-  return fieldValue(field)?.toString() ?? ''
+function setFieldError(field: Field, message: string | undefined) {
+  if (message) fieldErrors[field.key] = message
+  else delete fieldErrors[field.key]
 }
 
-function inputNumber(field: Field) {
-  const value = fieldValue(field)
-  return typeof value === 'number' ? value : null
+function setBusy(field: Field, busy: boolean) {
+  if (busy) readingFiles[field.key] = true
+  else delete readingFiles[field.key]
 }
 
-function selectValue(field: Field) {
-  if (field.kind === 'multiselect') return orderedSelection(field)
-  const value = fieldValue(field)
-  return isFieldValue(value) ? value : undefined
-}
-
-function orderedSelection(field: Field) {
-  const value = fieldValue(field)
-  return Array.isArray(value) ? value : []
-}
-
-function optionsFor(field: Field) {
-  return displayOptions(field, sources.results[field.key], fieldValue(field))
+function setClearing(field: Field, clearing: boolean) {
+  if (clearing) clearingSecrets.add(field.key)
+  else clearingSecrets.delete(field.key)
 }
 
 /** What a sourced field submits to its option source: its inputs and the form's script and account. */
@@ -308,101 +300,6 @@ async function refreshOptions() {
   if (refreshingOptions.value) return
   refreshingOptions.value = true
   try { await loadSources({ refresh: true }) } finally { refreshingOptions.value = false }
-}
-
-function objectValue(field: Field) {
-  const source = inputText(field).trim()
-  if (!source) return {}
-  try {
-    const value: unknown = JSON.parse(source)
-    return isRecord(value) ? value : undefined
-  } catch { return undefined }
-}
-
-function fieldSchema(field: Field) {
-  const schema = sources.results[field.key]?.schema
-  return schema?.type === 'object' ? schema : undefined
-}
-
-function hasSchema(field: Field) {
-  return Object.keys(fieldSchema(field)?.dict ?? {}).length > 0 && objectValue(field) !== undefined
-}
-
-function useSchema(field: Field) {
-  return !jsonMode[field.key] && hasSchema(field) ? fieldSchema(field) : undefined
-}
-
-function moveSelection(field: Field, index: number, direction: number) {
-  const selected = [...orderedSelection(field)]
-  const next = index + direction
-  if (next < 0 || next >= selected.length) return
-  const [value] = selected.splice(index, 1)
-  selected.splice(next, 0, value)
-  setField(field, selected)
-}
-
-const uploadProgress = reactive<Record<string, number>>({})
-const uploadedNames = reactive<Record<string, string>>({})
-
-// Sends the file to the field's upload action in base64 pieces and keeps the token the action returns as the value.
-async function uploadFile(field: Field, event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  setField(field, undefined)
-  delete readingFiles[field.key]
-  delete uploadedNames[field.key]
-  delete fieldErrors[field.key]
-  if (!file || !field.upload) return
-  readingFiles[field.key] = file
-  uploadProgress[field.key] = 0
-  try {
-    if (field.maxBytes && file.size > field.maxBytes) throw new Error(`文件大小不能超过 ${Math.floor(field.maxBytes / 1024 / 1024)} MiB`)
-    const step = 2 * 1024 * 1024
-    let uploadId: string | undefined
-    for (let offset = 0; offset < file.size || offset === 0; offset += step) {
-      const bytes = new Uint8Array(await file.slice(offset, offset + step).arrayBuffer())
-      let binary = ''
-      for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-      const result = await act(field.upload, { uploadId, name: file.name, size: file.size, offset, data: btoa(binary) }) as { uploadId?: unknown } | undefined
-      if (readingFiles[field.key] !== file) return
-      if (typeof result?.uploadId !== 'string') throw new Error('上传未被接受')
-      uploadId = result.uploadId
-      uploadProgress[field.key] = Math.min(1, (offset + bytes.length) / Math.max(1, file.size))
-    }
-    setField(field, uploadId)
-    uploadedNames[field.key] = file.name
-  } catch (cause) {
-    if (readingFiles[field.key] !== file) return
-    fieldErrors[field.key] = errorMessage(cause)
-    input.value = ''
-  } finally {
-    if (readingFiles[field.key] === file) delete readingFiles[field.key]
-  }
-}
-
-async function readFile(field: Field, event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  setField(field, undefined)
-  delete readingFiles[field.key]
-  if (!file) return
-  readingFiles[field.key] = file
-  try {
-    if (file.size > 8 * 1024 * 1024) throw new Error('文件大小不能超过 8 MiB')
-    const contents = field.kind === 'archive' ? await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result).split(',', 2)[1] ?? '')
-      reader.onerror = () => reject(reader.error ?? new Error('无法读取插件归档'))
-      reader.readAsDataURL(file)
-    }) : JSON.stringify(JSON.parse(await file.text()))
-    if (readingFiles[field.key] === file) setField(field, contents)
-  } catch (cause) {
-    if (readingFiles[field.key] !== file) return
-    fieldErrors[field.key] = cause instanceof SyntaxError ? '请选择有效的 JSON 文件' : (cause as Error).message
-    input.value = ''
-  } finally {
-    if (readingFiles[field.key] === file) delete readingFiles[field.key]
-  }
 }
 
 async function saveDownload() {
@@ -638,54 +535,13 @@ onUnmounted(() => {
       <div v-show="sectionOpen(group)" class="form-fields">
         <el-form-item v-for="field in group.fields" :key="field.key" :label="tr(field.label)" :required="field.required" :error="fieldErrors[field.key]"
           :class="{ 'form-field-wide': field.editorModule || fieldKinds[field.kind ?? 'text']?.wide }">
-          <PluginFieldEditor v-if="field.editorModule" :key="field.editorModule" :entry="field.editorModule"
+          <FieldInput :field="field" :model-value="fieldValue(field)" :stored="storedValue(field)" :result="sources.results[field.key]"
+            :loading="Boolean(sources.loading[field.key])" :clearable="!field.required"
             :script-id="sourceText('scriptId') ?? (widget.action === 'scripts.create' ? sourceText('id') : undefined)"
             :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
-            :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)" :inputs="editorInputs(field)"
-            @change="setField(field, $event)" />
-          <template v-else-if="field.kind === 'select' || field.kind === 'multiselect'">
-            <FieldOptionSelect :field="field" :model-value="selectValue(field)" :stored="storedValue(field)" :result="sources.results[field.key]" :clearable="!field.required"
-              :loading="Boolean(field.source && sources.loading[field.key])" @update:model-value="setField(field, $event)" />
-            <ol v-if="field.kind === 'multiselect' && field.ordered !== false && orderedSelection(field).length" class="ordered-selection">
-              <li v-for="(value, index) in orderedSelection(field)" :key="`${typeof value}:${value}`">
-                <span>{{ optionsFor(field).find(option => option.value === value)?.label ?? value }}</span>
-                <el-button :icon="ArrowUp" size="small" :disabled="index === 0" :aria-label="`上移第 ${index + 1} 项`" @click="moveSelection(field, index, -1)" />
-                <el-button :icon="ArrowDown" size="small" :disabled="index === orderedSelection(field).length - 1" :aria-label="`下移第 ${index + 1} 项`" @click="moveSelection(field, index, 1)" />
-              </li>
-            </ol>
-          </template>
-          <template v-else-if="field.kind === 'json-object'">
-            <SchemaEditor v-if="useSchema(field)" :schema="useSchema(field)!" :model-value="objectValue(field)"
-              @update:model-value="setField(field, JSON.stringify($event, null, 2))" @validity="objectValid[field.key] = $event" />
-            <el-input v-else type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
-            <el-button v-if="hasSchema(field)" size="small" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
-            <p v-for="hint in optionHints(field, sources.results[field.key], undefined)" :key="hint" class="field-hint field-option-hint" role="status">{{ hint }}</p>
-          </template>
-          <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" :min="field.min" :max="field.max" :step="field.step"
-            controls-position="right" @update:model-value="setField(field, $event)" />
-          <el-input v-else-if="field.kind === 'json'" type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
-          <el-switch v-else-if="field.kind === 'boolean'" :model-value="fieldValue(field) === true" @update:model-value="setField(field, $event)" />
-          <input v-else-if="field.kind === 'file' || field.kind === 'archive'" type="file" class="file-input" :aria-label="field.label"
-            :accept="field.kind === 'archive' ? '.tgz,application/gzip' : '.json,application/json'" @change="readFile(field, $event)" />
-          <div v-else-if="field.kind === 'upload'" class="upload-field">
-            <input type="file" class="file-input" :aria-label="field.label" :accept="field.accept" @change="uploadFile(field, $event)" />
-            <span v-if="readingFiles[field.key]" class="upload-state" role="status">{{ tr('正在上传') }} {{ Math.round((uploadProgress[field.key] ?? 0) * 100) }}%</span>
-            <span v-else-if="uploadedNames[field.key]" class="upload-state">{{ tr('已上传') }} {{ uploadedNames[field.key] }}</span>
-          </div>
-          <div v-else-if="field.kind === 'color'" class="color-field">
-            <input type="color" :aria-label="field.label" :value="inputText(field) || '#4f5bd5'" @input="setField(field, ($event.target as HTMLInputElement).value)" />
-            <el-input :model-value="inputText(field)" placeholder="#RRGGBB" clearable @update:model-value="setField(field, $event)" />
-          </div>
-          <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="inputText(field)" :label="field.label" :directory="field.directory" @update:model-value="setField(field, $event)" />
-          <div v-else-if="field.kind === 'password' && field.saved" class="secret-field">
-            <el-input :model-value="inputText(field)" type="password" show-password :disabled="clearingSecrets.has(field.key)"
-              :placeholder="clearingSecrets.has(field.key) ? tr('保存后清除') : tr('已保存，留空保持不变')" @update:model-value="setField(field, $event)" />
-            <el-button v-if="clearingSecrets.has(field.key)" link type="primary" @click="clearingSecrets.delete(field.key)">{{ tr('撤销') }}</el-button>
-            <el-button v-else link type="danger" @click="setField(field, ''); clearingSecrets.add(field.key)">{{ tr('清除') }}</el-button>
-          </div>
-          <el-input v-else :model-value="inputText(field)" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
-            :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" :maxlength="field.maxLength"
-            @update:model-value="setField(field, $event)" />
+            :business-only="widget.action === 'hosted-access.save-account'" :inputs="editorInputs(field)" :clearing="clearingSecrets.has(field.key)"
+            @update:model-value="setField(field, $event)" @error="setFieldError(field, $event)" @busy="setBusy(field, $event)"
+            @validity="objectValid[field.key] = $event" @clearing="setClearing(field, $event)" />
           <p v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</p>
         </el-form-item>
       </div>

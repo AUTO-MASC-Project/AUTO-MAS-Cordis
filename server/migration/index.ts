@@ -255,6 +255,8 @@ export async function previewMigration(path: string, options: { includeHistory?:
 
 export function migrationBackup(preview: MigrationPreview, options: { includeHistory?: boolean } = {}) {
   const metadataOnly = (rows: LegacyRecord[]) => rows.map(row => {
+    // Converted plans carry no legacy record.
+    if (row.legacy === undefined) return row
     const legacy = { ...record(row.legacy) }
     delete legacy.config
     return { ...row, legacy }

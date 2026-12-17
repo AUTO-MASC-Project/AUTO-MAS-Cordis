@@ -28,3 +28,18 @@ export function expandHref(href: string, values: Record<string, unknown>) {
   })
   return missing ? undefined : internalHref(expanded)
 }
+
+// Pages with unsaved changes register a guard; the console asks it before leaving the page in any way it controls.
+const leaveGuards = new Set<() => boolean>()
+
+/** Registers a guard that returns false to stay on the page. Returns the function that removes it. */
+export function registerLeaveGuard(guard: () => boolean) {
+  leaveGuards.add(guard)
+  return () => { leaveGuards.delete(guard) }
+}
+
+/** Whether every registered guard lets the user leave the current page. */
+export function mayLeavePage() {
+  for (const guard of leaveGuards) if (!guard()) return false
+  return true
+}

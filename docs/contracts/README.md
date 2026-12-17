@@ -1,6 +1,6 @@
 # 专项适配契约体系（总纲与路线图）
 
-> 状态：P0–P5 已实现；其余分册待写。
+> 状态：P0–P6 已实现；其余分册待写。
 > 现状数据来自 2026-12-15 对 server/、web/ 与 external/plugin-* 最新代码的审计。
 
 ## 0. 原则：尽量契约，允许例外
@@ -51,7 +51,7 @@ export type AdapterSpec = {
 | C4 通知 | notifications.md（待写） | 专项通知目录、用户级开关、通知中心 | 待写 |
 | C5 凭据 | [credentials.md](credentials.md) | 密码类字段的密封、运行时取用、日志脱敏、跨插件账号 | 已实现 |
 | C6 选项源 | [options.md](options.md) | 下拉框的选项从脚本本地资源或云端读取，带缓存、兜底、过期提示和存量值校验 | 已实现 |
-| C7 计划表 | plans.md（待写） | MASC 统一的"按天变化"计划，由专项翻译成各脚本的配置 | 待写 |
+| C7 计划表 | [plans.md](plans.md) | MASC 统一的"按天变化"计划，由专项翻译成各脚本的配置 | 已实现 |
 
 工作流节点契约（[../workflow-node-contract.md](../workflow-node-contract.md)）不属于专项，保持独立，但 C2 的字段模型要和它对齐。
 
