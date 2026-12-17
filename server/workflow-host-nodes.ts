@@ -1,5 +1,6 @@
 import type { AccessPrincipal } from './access.ts'
 import type { DatabaseQuery, MasDatabase } from './database.ts'
+import { isSealed } from './field-secrets.ts'
 import { Schema, type SchemaNode } from './schema.ts'
 import type { Row } from './storage.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
@@ -86,9 +87,10 @@ function collectionOf(config: unknown, input: unknown) {
   return named.trim()
 }
 
-/** Replaces credentials at any depth. `secret` knows the field names that adapters declare as passwords. */
+/** Replaces credentials at any depth: sealed values, and keys `secret` names (field names that adapters declare as passwords). */
 export function maskRecord(value: unknown, secret: (key: string) => boolean): unknown {
   if (Array.isArray(value)) return value.map(item => maskRecord(item, secret))
+  if (isSealed(value)) return maskedValue
   if (!isRecord(value)) return value
   return Object.fromEntries(Object.entries(value).map(([key, item]) =>
     [key, secret(key) && item !== undefined && item !== null && item !== '' ? maskedValue : maskRecord(item, secret)]))
@@ -101,11 +103,12 @@ export function unmaskRecord(draft: unknown, stored: unknown, secret: (key: stri
   const previous = isRecord(stored) ? stored : {}
   const result: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(draft)) {
-    if (!secret(key)) result[key] = unmaskRecord(item, previous[key], secret)
+    // A sealed value reads as masked, so it can only come back as it is stored.
+    if (!secret(key) && !isSealed(previous[key])) result[key] = unmaskRecord(item, previous[key], secret)
     else if (Object.hasOwn(previous, key)) result[key] = previous[key]
   }
-  // A credential the draft left out stays as well.
-  for (const [key, item] of Object.entries(previous)) if (secret(key) && !Object.hasOwn(result, key)) result[key] = item
+  // A credential the draft left out stays as well, including sealed values under keys that are not credential names.
+  for (const [key, item] of Object.entries(previous)) if ((secret(key) || isSealed(item)) && !Object.hasOwn(result, key)) result[key] = item
   return result
 }
 

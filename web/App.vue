@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, Bell, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { shortBuiltinPackageName } from '../server/builtin-sources'
-import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
+import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, query, signOut } from './api'
 import type { AuthStatus, Page } from './api'
 import SettingsTabs from './SettingsTabs.vue'
 import SetupAdmin from './plugin-pages/SetupAdmin.vue'
 import ConsoleLanguage from './ConsoleLanguage.vue'
-import { consoleLocale, loadDesktopLocale, tr } from './locale'
+import { consoleLocale, loadDesktopLocale, tr, trf } from './locale'
 import { desktop } from './desktop'
 import ThemeIcon from './ThemeIcon.vue'
 import WorkspaceWallpaper from './WorkspaceWallpaper.vue'
@@ -138,6 +138,22 @@ const headerThemeIcons = computed(() => {
 })
 const online = computed(() => delegated.value ? serviceAvailable.value : connected.value)
 const connectionText = computed(() => tr(online.value ? '服务已连接' : '服务未连接'))
+/** The notification center's bell: shown while its inbox page is available, refreshed with every page refresh. */
+const hasInbox = computed(() => pages.value.some(page => page.id === 'notification-inbox'))
+const unreadNotices = ref(0)
+const bellText = computed(() => unreadNotices.value ? trf('通知中心（{count} 条未读）', { count: String(unreadNotices.value) }) : tr('通知中心'))
+let unreadRequest = 0
+async function loadUnread() {
+  const current = ++unreadRequest
+  if (!hasInbox.value) {
+    unreadNotices.value = 0
+    return
+  }
+  try {
+    const counts = await query('notification-center.unread') as { unread?: number } | null
+    if (current === unreadRequest) unreadNotices.value = typeof counts?.unread === 'number' ? counts.unread : 0
+  } catch { /* Keep the last count; the next refresh tries again. */ }
+}
 
 let pageRequest: AbortController | undefined
 let socket: WebSocket | undefined
@@ -713,6 +729,8 @@ onUnmounted(() => {
 })
 
 watch(() => location.value.href, () => { themePreview.value = undefined }, { flush: 'sync' })
+// Every 'changed' event reloads the pages through refreshSoon, which bumps refreshVersion.
+watch([refreshVersion, hasInbox], () => { void loadUnread() })
 watch(theme, applyTheme, { immediate: true, flush: 'sync' })
 watch(() => asset('brand.favicon'), (source, _, onCleanup) => {
   if (!source || !themeIconLink) {
@@ -851,6 +869,9 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
               {{ tr(link.label) }}
             </el-button>
           </div>
+          <el-badge v-if="hasInbox" class="notice-bell" :value="unreadNotices" :max="99" :hidden="!unreadNotices">
+            <el-button tag="a" href="/notification-center" circle text :icon="Bell" :aria-label="bellText" :title="bellText" />
+          </el-badge>
           <span class="status-dot" role="status" :class="{ online }" :aria-label="connectionText" :title="connectionText" />
           <el-button v-if="guest" class="logout-button" :icon="Lock" @click="lockConsole">{{ tr('登录') }}</el-button>
           <el-button v-else-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"

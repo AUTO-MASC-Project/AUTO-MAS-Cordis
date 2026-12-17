@@ -1,0 +1,309 @@
+<script setup lang="ts">
+/**
+ * Notification rules (docs/contracts/notifications.md §2.6, §2.9): a matrix of notice kinds × channels filling the content
+ * area, with the explanation and pruning in a right sidebar that starts collapsed.
+ */
+import { Expand, Fold } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
+import { act, errorMessage, query, type Page } from '../api'
+import { tr, trf } from '../locale'
+import { registerLeaveGuard } from '../navigation'
+
+type Level = 'info' | 'success' | 'warning' | 'error'
+type Route = { enabled: boolean; minLevel: Level; overrides: Record<string, 'always' | 'never'>; queueDigest: boolean }
+type Rules = { kinds: Record<string, boolean>; channels: Record<string, Route> }
+type Kind = { kind: string; key: string; source: string; sourceLabel: string; title: string; level: Level; description?: string; enabled?: boolean }
+type Channel = { id: string; label: string; capabilities: { format: string; images?: boolean }; recipient?: { label: string; secret?: boolean; placeholder?: string }
+  unavailable?: string; last?: { time: string; status: string; error?: string } }
+type State = { rules: Rules; kinds: Kind[]; channels: Channel[]; defaultRoute: Route; stale: { kinds: string[]; channels: string[] } }
+
+const props = defineProps<{ page: Page; refresh: number }>()
+const emit = defineEmits<{ changed: []; navigate: [path: string] }>()
+
+const state = shallowRef<State>()
+const draft = ref<Rules>()
+const saved = ref('')
+const loadError = ref('')
+const saving = ref(false)
+const sidebar = ref(false)
+const testing = ref<Channel>()
+const testRecipient = ref('')
+const testResult = ref('')
+const testBusy = ref(false)
+
+const levelOptions: { value: Level; label: string }[] = [
+  { value: 'info', label: '信息及以上' }, { value: 'success', label: '成功及以上' }, { value: 'warning', label: '警告及以上' }, { value: 'error', label: '仅错误' },
+]
+const levelLabels: Record<Level, string> = { info: '信息', success: '成功', warning: '警告', error: '错误' }
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item)
+}
+const dirty = computed(() => !!draft.value && canonical(draft.value) !== saved.value)
+
+async function load(force = false) {
+  if (dirty.value && !force) return
+  try {
+    const result = await query('notification-center.rules') as State
+    state.value = result
+    draft.value = structuredClone(result.rules)
+    saved.value = canonical(result.rules)
+    loadError.value = ''
+  } catch (error) {
+    loadError.value = errorMessage(error)
+  }
+}
+
+const groups = computed(() => {
+  const result: { label: string; kinds: Kind[] }[] = []
+  for (const kind of state.value?.kinds ?? []) {
+    const group = result.find(item => item.label === kind.sourceLabel)
+    if (group) group.kinds.push(kind)
+    else result.push({ label: kind.sourceLabel, kinds: [kind] })
+  }
+  return result
+})
+
+function route(channel: string): Route {
+  return draft.value?.channels[channel] ?? state.value?.defaultRoute ?? { enabled: true, minLevel: 'info', overrides: {}, queueDigest: false }
+}
+
+/** Edits a channel's route, creating it from the defaults on the first change. */
+function editRoute(channel: string, change: (route: Route) => void) {
+  if (!draft.value) return
+  // The draft is reactive: structuredClone cannot copy its proxies.
+  const next = structuredClone(toRaw(route(channel)))
+  change(next)
+  draft.value.channels[channel] = next
+}
+
+const kindOn = (kind: Kind) => draft.value?.kinds[kind.kind] ?? kind.enabled ?? true
+function setKind(kind: Kind, value: boolean) {
+  if (draft.value) draft.value.kinds[kind.kind] = value
+}
+
+const cellValue = (channel: string, kind: string) => route(channel).overrides[kind] ?? 'level'
+function setCell(channel: string, kind: string, value: 'level' | 'always' | 'never') {
+  editRoute(channel, next => {
+    if (value === 'level') delete next.overrides[kind]
+    else next.overrides[kind] = value
+  })
+}
+
+async function save() {
+  if (!draft.value) return
+  saving.value = true
+  try {
+    const rules = await act('notification-center.rules.save', { rules: draft.value }) as Rules
+    draft.value = structuredClone(rules)
+    saved.value = canonical(rules)
+    // Discarding later goes back to what was just saved, even before the refresh reloads the state.
+    if (state.value) state.value = { ...state.value, rules }
+    ElMessage.success(tr('推送规则已保存'))
+    emit('changed')
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+function discard() {
+  if (!state.value) return
+  draft.value = structuredClone(state.value.rules)
+}
+
+async function prune() {
+  if (dirty.value) {
+    ElMessage.warning(tr('请先保存或放弃修改，再清理'))
+    return
+  }
+  try { await ElMessageBox.confirm(tr('删除已不存在的种类和渠道的设置？它们的插件以后重新启用时将使用默认设置。'), tr('清理失效项'), { type: 'warning' }) }
+  catch { return }
+  try {
+    await act('notification-center.rules.prune')
+    emit('changed')
+    await load(true)
+  } catch (error) { ElMessage.error(errorMessage(error)) }
+}
+
+function openTest(channel: Channel) {
+  testing.value = channel
+  testRecipient.value = ''
+  testResult.value = ''
+}
+
+async function sendTest() {
+  const channel = testing.value
+  if (!channel) return
+  testBusy.value = true
+  testResult.value = ''
+  try {
+    const result = await act('notification-center.test', { channel: channel.id, ...testRecipient.value.trim() ? { recipient: testRecipient.value.trim() } : {} }) as { 状态: string }
+    testResult.value = trf('测试通知{status}', { status: result.状态 })
+  } catch (error) {
+    testResult.value = errorMessage(error)
+  } finally {
+    testBusy.value = false
+  }
+}
+
+const stamp = (time: string) => new Date(time).toLocaleString()
+const staleCount = computed(() => (state.value?.stale.kinds.length ?? 0) + (state.value?.stale.channels.length ?? 0))
+
+const guardUnload = (event: BeforeUnloadEvent) => { if (dirty.value) event.preventDefault() }
+let removeGuard: (() => void) | undefined
+onMounted(() => {
+  removeGuard = registerLeaveGuard(() => !dirty.value || window.confirm(tr('推送规则有未保存的修改，确定离开？')))
+  window.addEventListener('beforeunload', guardUnload)
+})
+onBeforeUnmount(() => {
+  removeGuard?.()
+  window.removeEventListener('beforeunload', guardUnload)
+})
+watch(() => props.refresh, () => { void load() })
+void load(true)
+</script>
+
+<template>
+  <section class="rules" :class="{ 'with-sidebar': sidebar }" :aria-busy="!draft && !loadError">
+    <header class="rules-toolbar">
+      <span v-if="dirty" class="rules-dirty" role="status">{{ tr('有未保存的修改') }}</span>
+      <div class="rules-actions">
+        <el-button type="primary" :loading="saving" :disabled="!dirty" @click="save">{{ tr('保存') }}</el-button>
+        <el-button :disabled="!dirty || saving" @click="discard">{{ tr('放弃修改') }}</el-button>
+        <el-button :icon="sidebar ? Expand : Fold" :aria-pressed="sidebar" @click="sidebar = !sidebar">{{ tr(sidebar ? '收起侧栏' : '说明') }}</el-button>
+      </div>
+    </header>
+    <el-alert v-if="loadError" class="rules-alert" :title="loadError" type="error" :closable="false" show-icon />
+
+    <div v-if="state && draft" class="rules-body">
+      <div class="rules-canvas">
+        <p v-if="!state.channels.length" class="rules-empty">{{ tr('还没有启用通知渠道。在插件中心启用通知插件后，可以在这里设置推送规则。') }}</p>
+        <table class="rules-grid">
+          <thead>
+            <tr>
+              <th class="rules-corner" scope="col">{{ tr('通知种类') }}</th>
+              <th v-for="channel in state.channels" :key="channel.id" scope="col" class="rules-channel">
+                <div class="rules-channel-head">
+                  <strong>{{ channel.label }}</strong>
+                  <el-tag v-if="channel.unavailable" size="small" type="danger" :title="channel.unavailable">{{ tr('不可用') }}</el-tag>
+                  <el-tag v-else size="small" type="success">{{ tr('可用') }}</el-tag>
+                  <small v-if="channel.unavailable" class="rules-error">{{ channel.unavailable }}</small>
+                  <small v-if="channel.last" class="rules-muted" :title="channel.last.error">{{ channel.last.status }} · {{ stamp(channel.last.time) }}</small>
+                  <el-switch :model-value="route(channel.id).enabled" :active-text="tr('启用')" size="small"
+                    @update:model-value="value => editRoute(channel.id, next => { next.enabled = value === true })" />
+                  <el-select :model-value="route(channel.id).minLevel" size="small" :aria-label="tr('最低级别')"
+                    @update:model-value="(value: Level) => editRoute(channel.id, next => { next.minLevel = value })">
+                    <el-option v-for="option in levelOptions" :key="option.value" :value="option.value" :label="tr(option.label)" />
+                  </el-select>
+                  <el-checkbox :model-value="route(channel.id).queueDigest" size="small"
+                    @update:model-value="value => editRoute(channel.id, next => { next.queueDigest = value === true })">{{ tr('队列内只发汇总') }}</el-checkbox>
+                  <el-button size="small" @click="openTest(channel)">{{ tr('测试') }}</el-button>
+                </div>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <template v-for="group in groups" :key="group.label">
+              <tr class="rules-group-row"><th :colspan="state.channels.length + 1" scope="rowgroup">{{ group.label }}</th></tr>
+              <tr v-for="kind in group.kinds" :key="kind.kind">
+                <th scope="row" class="rules-kind">
+                  <div class="rules-kind-head">
+                    <el-switch :model-value="kindOn(kind)" size="small" :aria-label="trf('推送「{title}」', { title: kind.title })"
+                      @update:model-value="value => setKind(kind, value === true)" />
+                    <span>{{ kind.title }}</span>
+                    <el-tag size="small" effect="plain" type="info">{{ tr(levelLabels[kind.level]) }}</el-tag>
+                  </div>
+                  <small class="rules-muted">{{ kind.kind }}{{ kind.description ? ` · ${kind.description}` : '' }}</small>
+                </th>
+                <td v-for="channel in state.channels" :key="channel.id" :class="{ off: !kindOn(kind) || !route(channel.id).enabled }">
+                  <el-select :model-value="cellValue(channel.id, kind.kind)" size="small" :disabled="!kindOn(kind)"
+                    :aria-label="`${kind.title} · ${channel.label}`" @update:model-value="(value: 'level' | 'always' | 'never') => setCell(channel.id, kind.kind, value)">
+                    <el-option value="level" :label="tr('按级别')" />
+                    <el-option value="always" :label="tr('总是')" />
+                    <el-option value="never" :label="tr('从不')" />
+                  </el-select>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <aside v-if="sidebar" class="rules-sidebar" :aria-label="tr('说明')">
+        <h2>{{ tr('说明') }}</h2>
+        <p>{{ tr('每条通知都会先存进通知中心，再按这里的规则推送到渠道。') }}</p>
+        <p>{{ tr('左侧开关决定一种通知是否推送到共享渠道；关闭后仍保存在通知中心。托管可以在编辑页按种类单独开启或关闭。') }}</p>
+        <p>{{ tr('每个渠道只推送不低于「最低级别」的通知。单元格设为「总是」时忽略级别，设为「从不」时不推送。') }}</p>
+        <p>{{ tr('「队列内只发汇总」开启后，队列中每个账号的运行结束通知不再推送到这个渠道，只发队列结束汇总。') }}</p>
+        <p>{{ tr('账号的单独通知不受这里的渠道开关和级别影响，在账号编辑页设置。') }}</p>
+        <h2>{{ tr('清理失效项') }}</h2>
+        <p>{{ tr('插件停用后，它的种类和渠道的设置会保留，以便重新启用时沿用。') }}</p>
+        <ul v-if="staleCount" class="rules-stale">
+          <li v-for="kind in state.stale.kinds" :key="kind">{{ tr('种类') }} {{ kind }}</li>
+          <li v-for="channel in state.stale.channels" :key="channel">{{ tr('渠道') }} {{ channel }}</li>
+        </ul>
+        <p v-else class="rules-muted">{{ tr('没有失效项。') }}</p>
+        <el-button :disabled="!staleCount" @click="prune">{{ tr('清理失效项') }}</el-button>
+      </aside>
+    </div>
+
+    <el-dialog :model-value="!!testing" :title="trf('测试 {name}', { name: testing?.label ?? '' })" width="min(480px, 94vw)"
+      @update:model-value="value => { if (!value) testing = undefined }">
+      <div v-if="testing" class="rules-test">
+        <label v-if="testing.recipient" class="rules-field">
+          <span>{{ testing.recipient.label }}{{ tr('（可选，不保存）') }}</span>
+          <el-input v-model="testRecipient" :type="testing.recipient.secret ? 'password' : 'text'" show-password
+            :placeholder="testing.recipient.placeholder ?? tr('留空时发给渠道自己配置的接收方')" />
+        </label>
+        <p v-else class="rules-muted">{{ tr('发送一条测试通知到这个渠道配置的接收方。') }}</p>
+        <p v-if="testResult" role="status">{{ testResult }}</p>
+      </div>
+      <template #footer>
+        <el-button @click="testing = undefined">{{ tr('关闭') }}</el-button>
+        <el-button type="primary" :loading="testBusy" @click="sendTest">{{ tr('发送测试通知') }}</el-button>
+      </template>
+    </el-dialog>
+  </section>
+</template>
+
+<style scoped>
+.rules { display: grid; grid-template-rows: auto auto 1fr; height: 100%; min-height: 0; box-sizing: border-box; }
+.rules-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
+.rules-dirty { color: var(--el-color-warning); font-size: 12px; }
+.rules-actions { display: flex; gap: 8px; margin-left: auto; }
+.rules-actions .el-button { margin: 0; }
+.rules-alert { margin: 8px 18px 0; width: auto; }
+.rules-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.with-sidebar .rules-body { grid-template-columns: minmax(0, 1fr) 320px; }
+.rules-canvas { min-width: 0; min-height: 0; overflow: auto; }
+.rules-empty { color: var(--muted); padding: 18px; }
+.rules-grid { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: 13px; }
+.rules-grid th, .rules-grid td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px 10px; vertical-align: top; }
+.rules-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--mas-surface); font-weight: 600; text-align: left; }
+.rules-grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--mas-surface); text-align: left; font-weight: 500; min-width: 220px; max-width: 320px; }
+.rules-grid .rules-corner { left: 0; z-index: 3; }
+.rules-channel { min-width: 170px; }
+.rules-channel-head { display: grid; gap: 6px; justify-items: start; }
+.rules-channel-head .el-select { width: 140px; }
+.rules-kind-head { display: flex; align-items: center; gap: 8px; }
+.rules-group-row th { background: var(--mas-subtle) !important; color: var(--muted); font-size: 12px; }
+.rules-grid td .el-select { width: 110px; }
+.rules-grid td.off { background: var(--mas-subtle); }
+.rules-muted { color: var(--muted); font-size: 12px; font-weight: 400; }
+.rules-error { color: var(--el-color-danger); font-size: 12px; font-weight: 400; max-width: 200px; white-space: normal; }
+.rules-sidebar { min-height: 0; overflow: auto; border-left: 1px solid var(--line); padding: 8px 16px 18px; font-size: 13px; line-height: 1.7; }
+.rules-sidebar h2 { font-size: 14px; margin: 12px 0 4px; }
+.rules-sidebar p { margin: 6px 0; }
+.rules-stale { padding-left: 18px; margin: 6px 0; overflow-wrap: anywhere; }
+.rules-test { display: grid; gap: 8px; }
+.rules-field { display: grid; gap: 4px; }
+.rules-field > span { color: var(--muted); font-size: 12px; }
+@media (max-width: 900px) {
+  .with-sidebar .rules-body { grid-template-columns: minmax(0, 1fr); }
+  .rules-sidebar { border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>

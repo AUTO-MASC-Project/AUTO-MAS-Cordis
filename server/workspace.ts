@@ -7,6 +7,7 @@ import { Runner, type Account, type Script } from './execution.ts'
 import { legacyDraft } from './migration/convert.ts'
 import { followAdapterClose, sortByOrder, type ScriptManager } from './script-manager.ts'
 import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
+import type { NotificationService } from './notifications/service.ts'
 
 import { Schema } from './schema.ts'
 
@@ -48,18 +49,12 @@ function initial(input: Input, fields: Field[]): Record<string, EditorValue> {
 const basic: Field[] = [{ key: 'name', label: '托管名称', required: true }]
 /** Puts fields that do not name their own section into `title`. Adapter fields keep the sections they declare. */
 const inSection = (title: string, fields: Field[]): Field[] => fields.map(field => field.section ? field : { ...field, section: title })
-/** The host's own account fields that every adapter shares. Exported so that others can tell which of them hold credentials. */
-export const accountNotifyFields: Field[] = [
-  { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', hint: '开启后，这个账号的运行结果会额外发给下面填写的收件人，不影响全局通知渠道。' },
-  { key: 'notifyEmail', label: '通知邮箱', maxLength: 300, pattern: '[^\\s@,;]+@[^\\s@,;]+', patternHint: '形如 name@example.com', hint: '需启用 SMTP 邮件通知插件，使用它配置的发件服务器。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-  { key: 'notifyServerChan', label: 'Server 酱 SendKey', kind: 'password', maxLength: 300, hint: '需启用 Server 酱通知插件。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-  { key: 'notifyWebhook', label: 'Webhook 目标编号', maxLength: 300, hint: '填写 Webhook 通知插件中已配置目标的编号。', visibleWhen: { key: 'notifyEnabled', equals: true } },
-]
 const scriptSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '执行插件读取的路径和运行选项。' },
   { title: '关联设备', description: '运行时使用的模拟器、实例和游戏。' },
   { title: '计划表', description: '按游戏日覆盖托管和账号设置，托管下所有账号都会使用。' },
   { title: '运行限制', description: '超时、重试和每日次数，留空沿用专项默认值。', collapsed: true },
+  { title: '通知', description: '按种类覆盖推送规则：开启或关闭这个托管的通知，关闭后只进通知中心。', collapsed: true },
 ]
 const accountSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '这个账号运行的内容，留空时继承托管配置。' },
@@ -67,7 +62,7 @@ const accountSections: FormSection[] = [
   { title: '运行设备', description: '留空时继承托管配置。' },
   { title: '计划表', description: '按游戏日覆盖设置，优先于托管和队列的计划。' },
   { title: '前后脚本', description: '每次运行前后执行的本机脚本。', collapsed: true },
-  { title: '单独通知', description: '额外发给这个账号的运行结果通知。', collapsed: true },
+  { title: '单独通知', description: '把这个账号的通知额外发给它自己的接收方，例如本人的邮箱。', collapsed: true },
 ]
 /** The three run limits every adapter shares. The adapter's own defaults show as hints, not as saved values. */
 function runtimeFields(spec?: AdapterSpec): Field[] {
@@ -170,6 +165,23 @@ function planField(clock: GameClock, scope: 'script' | 'account'): Field {
     hint: `按${clock.label}换日。留空表示不使用计划，在「计划」页面新建和编辑计划。` }
 }
 
+/** The account form's「单独通知」values: recipients are keyed `notifyTo.<channel>`; sealed ones only mark the field as saved. */
+function accountNotifyValues(account: Account | undefined): Input {
+  const notify = account?.notify
+  if (!notify) return {}
+  return { notifyEnabled: notify.enabled, ...notify.kinds ? { notifyKinds: notify.kinds } : {},
+    ...Object.fromEntries(Object.entries(notify.to ?? {}).map(([channel, value]) => [`notifyTo.${channel}`, value])) }
+}
+
+/** The 托管 form's「通知」values: one `notice.<kind>` select per kind. */
+function scriptNoticeValues(script: Script | undefined, fields: Field[]): Input {
+  const kinds = script?.notify?.kinds ?? {}
+  return Object.fromEntries(fields.map(field => {
+    const value = kinds[field.key.slice('notice.'.length)]
+    return [field.key, value === true ? 'on' : value === false ? 'off' : 'follow']
+  }))
+}
+
 function runOptions(input: Input) {
   const overrides = input.overrides
   if (overrides !== undefined && (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))) throw new Error('运行覆盖必须是 JSON 对象')
@@ -182,6 +194,8 @@ export function workspace(ctx: Context) {
   const adapters = ctx.get('mas.adapters') as AdapterCatalog
   const runner = ctx.get('mas.runner') as Runner
   const scripts = ctx.get('mas.scripts') as ScriptManager
+  /** Optional: without the notification center the forms have no notification sections. */
+  const notifications = () => ctx.get('mas.notifications') as NotificationService | undefined
 
   async function listAccounts(input: Input) {
     const scriptId = optionalText(input.scriptId)
@@ -336,6 +350,8 @@ export function workspace(ctx: Context) {
     const plan = plannable.script.length || plannable.account.length ? [planField(scripts.plans.adapterClock(adapter, script), 'script')] : []
     const fields = [...inSection('基本信息', [...basic, ...runtime.filter(field => field.key === 'enabled')]), ...inSection('专项配置', spec.scriptFields),
       ...inSection('关联设备', associations(ui, spec, script)), ...plan, ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
+    const noticeFields = notifications()?.scriptFields(spec.id) ?? []
+    fields.push(...inSection('通知', noticeFields))
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
@@ -343,7 +359,8 @@ export function workspace(ctx: Context) {
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', fields: markSaved(fields, script?.adapterConfig as Input ?? {}), sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec), ...(script ? { id: script.id } : {}) },
         initial: script ? initial({ ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
-          emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId }, fields)
+          emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId,
+          ...scriptNoticeValues(script, noticeFields) }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
       }])],
@@ -407,16 +424,16 @@ export function workspace(ctx: Context) {
           { key: 'scriptBefore', label: '任务前脚本', maxLength: 1000, hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
           { key: 'scriptAfter', label: '任务后脚本', maxLength: 1000, hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
         ]),
-        ...inSection('单独通知', accountNotifyFields),
+        ...inSection('单独通知', notifications()?.accountFields(script.adapter) ?? []),
       ]
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
         links: account?.planId ? [{ label: '编辑计划', href: `/plans/${account.planId}` }] : undefined,
         components: [{ type: 'form', title: '账号配置', action: 'accounts.create',
-          fields: markSaved(fields, { ...account?.accountConfig as Input | undefined, notifyServerChan: account?.notifyServerChan }), sections: [...spec?.accountSections ?? [], ...accountSections],
+          fields: markSaved(fields, { ...account?.accountConfig as Input | undefined, ...accountNotifyValues(account) }), sections: [...spec?.accountSections ?? [], ...accountSections],
           fixed: { scriptId: id, ...targetPlatforms(spec), ...(account ? { id: account.id } : {}) }, initial: account ? initial({
             ...account, ...legacyValues(spec, account, 'account'), ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
             note: account.note, remainingDays: account.remainingDays ?? -1, scriptBefore: account.scriptBefore, scriptAfter: account.scriptAfter,
-            notifyEnabled: account.notifyEnabled, notifyEmail: account.notifyEmail, notifyServerChan: account.notifyServerChan, notifyWebhook: account.notifyWebhook,
+            ...accountNotifyValues(account),
           }, fields) : { name: '新账号' },
           submitLabel: account ? '保存账号' : '添加账号', successHref: base,
         }],

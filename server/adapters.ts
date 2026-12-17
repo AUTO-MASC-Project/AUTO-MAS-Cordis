@@ -5,6 +5,7 @@ import type { LogObserver, TaskLogParser } from './run-lifecycle.ts'
 import type { RunPolicy } from './run-policy.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import type { ContractException, IdleCheck, ManagedFilesService } from './managed-files.ts'
+import { contractLimits } from './adapter-contract.ts'
 import { isSealed, Redactor, type FieldSecrets, type RunCredentials } from './field-secrets.ts'
 import type { RunOptions, TargetRunOptions } from './run-lifecycle.ts'
 import type { TargetPlan } from './targets.ts'
@@ -16,6 +17,8 @@ import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
 import { checkGameClock, clockFromDayReset, dayResetField, type GameClock } from './game-clock.ts'
 import { scopeLabels, weekdayLabel, type PlanBody, type PlanImporter } from './plans.ts'
+import { checkNoticeSpecs, type NoticeSpec, type RunNotice } from './notifications/types.ts'
+import type { NotificationService } from './notifications/service.ts'
 
 export type AccountTag = { text: string; tone?: 'info' | 'primary' | 'success' | 'warning' }
 
@@ -123,6 +126,8 @@ export type AdapterSpec = {
    * apply, e.g. to tell servers apart. Defaults to defaultGameClock. Fields that decide the clock must not be plannable.
    */
   gameClock?: GameClock | ((config: Readonly<{ script: Input; account: Input }>) => GameClock)
+  /** Every notice this adapter raises, see docs/contracts/notifications.md. Undeclared keys are dropped. */
+  notices?: NoticeSpec[]
   /** Plan imports and conversion of original AUTO-MAS plans (docs/contracts/plans.md §2.9). */
   plans?: {
     /** One-off imports the user starts: the script's own per-day settings become a MASC plan. */
@@ -187,6 +192,7 @@ export class AdapterCatalog {
       try { checkFields(importer.fields ?? []) }
       catch (error) { throw new Error(`计划导入器 ${importer.id}：${(error as Error).message}`) }
     }
+    if (spec.notices !== undefined) checkNoticeSpecs(spec.notices, `专项 ${spec.id}`)
     for (const name of Object.keys(spec.optionSources ?? {})) {
       if (!name.startsWith(`${spec.id}.`)) throw new Error(`专项 ${spec.id} 的选项源 ${name} 必须以 ${spec.id}. 开头`)
     }
@@ -229,26 +235,36 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
         const removeRunner = runner.register(spec.id, async (script, input) => {
           const unavailable = spec.supports?.()
           if (unavailable) throw new Error(unavailable)
-          const options = withCredentials(script, input, secrets)
+          const redactor = new Redactor()
+          const options = withCredentials(spec, script, input, secrets, redactor)
           const today = planLine(spec, script)
           if (today) options.log(today)
-          if (spec.isolation.mode !== 'managed') return spec.run(script, options)
-          const remaining = await managed.recover(spec.id, spec.isolation.idle, options.log)
-          if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}`)
-          const files = await managed.open(spec.id, spec.exceptions)
           try {
-            return await spec.run(script, { ...options, files })
-          } finally {
-            const report = await files.restore()
-            for (const item of report.kept) options.log(`脚本在运行中改动了 ${item.file}${item.path ? ` 的 ${item.path.join('.')}` : ''}，保留脚本的值`)
-            if (report.failed.length) {
-              const text = report.failed.map(item => `${item.file}：${item.error}`).join('\n')
-              options.log(`配置未能还原，将在下次启动或运行前重试：\n${text}`)
-              options.notice?.({ key: 'managed-files-restore', title: '脚本配置未能还原', text, failed: true })
+            if (spec.isolation.mode !== 'managed') return await spec.run(script, options)
+            const remaining = await managed.recover(spec.id, spec.isolation.idle, options.log)
+            if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}`)
+            const files = await managed.open(spec.id, spec.exceptions)
+            try {
+              return await spec.run(script, { ...options, files })
+            } finally {
+              const report = await files.restore()
+              for (const item of report.kept) options.log(`脚本在运行中改动了 ${item.file}${item.path ? ` 的 ${item.path.join('.')}` : ''}，保留脚本的值`)
+              if (report.failed.length) {
+                const text = report.failed.map(item => `${item.file}：${item.error}`).join('\n')
+                options.log(`配置未能还原，将在下次启动或运行前重试：\n${text}`)
+                // A host notice: it goes to the unwrapped `notice`, which accepts `host:` kinds.
+                input.notice?.({ key: 'host:managed-files-restore', level: 'error', title: '脚本配置未能还原', body: redactor.text(text).slice(0, 2000) })
+              }
             }
+          } catch (error) {
+            throw maskedError(error, redactor)
           }
         })
         return () => { removeRunner(); deregister() }
+      })
+      if (spec.notices?.length) ctx.inject(['mas.notifications'], scope => {
+        const notifications = scope.get('mas.notifications') as NotificationService
+        notifications.catalog(scope, spec.id, spec.notices!, { label: spec.title })
       })
       const sources = Object.entries(spec.optionSources ?? {})
       if (sources.length) ctx.inject(['mas.ui'], scope => {
@@ -282,9 +298,29 @@ export function planLine(spec: Pick<AdapterSpec, 'scriptFields' | 'accountFields
   return `今日计划（${date}，${day.clock.label} 换日）：${parts.join('；')}${notRun}`
 }
 
+/**
+ * The run's failure with revealed values masked. The same object is kept when its message can be rewritten, so its type
+ * (e.g. NonRetryableError) survives; otherwise (a DOMException's getter-only message, a thrown string) a new Error carries
+ * the masked message, the original as `cause` and its `retryable` flag.
+ */
+export function maskedError(error: unknown, redactor: Pick<Redactor, 'text'>): unknown {
+  const message = error instanceof Error ? error.message : String(error)
+  const masked = redactor.text(message)
+  if (masked === message) return error
+  if (error instanceof Error) {
+    try {
+      error.message = masked
+      if (error.message === masked) return error
+    } catch { /* read-only message: replaced below */ }
+  }
+  const replacement = new Error(masked, { cause: error })
+  const retryable = (error as { retryable?: unknown } | null | undefined)?.retryable
+  if (typeof retryable === 'boolean') Object.defineProperty(replacement, 'retryable', { value: retryable, enumerable: true })
+  return replacement
+}
+
 /** Gives the run its sealed fields and masks every revealed value in what the run reports. */
-function withCredentials(script: Script, options: RunOptions, secrets: FieldSecrets): RunOptions {
-  const redactor = new Redactor()
+function withCredentials(spec: Pick<AdapterSpec, 'id' | 'notices'>, script: Script, options: RunOptions, secrets: FieldSecrets, redactor: Redactor): RunOptions {
   const account = (script.accountConfig ?? {}) as Input
   const config = (script.adapterConfig ?? {}) as Input
   const credentials: RunCredentials = {
@@ -298,12 +334,31 @@ function withCredentials(script: Script, options: RunOptions, secrets: FieldSecr
     },
     mask: value => redactor.add(value),
   }
+  const declared = new Map((spec.notices ?? []).map(notice => [notice.key, notice]))
+  // Only declared keys pass, with the default level filled in, masked and prefixed with the adapter id.
+  const notice = (value: RunNotice) => {
+    const key = typeof value?.key === 'string' ? value.key : ''
+    const declaration = declared.get(key)
+    if (!declaration) {
+      options.log(redactor.text(`运行中通知未声明，已忽略：${key.slice(0, 100)}`))
+      return
+    }
+    // A mask can be longer than the value it hides, so the masked text is cut to the limits again.
+    const masked = (text: string, max: number) => redactor.text(text).slice(0, max)
+    options.notice!({ ...value, key: `${spec.id}:${key}`, level: value.level ?? declaration.level,
+      ...typeof value.title === 'string' ? { title: masked(value.title, contractLimits.noticeTitle) } : {},
+      ...typeof value.body === 'string' ? { body: masked(value.body, contractLimits.noticeBody) } : {},
+      ...typeof value.instance === 'string' ? { instance: masked(value.instance, contractLimits.noticeInstance) } : {},
+      ...value.fields ? { fields: redactor.deep(value.fields) } : {},
+      ...Array.isArray(value.attachments) ? { attachments: value.attachments.map(item =>
+        item?.kind === 'text' && typeof item.text === 'string' ? { ...item, text: redactor.text(item.text) } : item) } : {} })
+  }
   return {
     ...options, credentials,
     log: line => options.log(redactor.text(line)),
     ...options.task ? { task: event => options.task!(redactor.deep(event)) } : {},
     ...options.result ? { result: report => options.result!(redactor.deep(report)) } : {},
-    ...options.notice ? { notice: notice => options.notice!(redactor.deep(notice)) } : {},
+    ...options.notice ? { notice } : {},
     ...options.output ? { output: value => options.output!(redactor.deep(value)) } : {},
   }
 }
@@ -333,6 +388,7 @@ const general: AdapterSpec = {
   accountFields: [{ key: 'args', label: '账号额外参数', kind: 'textarea', hint: '附加到托管的启动参数之后。' },
     { key: 'configSource', label: '账号配置来源（可选）', kind: 'hostpath', plannable: true, hint: '此账号自己的配置文件或文件夹，类型须与托管的“配置文件或文件夹”一致。可在计划表中按天换用不同的配置。' }],
   gameClock: ({ script }) => clockFromDayReset(script.dayReset),
+  notices: [{ key: 'push', title: '推送日志', level: 'info' }],
   prepare: input => ({ command: optionalText(input.command), args: textList(input.args), cwd: optionalText(input.cwd), ...generalExtras(input), ...generalResultRules(input),
     ...typeof input.dayReset === 'string' ? { dayReset: input.dayReset } : {} }),
   run: (script, options) => withGeneralExtras(script, options, (inner, attempt) => withGeneralResult(inner, attempt, runProcess)),

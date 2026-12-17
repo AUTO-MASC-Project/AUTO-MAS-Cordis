@@ -7,8 +7,8 @@
 | 动作上报 | 说出“正在做什么、做完没有” | 写入时间线，历史与调度中心展示 | `options.task` 或 `AdapterSpec.parseTaskLog` |
 | 运行结果 | 说出“整体做完了没有” | 保存到运行记录，历史展示 | `options.result` |
 | 日志观察 | 运行中边读日志边累计（掉落、剩余理智等），结束时交出摘要 | 逐行喂日志，结束时取摘要并存为运行结果 | `AdapterSpec.observeLog` |
-| 运行中通知 | 脚本还在跑时提醒用户 | 去重、限量后分发 | `options.notice` |
-| 通知 | 不直接参与 | 读取运行记录和队列结果后分发 | 无，由结果自动驱动 |
+| 运行中通知 | 在 `AdapterSpec.notices` 声明种类，运行中按 key 发出 | 脱敏、加前缀、去重限量，存进收件箱后按规则分发 | `options.notice` |
+| 通知 | 不直接参与 | 读取运行记录和队列结果，存进收件箱后按规则分发 | 无，由结果自动驱动 |
 
 模拟器、ADB 设备和游戏由宿主按专项的 `AdapterSpec.targets` 声明准备，结果通过 `options.target` 交给专项，见[启动目标契约](contracts/targets.md)。
 
@@ -85,26 +85,27 @@ observeLog?: (script) => { line(text: string): void; finish(outcome: 'success' |
 
 ## 4. 运行中通知
 
+完整规则见[通知契约](contracts/notifications.md)，这里只列专项需要知道的部分。
+
 ```ts
-options.notice?.({ key: 'sanity-low', title: '理智将尽', text: '剩余 1/210', failed?: boolean })
+// AdapterSpec
+notices: [{ key: 'six-star', title: '公招出六星', level: 'success' }]
+// 运行中
+options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '本次公开招募出现了六星干员。' })
 ```
 
-- 同一次运行里相同 `key` 只发一次，每次运行最多 10 条，超出或无效的通知被丢弃并在日志记一行。
-- 只在脚本运行期间有效。
-- 宿主发出 `mas/run-notice` 事件，通知中心据此分发。适配器自己不接触渠道。
-- 这是给适配器预留的出口。是否使用由各适配器决定，宿主不会自动产生这类通知。
+- 先在 `AdapterSpec.notices` 声明每种通知（key、名称、默认级别、默认开关），未声明的 key 被丢弃并在日志记一行。key 只写本地部分，宿主加上专项前缀（`maa:six-star`）。
+- `RunNotice` 是 `{ key, instance?, level?, title, body, fields?, attachments? }`。级别为 `info`、`success`、`warning`、`error`，省略时取声明的默认级别。`instance` 区分同一种通知的不同对象（如队伍名）。
+- 同一次运行里 `key + instance` 相同的只发一次，每次运行最多 10 条。长度和附件上限见通知契约 §2.2，超出或无效的通知被丢弃并在日志记一行。
+- 标题、正文、字段和文本附件由宿主按本次运行的凭据脱敏；运行抛出的错误信息也会脱敏，错误类型不变。图片附件无法脱敏，不得包含凭据。
+- 只在脚本运行期间有效。宿主发出 `mas/run-notice` 事件，通知中心据此存档和分发。适配器自己不接触渠道。
 
 ## 5. 通知
 
-适配器无需调用任何通知接口。运行结束后，通知中心读取运行记录：
+适配器无需调用任何通知接口。运行结束和队列结束时，宿主生成 `host:run.finished`、`host:queue.finished` 通知（级别按结果计算，`error` 时附运行日志最后 50 行），先写进通知中心的收件箱，再按用户的推送规则（种类开关、渠道最低级别、队列内只发汇总、托管覆盖、账号单独通知）分发，并逐渠道记录送达结果，失败的可以重试。详见[通知契约](contracts/notifications.md) §2.4 至 §2.6。
 
-- 未调用 `result`：行为与以前相同，运行出错才算失败通知。
-- 调用了 `result`：正文追加 `outcome` 与 `summary`，`payload` 带上 `outcome`、`summary`、`fields`，供各渠道使用。`outcome` 不是 `completed` 的运行按失败通知处理，“仅失败时通知”的渠道也会收到。
-- 已取消的运行永远不按失败处理。
-- **账号级**：每个账号的运行结束时发一条，带 `sections` 里的完整明细。
-- **队列级**：队列结束时通知中心再发一条汇总，只关心各账号的完成情况：多少完成、失败、没做完、被取消，以及每个账号一行（名称、状态、`outcome`、`summary`、错误）。明细留在账号级通知里。队列汇总由 `mas/queue-finished` 事件驱动。
-- 两种通知都使用 `task` 类型，`payload.type` 分别为 `run.finished`、`run.notice`、`queue.finished`，渠道可据此区分。仅有一个账号的队列会同时收到两条，需要时由渠道按 `payload.type` 过滤。
-- 适配器自己已经通知了用户：声明 `notify: 'suppress'`，宿主不再发送。需要自行发送时，请通过 `mas.notifications` 服务而不是自建渠道，这样发送记录和渠道配置保持统一。
+- 适配器自己已经通知了用户：在结果里声明 `notify: 'suppress'`，运行结束通知照常进收件箱，但不往外推送。
+- 需要在运行之外发通知时，按通知契约 §2.11 声明 `notice.direct` 例外，通过 `mas.notifications` 发送，不得自建渠道。
 
 ## 6. 运行前后更新与用户脚本
 
@@ -133,7 +134,7 @@ options.notice?.({ key: 'sanity-low', title: '理智将尽', text: '剩余 1/210
 ## 9. 配置表单分组
 
 - 字段可声明 `section`，同名字段在托管或账号表单中合成一张可折叠卡片，卡片顺序取第一个声明它的字段。用 `scriptSections`、`accountSections` 为卡片补充 `description` 和默认 `collapsed`，适配器的声明优先于宿主默认值。
-- 宿主自带的卡片：托管表单为「基本信息、专项配置、关联设备、计划表、运行限制」，账号表单为「基本信息、登录凭证、专项配置、运行设备、计划表、前后脚本、单独通知」。「计划表」只在专项有 `plannable` 字段时出现。未声明 `section` 的专项字段归入「专项配置」。账号、密码、服务器、UID 等登录信息放入「登录凭证」。
+- 宿主自带的卡片：托管表单为「基本信息、专项配置、关联设备、计划表、运行限制、通知」，账号表单为「基本信息、登录凭证、专项配置、运行设备、计划表、前后脚本、单独通知」。「计划表」只在专项有 `plannable` 字段时出现，「通知」「单独通知」只在启用通知中心时出现。未声明 `section` 的专项字段归入「专项配置」。账号、密码、服务器、UID 等登录信息放入「登录凭证」。
 - 覆盖档案、JSON 计划、调试和自动更新等少用的分组默认折叠。字段少于 5 个的表单可以不分组。
 - 声明式字段表达不了的界面才用插件自带的字段编辑器：用 `ui.fieldEditor(ctx, name, { root, entry, access?, parse?, hosted? })` 登记（浏览器模块以 `builtin:field.<name>` 发布），字段写 `kind`（值的形状，只能是 `text`、`textarea`、`select`、`json`、`json-object`）加 `editor: name`。用了 `editor` 的 `scriptFields` / `accountFields` 必须在 `exceptions` 里声明 `ui.editor` 并在 `scope` 列出字段键，否则专项登记失败。宿主先按 `kind` 做基础校验，再调用 `parse`（必须幂等）；实现 `hosted` 的编辑器字段才能列入 `hostedAccountFields`。模块导出的 `mount(element, context)` 可用 `context.query` / `context.act` 调用插件查询和动作，用 `context.render({ blocks })` 让宿主绘制 `task-list`、`fields`（可 `disabled`）、`notice` 和 `actions`（可带 `confirm`），类型见 `web/plugin-field-kit.ts`。完整规则见 [contracts/ui.md](contracts/ui.md) §2.6。
 
@@ -154,7 +155,8 @@ options.notice?.({ key: 'sanity-low', title: '理智将尽', text: '剩余 1/210
 | --- | --- |
 | 上游日志格式、状态判断、账号私有配置和凭据 | 适配器 |
 | 事件时间线、运行结果、历史展示、实时展示 | 宿主 |
-| 通知渠道、路由、去重和发送记录 | 宿主 |
+| 通知种类的声明 | 适配器（`AdapterSpec.notices`） |
+| 收件箱、推送规则、渠道路由、去重和送达记录 | 宿主（见 [contracts/notifications.md](contracts/notifications.md)） |
 
 适配器不得直接写运行记录，也不得绕过 `mas.notifications` 向外发送。
 

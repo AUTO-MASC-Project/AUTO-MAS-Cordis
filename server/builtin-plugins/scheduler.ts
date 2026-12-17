@@ -13,7 +13,6 @@ import { WorkflowEngine, type WorkflowNodeLibrary } from '../workflow-engine.ts'
 import { bridgeWorkflowMethods, registerHostDataNodes } from '../workflow-host-nodes.ts'
 import { WorkflowNodeRegistry } from '../workflow-nodes.ts'
 import { workflowPages } from '../workflow-pages.ts'
-import { accountNotifyFields } from '../workspace.ts'
 
 const schedulerConfig = Schema.intersect([
   Schema.object({
@@ -62,7 +61,7 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
     // Operations that plugins opened to workflows, and the host's own records and plugin settings.
     ctx.effect(() => bridgeWorkflowMethods(ui(ctx), nodes, warn))
     ctx.effect(() => registerHostDataNodes(nodes, { database, ui: ui(ctx), changed: publish,
-      fields: () => [...accountNotifyFields, ...(ctx.get('mas.adapters') as AdapterCatalog).list().flatMap(spec => [...spec.scriptFields, ...spec.accountFields ?? []])] }))
+      fields: () => [...(ctx.get('mas.adapters') as AdapterCatalog).list().flatMap(spec => [...spec.scriptFields, ...spec.accountFields ?? []])] }))
     ctx.on('mas/run-finished', run => { workflow.emit('run-finished', run) })
     ctx.on('mas/queue-finished', event => { workflow.emit('queue-finished', event) })
     ctx.on('mas/scheduler-idle', event => { workflow.emit('scheduler-idle', event) })

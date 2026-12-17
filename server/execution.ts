@@ -16,6 +16,7 @@ import type { Store, Row, RunStorageQueries } from './storage.ts'
 import { runPhases, type PreparedTargets, type RunOptions, type RunResult, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
 import type { TargetPlan } from './targets.ts'
 import type { WorkflowContext } from './workflow-model.ts'
+import { parseNoticeKind } from './notifications/types.ts'
 
 export type Script = Row & {
   name: string
@@ -55,6 +56,8 @@ export type Script = Row & {
   queueId?: string
   /** Script field keys a manual run overrides; plans do not override them. */
   runOverrides?: string[]
+  /** Per-kind notification override for this 托管 (docs/contracts/notifications.md §2.6). */
+  notify?: ScriptNotify
   /** Run snapshot: the game day of this run. */
   day?: GameDay
   /** Run snapshot: how plans applied. */
@@ -76,6 +79,21 @@ export type Run = Row & {
   result?: RunResult
   executionTarget?: Script['executionTarget']
   workflow?: WorkflowContext
+  /** The queue that started this run, if any. */
+  queueId?: string
+}
+
+export type ScriptNotify = {
+  /** Per-kind override for this 托管: true forces on, false mutes on every route. */
+  kinds?: Record<string, boolean>
+}
+
+export type AccountNotify = {
+  enabled: boolean
+  /** Kinds sent to this account's recipients. Missing means each kind's `account` default. */
+  kinds?: string[]
+  /** Recipient per channel id, as declared by `NotificationChannel.recipient`. Secret ones are sealed (docs/contracts/credentials.md). */
+  to: Record<string, string | SealedField>
 }
 
 declare module 'cordis' {
@@ -99,13 +117,8 @@ export type Account = Row & { name: string; loginAccount?: string; scriptId: str
   order?: number
   /** Free-form remark shown beside the account. */
   note?: string
-  /** Per-account notification recipients. Used only while `notifyEnabled` is on. */
-  notifyEnabled?: boolean
-  notifyEmail?: string
-  /** Sealed for this account; see FieldSecrets. */
-  notifyServerChan?: SealedField
-  /** Id of a target set up in the Webhook notification plugin. */
-  notifyWebhook?: string
+  /** The account's own notification recipients (docs/contracts/notifications.md §2.6). */
+  notify?: AccountNotify
   /** User programs run before and after this account's task. */
   scriptBefore?: string
   scriptAfter?: string
@@ -332,7 +345,7 @@ export class Runner {
     keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []))
     if (keys.some(key => this.conflict(key))) throw new ResourceBusyError()
     const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, accountId: script.accountId, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
-      workflow: script.workflow && Object.freeze(script.workflow), executionTarget: script.executionTarget }
+      workflow: script.workflow && Object.freeze(script.workflow), executionTarget: script.executionTarget, ...script.queueId ? { queueId: script.queueId } : {} }
     if (!database) this.store.put('runs', run)
     keys.forEach(key => this.claimed.add(key))
     const claimAdb = (address: string, serverPort?: number) => {
@@ -467,11 +480,15 @@ export class Runner {
       }, notice: value => {
         if (!acceptsStart) return
         try {
-          const notice = normalizeNotice(value)
-          if (notices.has(notice.key)) return
+          // Adapters reach this through adapterFeature, which prefixes their declared keys; the host uses `host:` kinds directly.
+          const notice = normalizeNotice(value, { prefixed: true })
+          const { source, key } = parseNoticeKind(notice.key)!
+          if (source !== 'host' && source !== original.adapter) throw new TypeError(`通知来源 ${source} 不属于本次运行`)
+          const dedup = `${notice.key}\u0000${notice.instance ?? ''}`
+          if (notices.has(dedup)) return
           if (notices.size >= contractLimits.noticesPerRun) throw new TypeError(`每次运行最多发送 ${contractLimits.noticesPerRun} 条运行中通知`)
-          notices.add(notice.key)
-          this.lifecycle.notice?.({ ...notice, runId: run.id, name: run.name, scriptId: run.scriptId, accountId: run.accountId,
+          notices.add(dedup)
+          this.lifecycle.notice?.({ ...notice, key, kind: notice.key, source, runId: run.id, name: run.name, scriptId: run.scriptId, accountId: run.accountId,
             adapter: original.adapter, at: new Date().toISOString() })
         } catch (error) { log(`运行中通知无效，已忽略：${error instanceof Error ? error.message : String(error)}`) }
       }, task: event => {
@@ -490,7 +507,7 @@ export class Runner {
         const failure = await runUserScript(path, label, { signal, log })
         if (!failure) return
         log(failure)
-        adapterOptions.notice?.({ key: `user-script:${label}`, title: `${run.name} ${label}失败`, text: failure, failed: true })
+        adapterOptions.notice?.({ key: 'host:user-script', instance: label, level: 'error', title: `${run.name} ${label}失败`.slice(0, contractLimits.noticeTitle), body: failure.slice(0, contractLimits.noticeBody) })
       }
       userBeforeRan = true
       await userScript(original.userScriptBefore, '任务前脚本', signal)

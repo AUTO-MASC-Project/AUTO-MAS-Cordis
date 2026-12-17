@@ -86,8 +86,8 @@ export async function withGeneralResult(script: Script, options: RunOptions, dis
         options.log(line)
         if (failed?.(line)) monitor.abort(new Error('匹配到配置的失败日志'))
         if (succeeded?.(line)) success = true
-        // Each distinct line is announced once. The host caps how many notices one run may send.
-        if (pushed?.some(match => match(line))) options.notice?.({ key: `push:${line.slice(0, 200)}`, title: script.name, text: line.slice(0, 1000) })
+        // Each distinct line is announced once (the line is the instance). The host caps how many notices one run may send.
+        if (pushed?.some(match => match(line)) && line.trim()) options.notice?.({ key: 'push', instance: line.trim().slice(0, 100), title: script.name, body: line.slice(0, 1000) })
         if (startupText && line.includes(startupText)) markReady()
       },
     })

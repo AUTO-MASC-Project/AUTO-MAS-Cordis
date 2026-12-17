@@ -5,7 +5,7 @@ import type { Context } from 'cordis'
 import { AdapterCatalog, adapterTargets, optionalText, targetSupport, textList, type AdapterSpec, type AdapterTargets, type TargetClose, type TargetKind } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { managedEmulator } from './emulator-managers.ts'
-import { accountTarget, forAccount, targetsFor, type Account, type Script } from './execution.ts'
+import { accountTarget, forAccount, targetsFor, type Account, type AccountNotify, type Script, type ScriptNotify } from './execution.ts'
 import type { Feature } from './features.ts'
 import { starwardSettings } from './starward.ts'
 import { Store, type Row } from './storage.ts'
@@ -14,6 +14,8 @@ import { FieldError, fieldIssue, parseFields, visibleFields } from './fields.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 import { clearedSecrets, isSealed, isSecretField, type FieldSecrets } from './field-secrets.ts'
 import { PlanService } from './plans.ts'
+import type { NotificationService } from './notifications/service.ts'
+import { parseNoticeKind } from './notifications/types.ts'
 
 type ManagedScript = Script & { emulatorId?: string; gameId?: string; adapterConfig?: Input }
 type AssociationReader<T> = { get(id: string): (Partial<T> & { id: string; enabled?: boolean }) | undefined }
@@ -23,6 +25,8 @@ type Associations = {
   games?: () => GameReader | undefined
   /** The UI registry, for field editors' `parse` and `hosted` hooks and the option source checks before saving. */
   editors?: () => Pick<UiRegistry, 'editorFor' | 'checkSourcedValues'> | undefined
+  /** The notification center, for the account's own recipients and the 托管's per-kind switches. */
+  notifications?: () => Pick<NotificationService, 'accountFields'> | undefined
 }
 type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game' | 'target'; message: string; targetId?: string }
 
@@ -136,6 +140,24 @@ function executionParameters(adapter: string, value: unknown): Pick<Script, 'arg
   return result
 }
 
+/**
+ * The 托管's per-kind switches from `notice.<kind>` selects: 'follow' (or empty) follows the global rules, 'on' / 'off' force them.
+ * Kinds the input does not name keep their stored switch.
+ */
+function scriptNotify(input: Input, previous: ScriptNotify | undefined): ScriptNotify | undefined {
+  const kinds: Record<string, boolean> = { ...previous?.kinds }
+  for (const [key, value] of Object.entries(input)) {
+    if (!key.startsWith('notice.')) continue
+    const kind = key.slice('notice.'.length)
+    if (!parseNoticeKind(kind)) throw new Error(`通知种类无效：${kind}`)
+    if (value === 'on' || value === true) kinds[kind] = true
+    else if (value === 'off' || value === false) kinds[kind] = false
+    else if (value === undefined || value === null || value === '' || value === 'follow') delete kinds[kind]
+    else throw new Error('托管的通知设置无效')
+  }
+  return Object.keys(kinds).length ? { kinds } : undefined
+}
+
 /** Rows without an order keep their stored position after those that have one. */
 export function sortByOrder<T extends { order?: number }>(rows: T[]): T[] {
   return rows.map((row, index) => ({ row, index })).sort((left, right) =>
@@ -179,9 +201,48 @@ export class ScriptManager {
     await this.associations.editors?.()?.checkSourcedValues(fields, input, { context, previous: record(previous) ? previous : undefined, keys })
   }
 
-  private async sealServerChan(raw: string, accountId: string) {
-    if (!this.secrets) throw new Error('当前宿主未提供凭据加密，无法保存 Server 酱 SendKey')
-    return this.secrets.sealValue(raw, { kind: 'account', id: accountId }, 'notifyServerChan')
+  /**
+   * The account's own recipients from the form (docs/contracts/notifications.md §2.8). Without the notification center, or
+   * when the input names none of its fields, the stored value stays as it is.
+   */
+  private accountNotify(input: Input, account: Account | undefined, id: string, adapter: string): AccountNotify | undefined | Promise<AccountNotify | undefined> {
+    const service = this.associations.notifications?.()
+    const cleared = [...clearedSecrets(input)].filter(key => key.startsWith('notifyTo.'))
+    const touched = Object.keys(input).some(key => key === 'notifyEnabled' || key === 'notifyKinds' || key.startsWith('notifyTo.'))
+    // Answered synchronously when nothing changes, so saving other account fields takes no extra turn.
+    if (!service || (!touched && !cleared.length)) return account?.notify
+    return this.parseAccountNotify(service, input, account, id, adapter, cleared)
+  }
+
+  private async parseAccountNotify(service: Pick<NotificationService, 'accountFields'>, input: Input, account: Account | undefined, id: string, adapter: string,
+    cleared: string[]): Promise<AccountNotify> {
+    const previous = account?.notify
+    // Recipients are kept while the switch is off, so the visibility conditions do not apply here.
+    const fields = service.accountFields(adapter).map(({ visibleWhen, ...field }) => { void visibleWhen; return field })
+    const stored: Input = { notifyEnabled: previous?.enabled ?? false, ...previous?.kinds ? { notifyKinds: previous.kinds } : {},
+      ...Object.fromEntries(Object.entries(previous?.to ?? {}).map(([channel, value]) => [`notifyTo.${channel}`, value])) }
+    // Keys the input leaves out keep their stored value; sealed ones are restored by `seal` below.
+    const plain = Object.fromEntries(Object.entries(stored).filter(([, value]) => !isSealed(value)))
+    const merged = { ...plain, ...input }
+    await this.checkSourced(fields, merged, { ...merged, ...account ? { accountId: id } : {} }, stored)
+    const values = await this.sealFields(fields, parseFields(fields, merged), stored, { kind: 'account', id }, input)
+    const to: AccountNotify['to'] = {}
+    for (const [key, value] of Object.entries(values)) {
+      if (!key.startsWith('notifyTo.') || value === undefined || value === '') continue
+      to[key.slice('notifyTo.'.length)] = isSealed(value) ? value : String(value)
+    }
+    // Recipients of channels that are not registered now (plugin disabled) are kept.
+    for (const [channel, value] of Object.entries(previous?.to ?? {})) {
+      if (!fields.some(field => field.key === `notifyTo.${channel}`) && !cleared.includes(`notifyTo.${channel}`)) to[channel] = value
+    }
+    // An emptied list means "none"; parseFields would read it as the field default.
+    const chosen = Array.isArray(merged.notifyKinds) && !merged.notifyKinds.length ? []
+      : Array.isArray(values.notifyKinds) ? values.notifyKinds.map(String) : undefined
+    const defaults = fields.find(field => field.key === 'notifyKinds')?.default
+    // The defaults are not stored: missing kinds follow each kind's account default, including kinds declared later.
+    const same = Array.isArray(defaults) && chosen?.length === defaults.length && defaults.every(kind => chosen.includes(String(kind)))
+    const kinds = same ? undefined : chosen
+    return { enabled: values.notifyEnabled === true, ...kinds ? { kinds } : {}, to }
   }
 
   /** Seals password fields; without the service (tests, tools) a password field is refused rather than stored in plain text. */
@@ -274,8 +335,9 @@ export class ScriptManager {
     this.checkSelection(spec, emulatorId, gameId)
     const close = !offered.close ? undefined : Object.hasOwn(input, 'targetClose') ? targetClose(input.targetClose) : existing?.targetClose
     const planId = this.planId(input, adapter, existing?.adapter === adapter ? existing.planId : undefined)
+    const notify = scriptNotify(input, existing?.notify)
     const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds, runTimesLimit, runIdleMinutes, proxyTimesLimit,
-      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId, targetClose: close, planId }
+      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId, targetClose: close, planId, notify }
     // An imported AUTO-MAS record is converted once. After it is saved for a real adapter only the new configuration remains.
     if (adapter !== 'legacy') delete (script as { legacy?: unknown }).legacy
     if (this.database) return this.database.transaction(async tx => {
@@ -320,26 +382,9 @@ export class ScriptManager {
     }
     const scriptBefore = pathField('scriptBefore', '任务前脚本')
     const scriptAfter = pathField('scriptAfter', '任务后脚本')
-    const text = (key: 'notifyEmail' | 'notifyWebhook', label: string) => {
-      const value = input[key]
-      if (value === undefined) return account?.[key]
-      if (typeof value !== 'string' || value.length > 300) throw new Error(`${label}必须是不超过 300 字的文本`)
-      return value.trim() || undefined
-    }
-    const notifyEmail = text('notifyEmail', '通知邮箱')
-    if (notifyEmail && !/^[^\s@,;]+@[^\s@,;]+$/u.test(notifyEmail)) throw new Error('通知邮箱格式无效')
-    if (input.notifyEnabled !== undefined && typeof input.notifyEnabled !== 'boolean') throw new Error('账号通知开关必须为布尔值')
-    const notifyEnabled = input.notifyEnabled === undefined ? account?.notifyEnabled : input.notifyEnabled
-    // The key field is write-only in the form, so a blank means "keep". Turning the account's notifications off drops it.
-    const rawServerChan = input.notifyServerChan
-    if (rawServerChan !== undefined && (typeof rawServerChan !== 'string' || rawServerChan.length > 300)) throw new Error('Server 酱 SendKey必须是不超过 300 字的文本')
-    const serverChanText = typeof rawServerChan === 'string' ? rawServerChan.trim() : ''
-    const notifyServerChan = notifyEnabled === false || clearedSecrets(input).has('notifyServerChan') ? undefined
-      : serverChanText ? await this.sealServerChan(serverChanText, id)
-      : isSealed(account?.notifyServerChan) ? account.notifyServerChan : undefined
-    const notifyWebhook = text('notifyWebhook', 'Webhook 目标')
-    const shared = { ...account, id, scriptId, name, loginAccount, enabled, note, remainingDays, scriptBefore, scriptAfter,
-      notifyEnabled, notifyEmail, notifyServerChan, notifyWebhook }
+    const parsed = this.accountNotify(input, account, id, script.adapter)
+    const notify = parsed instanceof Promise ? await parsed : parsed
+    const shared = { ...account, id, scriptId, name, loginAccount, enabled, note, remainingDays, scriptBefore, scriptAfter, notify }
     const spec = this.adapters.get(script.adapter)
     const planId = this.planId(input, script.adapter, account?.planId)
     const persist = (row: Account) => this.database ? this.database.transaction(async tx => {
@@ -513,14 +558,21 @@ export class ScriptManager {
     return await this.secrets.rebind(values, from, to) as T
   }
 
+  /** Recipients are sealed under `notifyTo.<channel>`, so they are rebound under that key. */
+  private async rebindRecipients(recipients: AccountNotify['to'], from: { kind: 'account'; id: string }, to: { kind: 'account'; id: string }) {
+    const keyed = Object.fromEntries(Object.entries(recipients).map(([channel, value]) => [`notifyTo.${channel}`, value]))
+    const rebound = await this.rebind(keyed, from, to)
+    return Object.fromEntries(Object.entries(rebound).map(([key, value]) => [key.slice('notifyTo.'.length), value])) as AccountNotify['to']
+  }
+
   private async freshAccount(account: Account, scriptId: string): Promise<Account> {
     const { proxyDay, proxyCount, lastStatus, lastRunAt, ...rest } = structuredClone(account)
     void [proxyDay, proxyCount, lastStatus, lastRunAt]
     const id = randomUUID()
     const from = { kind: 'account' as const, id: account.id }, to = { kind: 'account' as const, id }
     const accountConfig = await this.rebind(account.accountConfig, from, to)
-    const { notifyServerChan } = await this.rebind({ notifyServerChan: account.notifyServerChan }, from, to)
-    return { ...rest, id, scriptId, accountConfig, notifyServerChan, order: undefined } as Account
+    const notify = account.notify && { ...account.notify, to: await this.rebindRecipients(account.notify.to, from, to) }
+    return { ...rest, id, scriptId, accountConfig, notify, order: undefined } as Account
   }
 
   /** Moves a script or account one place up or down among its siblings (accounts of the same script). */
@@ -715,6 +767,7 @@ export function createScriptManagerFeature(): Feature {
         emulators: () => ctx.get('mas.emulators') as AssociationReader<EmulatorProfile> | undefined,
         games: () => ctx.get('mas.games') as GameReader | undefined,
         editors,
+        notifications: () => ctx.get('mas.notifications') as NotificationService | undefined,
       }, ctx.get('mas.database') as MasDatabase, ctx.get('mas.field-secrets') as FieldSecrets, plans))
     },
   } }

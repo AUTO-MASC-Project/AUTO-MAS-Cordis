@@ -67,22 +67,24 @@ type WorkflowNodeSpec = {
 - **对外发送**：经 `mas.notifications` 等宿主服务，不要自己直连。
 - **信任边界**：`run` 在宿主进程内执行，仅限官方插件和用户明确信任的插件。需要隔离的计算请发布成 Blockly 节点或 Node.js 托管，它们在子进程里运行。
 
-示例（通知中心的「发送通知」）。渠道是一个下拉，能指定收件目标的渠道各带一个目标字段：
+示例（通知中心的「发送通知」）。渠道是一个下拉，声明了非凭据接收方的渠道各带一个目标字段：
 
 ```ts
 const registry = workflowNodes(scope)
+const host = hostNotices(service)                              // the host's own emitter, not part of the SDK
 scope.effect(() => service.watch(() => registry.refresh()))   // 渠道启停时更新下拉
 scope.effect(() => registry.registerNode({
   id: 'notification-center:send', name: '发送通知', category: '通知',
-  variants: { key: 'channel', label: '渠道', list: () => service.targets().map(channel => ({
-    value: channel.id, label: channel.name,
-    fields: channel.target ? Schema.object({ target: Schema.string().default('').description(channel.target.label) }) : undefined,
+  variants: { key: 'channel', label: '渠道', list: () => service.channels().map(channel => ({
+    value: channel.id, label: channel.label,
+    fields: channel.recipient && !channel.recipient.secret
+      ? Schema.object({ target: Schema.string().default('').description(channel.recipient.label) }) : undefined,
   })) },
   inputs: [{ key: 'title', label: '标题' }, { key: 'text', label: '正文' }],
   output: { label: '是否送达' },
   async run({ config, inputs, context }) {
     const { channel, target } = config as { channel: string; target?: string }
-    const outcome = await service.sendTo(channel, notification(inputs, context), target || undefined)
+    const outcome = await host.sendTo(channel, notice(inputs, context), target || undefined)
     return { output: outcome !== 'skipped' }
   },
 }))
@@ -90,22 +92,20 @@ scope.effect(() => registry.registerNode({
 
 ### 通知渠道的收件目标
 
-通知渠道插件在注册渠道时说明自己的目标是什么，「发送通知」积木据此显示目标字段：
+通知渠道在注册时用 `recipient` 说明自己能接收的目标（docs/contracts/notifications.md §2.8），「发送通知」积木据此显示目标字段：
 
 ```ts
 notifications.register(ctx, {
-  id: 'notification-smtp', label: 'SMTP 邮件通知', events: ['task'],
-  routable: true,                                           // send 的第三个参数是收件目标
-  target: { label: '收件邮箱', placeholder: '留空发给渠道配置的收件人' },   // required: true 表示必须填写
-  async send(notification, signal, target) { … },
+  id: 'notification-smtp', label: 'SMTP 邮件通知', capabilities: { format: 'text', images: true },
+  recipient: { label: '收件邮箱', placeholder: '留空发给渠道配置的收件人', pattern: '[^\\s@,;]+@[^\\s@,;]+', patternHint: '形如 name@example.com' },
+  async send(message, { signal, recipient }) { … },
 })
 ```
 
-- 没有 `routable` 的渠道在积木上只有渠道名，不出现目标字段。
-- 目标留空时 `send` 收不到 `target`，渠道应发给自己配置的默认收件人。
-- 积木只经所选的一个渠道发送，不看该渠道订阅了哪些事件。
-- 旧宿主忽略 `target` 声明，渠道照常工作。
-- 官方渠道的目标：SMTP 是收件邮箱，QQ 机器人是群 OpenID（单聊写成 `user:用户 OpenID`），Satori 是频道 ID，Server 酱是接收方 SendKey。
+- 没有 `recipient`，或接收方是凭据（`secret: true`，如 Server 酱 SendKey）的渠道，在积木上只有渠道名，不出现目标字段。
+- 目标留空时 `send` 收不到 `recipient`，渠道发给自己配置的默认目标。
+- 积木只经所选的一个渠道发送，不受推送规则影响，在收件箱里记为 `direct` 投递。
+- 官方渠道的目标：SMTP 是收件邮箱，QQ 机器人是群 OpenID（单聊写成 `user:用户 OpenID`），Satori 是频道 ID，Webhook 是目标名称。
 
 ## 3. 触发器
 

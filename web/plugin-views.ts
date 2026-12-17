@@ -14,4 +14,6 @@ export const pluginViews = new Map<string, Component>([
   ['builtin:plan-editor', defineAsyncComponent(() => import('./plugin-pages/PlanEditorPage.vue'))],
   ['builtin:history', defineAsyncComponent(() => import('./plugin-pages/HistoryPage.vue'))],
   ['builtin:history-run', defineAsyncComponent(() => import('./plugin-pages/HistoryRunPage.vue'))],
+  ['builtin:notifications', defineAsyncComponent(() => import('./plugin-pages/NotificationsPage.vue'))],
+  ['builtin:notification-rules', defineAsyncComponent(() => import('./plugin-pages/NotificationRulesPage.vue'))],
 ])

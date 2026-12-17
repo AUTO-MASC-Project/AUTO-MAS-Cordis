@@ -75,11 +75,6 @@ export class FieldSecrets {
     }
     return output
   }
-
-  /** Seals one value outside a form, for host fields such as an account's Server 酱 SendKey. */
-  async sealValue(raw: string, owner: SecretOwner, key: string): Promise<SealedField> {
-    return { $sealed: await this.vault.seal(context(owner, key), raw) }
-  }
 }
 
 /** Run-time access to the script's and account's sealed fields. Revealed values are masked in the run's output. */

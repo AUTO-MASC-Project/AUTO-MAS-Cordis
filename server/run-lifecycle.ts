@@ -4,6 +4,7 @@ import type { RunCredentials } from './field-secrets.ts'
 import type { ManagedFiles } from './managed-files.ts'
 import type { RunPolicy } from './run-policy.ts'
 import type { WorkflowContext } from './workflow-model.ts'
+import type { RunNotice } from './notifications/types.ts'
 
 export type RunOutcome = 'success' | 'error' | 'cancelled'
 export const runPhases = ['prepare-game', 'start-script', 'complete-script', 'finish-task'] as const
@@ -46,7 +47,7 @@ export type RunOptions = {
   task?: (event: AdapterTaskEvent) => void
   /** Reports how the run ended. The last valid call wins. Throws on an invalid report. */
   result?: (report: RunResult) => void
-  /** Sends a notice while the script is still running. Deduplicated by `key` and capped per run. */
+  /** Sends a notice while the script is still running (docs/contracts/notifications.md). Deduplicated by kind and instance, capped per run. */
   notice?: (notice: RunNotice) => void
   launchProcess?: (input: RunProcessInput, options: RunOptions) => Promise<void>
   /** Writes into the script's own folder, undone when the run ends. Present for adapters declaring `isolation.mode: 'managed'`. */
@@ -145,8 +146,9 @@ export class NonRetryableError extends Error {
   readonly retryable = false
 }
 
-export type RunNotice = { key: string; title: string; text: string; failed?: boolean }
-export type RunNoticeEvent = RunNotice & { runId: string; name: string; scriptId: string; accountId?: string; adapter: string; at: string }
+export type { RunNotice } from './notifications/types.ts'
+/** A notice raised during a run, as the host passes it on: `key` is the local key, `kind` is `<source>:<key>`. */
+export type RunNoticeEvent = RunNotice & { kind: string; source: string; runId: string; name: string; scriptId: string; accountId?: string; adapter: string; at: string }
 
 declare module 'cordis' {
   interface Events {

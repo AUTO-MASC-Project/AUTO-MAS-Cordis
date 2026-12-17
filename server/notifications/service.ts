@@ -1,40 +1,79 @@
 import type { Context } from 'cordis'
+import { randomUUID } from 'node:crypto'
+import { contractLimits, normalizeNotice } from '../adapter-contract.ts'
+import type { Account, Script } from '../execution.ts'
+import { isSealed, type FieldSecrets } from '../field-secrets.ts'
 import type { Store } from '../storage.ts'
+import type { Field } from '../ui.ts'
+import { entryFailed, type Delivery, type InboxEntry, type NotificationInbox } from './inbox.ts'
+import { renderNotice, type ChannelCapabilities, type OutgoingNotification, type RenderSource } from './render.ts'
+import { accountDefault, defaultRules, routeNotice, rulesCollection, rulesId, type NotificationRules } from './rules.ts'
+import { checkNoticeSpecs, hostRunKeys, isNoticeKey, noticeKind, parseNoticeKind, type NoticeContext, type NoticeInput, type NoticeSpec, type RunNotice } from './types.ts'
 
-export type NotificationType = 'task' | 'community'
-export type Notification = {
-  id: string
-  type: NotificationType | 'test'
-  title: string
-  text: string
-  failed?: boolean
-  time: string
-  payload?: unknown
-  /**
-   * Extra recipients chosen by whoever raised the notification, for example one account's own mailbox.
-   * Each is delivered on top of the normal fan-out, only through channels marked `routable`, and ignores that channel's event filters.
-   */
-  routes?: Array<{ channel: string; target: string }>
-  /** Limits the normal fan-out to these channel IDs. Event filters of the channels still apply. */
-  channels?: string[]
-}
+export type { ChannelCapabilities, OutgoingNotification } from './render.ts'
+export type { NoticeAttachment, NoticeContext, NoticeInput, NoticeLevel, NoticeSpec, RunNotice } from './types.ts'
+
 export type DeliveryOutcome = 'sent' | 'submitted' | 'skipped'
-export type NotificationChannel = {
+
+/** One recipient string the channel understands, used for account recipients, workflow nodes and test sends. */
+export type ChannelRecipient = {
+  label: string; hint?: string; placeholder?: string
+  /** Sealed on accounts (docs/contracts/credentials.md) and never accepted from workflows. */
+  secret?: boolean
+  pattern?: string; patternHint?: string
+  /** Option source name when the recipient is picked from a list, e.g. webhook targets. */
+  source?: string
+}
+
+export interface NotificationChannel {
   id: string
   label: string
-  events: NotificationType[]
-  failureOnly?: boolean
-  /** The channel understands `target` as a recipient for real notifications, not just for tests. */
-  routable?: boolean
-  /** What `target` means for this channel, shown wherever someone picks a recipient: a mailbox, a group ID and so on. */
-  target?: { label: string; placeholder?: string; required?: boolean }
-  send(notification: Notification, signal: AbortSignal, target?: string): Promise<DeliveryOutcome>
+  capabilities: ChannelCapabilities
+  recipient?: ChannelRecipient
+  /** Why the channel cannot send now (missing settings, wrong platform). Shown on the rules page; deliveries fail with it. */
+  unavailable?(): string | undefined
+  /** Without `recipient` the channel sends to its own configured destination. */
+  send(message: OutgoingNotification, context: { signal: AbortSignal; recipient?: string }): Promise<DeliveryOutcome>
+}
+
+export type ChannelInfo = {
+  id: string; label: string; capabilities: ChannelCapabilities; recipient?: ChannelRecipient; unavailable?: string
+  /** The last delivery through this channel. */
+  last?: { time: string; status: string; error?: string }
+}
+export type CatalogEntry = NoticeSpec & { kind: string; source: string; sourceLabel: string }
+
+/** A notice of the source a catalog belongs to: `source` is filled in, `sections` are for host run results only. */
+export type SourceNotice = Omit<NoticeInput, 'source' | 'sections'>
+/** What `catalog()` hands back: the only way a plugin raises notices, bound to its own source and cataloged keys. */
+export type NoticeEmitter = {
+  /** Stores, routes and delivers. `deliver: false` stores it without pushing. Returns the inbox entry id. */
+  emit(notice: SourceNotice, options?: { deliver?: boolean }): Promise<string>
+}
+/** The host's own access: any cataloged source, run results with sections, and direct sends for the workflow node. */
+export type HostNotices = {
+  emit(notice: NoticeInput, options?: { deliver?: boolean }): Promise<string>
+  sendTo(channel: string, notice: NoticeInput, recipient?: string): Promise<DeliveryOutcome>
 }
 
 type ChannelEntry = { channel: NotificationChannel; stopped: AbortController; pending: Set<Promise<DeliveryOutcome>> }
-type Delivery = { id: string; time: string; status: string; error?: string }
+type CatalogSource = { label: string; specs: Map<string, NoticeSpec> }
+type LastDelivery = { id: string; time: string; status: string; error?: string }
+type Recipient = { value?: string; error?: string }
+
 const results = 'notification-channel-results'
-const deliveryLimit = 1000
+const contextKeys: readonly (keyof NoticeContext)[] = ['adapter', 'runId', 'runName', 'scriptId', 'scriptName', 'accountId', 'accountName',
+  'queueId', 'queueName', 'workflowId', 'workflowRunId']
+const hostAccess = new WeakMap<NotificationService, HostNotices>()
+
+/** The host's emitter. Not exported through the SDK: plugins raise notices through the emitter `catalog()` returns. */
+export function hostNotices(service: NotificationService): HostNotices {
+  const access = hostAccess.get(service)
+  if (!access) throw new Error('通知中心不可用')
+  return access
+}
+const timeoutMs = 30_000
+const recipientMax = 300
 
 export class NotificationError extends Error {
   readonly safeMessage: string
@@ -50,118 +89,347 @@ export function deliveryError(error: unknown): string {
   return '发送失败，请核对渠道配置和网络连接'
 }
 
+export type NotificationServiceOptions = {
+  /** The host store: channel status rows, rules, 托管 and accounts. */
+  store: Pick<Store, 'get' | 'put'>
+  inbox: NotificationInbox
+  /** Reveals account recipients; without it secret recipients are not delivered. */
+  secrets?: () => FieldSecrets | undefined
+  changed?: () => void
+}
+
+/** The notification center (docs/contracts/notifications.md §2.8). */
 export class NotificationService {
-  private readonly channels = new Map<string, ChannelEntry>()
-  private readonly deliveries = new Map<string, Promise<DeliveryOutcome>>()
-  private readonly store: Pick<Store, 'get' | 'put'>
+  private readonly entries = new Map<string, ChannelEntry>()
+  private readonly sources = new Map<string, CatalogSource>()
+  private readonly store: NotificationServiceOptions['store']
+  private readonly secrets: () => FieldSecrets | undefined
   private readonly changed: () => void
   private readonly watchers = new Set<() => void>()
+  readonly inbox: NotificationInbox
 
-  constructor(store: Pick<Store, 'get' | 'put'>, changed: () => void = () => {}) {
-    this.store = store
-    this.changed = changed
+  constructor(options: NotificationServiceOptions) {
+    this.store = options.store
+    this.inbox = options.inbox
+    this.secrets = options.secrets ?? (() => undefined)
+    this.changed = options.changed ?? (() => {})
+    hostAccess.set(this, { emit: (notice, emitOptions) => this.emitNotice(notice, emitOptions, true),
+      sendTo: (channel, notice, recipient) => this.sendNotice(channel, notice, recipient) })
   }
 
   register(ctx: Context, channel: NotificationChannel) {
+    if (typeof channel?.id !== 'string' || !channel.id || typeof channel.label !== 'string') throw new Error('通知渠道缺少 id 或名称')
+    if (!channel.capabilities || !['text', 'markdown'].includes(channel.capabilities.format)) throw new Error(`通知渠道 ${channel.id} 未声明有效的 capabilities`)
+    if (typeof channel.send !== 'function') throw new Error(`通知渠道 ${channel.id} 缺少 send`)
     ctx.effect(() => {
-      if (this.channels.has(channel.id)) throw new Error('该通知渠道已经注册')
+      if (this.entries.has(channel.id)) throw new Error('该通知渠道已经注册')
       const entry: ChannelEntry = { channel, stopped: new AbortController(), pending: new Set() }
-      this.channels.set(channel.id, entry)
-      this.changed()
+      this.entries.set(channel.id, entry)
       this.announce()
       return async () => {
-        if (this.channels.get(channel.id) === entry) this.channels.delete(channel.id)
+        if (this.entries.get(channel.id) === entry) this.entries.delete(channel.id)
         entry.stopped.abort()
-        this.changed()
         this.announce()
         await Promise.allSettled(entry.pending)
       }
     })
   }
 
-  status(id: string) {
-    return this.store.get<Delivery>(results, id)
+  /**
+   * Notice kinds of a source that is not an adapter (adapters declare `AdapterSpec.notices`). Returns the emitter of this
+   * source: it raises only the kinds cataloged here, and only while the catalog is registered.
+   */
+  catalog(ctx: Context, source: string, specs: NoticeSpec[], options: { label?: string } = {}): NoticeEmitter {
+    if (!isNoticeKey(source)) throw new Error(`通知来源无效：${String(source)}`)
+    checkNoticeSpecs(specs, source)
+    const entry: CatalogSource = { label: options.label ?? source, specs: new Map(specs.map(spec => [spec.key, { ...spec }])) }
+    ctx.effect(() => {
+      if (this.sources.has(source)) throw new Error(`通知来源 ${source} 已经登记`)
+      this.sources.set(source, entry)
+      this.announce()
+      return () => {
+        if (this.sources.get(source) === entry) this.sources.delete(source)
+        this.announce()
+      }
+    })
+    return { emit: (notice, emitOptions) => {
+      if (this.sources.get(source) !== entry) return Promise.reject(new Error(`通知来源 ${source} 已经停用`))
+      return this.emitNotice({ ...notice, source }, emitOptions, false)
+    } }
   }
 
-  list() {
-    return [...this.channels.values()].map(({ channel }) => ({ ...this.status(channel.id), id: channel.id, name: channel.label }))
-  }
-
-  /** The channels someone can address directly, with what each one calls its recipient. */
-  targets() {
-    return [...this.channels.values()].map(({ channel }) => ({ id: channel.id, name: channel.label,
-      ...(channel.routable ? { target: channel.target ?? { label: '发送目标' } } : {}) }))
-  }
-
-  /** Runs the listener whenever a channel appears or goes away. Returns a function that stops it. */
+  /** Runs the listener whenever a channel or a catalog appears or goes away. Returns a function that stops it. */
   watch(listener: () => void) {
     this.watchers.add(listener)
     return () => { this.watchers.delete(listener) }
   }
 
   private announce() {
+    this.changed()
     for (const listener of [...this.watchers]) listener()
   }
 
-  /** Sends through one channel only, whatever events that channel subscribes to. `target` reaches channels that are `routable`. */
-  async sendTo(id: string, notification: Notification, target?: string): Promise<DeliveryOutcome> {
-    const entry = this.channels.get(id)
-    if (!entry) throw new NotificationError('通知渠道未启用')
-    if (target && !entry.channel.routable) throw new NotificationError('这个通知渠道不支持指定发送目标')
-    return this.deliver(entry, notification, target || undefined)
+  spec(kind: string): NoticeSpec | undefined {
+    const parsed = parseNoticeKind(kind)
+    return parsed && this.sources.get(parsed.source)?.specs.get(parsed.key)
   }
 
-  async dispatch(notification: Notification) {
-    const pending = [...this.channels.values()].flatMap(entry => {
-      if (notification.type === 'test' || !entry.channel.events.includes(notification.type)
-        || (entry.channel.failureOnly && !notification.failed)
-        || (notification.channels?.length && !notification.channels.includes(entry.channel.id))) return []
-      const key = `${notification.type}:${notification.id}:${entry.channel.id}`
-      const previous = this.deliveries.get(key)
-      if (previous) return [previous]
-      const promise = this.deliver(entry, notification)
-      this.deliveries.set(key, promise)
-      if (this.deliveries.size > deliveryLimit) this.deliveries.delete(this.deliveries.keys().next().value!)
-      return [promise]
-    })
-    const routed = (notification.routes ?? []).flatMap(({ channel, target }) => {
-      const entry = this.channels.get(channel)
-      if (!entry?.channel.routable || !target || notification.type === 'test') return []
-      const key = `${notification.type}:${notification.id}:${channel}:${target}`
-      const previous = this.deliveries.get(key)
-      if (previous) return [previous]
-      const promise = this.deliver(entry, notification, target)
-      this.deliveries.set(key, promise)
-      return [promise]
-    })
-    await Promise.allSettled([...pending, ...routed])
+  kinds(): CatalogEntry[] {
+    return [...this.sources].flatMap(([source, { label, specs }]) =>
+      [...specs.values()].map(spec => ({ ...spec, kind: noticeKind(source, spec.key), source, sourceLabel: label })))
   }
 
-  async test(id: string, target?: string) {
-    const entry = this.channels.get(id)
+  channels(): ChannelInfo[] {
+    return [...this.entries.values()].map(({ channel }) => {
+      const last = this.store.get<LastDelivery>(results, channel.id)
+      return { id: channel.id, label: channel.label, capabilities: channel.capabilities, ...channel.recipient ? { recipient: channel.recipient } : {},
+        ...this.unavailable(channel) ? { unavailable: this.unavailable(channel) } : {},
+        ...last ? { last: { time: last.time, status: last.status, ...last.error ? { error: last.error } : {} } } : {} }
+    })
+  }
+
+  rules(): NotificationRules {
+    const saved = this.store.get<NotificationRules & { id: string }>(rulesCollection, rulesId)
+    return { kinds: saved?.kinds ?? {}, channels: saved?.channels ?? {} }
+  }
+
+  saveRules(rules: NotificationRules) {
+    this.store.put(rulesCollection, { id: rulesId, ...rules })
+    this.changed()
+  }
+
+  /** The run-level kinds the account and 托管 forms offer for an adapter: its own, then the host's. */
+  private runKinds(adapter: string) {
+    const kinds = this.kinds()
+    return [...kinds.filter(entry => entry.source === adapter), ...kinds.filter(entry => entry.source === 'host' && hostRunKeys.includes(entry.key))]
+  }
+
+  /** Account form fields: enable switch, kinds, one recipient field per channel (key `notifyTo.<channel id>`). */
+  accountFields(adapter: string): Field[] {
+    const enabled = { key: 'notifyEnabled', equals: true }
+    const kinds = this.runKinds(adapter)
+    const recipients = [...this.entries.values()].flatMap(({ channel }): Field[] => {
+      const recipient = channel.recipient
+      if (!recipient) return []
+      const base = { key: `notifyTo.${channel.id}`, label: `${channel.label}：${recipient.label}`, visibleWhen: enabled,
+        ...recipient.hint ? { hint: recipient.hint } : {} }
+      if (recipient.secret) return [{ ...base, kind: 'password', maxLength: recipientMax }]
+      if (recipient.source) return [{ ...base, kind: 'select', source: recipient.source }]
+      return [{ ...base, kind: 'text', maxLength: recipientMax, ...recipient.pattern ? { pattern: recipient.pattern } : {},
+        ...recipient.patternHint ? { patternHint: recipient.patternHint } : {} }]
+    })
+    return [
+      { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', default: false,
+        hint: '开启后，这个账号的通知会额外发给下面填写的接收方，不受共享渠道的开关和最低级别影响。' },
+      { key: 'notifyKinds', label: '通知内容', kind: 'multiselect', allowCustom: true, visibleWhen: enabled,
+        options: kinds.map(entry => ({ label: entry.title, value: entry.kind, group: entry.sourceLabel, ...entry.description ? { description: entry.description } : {} })),
+        default: kinds.filter(entry => accountDefault(entry)).map(entry => entry.kind), hint: '发给这个账号接收方的通知种类。' },
+      ...recipients,
+    ]
+  }
+
+  /** 托管 form fields: one select per kind of this adapter and the run-level host kinds (key `notice.<kind>`). */
+  scriptFields(adapter: string): Field[] {
+    return this.runKinds(adapter).map(entry => ({ key: `notice.${entry.kind}`, label: entry.title, kind: 'select', default: 'follow',
+      options: [{ label: '跟随全局', value: 'follow' }, { label: '开启', value: 'on' }, { label: '关闭', value: 'off' }],
+      hint: `${entry.sourceLabel}${entry.description ? ` · ${entry.description}` : ''}。关闭后只进通知中心，不推送到任何渠道。` }))
+  }
+
+  private unavailable(channel: NotificationChannel) {
+    try { return channel.unavailable?.() || undefined }
+    catch (error) { return deliveryError(error) }
+  }
+
+  private checkRecipient(channel: NotificationChannel, recipient: string) {
+    const declared = channel.recipient
+    if (!declared) throw new NotificationError('这个通知渠道不支持指定接收方')
+    if (recipient.length > recipientMax) throw new NotificationError('接收方过长')
+    if (declared.pattern && !matches(declared.pattern, recipient)) throw new NotificationError(declared.patternHint ?? `${declared.label}格式无效`)
+  }
+
+  /**
+   * Checks a notice against the catalog and the limits of docs/contracts/notifications.md §2.2. Host notices may carry
+   * `sections` and a body longer than the limit (run results and digests); plugin notices are held to every limit.
+   */
+  private prepare(input: NoticeInput, host: boolean): { kind: string; spec: NoticeSpec; notice: NoticeInput } {
+    if (!input || typeof input !== 'object') throw new TypeError('通知必须是对象')
+    if (!isNoticeKey(input.source) || !isNoticeKey(input.key)) throw new Error('通知来源或 key 无效')
+    const kind = noticeKind(input.source, input.key)
+    const spec = this.spec(kind)
+    if (!spec) throw new Error(`通知种类未登记：${kind}`)
+    const clean = normalizeNotice({ key: input.key, instance: input.instance, level: input.level, title: input.title, body: input.body,
+      fields: input.fields, attachments: input.attachments } as RunNotice, { host })
+    if (input.id !== undefined && (typeof input.id !== 'string' || !input.id || input.id.length > 400)) throw new TypeError('通知 id 无效')
+    if (input.sections !== undefined && !host) throw new TypeError('只有运行结果可以带分节')
+    let time: string | undefined
+    if (input.time !== undefined) {
+      const parsed = typeof input.time === 'string' ? Date.parse(input.time) : Number.NaN
+      if (!Number.isFinite(parsed)) throw new TypeError('通知时间无效')
+      time = new Date(parsed).toISOString()
+    }
+    const notice: NoticeInput = { ...clean, source: input.source, ...input.id ? { id: input.id } : {},
+      ...input.sections?.length ? { sections: input.sections } : {}, context: noticeContext(input.context), ...time ? { time } : {} }
+    return { kind, spec, notice }
+  }
+
+  private draft(notice: NoticeInput, kind: string, spec: NoticeSpec, deliveries: Delivery[]): Omit<InboxEntry, 'attachments'> {
+    const context = { ...notice.context }
+    const instance = notice.instance
+    const id = notice.id ?? (context.runId ? `${context.runId}:${kind}:${instance ?? ''}` : `${kind}:${randomUUID()}`)
+    return { id, kind, source: notice.source, key: notice.key, ...instance ? { instance } : {}, level: notice.level ?? spec.level,
+      title: notice.title, body: notice.body, ...notice.fields ? { fields: notice.fields } : {},
+      ...notice.sections?.length ? { sections: notice.sections } : {}, context, time: notice.time ?? new Date().toISOString(),
+      read: false, failed: false, deliveries }
+  }
+
+  /** Stores, routes and delivers. Unknown kinds are refused. `deliver: false` stores it without pushing. Returns the inbox entry id. */
+  private async emitNotice(input: NoticeInput, options: { deliver?: boolean } = {}, host: boolean): Promise<string> {
+    const { kind, spec, notice } = this.prepare(input, host)
+    const level = notice.level ?? spec.level
+    const context = notice.context ?? {}
+    const script = context.scriptId ? this.store.get<Script>('scripts', context.scriptId) : undefined
+    const account = context.accountId ? this.store.get<Account>('accounts', context.accountId) : undefined
+    const routes = options.deliver === false ? { shared: [], account: [] } : routeNotice({ kind, level, context }, {
+      catalog: spec, rules: this.rules(), script, account,
+      channels: [...this.entries.values()].map(({ channel }) => ({ id: channel.id, recipient: !!channel.recipient })) })
+    const at = new Date().toISOString()
+    const label = (id: string) => this.entries.get(id)?.channel.label ?? id
+    const deliveries: Delivery[] = [
+      ...routes.shared.map(channel => ({ channel, route: 'shared' as const, label: label(channel), status: 'pending' as const, attempts: 0, at })),
+      ...routes.account.map(channel => ({ channel, route: 'account' as const, status: 'pending' as const, attempts: 0, at,
+        label: `${account?.name ?? '账号'} · ${this.entries.get(channel)?.channel.recipient?.label ?? label(channel)}` })),
+    ]
+    const draft = this.draft(notice, kind, spec, deliveries)
+    const entry = await this.inbox.insert(draft, notice.attachments)
+    if (!entry) return draft.id
+    this.changed()
+    if (deliveries.length) await this.deliverEntry(entry, deliveries.map((_, index) => index))
+    return entry.id
+  }
+
+  /** One channel only, ignoring rules; recorded as a direct delivery. Secret recipients are refused. */
+  private async sendNotice(id: string, input: NoticeInput, recipient?: string): Promise<DeliveryOutcome> {
+    const { kind, spec, notice } = this.prepare(input, true)
+    const target = this.entries.get(id)
+    if (!target) throw new NotificationError('通知渠道未启用')
+    const value = recipient?.trim() || undefined
+    if (value) {
+      if (target.channel.recipient?.secret) throw new NotificationError('这个通知渠道的接收方属于凭据，不能在工作流中填写')
+      this.checkRecipient(target.channel, value)
+    }
+    const delivery: Delivery = { channel: id, route: 'direct', label: value ? `${target.channel.label} · ${value}` : target.channel.label,
+      ...value ? { recipient: value } : {}, status: 'pending', attempts: 0, at: new Date().toISOString() }
+    const entry = await this.inbox.insert(this.draft(notice, kind, spec, [delivery]), notice.attachments)
+    if (!entry) throw new NotificationError('通知已经发送过')
+    this.changed()
+    const [result] = await this.deliverEntry(entry, [0])
+    if (result.status === 'rejected') throw result.reason
+    return result.value
+  }
+
+  /** A test send from the rules page. Not stored; `recipient` may be a secret one since nothing keeps it. */
+  async test(id: string, recipient?: string): Promise<{ 状态: string }> {
+    const entry = this.entries.get(id)
     if (!entry) throw new NotificationError('通知渠道未启用')
-    const result = await this.deliver(entry, { id: `test:${Date.now()}`, type: 'test', title: 'AUTO-MASC 测试通知',
-      text: '这是一条测试通知。', time: new Date().toISOString(), payload: { type: 'notification.test' } }, target)
+    const value = recipient?.trim() || undefined
+    if (value) this.checkRecipient(entry.channel, value)
+    const time = new Date().toISOString()
+    const source: RenderSource = { id: `test:${randomUUID()}`, kind: 'host:test', source: 'host', level: 'info', title: 'AUTO-MASC 测试通知',
+      body: '这是一条测试通知。收到它说明这个通知渠道可以正常发送。', context: {}, time }
+    const result = await this.deliver(entry, renderNotice(source, entry.channel.capabilities, [], true), value)
     if (result === 'skipped') throw new NotificationError('没有可用的通知目标')
     return { 状态: result === 'sent' ? '已发送' : '已提交' }
   }
 
-  private deliver(entry: ChannelEntry, notification: Notification, target?: string) {
+  /** Sends the failed deliveries of an entry again: `index` alone, or every failed one. */
+  async retry(id: string, index?: number) {
+    if (index !== undefined && !Number.isInteger(index)) throw new Error('投递序号无效')
+    let found = false
+    let indexes: number[] = []
+    const now = new Date().toISOString()
+    // Chosen under the entry lock, so two retries at once cannot both pick up the same failed delivery.
+    const marked = await this.inbox.update(id, current => {
+      found = true
+      indexes = current.deliveries.flatMap((delivery, at) => delivery.status === 'failed' && (index === undefined || at === index) ? [at] : [])
+      if (!indexes.length) return undefined
+      return { ...current, deliveries: current.deliveries.map((delivery, at) =>
+        indexes.includes(at) ? { ...dropError(delivery), status: 'pending' as const, at: now } : delivery) }
+    })
+    if (!found || !marked) throw new Error('通知不存在')
+    if (!indexes.length) throw new Error('没有可重试的投递')
+    this.changed()
+    const outcomes = await this.deliverEntry(marked, indexes)
+    return { retried: indexes.length, failed: outcomes.filter(outcome => outcome.status === 'rejected').length }
+  }
+
+  /** The current recipient of an account route. Never stored with the entry: it is read again for every attempt. */
+  private async accountRecipient(entry: InboxEntry, channel: string): Promise<Recipient> {
+    const accountId = entry.context.accountId
+    const account = accountId ? this.store.get<Account>('accounts', accountId) : undefined
+    const value = account?.notify?.to?.[channel]
+    if (!account || !value) return { error: '账号未设置该渠道的接收方' }
+    if (typeof value === 'string') return { value }
+    if (!isSealed(value)) return { error: '账号的接收方无效' }
+    const secrets = this.secrets()
+    if (!secrets) return { error: '当前宿主无法解密接收方' }
+    const revealed = await secrets.reveal(value, { kind: 'account', id: account.id }, `notifyTo.${channel}`).catch(() => undefined)
+    return revealed ? { value: revealed } : { error: '无法解密账号的接收方，请重新填写' }
+  }
+
+  /** Delivers the given deliveries of a stored entry and writes each outcome back. */
+  private async deliverEntry(entry: InboxEntry, indexes: number[]) {
+    const images = (await this.inbox.attachments(entry.id)).filter(item => item.ref.kind === 'image')
+      .map(item => ({ name: item.ref.name, mime: item.ref.mime, data: new Uint8Array(item.data) }))
+    const source: RenderSource = entry
+    return Promise.allSettled(indexes.map(async index => {
+      const delivery = entry.deliveries[index]
+      let outcome: DeliveryOutcome | undefined
+      let error: string | undefined
+      try {
+        const target = this.entries.get(delivery.channel)
+        if (!target) throw new NotificationError('通知渠道未启用')
+        const recipient = delivery.route === 'account' ? await this.accountRecipient(entry, delivery.channel)
+          : { value: delivery.route === 'direct' ? delivery.recipient : undefined }
+        if (recipient.error) throw new NotificationError(recipient.error)
+        outcome = await this.deliver(target, renderNotice(source, target.channel.capabilities, images), recipient.value)
+        return outcome
+      } catch (failure) {
+        error = deliveryError(failure)
+        throw new NotificationError(error)
+      } finally {
+        await this.inbox.update(entry.id, current => {
+          const deliveries = current.deliveries.map((item, at): Delivery => {
+            if (at !== index) return item
+            const next: Delivery = { ...dropError(item), status: outcome ?? 'failed', attempts: item.attempts + 1, at: new Date().toISOString() }
+            return error ? { ...next, error } : next
+          })
+          return { ...current, deliveries, failed: entryFailed(deliveries) }
+        }).catch(() => undefined)
+        this.changed()
+      }
+    }))
+  }
+
+  private deliver(entry: ChannelEntry, message: OutgoingNotification, recipient?: string) {
     const { channel, stopped, pending } = entry
     const task = Promise.resolve().then(async (): Promise<DeliveryOutcome> => {
       try {
         stopped.signal.throwIfAborted()
-        const result = await channel.send(notification, AbortSignal.any([stopped.signal, AbortSignal.timeout(30_000)]), target)
-        if (!stopped.signal.aborted && result !== 'skipped') {
-          this.store.put<Delivery>(results, { id: channel.id, time: new Date().toISOString(), status: result === 'sent' ? '已发送' : '已提交' })
+        const unavailable = this.unavailable(channel)
+        if (unavailable) throw new NotificationError(unavailable)
+        // Once `send` resolves the message is out: its outcome is recorded even if the channel stops right after.
+        const result = await channel.send(message, { signal: AbortSignal.any([stopped.signal, AbortSignal.timeout(timeoutMs)]), ...recipient ? { recipient } : {} })
+        if (result !== 'skipped') {
+          this.store.put<LastDelivery>(results, { id: channel.id, time: new Date().toISOString(), status: result === 'sent' ? '已发送' : '已提交' })
           this.changed()
         }
         return result
       } catch (error) {
-        if (stopped.signal.aborted) return 'skipped'
-        const message = deliveryError(error)
-        this.store.put<Delivery>(results, { id: channel.id, time: new Date().toISOString(), status: '发送失败', error: message })
-        this.changed()
+        const message = stopped.signal.aborted ? '通知渠道已停用' : deliveryError(error)
+        if (!stopped.signal.aborted) {
+          this.store.put<LastDelivery>(results, { id: channel.id, time: new Date().toISOString(), status: '发送失败', error: message })
+          this.changed()
+        }
         throw new NotificationError(message)
       }
     })
@@ -171,8 +439,27 @@ export class NotificationService {
   }
 }
 
-declare module 'cordis' {
-  interface Events {
-    'mas/community-signed'(notification: Readonly<Notification>): void
+/** Known context keys with text values, each kept within 200 characters. */
+function noticeContext(value: unknown): NoticeContext {
+  if (value === undefined) return {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('通知上下文必须是对象')
+  const context: NoticeContext = {}
+  for (const key of contextKeys) {
+    const item = (value as Record<string, unknown>)[key]
+    if (item === undefined || item === null || item === '') continue
+    if (typeof item !== 'string') throw new TypeError(`通知上下文 ${key} 必须是文本`)
+    context[key] = item.slice(0, contractLimits.label)
   }
+  return context
+}
+
+/** Matches the whole value, as form fields do. A broken pattern accepts everything rather than blocking sends. */
+function matches(pattern: string, value: string) {
+  try { return new RegExp(`^(?:${pattern})$`, 'u').test(value) } catch { return true }
+}
+
+function dropError(delivery: Delivery): Delivery {
+  const { error, ...rest } = delivery
+  void error
+  return rest
 }

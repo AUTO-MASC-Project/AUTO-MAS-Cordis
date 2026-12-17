@@ -196,6 +196,8 @@ h1, h2, p { margin: 0; }
 .rail-toggle:hover { color: var(--mas-sidebar-text); background: var(--mas-sidebar-hover); }
 .status-dot { width: 9px; height: 9px; flex: none; border-radius: 100%; background: var(--mas-muted); }
 .status-dot.online { background: var(--mas-success); }
+.notice-bell { display: inline-flex; }
+.notice-bell .el-badge__content { pointer-events: none; }
 .mobile-menu, .mobile-close, .nav-scrim { display: none; }
 
 .brand-label, .nav-link-label, .rail-toggle span, .nav-group p { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: clip; }
