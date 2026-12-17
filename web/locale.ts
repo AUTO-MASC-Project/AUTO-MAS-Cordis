@@ -285,6 +285,7 @@ const english: Record<string, string> = {
   '保存': 'Save',
   '还没有启用通知渠道。在插件中心启用通知插件后，可以在这里设置推送规则。': 'No notification channel is enabled. Enable a notification plugin in the plugin center to set push rules here.',
   '通知种类': 'Notification kind',
+  '渠道设置': 'Channel settings',
   '不可用': 'Unavailable',
   '可用': 'Available',
   '最低级别': 'Minimum level',

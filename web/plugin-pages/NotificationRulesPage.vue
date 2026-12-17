@@ -182,17 +182,22 @@ void load(true)
     <div v-if="state && draft" class="rules-body">
       <div class="rules-canvas">
         <p v-if="!state.channels.length" class="rules-empty">{{ tr('还没有启用通知渠道。在插件中心启用通知插件后，可以在这里设置推送规则。') }}</p>
-        <table class="rules-grid">
+        <table class="rules-grid" :style="{ '--channel-count': state.channels.length }">
           <thead>
             <tr>
               <th class="rules-corner" scope="col">{{ tr('通知种类') }}</th>
               <th v-for="channel in state.channels" :key="channel.id" scope="col" class="rules-channel">
                 <div class="rules-channel-head">
-                  <strong>{{ channel.label }}</strong>
+                  <strong :title="channel.label">{{ channel.label }}</strong>
                   <el-tag v-if="channel.unavailable" size="small" type="danger" :title="channel.unavailable">{{ tr('不可用') }}</el-tag>
                   <el-tag v-else size="small" type="success">{{ tr('可用') }}</el-tag>
-                  <small v-if="channel.unavailable" class="rules-error">{{ channel.unavailable }}</small>
-                  <small v-if="channel.last" class="rules-muted" :title="channel.last.error">{{ channel.last.status }} · {{ stamp(channel.last.time) }}</small>
+                </div>
+              </th>
+            </tr>
+            <tr v-if="state.channels.length" class="rules-options">
+              <th scope="row">{{ tr('渠道设置') }}</th>
+              <td v-for="channel in state.channels" :key="channel.id">
+                <div class="rules-controls" role="group" :aria-label="channel.label">
                   <el-switch :model-value="route(channel.id).enabled" :active-text="tr('启用')" size="small"
                     @update:model-value="value => editRoute(channel.id, next => { next.enabled = value === true })" />
                   <el-select :model-value="route(channel.id).minLevel" size="small" :aria-label="tr('最低级别')"
@@ -202,13 +207,15 @@ void load(true)
                   <el-checkbox :model-value="route(channel.id).queueDigest" size="small"
                     @update:model-value="value => editRoute(channel.id, next => { next.queueDigest = value === true })">{{ tr('队列内只发汇总') }}</el-checkbox>
                   <el-button size="small" @click="openTest(channel)">{{ tr('测试') }}</el-button>
+                  <small v-if="channel.unavailable" class="rules-error">{{ channel.unavailable }}</small>
+                  <small v-if="channel.last" class="rules-muted" :title="channel.last.error">{{ channel.last.status }} · {{ stamp(channel.last.time) }}</small>
                 </div>
-              </th>
+              </td>
             </tr>
           </thead>
           <tbody>
             <template v-for="group in groups" :key="group.label">
-              <tr class="rules-group-row"><th :colspan="state.channels.length + 1" scope="rowgroup">{{ group.label }}</th></tr>
+              <tr class="rules-group-row"><th :colspan="state.channels.length + 1" scope="rowgroup"><span>{{ group.label }}</span></th></tr>
               <tr v-for="kind in group.kinds" :key="kind.kind">
                 <th scope="row" class="rules-kind">
                   <div class="rules-kind-head">
@@ -279,22 +286,38 @@ void load(true)
 .rules-alert { margin: 8px 18px 0; width: auto; }
 .rules-body { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .with-sidebar .rules-body { grid-template-columns: minmax(0, 1fr) 320px; }
-.rules-canvas { min-width: 0; min-height: 0; overflow: auto; }
+.rules-canvas { --header-height: 40px; min-width: 0; min-height: 0; overflow: auto; container-type: inline-size; scroll-padding-top: var(--header-height); }
 .rules-empty { color: var(--muted); padding: 18px; }
-.rules-grid { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: 13px; }
-.rules-grid th, .rules-grid td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px 10px; vertical-align: top; }
-.rules-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--mas-surface); font-weight: 600; text-align: left; }
-.rules-grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--mas-surface); text-align: left; font-weight: 500; min-width: 220px; max-width: 320px; }
-.rules-grid .rules-corner { left: 0; z-index: 3; }
-.rules-channel { min-width: 170px; }
-.rules-channel-head { display: grid; gap: 6px; justify-items: start; }
-.rules-channel-head .el-select { width: 140px; }
-.rules-kind-head { display: flex; align-items: center; gap: 8px; }
-.rules-group-row th { background: var(--mas-subtle) !important; color: var(--muted); font-size: 12px; }
-.rules-grid td .el-select { width: 110px; }
+.rules-grid {
+  --kind-width: clamp(220px, 32cqi, 420px);
+  --channel-width: 248px;
+  table-layout: fixed;
+  width: 100%;
+  min-width: calc(var(--kind-width) + var(--channel-count) * var(--channel-width));
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--mas-background);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.rules-grid th, .rules-grid td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 12px; vertical-align: middle; }
+.rules-grid th { background: var(--mas-surface); font-weight: 500; text-align: left; }
+.rules-grid th[scope="col"] { position: sticky; top: 0; z-index: 2; height: var(--header-height); font-weight: 600; }
+.rules-grid th[scope="row"] { position: sticky; left: 0; z-index: 1; }
+.rules-grid th.rules-corner { left: 0; z-index: 3; }
+.rules-corner:not(:only-child) { width: var(--kind-width); }
+.rules-channel-head, .rules-kind-head { display: flex; align-items: center; gap: 8px; }
+.rules-channel-head strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rules-grid .rules-options td { vertical-align: top; }
+.rules-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.rules-controls .el-select { width: 140px; }
+.rules-kind-head { flex-wrap: wrap; gap: 4px 8px; }
+.rules-grid .rules-group-row th { background: var(--mas-subtle); color: var(--muted); font-size: 12px; }
+.rules-group-row span { position: sticky; left: 12px; display: inline-block; }
+.rules-grid tbody td .el-select { width: 110px; }
 .rules-grid td.off { background: var(--mas-subtle); }
 .rules-muted { color: var(--muted); font-size: 12px; font-weight: 400; }
-.rules-error { color: var(--el-color-danger); font-size: 12px; font-weight: 400; max-width: 200px; white-space: normal; }
+.rules-error { color: var(--el-color-danger); font-size: 12px; }
 .rules-sidebar { min-height: 0; overflow: auto; border-left: 1px solid var(--line); padding: 8px 16px 18px; font-size: 13px; line-height: 1.7; }
 .rules-sidebar h2 { font-size: 14px; margin: 12px 0 4px; }
 .rules-sidebar p { margin: 6px 0; }
@@ -302,6 +325,10 @@ void load(true)
 .rules-test { display: grid; gap: 8px; }
 .rules-field { display: grid; gap: 4px; }
 .rules-field > span { color: var(--muted); font-size: 12px; }
+@container (max-width: 520px) {
+  .rules-grid { --kind-width: 42cqi; --channel-width: max(184px, 58cqi); }
+  .rules-grid th, .rules-grid td { padding-inline: 8px; }
+}
 @media (max-width: 900px) {
   .with-sidebar .rules-body { grid-template-columns: minmax(0, 1fr); }
   .rules-sidebar { border-left: 0; border-top: 1px solid var(--line); }
