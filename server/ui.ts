@@ -7,7 +7,10 @@ import { stripTypeScriptTypes } from 'node:module'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
 import type { AccessPrincipal, AccessRequirement } from './access.ts'
-import type { Field, FieldCondition } from './fields.ts'
+import type { Field, FieldCondition, OptionQuery, OptionResult } from './fields.ts'
+import type { ContractException } from './managed-files.ts'
+import { checkOptionSource, optionQuery, OptionSources, type OptionSourceSpec } from './option-sources.ts'
+import type { ScriptManager } from './script-manager.ts'
 
 export type Input = Record<string, unknown>
 type Handler = (input: Input, actor?: AccessPrincipal, isCurrent?: () => boolean) => unknown | Promise<unknown>
@@ -39,7 +42,7 @@ type ScopeAccess = {
 }
 type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
 type ResolverAccess = { match: (path: string, actor?: AccessPrincipal) => AccessRequirement | undefined; routes?: DelegatedRoute[] }
-export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar } from './fields.ts'
+export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar, OptionQuery, OptionResult } from './fields.ts'
 /**
  * A browser editor for fields that name it in `Field.editor` (docs/contracts/ui.md §2.6). Its module is published as
  * `builtin:field.<name>` and exports mount(element, context), see web/PluginFieldEditor.vue.
@@ -90,6 +93,10 @@ type ClientView = { ownerPage?: string; root: string; entry: string; revision: s
 
 export { DownloadFile } from './download.ts'
 
+function record(value: unknown): value is Input {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
 export class UiRegistry {
   readonly supportsDelegatedAccess = true
   readonly supportsAccountScopes = true
@@ -118,12 +125,64 @@ export class UiRegistry {
   private images = new Map<string, ClientView>()
   private readonly editors = new Map<string, FieldEditorSpec>()
   private readonly changed: () => void
+  private readonly optionSources: OptionSources
 
-  private readonly fieldOption: (id: string) => boolean
-
-  constructor(changed: () => void = () => {}, fieldOption: (id: string) => boolean = () => false) {
+  /** `cacheDir` holds the option cache; `scripts` resolves the scriptId / accountId option queries name. */
+  constructor(changed: () => void = () => {}, options: { cacheDir?: string; scripts?: () => ScriptManager | undefined } = {}) {
     this.changed = changed
-    this.fieldOption = fieldOption
+    this.optionSources = new OptionSources({
+      cacheDir: options.cacheDir,
+      script: id => options.scripts?.()?.get(id),
+      account: id => options.scripts?.()?.getAccount(id),
+    })
+  }
+
+  /**
+   * Registers the option source `name` (docs/contracts/options.md §2.3) for the lifetime of the scope. It is also the query
+   * `name`, taking an OptionQuery and returning an OptionResult. cloud / localFormat / fallback need the matching exception.
+   */
+  optionSource(ctx: Context, name: string, spec: OptionSourceSpec, exceptions?: readonly ContractException[]) {
+    checkOptionSource(name, spec, exceptions)
+    const access = spec.access ?? { capability: 'workspace.manage' }
+    const guard: UiGuard<Input> = (input, actor) => {
+      const values = record(input?.values) ? input.values : {}
+      const requirement = typeof access === 'function' ? access(values, actor) : access
+      // The host hands the named script and account to the source, so a guard narrower than workspace.manage must also
+      // cover them; workspace managers already manage every script.
+      if (!requirement || requirement.scriptId || requirement.capability === 'workspace.manage') return requirement
+      const scriptId = typeof values.scriptId === 'string' && values.scriptId ? values.scriptId : undefined
+      const accountId = typeof values.accountId === 'string' && values.accountId ? values.accountId : undefined
+      if (!scriptId && !accountId) return requirement
+      return { ...requirement, capability: requirement.capability ?? 'accounts.read', scriptId: scriptId ?? '', ...accountId ? { accountId } : {} }
+    }
+    const handler: Handler = (input, actor) => this.optionSources.resolve(name, optionQuery(input), actor)
+    ctx.effect(() => {
+      if (this.queries.has(name)) throw new Error(`重复注册页面或操作: ${name}`)
+      const remove = this.optionSources.add(name, spec)
+      this.queries.set(name, handler)
+      this.queryAccess.set(name, guard)
+      return () => {
+        this.queries.delete(name)
+        this.queryAccess.delete(name)
+        remove()
+      }
+    })
+  }
+
+  /** Whether `name` is a registered option source. */
+  hasOptionSource(name: string) {
+    return this.optionSources.has(name)
+  }
+
+  /** Options of a source on the server, without access checks: for save checks and host internals. */
+  resolveOptions(name: string, query: OptionQuery = {}): Promise<OptionResult> {
+    return this.optionSources.resolve(name, query)
+  }
+
+  /** Checks sourced values before they are saved (docs/contracts/options.md §2.8). Throws FieldError when one is not allowed. */
+  checkSourcedValues(fields: readonly Field[], input: Readonly<Input>,
+    options: { context?: Readonly<Input>; previous?: Readonly<Input>; keys?: readonly string[] } = {}) {
+    return this.optionSources.checkSourcedValues(fields, input, options)
   }
 
   /** Register the browser bundle for a page's view id for this Cordis scope. */
@@ -307,7 +366,7 @@ export class UiRegistry {
     if (!access.actor.userId && access.actor.role === 'user' && mutation) return false
     if (!mutation && this.canReadNative(access, this.nativeQueries.get(id))) return true
     const guard = (mutation ? this.actionAccess : this.queryAccess).get(id)
-    if (!guard) return !mutation && this.fieldOption(id) ? access.allows({ capability: 'workspace.manage' }) : this.allows(access, undefined)
+    if (!guard) return this.allows(access, undefined)
     const requirement = typeof guard === 'function' ? guard(input, access.actor) : guard
     if (!requirement) return false
     if (mutation && !requirement.capability && !requirement.scriptId) return access.allows({ capability: 'system.manage' })
@@ -393,7 +452,7 @@ export class UiRegistry {
     if (page && access?.delegatedRead) {
       entries.push([this.nativeReads, page.id, { routeId: pageGrantId(page.id), capability: access.delegatedRead.capability }])
       for (const id of access.delegatedRead.queries ?? []) {
-        if (!Object.hasOwn(queries, id) || Object.hasOwn(access.queries ?? {}, id)) throw new Error(`页面只读查询声明无效: ${id}`)
+        if (!(Object.hasOwn(queries, id) || this.optionSources.has(id)) || Object.hasOwn(access.queries ?? {}, id)) throw new Error(`页面只读查询声明无效: ${id}`)
         entries.push([this.nativeQueries, id, page.id])
       }
     }

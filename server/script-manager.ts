@@ -20,8 +20,8 @@ type GameReader = AssociationReader<GameProfile> & { cloudProvider?(service: str
 type Associations = {
   emulators?: () => AssociationReader<EmulatorProfile> | undefined
   games?: () => GameReader | undefined
-  /** The UI registry, for field editors' `parse` and `hosted` hooks. */
-  editors?: () => Pick<UiRegistry, 'editorFor'> | undefined
+  /** The UI registry, for field editors' `parse` and `hosted` hooks and the option source checks before saving. */
+  editors?: () => Pick<UiRegistry, 'editorFor' | 'checkSourcedValues'> | undefined
 }
 type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game' | 'target'; message: string; targetId?: string }
 
@@ -159,6 +159,11 @@ export class ScriptManager {
 
   private readonly editor = (name: string) => this.associations.editors?.()?.editorFor(name)
 
+  /** New values of sourced fields must be in their option source (docs/contracts/options.md §2.8). Skipped without a UI registry. */
+  private async checkSourced(fields: readonly Field[], input: Input, context: Input, previous: unknown, keys?: readonly string[]) {
+    await this.associations.editors?.()?.checkSourcedValues(fields, input, { context, previous: record(previous) ? previous : undefined, keys })
+  }
+
   private async sealServerChan(raw: string, accountId: string) {
     if (!this.secrets) throw new Error('当前宿主未提供凭据加密，无法保存 Server 酱 SendKey')
     return this.secrets.sealValue(raw, { kind: 'account', id: accountId }, 'notifyServerChan')
@@ -231,6 +236,7 @@ export class ScriptManager {
     const name = required(input.name, '托管名称')
     const id = existing?.id ?? randomUUID()
     const previousConfig = existing?.adapter === adapter ? existing.adapterConfig : undefined
+    await this.checkSourced(spec.scriptFields, input, input, previousConfig)
     const values = await this.sealFields(spec.scriptFields, parseFields(spec.scriptFields, input, { context: input, editor: this.editor }),
       previousConfig, { kind: 'script', id }, input)
     const adapterConfig = spec.prepare ? await spec.prepare(values, previousConfig) : values
@@ -332,6 +338,7 @@ export class ScriptManager {
     if (!spec) return persist(shared)
     if (planId && !plan) throw new Error('任务计划不存在')
     const accountFields = spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? []
+    await this.checkSourced(accountFields, input, { ...input, scriptId, ...account ? { accountId: id } : {} }, account?.accountConfig)
     const accountConfig = await this.sealFields(accountFields, parseFields(accountFields, input, { context: { ...input, scriptId }, editor: this.editor }),
       record(account?.accountConfig) ? account.accountConfig : undefined,
       { kind: 'account', id }, input)
@@ -562,6 +569,8 @@ export class ScriptManager {
       const shown = new Set(visibleFields(spec.scriptFields, merged, merged).map(field => field.key))
       const hidden = Object.keys(patch).find(key => !shown.has(key))
       if (hidden) throw new FieldError(hidden, `临时覆盖配置项当前不适用：${hidden}`)
+      // Visibility comes from the whole field list (defaults included); only the patched fields are checked.
+      await this.checkSourced(spec.scriptFields, merged, merged, script.adapterConfig, Object.keys(patch))
       const values = parseFields(spec.scriptFields, merged, { context: merged, editor: this.editor })
       const adapterConfig = spec.prepare ? await spec.prepare(values, script.adapterConfig) : values
       const runtime = Object.fromEntries(Object.entries(runtimeFields(script.adapter, adapterConfig))

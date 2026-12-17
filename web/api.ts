@@ -1,10 +1,10 @@
 import type { SchemaNode } from '../server/schema'
 import type { TableColumn } from '../server/ui'
-import type { Field, FieldCondition } from '../server/fields'
+import type { Field, FieldCondition, OptionQuery, OptionResult } from '../server/fields'
 import type { AppearanceSnapshot } from './theme'
 
 export type { TableColumn }
-export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar } from '../server/fields'
+export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar, OptionQuery, OptionResult } from '../server/fields'
 
 export type FieldValue = string | number | boolean
 
@@ -197,6 +197,17 @@ export async function getPage(path: string, signal?: AbortSignal) {
 export async function query(id: string, input?: unknown, signal?: AbortSignal) {
   const { data } = await request<{ data: unknown }>(`${ui}/query`, { id, input }, signal)
   return data
+}
+
+/** Queries a registered option source (docs/contracts/options.md §2.4). */
+/** Queries the option source `source`. Throws when the answer is not an OptionResult, e.g. `source` is a plain query. */
+export async function options(source: string, input: OptionQuery = {}, signal?: AbortSignal) {
+  const result = await query(source, input, signal) as Partial<OptionResult> | null
+  if (!result || typeof result !== 'object' || typeof result.applicable !== 'boolean' || !Array.isArray(result.options)
+    || !['fresh', 'stale', 'failed'].includes(result.state as string)) {
+    throw new Error(`${source} 不是登记过的选项源`)
+  }
+  return result as OptionResult
 }
 
 export async function act(id: string, input?: unknown) {

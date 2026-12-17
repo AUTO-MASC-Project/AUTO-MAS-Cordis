@@ -159,8 +159,6 @@ export function runPages(ctx: Context, engine: Scheduler) {
       const pausableRunId = rows.find(row => row.status === 'running' && row.id && runner.canPause?.(row.id))?.id
       return { ...progress, pausableRunId, connecting: desktop()?.waiting(id) ?? false, rows }
     },
-    'queues.scripts': async () => (await database.list<Script>('scripts', { fields: ['name'] }))
-      .map(script => ({ label: script.name, value: script.id })),
     'queues.preflight': async input => {
       const { queue, scope } = await runSelection(input)
       return engine.preflight(queue, scope)
@@ -264,6 +262,9 @@ export function runPages(ctx: Context, engine: Scheduler) {
     'queues.stop': { name: '停止队列', category: '宿主数据', description: '停止一个正在运行的调度队列。',
       params: Schema.object({ id: Schema.string().default('').description('队列 ID') }), output: '停止结果' },
   } })
+
+  ui.optionSource(ctx, 'queues.scripts', { cache: false, access: { capability: 'workspace.manage' },
+    resolve: async () => (await database.list<Script>('scripts', { fields: ['name'] })).map(script => ({ label: script.name, value: script.id })) })
 
   ui.pageRoutes(ctx, path => {
     if (path === '/queues/manage') return { id: 'queue-manager', path, nav: false, parent: '/scheduler', title: '调度队列', description: '管理可反复运行的队列与触发规则。',

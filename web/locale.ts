@@ -147,8 +147,23 @@ const english: Record<string, string> = {
   '展开侧栏': 'Expand sidebar',
   '固定侧栏': 'Pin sidebar',
   '收起后鼠标悬停在侧栏上会自动展开。': 'When collapsed, the sidebar expands while the pointer is over it.',
+  '刷新选项': 'Refresh options',
+  '正在刷新选项…': 'Refreshing options…',
+  '{value}（当前选项中没有）': '{value} (not in the current options)',
+  '选项可能不是最新：{message}': 'The options may be out of date: {message}',
+  '（{time} 读取）': ' (read at {time})',
+  '无法读取选项：{message}': 'Could not read the options: {message}',
+  '已保存的「{value}」不在当前选项中，保存时会保留。': 'The saved value "{value}" is not in the current options; it is kept when you save.',
+  '「{value}」不在当前选项中，请重新选择。': '"{value}" is not in the current options; choose another value.',
+  '未知原因': 'unknown reason',
+  '未知错误': 'unknown error',
 }
 
 export function tr(text: string) {
   return locale.value === 'en' && Object.hasOwn(english, text) ? english[text] : text
+}
+
+/** Translates `template` and fills its `{name}` placeholders, which are not translated. */
+export function trf(template: string, values: Record<string, string>) {
+  return tr(template).replace(/\{(\w+)\}/gu, (match, name: string) => Object.hasOwn(values, name) ? values[name] : match)
 }

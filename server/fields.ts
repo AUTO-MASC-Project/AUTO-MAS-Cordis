@@ -2,6 +2,7 @@
  * Declarative fields (docs/contracts/ui.md): the field model, kind rules, visibility conditions and validation.
  * Shared by the server (`./fields.ts`) and the browser (`../server/fields`), so this module must not import node:*.
  */
+import type { SchemaNode } from './schema.ts'
 
 export type FieldScalar = string | number | boolean
 
@@ -11,7 +12,42 @@ export type FieldKind =
   | 'select' | 'multiselect' | 'hostpath' | 'color'
   | 'file' | 'archive' | 'upload' | 'json-object' | 'json'
 
-export type FieldOption = { label: string; value: FieldScalar }
+/** Static options and the options an option source returns share this type (docs/contracts/options.md §2.2). */
+export type FieldOption = {
+  label: string
+  value: FieldScalar
+  /** Options of a group are listed together under the group name; groups keep the order they first appear in. */
+  group?: string
+  /** One line shown below the option, e.g. "二四六日开放". */
+  description?: string
+  /** Shown but cannot be newly chosen; a stored value may stay (docs/contracts/options.md §2.8). */
+  disabled?: boolean
+}
+
+/** What the console and plugin editors submit when they query an option source. */
+export type OptionQuery = {
+  /** Current values of the field's sourceBy and sourceInputs, plus the form's scriptId / accountId. */
+  values?: Record<string, unknown>
+  /** The field's current value; only handed to sources with `cache: false`, to explain stored values that are gone. */
+  selected?: FieldScalar[]
+  /** Manual refresh: skip the cache and the cloud TTL. */
+  refresh?: boolean
+}
+
+/** The result of every option source. */
+export type OptionResult = {
+  /** false: the field does not apply to the current inputs and is hidden. */
+  applicable: boolean
+  /** fresh: just read or cached and still valid; stale: last good result, built-in fallback or partial data; failed: nothing. */
+  state: 'fresh' | 'stale' | 'failed'
+  options: FieldOption[]
+  /** Only from sources with `output: 'schema'`: the json-object sub form. */
+  schema?: SchemaNode
+  /** Why the result is stale or failed (Chinese). */
+  message?: string
+  /** When the data was read (ISO). */
+  resolvedAt?: string
+}
 
 export type FieldCondition =
   | { key: string; equals: FieldScalar }
@@ -44,6 +80,12 @@ export type Field = {
   /** select, multiselect */
   options?: FieldOption[]
   ordered?: boolean
+  /**
+   * select / multiselect: searchable, and values outside the options may be entered (e.g. MAA stage codes).
+   * New values only get the kind check, not the membership check.
+   */
+  allowCustom?: boolean
+  /** A registered option source (docs/contracts/options.md); select, multiselect and json-object only. */
   source?: string; sourceBy?: string; sourceInputs?: string[]
   /** hostpath */
   directory?: boolean
@@ -68,6 +110,7 @@ type KindRule = {
 
 const defaultMaxBytes = 8 * 1024 * 1024
 const textLike = new Set<FieldKind>(['text', 'textarea', 'password'])
+const sourceKinds = new Set<FieldKind>(['select', 'multiselect', 'json-object'])
 const lengthKinds = new Set<FieldKind>(['text', 'textarea', 'password', 'hostpath'])
 const optionKinds = new Set<FieldKind>(['select', 'multiselect'])
 const byteKinds = new Set<FieldKind>(['upload', 'file', 'archive'])
@@ -114,8 +157,29 @@ function textCheck(value: unknown, field: Field) {
 }
 
 function optionIssue(field: Field, value: FieldScalar) {
-  if (field.source || !field.options) return
+  // Sourced values are checked against the source by UiRegistry.checkSourcedValues; custom values only get the kind check.
+  if (field.source || field.allowCustom || !field.options) return
   if (!field.options.some(option => option.value === value)) return `${field.label}的选项无效：${String(value)}`
+}
+
+/**
+ * The options a field offers: its static options first, always valid, then the source's options whose values are not
+ * already listed (docs/contracts/options.md §2.2).
+ */
+export function mergeOptions(field: Pick<Field, 'options'>, sourced: readonly FieldOption[] = []): FieldOption[] {
+  const statics = field.options ?? []
+  const known = new Set(statics.map(option => `${typeof option.value}:${String(option.value)}`))
+  return [...statics, ...sourced.filter(option => !known.has(`${typeof option.value}:${String(option.value)}`))]
+}
+
+/** The scalar values of a select or multiselect value, or undefined when its shape is wrong (left to the kind check). */
+export function selectedValues(field: Field, value: unknown): FieldScalar[] | undefined {
+  if (isEmpty(value)) return []
+  if ((field.kind ?? 'text') === 'multiselect') {
+    const list = textList(value)
+    return Array.isArray(list) && list.every(isScalar) ? list : undefined
+  }
+  return isScalar(value) ? [value] : undefined
 }
 
 /** Comma or newline separated text, or JSON array text, as a list of strings. Other values are returned unchanged. */
@@ -376,6 +440,13 @@ export function checkFields(fields: readonly Field[]): void {
     if (!lengthKinds.has(kind) && field.maxLength !== undefined) misplaced('maxLength')
     if (!textLike.has(kind)) for (const constraint of ['pattern', 'patternHint'] as const) if (field[constraint] !== undefined) misplaced(constraint)
     if (!optionKinds.has(kind) && field.options !== undefined) misplaced('options')
+    if (!optionKinds.has(kind) && field.allowCustom !== undefined) misplaced('allowCustom')
+    if (!sourceKinds.has(kind) && field.source !== undefined) misplaced('source')
+    if (field.source !== undefined && (typeof field.source !== 'string' || !field.source)) throw new Error(`字段 ${name} 的选项源名无效`)
+    // Without a source, sourceBy / sourceInputs only hand inputs to a field editor.
+    if (field.source === undefined && field.editor === undefined && (field.sourceBy !== undefined || field.sourceInputs !== undefined)) {
+      throw new Error(`字段 ${name} 没有选项源，只有声明了 editor 时才能使用 sourceBy / sourceInputs`)
+    }
     if (kind !== 'upload' && field.upload !== undefined) misplaced('upload')
     if (!byteKinds.has(kind) && field.maxBytes !== undefined) misplaced('maxBytes')
     if (kind !== 'hostpath' && field.directory !== undefined) misplaced('directory')

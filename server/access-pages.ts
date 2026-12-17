@@ -6,7 +6,7 @@ import { primaryAccountId, type WebAuth } from './auth.ts'
 import type { Account, Script } from './execution.ts'
 import { columns, field, store, text, ui } from './features.ts'
 import type { SettingsService } from './settings.ts'
-import type { Component, Input, Page } from './ui.ts'
+import type { Component, FieldOption, Input, Page } from './ui.ts'
 
 const accessPath = '/settings/accounts'
 const settingsAccessPath = '/settings/access'
@@ -128,10 +128,6 @@ export function registerAccessPages(ctx: Context) {
       level, name, permissions: capabilities.map(cap => capabilityLabels[cap]).join('、') || '无',
       scope: allAccounts ? '全部账号' : '逐账号分配',
     })),
-    'access.levels.options': () => access.presets().map(({ level, name }) => ({ value: String(level), label: `${level} 级 · ${name}` })),
-    'access.hosted.options': () => database.list<Script>('scripts').map(({ id, name }) => ({ value: id, label: name })),
-    'access.hosted.account-options': (input: Input) => database.list<Account>('accounts')
-      .filter(account => account.scriptId === text(input, 'scriptId', '托管')).map(({ id, name }) => ({ value: id, label: name })),
     'access.hosted.list': (input: Input) => {
       const userId = requireAccount(input)
       return access.listHostedGrants(userId).map(({ scriptId, accountId, runNow }) => {
@@ -143,7 +139,6 @@ export function registerAccessPages(ctx: Context) {
           accountName: exists ? gameAccount.name : `已移除的游戏账号（${accountId}）`, runNowLabel: runNow ? '允许' : '不允许' }
       })
     },
-    'access.routes.options': () => registry.delegatedRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` })),
     'access.routes.list': (input: Input) => {
       const userId = requireAccount(input)
       const routes = new Map(registry.delegatedRoutes().map(route => [route.id, route]))
@@ -205,6 +200,16 @@ export function registerAccessPages(ctx: Context) {
     ],
   }
   registry.scope(ctx, page, queries, actions, { page: manage, queries: guards(queries), actions: guards(actions) })
+  const options: Record<string, (values: Input) => FieldOption[]> = {
+    'access.levels.options': () => access.presets().map(({ level, name }) => ({ value: String(level), label: `${level} 级 · ${name}` })),
+    'access.hosted.options': () => database.list<Script>('scripts').map(({ id, name }) => ({ value: id, label: name })),
+    'access.hosted.account-options': values => database.list<Account>('accounts')
+      .filter(account => account.scriptId === text(values, 'scriptId', '托管')).map(({ id, name }) => ({ value: id, label: name })),
+    'access.routes.options': () => registry.delegatedRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` })),
+  }
+  for (const [name, list] of Object.entries(options)) {
+    registry.optionSource(ctx, name, { cache: false, access: manage, resolve: context => list(context.values) })
+  }
   ctx.inject(['mas.settings'], scope => {
     const settings = scope.get('mas.settings') as SettingsService
     settings.section(scope, 'access', { title: '服务与访问', components: [

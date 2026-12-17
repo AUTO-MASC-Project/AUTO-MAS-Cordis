@@ -3,9 +3,10 @@ import { ArrowDown, ArrowRight, ArrowUp, Download, Files, Refresh, Tickets } fro
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { act, ApiError, errorMessage, query } from './api'
-import type { Field, FieldValue, Option, RowAction, TableColumn, Widget } from './api'
-import type { SchemaNode } from '../server/schema'
+import type { Field, FieldValue, RowAction, TableColumn, Widget } from './api'
 import { fieldIssue, fieldKinds, formIssues, visibleFields as shownFields } from '../server/fields'
+import { currentValues as selectedScalars, displayOptions, optionHints, useOptionSources } from './field-options'
+import FieldOptionSelect from './FieldOptionSelect.vue'
 import { desktop } from './desktop'
 import { tr } from './locale'
 import { metricIcon } from './icons'
@@ -41,8 +42,9 @@ const actionResult = ref('')
 const submitting = ref(false)
 const activeRowAction = ref<{ action: string; index: number }>()
 const values = reactive<Record<string, FormValue>>(Object.create(null))
-const fieldOptions = reactive<Partial<Record<string, Option[] | null>>>({})
-const fieldSchemas = reactive<Partial<Record<string, SchemaNode | null>>>({})
+// Option source results per field key (docs/contracts/options.md §2.7).
+const sources = useOptionSources()
+const refreshingOptions = ref(false)
 const jsonMode = reactive<Record<string, boolean>>({})
 const objectValid = reactive<Record<string, boolean>>({})
 // Saved credentials the user asked to drop on the next save. The host never sends their values back.
@@ -71,7 +73,7 @@ const download = computed(() => {
 const formContext = computed(() => ({ ...props.widget.initial, ...props.widget.fixed }))
 const currentValues = computed(() => Object.fromEntries((props.widget.fields ?? []).map(field => [field.key, fieldValue(field)])))
 const applicableFields = computed(() => shownFields(props.widget.fields ?? [], currentValues.value, formContext.value))
-const visibleFields = computed(() => applicableFields.value.filter(field => fieldOptions[field.key] !== null))
+const visibleFields = computed(() => applicableFields.value.filter(field => sources.results[field.key]?.applicable !== false))
 type FieldGroup = { id: string; title?: string; description?: string; fields: Field[] }
 // Sections follow the first field that names them; `widget.sections` only adds descriptions. Unsectioned fields stay first.
 const fieldGroups = computed<FieldGroup[]>(() => {
@@ -100,7 +102,7 @@ function sectionFilled(group: FieldGroup) {
 }
 const fieldSources = computed(() => applicableFields.value.filter(field => field.source))
 const dependentSourcesReady = computed(() => fieldSources.value.every(field =>
-  !field.sourceBy || (field.kind === 'json-object' ? fieldSchemas[field.key] : fieldOptions[field.key]) !== undefined || Boolean(fieldValue(field))))
+  !field.sourceBy || sources.results[field.key] !== undefined || Boolean(fieldValue(field))))
 const choices = computed(() => (props.widget.items ?? []).flatMap(item => {
   const href = internalHref(item.href)
   return href ? [{ ...item, href }] : []
@@ -193,13 +195,18 @@ function fieldValue(field: Field): FormValue {
     ?? field.default as FormValue ?? (field.kind === 'boolean' ? false : undefined)
 }
 
+/** The saved value of a field (what the form was opened with), which the save check keeps even when no longer offered. */
+function storedValue(field: Field): unknown {
+  const value = isRecord(data.value) ? data.value[field.key] : undefined
+  return value ?? (Object.hasOwn(props.widget.initial ?? {}, field.key) ? props.widget.initial?.[field.key] : undefined)
+}
+
 function setField(field: Field, value: FormValue) {
   if (value !== fieldValue(field)) {
     for (const dependent of props.widget.fields ?? []) {
       if (dependent.sourceBy !== field.key) continue
       values[dependent.key] = ''
-      delete fieldOptions[dependent.key]
-      delete fieldSchemas[dependent.key]
+      sources.forget(dependent.key)
       delete objectValid[dependent.key]
       delete fieldErrors[dependent.key]
     }
@@ -280,7 +287,27 @@ function orderedSelection(field: Field) {
 }
 
 function optionsFor(field: Field) {
-  return fieldOptions[field.key] ?? field.options ?? []
+  return displayOptions(field, sources.results[field.key], fieldValue(field))
+}
+
+/** What a sourced field submits to its option source: its inputs and the form's script and account. */
+function optionValues(field: Field) {
+  const scriptId = sourceText('scriptId')
+  const accountId = sourceText('accountId') ?? (props.widget.action === 'accounts.create' ? sourceText('id') : undefined)
+  return { ...editorInputs(field), ...scriptId ? { scriptId } : {}, ...accountId ? { accountId } : {} }
+}
+
+/** Queries the sources of the applicable fields whose inputs changed; `force` and `refresh` query all of them. */
+function loadSources(options: { force?: boolean; refresh?: boolean } = {}) {
+  if (disposed) return Promise.resolve()
+  return Promise.all(fieldSources.value.map(field =>
+    sources.load(field.key, field.source!, optionValues(field), selectedScalars(fieldValue(field)), options))).then(() => {})
+}
+
+async function refreshOptions() {
+  if (refreshingOptions.value) return
+  refreshingOptions.value = true
+  try { await loadSources({ refresh: true }) } finally { refreshingOptions.value = false }
 }
 
 function objectValue(field: Field) {
@@ -292,12 +319,17 @@ function objectValue(field: Field) {
   } catch { return undefined }
 }
 
+function fieldSchema(field: Field) {
+  const schema = sources.results[field.key]?.schema
+  return schema?.type === 'object' ? schema : undefined
+}
+
 function hasSchema(field: Field) {
-  return Object.keys(fieldSchemas[field.key]?.dict ?? {}).length > 0 && objectValue(field) !== undefined
+  return Object.keys(fieldSchema(field)?.dict ?? {}).length > 0 && objectValue(field) !== undefined
 }
 
 function useSchema(field: Field) {
-  return !jsonMode[field.key] && hasSchema(field) ? fieldSchemas[field.key] ?? undefined : undefined
+  return !jsonMode[field.key] && hasSchema(field) ? fieldSchema(field) : undefined
 }
 
 function moveSelection(field: Field, index: number, direction: number) {
@@ -401,7 +433,7 @@ async function refreshData() {
     return
   }
   const availability = props.widget.downloadAvailableQuery
-  if (!props.widget.query && !fieldSources.value.length && !availability) return
+  if (!props.widget.query && !availability) return
 
   error.value = ''
   loading.value = true
@@ -424,23 +456,6 @@ async function refreshData() {
     }).catch(error => {
       if (!request.signal.aborted) availableDownloadQuery.value = undefined
       throw error
-    }))
-  }
-  for (const field of fieldSources.value) {
-    const entries = sourceInputKeys(field).map(key => [key, sourceValue(key)] as const)
-    const stale = () => request.signal.aborted || entries.some(([key, value]) => sourceValue(key) !== value)
-    queries.push(query(field.source!, entries.length ? Object.fromEntries(entries) : undefined, request.signal).then(result => {
-      if (stale()) return
-      if (field.kind === 'json-object') {
-        fieldSchemas[field.key] = isRecord(result) && result.type === 'object' ? result as SchemaNode : null
-        return
-      }
-      fieldOptions[field.key] = field.sourceBy && result === null ? null : toList(result).flatMap(option => {
-        if (!isRecord(option) || !isFieldValue(option.value)) return []
-        return [{ label: String(option.label ?? option.value), value: option.value }]
-      })
-    }).catch(error => {
-      if (!stale()) throw error
     }))
   }
   const results = await Promise.allSettled(queries)
@@ -573,10 +588,15 @@ function busyAction(index: number) {
   return active?.index === index ? active.action : undefined
 }
 
-// Compared as text so that edits to fields no source depends on do not query again.
-const sourceKey = computed(() => JSON.stringify(fieldSources.value.flatMap(field => [field.key, field.source, ...sourceInputKeys(field).map(sourceValue)])))
-watch([() => props.refresh, () => props.widget.query, () => props.widget.downloadAvailableQuery, sourceKey], refreshData)
-onMounted(refreshData)
+// Compared as text so that edits to fields no source depends on do not query again; each field compares its own inputs.
+const sourceKey = computed(() => JSON.stringify(fieldSources.value.map(field => [field.key, field.source, optionValues(field)])))
+watch([() => props.refresh, () => props.widget.query, () => props.widget.downloadAvailableQuery], refreshData)
+watch(sourceKey, () => loadSources())
+watch(() => props.refresh, () => loadSources({ force: true }))
+onMounted(() => {
+  void refreshData()
+  void loadSources()
+})
 onUnmounted(() => {
   disposed = true
   controller?.abort()
@@ -624,11 +644,8 @@ onUnmounted(() => {
             :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)" :inputs="editorInputs(field)"
             @change="setField(field, $event)" />
           <template v-else-if="field.kind === 'select' || field.kind === 'multiselect'">
-            <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" :placeholder="tr('请选择')" :clearable="!field.required"
-              :value-on-clear="field.kind === 'select' ? '' : undefined" :loading="Boolean(field.source && loading)"
-              @update:model-value="setField(field, $event)">
-              <el-option v-for="option in optionsFor(field)" :key="`${typeof option.value}:${option.value}`" :label="tr(option.label)" :value="option.value" />
-            </el-select>
+            <FieldOptionSelect :field="field" :model-value="selectValue(field)" :stored="storedValue(field)" :result="sources.results[field.key]" :clearable="!field.required"
+              :loading="Boolean(field.source && sources.loading[field.key])" @update:model-value="setField(field, $event)" />
             <ol v-if="field.kind === 'multiselect' && field.ordered !== false && orderedSelection(field).length" class="ordered-selection">
               <li v-for="(value, index) in orderedSelection(field)" :key="`${typeof value}:${value}`">
                 <span>{{ optionsFor(field).find(option => option.value === value)?.label ?? value }}</span>
@@ -642,6 +659,7 @@ onUnmounted(() => {
               @update:model-value="setField(field, JSON.stringify($event, null, 2))" @validity="objectValid[field.key] = $event" />
             <el-input v-else type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
             <el-button v-if="hasSchema(field)" size="small" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
+            <p v-for="hint in optionHints(field, sources.results[field.key], undefined)" :key="hint" class="field-hint field-option-hint" role="status">{{ hint }}</p>
           </template>
           <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" :min="field.min" :max="field.max" :step="field.step"
             controls-position="right" @update:model-value="setField(field, $event)" />
@@ -672,8 +690,9 @@ onUnmounted(() => {
         </el-form-item>
       </div>
       </div>
-      <div v-if="widget.action || widget.query" class="form-actions">
-        <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ tr(widget.submitLabel ?? (widget.action ? '提交' : '查询')) }}</el-button>
+      <div v-if="widget.action || widget.query || fieldSources.length" class="form-actions">
+        <el-button v-if="widget.action || widget.query" type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ tr(widget.submitLabel ?? (widget.action ? '提交' : '查询')) }}</el-button>
+        <el-button v-if="fieldSources.length" native-type="button" :icon="Refresh" :loading="refreshingOptions" @click="refreshOptions">{{ tr(refreshingOptions ? '正在刷新选项…' : '刷新选项') }}</el-button>
         <template v-if="themeForm">
           <el-button native-type="button" :aria-pressed="previewingTheme" :disabled="submitting" @click="previewThemeDraft">{{ tr('预览') }}</el-button>
           <el-button v-if="previewingTheme" native-type="button" :disabled="submitting" @click="cancelThemePreview">{{ tr('取消预览') }}</el-button>

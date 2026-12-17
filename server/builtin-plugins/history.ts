@@ -77,7 +77,6 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
           { label: '记录与日志', value: mb(usage.recordBytes) }, { label: '失败回放', value: mb(usage.replayBytes) },
           { label: '合计', value: mb(usage.recordBytes + usage.replayBytes) }]
       },
-      'history.options': async (_input, actor) => (await listHistory({}, actor)).map(run => ({ label: `${run.name} · ${run.started}`, value: run.id })),
     }, {
       'history.remove': async input => { await removeRun(database, data, dataDir, text(input, 'id', '运行记录')) },
       'history.clear': async input => {
@@ -88,7 +87,7 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
         return { 已清理: await clearRuns(historyQueries, database, data, dataDir, before) }
       },
     }, { capability: 'workspace.manage', delegatedRead: { capability: 'history.read' }, queries: {
-      'history.list': listGuard, 'history.storage': listGuard, 'history.options': (_input, actor) => access.listRule(actor),
+      'history.list': listGuard, 'history.storage': listGuard,
     }, workflow: {
       'history.list': { name: '查询运行历史', category: '宿主数据', description: '列出运行记录的摘要，最新的在前。填了运行 ID 时只返回那一条。',
         params: Schema.object({ id: Schema.string().default('').description('运行 ID，留空列出全部') }), output: '运行记录列表' },
@@ -96,6 +95,8 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
         params: Schema.object({ days: Schema.natural().max(36500).default(30).description('清理多少天前的记录'),
           confirmed: Schema.boolean().default(false).description('确认清理') }), output: '清理结果' },
     } })
+    ui(ctx).optionSource(ctx, 'history.options', { cache: false, access: (_values, actor) => access.listRule(actor),
+      resolve: async context => (await listHistory({}, context.actor)).map(run => ({ label: `${run.name} · ${run.started}`, value: run.id })) })
     ui(ctx).pageRoutes(ctx, path => {
       const match = /^\/history\/run\/([\w-]+)$/.exec(path)
       const run = match ? executor.get(match[1]) : undefined

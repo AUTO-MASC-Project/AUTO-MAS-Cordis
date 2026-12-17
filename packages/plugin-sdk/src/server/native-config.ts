@@ -1,4 +1,4 @@
 export {
   archiveNativeConfiguration, nativeConfigurationComponents, readNativeConfigurationFile, registerNativeConfiguration,
-  type NativeConfigurationSource,
+  type NativeConfigurationEdit, type NativeConfigurationEditor, type NativeConfigurationSource,
 } from '../../../../server/native-config.ts'

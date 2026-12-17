@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { act, query, type FieldValue } from './api'
+import { act, options, query, type FieldValue, type OptionQuery } from './api'
 import PluginFieldKit from './PluginFieldKit.vue'
 import { isKitSpec, type KitSpec } from './plugin-field-kit'
 
@@ -20,6 +20,8 @@ const context = () => ({
   /** Same as the console's own query and act, including the sign-in prompt when the session expired. */
   query: (id: string, input?: unknown, signal?: AbortSignal) => query(id, input, signal),
   act: (id: string, input?: unknown) => act(id, input),
+  /** Queries a registered option source (docs/contracts/options.md §2.7). */
+  options: (source: string, input?: OptionQuery, signal?: AbortSignal) => options(source, input, signal),
   /** Draws console components below the editor's own element. Passing `undefined` clears them. */
   render: (spec?: KitSpec) => {
     if (disposed) return

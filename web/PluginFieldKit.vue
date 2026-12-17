@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowRight, ArrowUp, Rank } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, ArrowUp, Rank, Refresh } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { reactive, ref, watch } from 'vue'
+import type { FieldOption } from './api'
+import { currentValues, useOptionSources, type OptionField } from './field-options'
+import FieldOptionSelect from './FieldOptionSelect.vue'
 import { tr } from './locale'
-import type { KitBlock, KitField, KitSpec, KitTask } from './plugin-field-kit'
+import type { KitBlock, KitField, KitSpec, KitTask, KitValue } from './plugin-field-kit'
 
 const props = defineProps<{ spec: KitSpec }>()
-type Values = Record<string, string | number | boolean | undefined>
+type Values = Record<string, KitValue>
+// Option source results keyed by `<block index>:<field key>`; a field is queried again only when its source or values change.
+const sources = useOptionSources()
+const sourceKey = (index: number, field: KitField) => `${index}:${field.key}`
+const refreshing = reactive(new Set<number>())
 
 const tasks = reactive(new Map<number, KitTask[]>())
 const values = reactive(new Map<number, Values>())
@@ -23,12 +30,39 @@ watch(() => props.spec, spec => {
       if (block.title) {
         if (!collapsed.has(block.title)) collapsed.set(block.title, block.collapsed === true)
       }
+      for (const field of block.fields) {
+        if (field.source) void sources.load(sourceKey(index, field), field.source, { ...field.sourceValues }, currentValues(block.values[field.key]))
+      }
     }
   })
 }, { immediate: true })
 
-function optionsOf(field: KitField) {
+/** Queries the block's sourced fields again with `refresh: true`, skipping the option cache. */
+async function refreshSources(index: number, block: Extract<KitBlock, { type: 'fields' }>) {
+  if (refreshing.has(index)) return
+  refreshing.add(index)
+  try {
+    await Promise.all(block.fields.filter(field => field.source).map(field => sources.load(sourceKey(index, field), field.source!,
+      { ...field.sourceValues }, currentValues(values.get(index)?.[field.key]), { refresh: true })))
+  } finally { refreshing.delete(index) }
+}
+
+function optionsOf(field: KitField): FieldOption[] {
   return (field.options ?? []).map(option => typeof option === 'object' ? option : { label: option, value: option })
+}
+
+function isSelect(field: KitField) {
+  return field.kind === 'select' || field.kind === 'multiselect' || !!field.options || !!field.source
+}
+
+function optionField(field: KitField): OptionField {
+  return { label: field.label, kind: field.kind === 'multiselect' ? 'multiselect' : 'select', options: optionsOf(field),
+    source: field.source, allowCustom: field.allowCustom }
+}
+
+/** Fields whose option source says they do not apply are hidden. */
+function shownFields(index: number, block: Extract<KitBlock, { type: 'fields' }>) {
+  return block.fields.filter(field => !field.source || sources.results[sourceKey(index, field)]?.applicable !== false)
 }
 
 function validField(field: KitField, value: unknown) {
@@ -104,18 +138,23 @@ function setValue(index: number, block: Extract<KitBlock, { type: 'fields' }>, f
           <span class="form-section-title"><strong>{{ tr(block.title) }}</strong><small v-if="block.description">{{ tr(block.description) }}</small></span>
         </button>
         <div v-show="!block.title || !collapsed.get(block.title)" class="form-fields kit-field-grid">
-          <label v-for="field in block.fields" :key="field.key" class="kit-field" :class="{ 'kit-field-switch': field.kind === 'boolean' }">
+          <label v-for="field in shownFields(index, block)" :key="field.key" class="kit-field" :class="{ 'kit-field-switch': field.kind === 'boolean' }">
             <span class="kit-field-label">{{ tr(field.label) }}</span>
             <el-switch v-if="field.kind === 'boolean'" :model-value="values.get(index)?.[field.key] === true" :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event === true)" />
-            <el-select v-else-if="field.options" :model-value="values.get(index)?.[field.key]" :placeholder="tr('请选择')" :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event)">
-              <el-option v-for="option in optionsOf(field)" :key="String(option.value)" :label="tr(option.label)" :value="option.value" />
-            </el-select>
+            <FieldOptionSelect v-else-if="isSelect(field)" :field="optionField(field)" :model-value="values.get(index)?.[field.key]"
+              :stored="block.values[field.key]" :result="field.source ? sources.results[sourceKey(index, field)] : undefined"
+              :loading="Boolean(field.source && sources.loading[sourceKey(index, field)])" :clearable="field.clearable === true"
+              :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event)" />
             <el-input-number v-else-if="field.kind === 'number'" :model-value="values.get(index)?.[field.key] as number | undefined" :min="field.min" :max="field.max"
               controls-position="right" :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event ?? undefined)" />
             <el-input v-else :model-value="String(values.get(index)?.[field.key] ?? '')" :placeholder="field.placeholder" :maxlength="field.maxLength"
               :disabled="block.disabled" @update:model-value="setValue(index, block, field, $event)" />
             <small v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</small>
           </label>
+          <div v-if="block.fields.some(field => field.source)" class="kit-option-refresh">
+            <el-button :icon="Refresh" size="small" text :loading="refreshing.has(index)" @click="refreshSources(index, block)">
+              {{ tr(refreshing.has(index) ? '正在刷新选项…' : '刷新选项') }}</el-button>
+          </div>
         </div>
       </section>
 
@@ -152,6 +191,7 @@ function setValue(index: number, block: Extract<KitBlock, { type: 'fields' }>, f
 .kit-field-switch { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; align-self: center; }
 .kit-field-label { color: var(--mas-secondary-text); font-size: 13px; font-weight: 600; }
 .kit-field .el-select, .kit-field .el-input-number { width: 100%; }
+.kit-option-refresh { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
 .kit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .kit-actions .el-button + .el-button { margin-left: 0; }
 </style>

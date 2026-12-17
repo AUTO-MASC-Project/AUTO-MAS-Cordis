@@ -15,7 +15,7 @@ import type { MasFiles } from './files.ts'
 import type { PreparedTargets, RunOutcome, RunTarget, TargetProcess, TargetRunOptions } from './run-lifecycle.ts'
 import { starwardExecutable, starwardGames, starwardLaunchUri, starwardSettings } from './starward.ts'
 import type { Row, Store } from './storage.ts'
-import type { Component, Field, Input, UiRegistry } from './ui.ts'
+import type { Component, Field, FieldOption, Input, UiRegistry } from './ui.ts'
 
 type Program = { command?: string; args?: string[]; cwd?: string }
 type Profile = Row & Program & { name: string; enabled: boolean; timeoutSeconds: number; address?: string; adbPath?: string }
@@ -1099,22 +1099,6 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
         managesInstances: nativeManagerKind(kind) && !!emulators?.supports(kind), address: configuredAddress, command, instanceIndex,
         target: configuredAddress || command }
     }),
-    [`${id}.options`]: input => {
-      // Games can be narrowed to the platforms an adapter supports: `platforms` is a list or a comma separated string.
-      const raw = id === 'games' ? input?.platforms : undefined
-      const platforms = raw === undefined || raw === '' ? undefined : new Set(Array.isArray(raw) ? raw : String(raw).split(','))
-      const all = rows()
-      const options = all.filter(row => row.enabled !== false && (!platforms || platforms.has(String(row.platform))))
-        .map(row => ({ label: row.name, value: row.id }))
-      // The stored selection stays listed with the reason it is no longer offered, so the editor never shows a bare id.
-      const selected = optionalText(input?.[id === 'games' ? 'selectedGameId' : 'selectedEmulatorId'])
-      if (selected && !options.some(option => option.value === selected)) {
-        const row = all.find(item => item.id === selected)
-        const reason = !row ? '配置已删除' : row.enabled === false ? '已停用' : '平台不受支持'
-        options.push({ label: `${row?.name ?? selected}（${reason}）`, value: selected })
-      }
-      return options
-    },
   }, {
     [`${id}.save`]: input => {
       const current = optionalText(input.id) ? chosen(input) : undefined
@@ -1157,6 +1141,22 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
       })
     },
   }, { capability: 'workspace.manage' })
+  ui.optionSource(ctx, `${id}.options`, { cache: false, access: { capability: 'workspace.manage' }, resolve(context) {
+    // Games can be narrowed to the platforms an adapter supports: `platforms` is a list or a comma separated string.
+    const raw = id === 'games' ? context.values.platforms : undefined
+    const platforms = raw === undefined || raw === '' ? undefined : new Set(Array.isArray(raw) ? raw.map(String) : String(raw).split(','))
+    const all = rows()
+    const options: FieldOption[] = all.filter(row => row.enabled !== false && (!platforms || platforms.has(String(row.platform))))
+      .map(row => ({ label: String(row.name), value: row.id }))
+    // A stored selection that is no longer offered stays listed with the reason, so the editor never shows a bare id.
+    for (const selected of context.selected ?? []) {
+      if (typeof selected !== 'string' || !selected || options.some(option => option.value === selected)) continue
+      const row = all.find(item => item.id === selected)
+      const reason = !row ? '配置已删除' : row.enabled === false ? '已停用' : '平台不受支持'
+      options.push({ label: row ? String(row.name) : selected, value: selected, description: reason, disabled: true })
+    }
+    return options
+  } })
 }
 
 export function targetFeatures(files?: MasFiles): Feature[] {
@@ -1167,8 +1167,12 @@ export function targetFeatures(files?: MasFiles): Feature[] {
         const emulators = new Emulators(store, host, false)
         ctx.provide('mas.emulators', emulators)
         const ui = ctx.get('mas.ui') as UiRegistry
+        ui.optionSource(ctx, 'emulators.instances', {
+          // Listing instances starts the emulator manager's command line, so the list is kept for half a minute.
+          cache: { key: context => optionalText(context.values.emulatorId), ttl: 30_000 },
+          resolve: context => emulators.instances(optionalText(context.values.emulatorId)),
+        })
         ui.scope(ctx, undefined, {
-          'emulators.instances': input => emulators.instances(optionalText(input.emulatorId)),
           'emulators.discovery': () => emulators.discovery(),
           'emulators.screenshot': input => emulators.screenshot(input),
         }, {

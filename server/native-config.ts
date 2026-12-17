@@ -7,7 +7,7 @@ import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import type { Runner, Script } from './execution.ts'
 import { field, store, text, ui } from './features.ts'
 import type { ScriptManager } from './script-manager.ts'
-import type { Component, Input } from './ui.ts'
+import type { Component, Field, Input } from './ui.ts'
 
 /**
  * Backup, restore and editing of a script's own configuration files (docs/contracts/ui.md §2.5). Backups are sealed in
@@ -30,6 +30,14 @@ export type NativeConfigurationSource = {
   /** Files in other directories (inside the installation directory) backed up and restored too. Names must not repeat the main files. */
   extras?: { directory: string; file: string }[]
 }
+
+/** Rewrites the edited file. Returns the new contents. */
+export type NativeConfigurationEditor = (contents: string, input: Input, filename: string) => string
+/**
+ * The edit action: `apply` alone, or with the edit form's `fields` when some of them have an option source; the host then
+ * checks the submitted values against their sources before `apply` (docs/contracts/options.md §2.8).
+ */
+export type NativeConfigurationEdit = NativeConfigurationEditor | { fields: readonly Field[]; apply: NativeConfigurationEditor }
 
 type Snapshot = { id: string; owner: string; date: string; count: number; secret: EncryptedCredential }
 type Content = Record<string, string>
@@ -211,7 +219,7 @@ export function nativeConfigurationComponents(adapter: string, script: Script, o
 }
 
 export function registerNativeConfiguration(ctx: Context, dataDir: string, adapter: string,
-  resolve: (config: Input, input: Input) => Promise<NativeConfigurationSource>, edit?: (contents: string, input: Input, filename: string) => string,
+  resolve: (config: Input, input: Input) => Promise<NativeConfigurationSource>, edit?: NativeConfigurationEdit,
   describe?: (files: Record<string, string>) => { label: string; value: string | number }[]) {
   const vault = new CredentialVault(dataDir, 'plugin')
   ctx.inject(['mas.ui', 'mas.scripts', 'mas.runner', 'mas.storage-core'], scope => {
@@ -268,16 +276,19 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
         return await action(source)
       } finally { release() }
     }
+    ui(scope).optionSource(scope, `${adapter}.native.snapshots`, { adapter, cache: false, access: { capability: 'system.manage' },
+      async resolve(context) {
+        if (!context.script) throw new Error('未找到对应专项托管')
+        const owner = await ownerFor(await resolve(context.script.adapterConfig as Input ?? {}, { ...context.values }))
+        return db.list<Snapshot>(collection).filter(entry => entry.owner === owner && entry.count > 0).sort((a, b) => b.date.localeCompare(a.date))
+          .map(entry => ({ value: entry.id, label: `${entry.date.replace('T', ' ').replace(/\.\d+Z$/u, ' UTC')} · ${entry.count} 项` }))
+      } })
     ui(scope).scope(scope, undefined, { [`${adapter}.native.info`]: async input => {
       const source = await sourceFor(input)
       const directory = await configDirectory(source, true)
       const files = directory ? await configFiles(directory, targetsFor(source)) : []
       return [{ label: '配置目录', value: source.directory }, { label: '配置文件', value: files.length,
         detail: files.length ? files.slice(0, 8).map(entry => entry.name).join('、') : '等待在原生程序中首次保存配置' }]
-    }, [`${adapter}.native.snapshots`]: async input => {
-      const owner = await ownerFor(await sourceFor(input))
-      return db.list<Snapshot>(collection).filter(entry => entry.owner === owner && entry.count > 0).sort((a, b) => b.date.localeCompare(a.date))
-        .map(entry => ({ value: entry.id, label: `${entry.date.replace('T', ' ').replace(/\.\d+Z$/u, ' UTC')} · ${entry.count} 项` }))
     } }, {
       ...(describe ? { [`${adapter}.native.preview`]: async (input: Input) => {
         const source = await sourceFor(input)
@@ -309,17 +320,22 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
           return { message: '已在后端主机打开原生配置，关闭窗口后可恢复调度' }
         } catch (error) { release(); throw error }
       },
-      ...(edit ? { [`${adapter}.native.edit`]: (input: Input) => useSource(input, async source => {
-        if (!source.file) throw new Error('原生配置未指定单个编辑文件')
-        if (input.confirmed !== true) throw new Error('请确认保存所选原生配置')
-        const file = { ...source, file: source.file }
-        const before = await readNativeConfigurationFile(file)
-        const updated = edit(before, input, file.file)
-        if (updated === before) return { message: '原生配置无变化' }
-        const preserved = await writeSnapshot(await ownerFor(source), { [file.file]: Buffer.from(before, 'utf8').toString('base64') })
-        await replaceNativeConfigurationFile(file, before, updated)
-        return { message: '原生配置已保存', 操作前备份时间: preserved.date }
-      }) } : {}),
+      ...(edit ? { [`${adapter}.native.edit`]: async (input: Input) => {
+        const apply = typeof edit === 'function' ? edit : edit.apply
+        // Edit forms are not filled from the file, so every submitted sourced value is new and must be in its source.
+        if (typeof edit !== 'function') await ui(scope).checkSourcedValues(edit.fields, input, { context: input })
+        return useSource(input, async source => {
+          if (!source.file) throw new Error('原生配置未指定单个编辑文件')
+          if (input.confirmed !== true) throw new Error('请确认保存所选原生配置')
+          const file = { ...source, file: source.file }
+          const before = await readNativeConfigurationFile(file)
+          const updated = apply(before, input, file.file)
+          if (updated === before) return { message: '原生配置无变化' }
+          const preserved = await writeSnapshot(await ownerFor(source), { [file.file]: Buffer.from(before, 'utf8').toString('base64') })
+          await replaceNativeConfigurationFile(file, before, updated)
+          return { message: '原生配置已保存', 操作前备份时间: preserved.date }
+        })
+      } } : {}),
       [`${adapter}.native.backup`]: input => useSource(input, async source => {
         const directory = await configDirectory(source)
         const content = await readSource(source, directory!)

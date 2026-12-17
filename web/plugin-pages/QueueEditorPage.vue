@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowUp, Delete, Plus } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { computed, ref, watch } from 'vue'
-import { act, errorMessage, query, type Field, type Page } from '../api'
+import { act, errorMessage, options, query, type Field, type Page } from '../api'
 import { formIssues, visibleFields } from '../../server/fields'
 import type { QueueItem } from './scheduler-model'
 
@@ -73,13 +73,17 @@ watch([id, () => props.refresh], async ([queueId], _, onCleanup) => {
     actionError.value = ''
   }
   try {
-    const [config, options] = await Promise.all([
+    const [config, listed] = await Promise.all([
       query('queues.config', { id: queueId }, controller.signal) as Promise<QueueConfig>,
-      query('queues.scripts', undefined, controller.signal) as Promise<Option[]>,
+      options('queues.scripts', {}, controller.signal),
     ])
     if (controller.signal.aborted) return
+    if (listed.state === 'failed') {
+      loadError.value = `无法读取托管列表：${listed.message ?? '未知错误'}`
+      return
+    }
     saved.value = config
-    scripts.value = options
+    scripts.value = listed.options.map(option => ({ label: option.label, value: String(option.value) }))
     if (loadedId !== queueId) {
       // The saved snapshot is kept separate so background refreshes cannot replace the draft.
       const editable: QueueConfig = JSON.parse(JSON.stringify(config))

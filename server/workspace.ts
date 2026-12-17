@@ -120,18 +120,18 @@ function associations(ui: UiRegistry, spec: AdapterSpec | undefined, selected?: 
   const platforms = [emulator && 'android', pc && 'pc', cloud && 'cloud'].filter(Boolean).join(',')
   const select = (key: string, label: string, source: string, sourceInputs?: string[]): Field => {
     const value = optionalText(selected?.[key as 'emulatorId' | 'gameId'])
-    if (ui.queries.has(source)) return { key, label, kind: 'select', source, ...(sourceInputs ? { sourceInputs } : {}) }
+    if (ui.hasOptionSource(source)) return { key, label, kind: 'select', source, ...(sourceInputs ? { sourceInputs } : {}) }
     return { key, label, kind: 'select', options: value ? [{ value, label: value }] : [] }
   }
   const fields: Field[] = []
   if (emulator) {
-    fields.push(select('emulatorId', '关联模拟器', 'emulators.options', ['selectedEmulatorId']))
-    if (ui.queries.has('emulators.instances')) {
+    fields.push(select('emulatorId', '关联模拟器', 'emulators.options'))
+    if (ui.hasOptionSource('emulators.instances')) {
       fields.push({ key: 'emulatorInstance', label: '模拟器实例', kind: 'select', source: 'emulators.instances', sourceBy: 'emulatorId',
         hint: '留空时使用模拟器配置中已有的默认实例。' })
     }
   }
-  if (platforms) fields.push(select('gameId', '关联游戏', 'games.options', ['platforms', 'selectedGameId']))
+  if (platforms) fields.push(select('gameId', '关联游戏', 'games.options', ['platforms']))
   if (scope === 'script' && (pc || cloud)) {
     fields.push({ key: 'targetClose', label: '结束后关闭游戏', kind: 'select', options: closeOptions, default: followAdapterClose,
       hint: '跟随专项时按专项的设定，通常只关闭本轮启动的游戏。由脚本连接的云游戏不由宿主关闭。' })
@@ -139,16 +139,11 @@ function associations(ui: UiRegistry, spec: AdapterSpec | undefined, selected?: 
   return fields
 }
 
-/**
- * Inputs of the target option queries, passed through the form's fixed values: the platforms the adapter supports,
- * and the stored selection, which stays listed (marked) even when the filter would hide it.
- */
-function targetPlatforms(spec: AdapterSpec | undefined, selected?: { emulatorId?: unknown; gameId?: unknown }) {
+/** Input of the game option source, passed through the form's fixed values: the platforms the adapter supports. */
+function targetPlatforms(spec: AdapterSpec | undefined) {
   const targets = spec?.targets
   if (!targets) return {}
-  const emulatorId = optionalText(selected?.emulatorId), gameId = optionalText(selected?.gameId)
-  return { platforms: [targetSupport(targets, 'emulator') && 'android', targetSupport(targets, 'pc') && 'pc', targetSupport(targets, 'cloud') && 'cloud'].filter(Boolean).join(','),
-    ...(emulatorId ? { selectedEmulatorId: emulatorId } : {}), ...(gameId ? { selectedGameId: gameId } : {}) }
+  return { platforms: [targetSupport(targets, 'emulator') && 'android', targetSupport(targets, 'pc') && 'pc', targetSupport(targets, 'cloud') && 'cloud'].filter(Boolean).join(',') }
 }
 
 /** States the declared `target.self-launch` exception on the script page (docs/contracts/targets.md §2.9). */
@@ -156,6 +151,15 @@ function selfLaunch(spec: AdapterSpec | undefined): Component[] {
   const kinds = spec?.targets?.supports.flatMap(support => support.kind !== 'emulator' && support.kind !== 'other' && support.launch === 'script'
     ? [support.kind === 'pc' ? '桌面游戏' : '云游戏'] : []) ?? []
   return kinds.length ? [{ type: 'text', title: '游戏由脚本启动', text: `所选${kinds.join('和')}由脚本自己启动，宿主只负责互斥和结束后的关闭。` }] : []
+}
+
+/** Lists the declared `option.cloud` exceptions with the hosts of their sources (docs/contracts/options.md §2.10). */
+function cloudOptions(spec: AdapterSpec | undefined): Component[] {
+  const lines = spec?.exceptions?.filter(exception => exception.kind === 'option.cloud').map(exception => {
+    const hosts = [...new Set((exception.scope ?? []).flatMap(name => spec.optionSources?.[name]?.cloud ?? []))]
+    return hosts.length ? `${exception.summary}（访问 ${hosts.join('、')}）` : exception.summary
+  }) ?? []
+  return lines.length ? [{ type: 'text', title: '选项来自网络', text: `${lines.join('\n')}\n网络不可用时使用上次读取的结果，并在字段下提示选项可能不是最新。` }] : []
 }
 
 function runOptions(input: Input) {
@@ -198,6 +202,8 @@ export function workspace(ctx: Context) {
     { key: 'enabled', label: '参与调度', toggle: 'accounts.toggle' },
   ]
 
+  ui.optionSource(ctx, 'accounts.plans', { cache: false, access: { capability: 'workspace.manage' },
+    resolve: async () => (await database.list('plans', { fields: ['name'] })).map(plan => ({ label: String(plan.name), value: plan.id })) })
   ui.scope(ctx, { id: 'scripts', path: '/scripts', view: 'builtin:scripts', title: '托管管理', icon: 'scripts', description: '管理各专项、执行配置和账号。',
     links: [{ label: '新建托管', href: '/scripts/new', primary: true }], components: [
       { type: 'table', title: '托管列表', query: 'scripts.list', columns: [
@@ -240,9 +246,6 @@ export function workspace(ctx: Context) {
       }))
     },
     'scripts.migrationPaths': input => migrationPaths(scripts.get(required(input, 'id', '托管'))),
-    'scripts.options': async () => (await database.list<Script>('scripts', { fields: ['name'] })).map(script => ({ label: script.name, value: script.id })),
-    'accounts.plans': async () => (await database.list('plans', { fields: ['name'] })).map(plan => ({ label: plan.name, value: plan.id })),
-    'scripts.adapters': () => adapters.list().map(spec => ({ label: spec.title, value: spec.id })),
   }, {
     'scripts.create': async input => {
       const { id, name, adapter } = await scripts.save(input)
@@ -320,7 +323,7 @@ export function workspace(ctx: Context) {
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
       links: [{ label: '返回', href: parent }, ...spec.links ?? []],
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
-        type: 'form' as const, title: '托管配置', action: 'scripts.create', fields: markSaved(fields, script?.adapterConfig as Input ?? {}), sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec, script), ...(script ? { id: script.id } : {}) },
+        type: 'form' as const, title: '托管配置', action: 'scripts.create', fields: markSaved(fields, script?.adapterConfig as Input ?? {}), sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec), ...(script ? { id: script.id } : {}) },
         initial: script ? initial({ ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
           emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, targetClose: script.targetClose ?? followAdapterClose }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
@@ -388,7 +391,7 @@ export function workspace(ctx: Context) {
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
         components: [{ type: 'form', title: '账号配置', action: 'accounts.create',
           fields: markSaved(fields, { ...account?.accountConfig as Input | undefined, notifyServerChan: account?.notifyServerChan }), sections: [...spec?.accountSections ?? [], ...accountSections],
-          fixed: { scriptId: id, ...targetPlatforms(spec, account), ...(account ? { id: account.id } : {}) }, initial: account ? initial({
+          fixed: { scriptId: id, ...targetPlatforms(spec), ...(account ? { id: account.id } : {}) }, initial: account ? initial({
             ...account, ...legacyValues(spec, account, 'account'), ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
             note: account.note, remainingDays: account.remainingDays ?? -1, scriptBefore: account.scriptBefore, scriptAfter: account.scriptAfter,
             notifyEnabled: account.notifyEnabled, notifyEmail: account.notifyEmail, notifyServerChan: account.notifyServerChan, notifyWebhook: account.notifyWebhook,
@@ -404,7 +407,7 @@ export function workspace(ctx: Context) {
       links: [{ label: '添加账号', href: `${base}/accounts/new`, primary: true }, ...(spec ? [{ label: '编辑托管', href: `${base}/edit` }] : []),
         ...(runnable ? [{ label: '新建运行', href: `/queues/new-run/script/${id}` }] : []),
         ...(canReconfigure ? [{ label: '配置执行插件', href: `${base}/reconfigure` }] : [])],
-      components: [...selfLaunch(spec), ...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
+      components: [...selfLaunch(spec), ...cloudOptions(spec), ...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
         rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' },
           { id: 'accounts.move-up', label: '上移' }, { id: 'accounts.move-down', label: '下移' }, { id: 'accounts.copy', label: '复制' },
           { id: 'accounts.delete', label: '删除', confirm: '删除该账号？此操作不能撤销。' }],

@@ -10,6 +10,7 @@ import type { RunOptions, TargetRunOptions } from './run-lifecycle.ts'
 import type { TargetPlan } from './targets.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
 import { checkFields } from './fields.ts'
+import type { OptionSourceSpec } from './option-sources.ts'
 import { generalExtras, withGeneralExtras } from './general-extras.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
@@ -110,6 +111,11 @@ export type AdapterSpec = {
   exceptions?: ContractException[]
   /** Targets the adapter runs on, see docs/contracts/targets.md. Omitted means `{ supports: [{ kind: 'other' }] }` and no target selection. */
   targets?: AdapterTargets
+  /**
+   * This adapter's option sources keyed by full name, which must start with `<id>.` (docs/contracts/options.md §2.3).
+   * adapterFeature registers them with `adapter: id` and `exceptions`.
+   */
+  optionSources?: Record<string, OptionSourceSpec>
 }
 
 export function optionalText(value: unknown) { return typeof value === 'string' ? value.trim() : '' }
@@ -141,6 +147,9 @@ export class AdapterCatalog {
           throw new Error(`专项 ${spec.id} 的字段 ${field.key} 使用自定义编辑器，但没有声明 ui.editor 例外`)
         }
       }
+    }
+    for (const name of Object.keys(spec.optionSources ?? {})) {
+      if (!name.startsWith(`${spec.id}.`)) throw new Error(`专项 ${spec.id} 的选项源 ${name} 必须以 ${spec.id}. 开头`)
     }
     if (spec.targets) {
       const { supports } = spec.targets
@@ -199,6 +208,11 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
           }
         })
         return () => { removeRunner(); deregister() }
+      })
+      const sources = Object.entries(spec.optionSources ?? {})
+      if (sources.length) ctx.inject(['mas.ui'], scope => {
+        const ui = scope.get('mas.ui') as UiRegistry
+        for (const [name, source] of sources) ui.optionSource(scope, name, { ...source, adapter: spec.id }, spec.exceptions)
       })
       if (file) ctx.inject(['mas.ui'], scope => {
         const ui = scope.get('mas.ui') as UiRegistry

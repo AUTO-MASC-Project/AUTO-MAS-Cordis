@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/plugin-sdk",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Public server contracts and WebUI components for AUTO-MASC plugins",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -76,6 +76,10 @@
     "./server/notifications/service": {
       "types": "./dist/types/packages/plugin-sdk/src/server/notifications/service.d.ts",
       "import": "./dist/server/notifications/service.js"
+    },
+    "./server/option-sources": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/option-sources.d.ts",
+      "import": "./dist/server/option-sources.js"
     },
     "./server/process": {
       "types": "./dist/types/packages/plugin-sdk/src/server/process.d.ts",

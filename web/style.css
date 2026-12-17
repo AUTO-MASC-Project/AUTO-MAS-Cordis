@@ -475,6 +475,11 @@ h1, h2, p { margin: 0; }
 .form-fields .form-field-wide, .form-fields .el-form-item:only-child { grid-column: 1 / -1; }
 .form-fields .el-select, .form-fields .el-input-number { width: 100%; }
 .field-hint { flex-basis: 100%; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.field-option-hint { color: var(--el-color-warning); }
+.field-option-popper .el-select-dropdown__item.field-option-described { height: auto; padding-top: 6px; padding-bottom: 6px; line-height: 1.4; }
+.field-option-label { display: block; }
+.field-option-description { display: block; color: var(--muted); font-size: 12px; font-weight: 400; white-space: normal; }
+.field-option-popper .el-select-dropdown__item.field-option-unavailable:not(.is-disabled) { color: var(--el-text-color-placeholder); }
 .form-section { position: relative; margin: 0 0 14px; border: 1px solid var(--mas-border); border-radius: 10px; background: var(--mas-subtle); }
 .form-section-plain + .form-section { margin-top: 6px; }
 .form-section > .form-fields { padding: 4px 16px 8px; }

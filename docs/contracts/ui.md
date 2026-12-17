@@ -323,25 +323,14 @@ export function archiveNativeConfiguration(adapter: string, config: Input, input
 ```
 
 - 以 baah 的超集版本为准，签名与现有副本相同，迁移只需改引入路径。
-- 注册的查询和动作不变：`<adapter>.native.info`、`.snapshots`、`.open`、`.backup`、`.restore`，传了 `edit` 时有 `.edit`，传了 `describe` 时有 `.preview`。
+- 注册的查询和动作不变：`<adapter>.native.info`、`.snapshots`（C6 起为 `cache: false` 选项源）、`.open`、`.backup`、`.restore`，传了 `edit` 时有 `.edit`，传了 `describe` 时有 `.preview`。
 - 备份仍存在 `native-config-backups` 集合、用 `CredentialVault('plugin')` 加密，归属哈希算法不变，**现有备份照常可读，不需要迁移**。
 - 对原来六份旧版副本的使用者，行为有三处变化：内容与最近一份相同时不重复备份（手动备份会提示"未重复保存"）；每个配置目录只保留最近 30 份；列表按时间倒序。
 - 宿主模块内部自带 Windows 进程空闲检查，不依赖插件的 `native.ts`。
 
 #### 档案选项
 
-```ts
-// server/profile-options.ts → @auto-mas/plugin-sdk/server/profile-options
-/** 下拉字段：选项来自 `source`，按 `scope`（安装路径字段或托管 ID）查询。 */
-export function profileOption(key: string, label: string, source: string, scope: 'command' | 'scriptId', required?: boolean): Field
-/** 注册查询 `name`：带 scriptId 时按该托管已保存的配置查询，并核对托管属于 `adapter`。 */
-export function scopedProfileOptions(ctx: Context, adapter: string, name: string,
-  find: (input: Input) => unknown | Promise<unknown>): void
-/** 列出目录里唯一、合法的配置文件名（去掉扩展名）。 */
-export function profilesIn(directory: string, extensions?: string[]): Promise<FieldOption[]>
-```
-
-签名与现有副本相同。权限沿用现状：这类查询是专项字段的 `source`，按 `UiRegistry` 的 `fieldOption` 规则要求 `workspace.manage`。
+档案选项已并入选项源契约，见 [options.md](options.md) §2.3：`profileOption`、`profilesIn` 签名不变，`scopedProfileOptions` 删除，改用 `profileSource` 登记选项源，按托管取配置、核对归属由宿主的 `OptionContext` 完成；权限由选项源的 `access`（缺省 `workspace.manage`）决定。
 
 #### 任务队列控件
 

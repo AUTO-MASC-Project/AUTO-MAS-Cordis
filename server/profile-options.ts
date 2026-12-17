@@ -1,27 +1,34 @@
-import type { Context } from 'cordis'
 import { readdir } from 'node:fs/promises'
 import { extname } from 'node:path'
-import type { FieldOption } from './fields.ts'
-import type { ScriptManager } from './script-manager.ts'
-import type { Field, Input, UiRegistry } from './ui.ts'
+import type { Field, FieldOption } from './fields.ts'
+import type { OptionContext, OptionSourceSpec } from './option-sources.ts'
 
 /** A select field whose options come from `source`, queried by `scope` (the install path field or the script ID). */
 export function profileOption(key: string, label: string, source: string, scope: 'command' | 'scriptId', required = false): Field {
   return { key, label, kind: 'select', source, sourceBy: scope, required }
 }
 
-/** Registers the query `name`. With a scriptId it uses that script's saved configuration and checks the script belongs to `adapter`. */
-export function scopedProfileOptions(ctx: Context, adapter: string, name: string, find: (input: Input) => unknown | Promise<unknown>) {
-  ctx.inject(['mas.ui', 'mas.scripts'], scope => {
-    const scripts = scope.get('mas.scripts') as ScriptManager
-    const ui = scope.get('mas.ui') as UiRegistry
-    ui.scope(scope, undefined, { [name]: input => {
-      if (typeof input.scriptId !== 'string') return find(input)
-      const script = scripts.get(input.scriptId)
-      if (!script || script.adapter !== adapter) throw new Error('未找到对应专项托管')
-      return find(script.adapterConfig as Input ?? {})
-    } })
-  })
+/**
+ * A profile option source (docs/contracts/options.md §2.3): lists `profilesIn(directory)`, keyed and watched by that
+ * folder. The field does not apply while `directory` returns null.
+ */
+export function profileSource(directory: (context: OptionContext) => Promise<string | null> | string | null,
+  extensions?: string[], spec: Partial<OptionSourceSpec> = {}): OptionSourceSpec {
+  return {
+    ...spec,
+    cache: spec.cache === false ? false : {
+      key: async context => JSON.stringify([await directory(context), extensions ?? null]),
+      watch: async context => {
+        const folder = await directory(context)
+        return folder ? [folder] : []
+      },
+      ...spec.cache,
+    },
+    async resolve(context) {
+      const folder = await directory(context)
+      return folder ? profilesIn(folder, extensions) : null
+    },
+  }
 }
 
 /** Unique, valid configuration file names in a directory, without their extension. */
