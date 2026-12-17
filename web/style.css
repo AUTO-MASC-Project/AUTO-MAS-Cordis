@@ -474,6 +474,11 @@ h1, h2, p { margin: 0; }
 .query-form .form-actions { align-self: flex-end; padding: 0; margin-bottom: 18px; border: 0; }
 .form-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 3px 18px; }
 .form-fields .el-form-item { min-width: 0; }
+/* Columns follow the form's own width, so a narrow panel or a portrait window gets one column. */
+.schema-form, .form-section { container-type: inline-size; }
+@container (max-width: 640px) {
+  .form-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .form-fields .form-field-wide, .form-fields .el-form-item:only-child { grid-column: 1 / -1; }
 .form-fields .el-select, .form-fields .el-input-number { width: 100%; }
 .field-hint { flex-basis: 100%; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.5; }

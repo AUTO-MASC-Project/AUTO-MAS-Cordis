@@ -188,7 +188,11 @@ function setValue(index: number, block: Extract<KitBlock, { type: 'fields' }>, f
 .kit-fields { margin: 0; }
 .kit-field-grid { gap: 12px 18px; padding: 12px 16px 14px; }
 .kit-field { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
-.kit-field-switch { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; align-self: center; }
+.kit-field-switch { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 6px 12px; align-self: center; }
+.kit-fields { container-type: inline-size; }
+@container (max-width: 640px) {
+  .kit-field-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .kit-field-label { color: var(--mas-secondary-text); font-size: 13px; font-weight: 600; }
 .kit-field .el-select, .kit-field .el-input-number { width: 100%; }
 .kit-option-refresh { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
