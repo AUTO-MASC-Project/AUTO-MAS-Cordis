@@ -364,7 +364,7 @@ void loadFilters()
 .inbox-actions { display: flex; gap: 8px; margin-left: auto; }
 .inbox-actions .el-button { margin: 0; }
 .inbox-alert { margin: 8px 18px 0; width: auto; }
-.inbox-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.inbox-body { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .with-sidebar .inbox-body { grid-template-columns: minmax(0, 1fr) 320px; }
 .inbox-canvas { min-width: 0; min-height: 0; overflow: auto; padding: 4px 18px 24px; }
 .inbox-empty { color: var(--muted); padding: 32px 0; text-align: center; }

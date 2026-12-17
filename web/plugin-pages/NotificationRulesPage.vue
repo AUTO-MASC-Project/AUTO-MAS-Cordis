@@ -277,7 +277,7 @@ void load(true)
 .rules-actions { display: flex; gap: 8px; margin-left: auto; }
 .rules-actions .el-button { margin: 0; }
 .rules-alert { margin: 8px 18px 0; width: auto; }
-.rules-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.rules-body { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .with-sidebar .rules-body { grid-template-columns: minmax(0, 1fr) 320px; }
 .rules-canvas { min-width: 0; min-height: 0; overflow: auto; }
 .rules-empty { color: var(--muted); padding: 18px; }
