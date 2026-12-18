@@ -396,13 +396,13 @@ export default {
 
 所有托管经同一个执行器进入「准备模拟器和游戏 → 启动脚本 → 完成脚本 → 结束任务」。在「运行历史 → 查看详情」可查看阶段、状态和时间。流程失败或取消时，未开始的阶段标记为跳过，结束阶段仍处理已取得的资源。
 
-「运行环境」插件（`environment`，服务 `mas.environment`）提供「模拟器管理」和「游戏管理」两页。从「工作区」打开对应页面保存目标，再在托管配置中关联。模拟器管理等待 ADB 和 Android 启动完成，游戏管理支持 ADB 应用和 Windows/Linux 前台程序。准备阶段复用已运行的目标，并清理本次启动且可确认归属的进程。已有专项可以沿用原生程序的设备和游戏配置，运行步骤会显示「上游托管」。
+「运行环境」插件（`environment`，服务 `mas.environment`）提供一个页面「工作区 → 运行环境」（`/environment`），以「模拟器」「游戏」「脚本程序」三个标签管理目标，新建和编辑在 `/environment/<分区>/…` 子页进行。保存目标后在托管配置中关联。三类对象的行内都显示版本。模拟器管理等待 ADB 和 Android 启动完成，游戏管理支持 ADB 应用和 Windows/Linux 前台程序。准备阶段复用已运行的目标，并清理本次启动且可确认归属的进程。已有专项可以沿用原生程序的设备和游戏配置，运行步骤会显示「上游托管」。
 
 宿主只内置通用 ADB 模拟器。MuMu、雷电、ModAVD 等多开模拟器由驱动插件注入 `mas.environment`，调用 `environment.emulators.registerDriver(kind, driver)` 注册 `EmulatorDriver`。驱动声明管理程序字段、附加配置字段、自动发现规则、实例列表和准备流程，可选的 `maintenance` 声明实例操作和实例设置，由「管理实例」对话框通用渲染。按序号启停的驱动可直接复用 SDK `@auto-mas/plugin-sdk/server/environment` 导出的 `prepareManagedInstance()`。
 
 `mas.scripts` 管理保存的托管、账号及运行快照。通过 `scripts.run` 提交 `overrides.config` 或 `overrides.params` 可覆盖本次参数，系统保留保存的配置。
 
-「运行环境」还提供「脚本程序」页（`/installations`）。用户在这里登记已安装的 MAA、maa-cli、BAAH、MaaFramework 项目、MaaEnd 等程序，托管配置的「脚本程序」分组引用其中一份。专项插件通过 `environment.installations.register(kind, provider)` 注册程序类型，宿主负责版本检查、Mirror酱 / GitHub 下载校验、增量包失败改用完整包、回滚和运行前更新。Mirror酱 由宿主插件 `mirrorchyan`（服务 `mas.mirrorchyan`）提供，全局 CDK 在其插件配置中填写，每份程序也可以单独填写。契约见 [contracts/installations.md](contracts/installations.md)。原先的 `maa-updates` 插件已删除，由 maa-cli 程序的「运行前更新」取代。
+「脚本程序」标签（`/environment?tab=installations`）也可以从 Mirror酱 / GitHub 全新安装程序，并按稳定版 / 公测版 / 内测版通道每日检查或自动安装更新。用户在这里登记已安装的 MAA、maa-cli、BAAH、MaaFramework 项目、MaaEnd 等程序，托管配置的「脚本程序」分组引用其中一份。专项插件通过 `environment.installations.register(kind, provider)` 注册程序类型，宿主负责版本检查、Mirror酱 / GitHub 下载校验、增量包失败改用完整包、回滚和运行前更新。Mirror酱 由宿主插件 `mirrorchyan`（服务 `mas.mirrorchyan`）提供，全局 CDK 在其插件配置中填写，每份程序也可以单独填写。检查更新和验证 CDK 都不消耗 Mirror酱 的下载次数，只有实际下载计次。契约见 [contracts/installations.md](contracts/installations.md)。原先的 `maa-updates` 插件已删除，由 maa-cli 程序的「运行前更新」取代。
 
 Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺序保证的扩展可使用 `mas/before-script` 和 `mas/after-script`，后置钩子运行时设备锁仍然有效。旧的 `mas/run-finished` 在结束阶段和结果落库后触发。专项适配上报动作和结果的约定见[专项适配契约](adapter-contract.md)。
 
