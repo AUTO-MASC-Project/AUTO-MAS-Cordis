@@ -521,6 +521,14 @@ export default {
 
 将 AUTO-MASC 安装包及发行清单放在受信的 HTTPS 地址，在「应用更新」设置清单 URL。清单需要包含 `version` 和 `assets` 数组。每个 `assets` 项包含 `platform`、`arch`、`name`、`url`、`size`（字节）和 `sha256`（64 位十六进制字符）。`platform` 与 Node 的 `process.platform` 一致，如 `win32`、`darwin`、`linux`。`arch` 使用 `x64` 或 `arm64`。检查时会按宿主平台和版本选择安装包，文件大小和摘要核对通过后才提供下载。安装由用户关闭应用后运行对应安装包。
 
+## Runtime 在线更新
+
+桌面安装包和 `npm i -g @auto-mas/runtime` 都附带一份 Runtime。启动器（`dist/server/main.js`）每次启动或重启后端时，会读取 `MAS_DATA_DIR/runtime/state.json` 中选定的版本。该版本比附带版本新、通过兼容检查且没有失败记录时，启动器会启动 `runtime/versions/<版本>` 中的 Runtime，否则启动附带版本。新版本在报告启动完成前退出或初始化失败，会记入 `failed`，启动器随后改用附带版本，整个过程不需要用户操作。
+
+在「应用更新」的 Runtime 区域可以检查和安装 npm 上的版本。Runtime 包从 npm 配置的注册表下载，先校验 SHA-512 并解压出完整的依赖树，之后选定该版本，在没有任务运行时自动重启后端完成切换。`@maaxyz/maa-node` 等按平台区分的可选依赖不随包发布：版本相同时从当前 Runtime 复制，否则按本机平台从 npm 下载。「恢复随附 Runtime」会清除选定版本。更新后的安装包如果附带了更新的 Runtime，会直接使用安装包里的版本。
+
+`pack:plugins` 会在 Runtime 包里写入 `node_modules` 和 `bundleDependencies`。尚未发布的工作区包取自本次生成的归档。Runtime 清单中的 `autoMasRuntime.launcher` 是启动器协议版本，需要与 `server/runtime-releases.ts` 的 `launcherProtocol` 一致。改动启动器传给 `runtime-process` 的环境变量或 IPC 消息时，需要提升协议版本。旧启动器不会启动新协议的 Runtime，这时需要先发布新的安装包。设置 `MAS_IGNORE_RUNTIME_RELEASES=1` 可让启动器忽略已安装的版本。
+
 ## 验证
 
 主仓类型检查覆盖宿主源码、宿主测试和浏览器测试。独立插件仓各自运行 `corepack yarn typecheck` 检查插件源码。拆仓前保留的适配器、社区和日志测试继续由主仓执行，`npm test` 会从校验过的插件包解析旧导入路径。首次运行时先准备插件归档。已显式配置的 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 会让这些测试使用相应检出的 `dist`，更新源码后先在对应插件仓重新构建。

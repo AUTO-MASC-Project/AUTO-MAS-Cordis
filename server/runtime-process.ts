@@ -95,12 +95,20 @@ async function start() {
     remote,
   })
   if (startupAbort.signal.aborted) await app.close()
-  else if (!startup) announceListening(primaryServer)
+  else {
+    if (!startup) announceListening(primaryServer)
+    process.send?.({ type: 'mas-runtime-ready' })
+  }
 }
 
 function startFailed(error: unknown) {
   if (!startupAbort.signal.aborted) {
     const message = error instanceof Error ? error.message : 'Runtime 启动失败'
+    // The launcher falls back to the bundled Runtime when an installed release cannot start.
+    if (process.env.MAS_RUNTIME_CANDIDATE === '1' && process.connected) {
+      console.error(message)
+      process.exit(1)
+    }
     if (startup && server?.listening) {
       console.error(message)
       startup.fail()

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -88,7 +89,17 @@ if (dirname(stage) !== tempRoot) throw new Error(`Unexpected runtime staging dir
 try {
   await writeFile(join(stage, 'package.json'), `${JSON.stringify(runtime, null, 2)}\n`)
   await cp(join(runtimeRoot, 'dist'), join(stage, 'dist'), { recursive: true })
-  await pack(stage, runtime)
+  // The Runtime ships its dependency tree, so the launcher can install a release
+  // without npm. Packages built here are not on npm yet and come from their archives.
+  // Platform packages stay optional and are installed per machine.
+  const local = manifest.filter(entry => runtime.dependencies[entry.name] === entry.version).map(entry => join(output, entry.file))
+  execFileSync('npm', ['install', '--no-save', '--no-package-lock', '--omit=dev', '--omit=optional', '--omit=peer', '--legacy-peer-deps',
+    '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund', '--install-strategy=hoisted', ...local],
+  { cwd: stage, stdio: 'inherit', shell: process.platform === 'win32' })
+  await rm(join(stage, 'node_modules', '.package-lock.json'), { force: true })
+  const bundled = { ...runtime, bundleDependencies: Object.keys(runtime.dependencies) }
+  await writeFile(join(stage, 'package.json'), `${JSON.stringify(bundled, null, 2)}\n`)
+  await pack(stage, bundled, undefined, ['package.json', 'dist', 'node_modules'])
 } finally {
   await rm(stage, { recursive: true, force: true })
 }

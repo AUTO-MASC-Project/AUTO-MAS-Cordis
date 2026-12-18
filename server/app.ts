@@ -646,9 +646,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   const idleSwitches = new Set<string>()
   const idleRestarts = new Set<string>()
   const updateHolds = new Set<symbol>()
+  // A newly installed Runtime release, switched to by the next idle restart.
+  let runtimeRestart = false
   let switchTimer: ReturnType<typeof setTimeout> | undefined
   function scheduleSwitches(delay = 2000) {
-    if (switchTimer || !publishing || !idleSwitches.size && !idleRestarts.size) return
+    if (switchTimer || !publishing || !idleSwitches.size && !idleRestarts.size && !runtimeRestart) return
     switchTimer = setTimeout(() => {
       switchTimer = undefined
       void applyIdleSwitches().catch(error => context.logger('loader').warn(error))
@@ -692,9 +694,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       }
     }
     for (const id of idleRestarts) if (!hasPendingVersion(id)) idleRestarts.delete(id)
-    if (!idleRestarts.size || idleSwitches.size) return scheduleSwitches(5000)
+    if (!idleRestarts.size && !runtimeRestart || idleSwitches.size) return scheduleSwitches(5000)
     if (switchesBlocked() || setup?.status().phase === 'pending-restart') return scheduleSwitches(5000)
-    context.logger('loader').info(`正在重启 Runtime 以应用 ${[...idleRestarts].join('、')} 的新版本`)
+    context.logger('loader').info(`正在重启 Runtime 以应用 ${[...idleRestarts, ...runtimeRestart ? ['Runtime'] : []].join('、')} 的新版本`)
     requestRuntimeRestart()
   }
   async function switchExternalPending(id: string, plugin: External) {
@@ -800,6 +802,13 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       restart(actor?: AccessPrincipal) {
         if (!canRestart(actor)) throw new Error('当前账号或宿主不允许重启 Runtime')
         return requestRuntimeRestart()
+      },
+      /** Restarts once no task or plugin operation is running. False when this host cannot restart itself. */
+      restartWhenIdle() {
+        if (!options.restartRuntime) return false
+        runtimeRestart = true
+        scheduleSwitches()
+        return true
       },
     })
   } })

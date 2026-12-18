@@ -19,6 +19,9 @@
   "files": [
     "dist"
   ],
+  "autoMasRuntime": {
+    "launcher": 1
+  },
   "engines": {
     "node": ">=24"
   },
