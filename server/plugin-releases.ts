@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { create } from 'tar'
 import semver from 'semver'
-import { checkRuntimePeer } from './plugin-compatibility.ts'
+import { checkRuntimePeer, hostDependencyRange } from './plugin-compatibility.ts'
 import { builtinPackageName, builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
 import { exactVersion, fetchPluginTarball, stagePluginArchive } from './market.ts'
 import { retainStorageDriverArchive } from './storage-driver-loader.ts'
@@ -66,17 +66,25 @@ function dependencyRoot() {
   }
 }
 
+const validDependencyName = (name: string) => /^(?:@[a-z\d-]+\/)?[a-z\d][a-z\d.-]*$/u.test(name)
+
+/** Version of a library the Runtime provides to plugins, if installed. */
+export function hostDependencyVersion(name: string): string | undefined {
+  if (!validDependencyName(name)) return undefined
+  const path = join(dependencyRoot(), name, 'package.json')
+  return existsSync(path) ? json(path).version : undefined
+}
+
 function ensureDependencies(root: string, packageRoot: string) {
   const dependencies = dependencyRoot()
   const metadata = json(join(packageRoot, 'package.json'))
   const manifest = metadata.autoMas ?? metadata.autoMasc
   for (const [name, version] of Object.entries(manifest?.hostDependencies ?? {})) {
-    if (!/^(?:@[a-z\d-]+\/)?[a-z\d][a-z\d.-]*$/u.test(name)) throw new Error('插件依赖名称无效')
+    if (!validDependencyName(name)) throw new Error('插件依赖名称无效')
     const path = join(dependencies, name, 'package.json')
     if (!existsSync(path) && manifest?.optionalHostDependencies?.includes(name)) continue
     const installed = existsSync(path) ? json(path).version : undefined
-    // SDK patch releases only add exports, so an exact SDK version accepts later patches.
-    const range = name === '@auto-mas/plugin-sdk' && typeof version === 'string' && semver.valid(version) ? `~${version}` : version
+    const range = hostDependencyRange(name, version)
     if (!(typeof installed === 'string' && typeof range === 'string' && range.trim() && semver.satisfies(installed, range))) {
       throw new Error(`插件需要运行时依赖 ${name}@${String(version)}，当前版本为 ${installed ?? '未安装'}`)
     }

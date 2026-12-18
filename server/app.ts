@@ -12,7 +12,8 @@ import { Loader } from '@cordisjs/loader'
 import { WebSocket, WebSocketServer } from 'ws'
 import appRelease from '../package.json' with { type: 'json' }
 import { createBuiltinLoader } from './builtin-loader.ts'
-import { checkRuntimePeer } from './plugin-compatibility.ts'
+import { checkRuntimePeer, runtimeVersion, unmetRequirements } from './plugin-compatibility.ts'
+import { launcherInfo } from './runtime-releases.ts'
 import { builtinPackageName, builtinPluginGroup, builtinPluginId, pluginPackagePrefix } from './builtin-sources.ts'
 import type { DesktopHost } from './desktop-host.ts'
 import type { Feature } from './features.ts'
@@ -38,7 +39,7 @@ import { LoaderConsoleExporter } from './lifecycle-logs.ts'
 import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl, watchWorkspacePluginModules } from './plugin-hmr.ts'
 import { listWorkspacePlugins, officialWorkspaceOverrides, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
 import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences, savePluginProfiles } from './plugin-preferences.ts'
-import { officialLockUrl, releaseCollection, selectedRelease, retainBundledRelease, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
+import { hostDependencyVersion, officialLockUrl, releaseCollection, selectedRelease, retainBundledRelease, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
 import { describeMarketPackage } from './market.ts'
 import { SetupCoordinator, type SetupInstalled, type SetupLockEntry } from './setup.ts'
 import type { SetupHost } from './setup-flow.ts'
@@ -817,6 +818,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       : result.restartRequired ? '已暂存，重启后应用新版本' : switched
   }
   const pluginManager = {
+    /** What a package version still needs from this host, checked before downloading it. */
+    compatibility(manifest: unknown) {
+      return unmetRequirements(manifest && typeof manifest === 'object' ? manifest as Record<string, any> : {}, hostDependencyVersion)
+    },
+    /** The running Runtime, and whether it can update itself from npm. */
+    runtime() {
+      return { version: runtimeVersion(), onlineUpdates: !!launcherInfo() && !!options.restartRuntime }
+    },
     restartForUpdates() {
       if (!this.list().some(p => p.pendingVersion)) throw new Error('没有等待重启的插件更新')
       return requestRuntimeRestart()
