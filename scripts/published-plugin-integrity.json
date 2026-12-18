@@ -295,5 +295,19 @@
   {"id":"storage-postgres","name":"@auto-mas/auto-mas-plugin-storage-postgres","version":"0.1.2","integrity":"sha512-lzRfQVPDMQ0hjlmPPkyoUmtpDQ21MLxHUdre0JoNXOk3UW5KbMCTBVgHdNTgwTI8LkwitupLR7MZyStmBZArOA=="},
   {"id":"theme-suzuran","name":"@auto-mas/auto-mas-plugin-theme-suzuran","version":"0.1.4","integrity":"sha512-GcK2vh+Xhci/hv6TfYB4Zc4EB++AkmEQlXyJgmHDVxo/3647CuFtf706Z5ZKgTNXQBFtJKy13LyEWYIVAz2erA=="},
   {"id":"virtual-display","name":"@auto-mas/auto-mas-plugin-virtual-display","version":"0.1.4","integrity":"sha512-f6gLS2O2W2Ll7Ia6ErdM49WNs8GvhMNXvQFPe/LEZHH+XXiUYE//x1rkMMlS4iID6pfa7izsFZKEgtwzOTOGAA=="},
-  {"id":"whimbox","name":"@auto-mas/auto-mas-plugin-adapter-whimbox","version":"0.2.5","integrity":"sha512-YApjfCOI+rDGJItxYL3cqAALl0b3z9SrFxdisnep0iHZE0D3eBsSThb9DityrYqGYLFp6JaeOEL9WQr9uuXjzA=="}
+  {"id":"whimbox","name":"@auto-mas/auto-mas-plugin-adapter-whimbox","version":"0.2.5","integrity":"sha512-YApjfCOI+rDGJItxYL3cqAALl0b3z9SrFxdisnep0iHZE0D3eBsSThb9DityrYqGYLFp6JaeOEL9WQr9uuXjzA=="},
+  {"id":"webui","name":"@auto-mas/auto-mas-plugin-webui","version":"0.4.5","integrity":"sha512-sfaYGRXfUEC337+w5ZC3IveWa9tZ7UfnImlV8ecx2K8jT8jgpgbTCjUNxK08XzOf7NXhbusbGdXK5jPX1lATMA=="},
+  {"id":"script-manager","name":"@auto-mas/auto-mas-plugin-script-manager","version":"0.2.6","integrity":"sha512-wJDxc6SnOKe0VD9exCSENYxs1PJI/BCJ6+x4LFRzbjx+3/bbwrLe4i2NkwyCFzxfpLEeJMR3Sp7AdnT35CTetg=="},
+  {"id":"emulators","name":"@auto-mas/auto-mas-plugin-emulators","version":"0.3.5","integrity":"sha512-DVnXHF9x2W3CpKkNSnOQm/1DU3F8heZknLJE6HXMs2ZgGXPMsH/MVGgbVYuVKcsIfeWA5WflU9vhu99sy7Xp+A=="},
+  {"id":"games","name":"@auto-mas/auto-mas-plugin-games","version":"0.2.7","integrity":"sha512-VNAGjCn5QREyDrcHq+h68xOoTOWE/aRnAvdWGamoQ0qZ8Pxn6xeSZQo6zvmbgmgVkLWFwupVarkror7fkgRn6g=="},
+  {"id":"execution","name":"@auto-mas/auto-mas-plugin-execution","version":"0.2.6","integrity":"sha512-5cpM5TSUDOfcSeyMIgSI8XEob0k9jYqEcFxmK7XWWcKvb82MRqV6ueCKDj0Tj8f0QYGg7zq4hRiC+enHaYHOcw=="},
+  {"id":"general","name":"@auto-mas/auto-mas-plugin-adapter-general","version":"0.2.7","integrity":"sha512-lZCKTfP2eetfRrEWLJMNclK9jPMt/ko5NUf4mHThN/KabniP+6pAcIRERQZD0B253NA+NNsnaHCSxz0AmF6LwA=="},
+  {"id":"notification-center","name":"@auto-mas/auto-mas-plugin-notification-center","version":"0.1.4","integrity":"sha512-CEAX3XDH49I/LcW3pMsQajjgISR7uNkI9sphFFEPIBg/9OGLpPfL5t1ewSeYfWsK6T2rFlxAI2+kPaAFVHwVHg=="},
+  {"id":"scripts","name":"@auto-mas/auto-mas-plugin-scripts","version":"0.2.6","integrity":"sha512-Z7x7WZ3d+JFIqupVII0QTTw3zkmjBlRhj9o76aCHq6DddiCAu4kb9ysaAGrfQj9VH+XemT5L333qa6klhDyAbQ=="},
+  {"id":"plans","name":"@auto-mas/auto-mas-plugin-plans","version":"0.1.5","integrity":"sha512-rXRsaU85Am0bsSQ6qiiWt0jgc4BxaYG0aHDGNFsI8/daylAzgc/xgN3roiAzIm10C8Dwjzxk+FIoGZB+1inLeA=="},
+  {"id":"scheduler","name":"@auto-mas/auto-mas-plugin-scheduler","version":"0.2.6","integrity":"sha512-dtUumuEZmZgRDpuV7mWpCQAN6vvnzHv47m7gUwvmT7ldE74anD1qFpkBiBtjPyGOmiu38xq2pb4Ej65OxlEwTg=="},
+  {"id":"history","name":"@auto-mas/auto-mas-plugin-history","version":"0.2.6","integrity":"sha512-Dwwa4bdyT67Mv5uU9ll5o4gkWM2vSPIEYb7QJK1q0BIGOou4Mv3UoR5Io+1TICkf02wLgiQzpVrR1NiiCOH+kg=="},
+  {"id":"updates","name":"@auto-mas/auto-mas-plugin-updates","version":"0.1.5","integrity":"sha512-LLcrfCAIX7IXe0ha7yHeOjpgho6MnrGOtwmUk8w/CZuFHMgx0sk+EzSiqmLkU2uV/KDfZkb5U6K1yHhUNUcPaQ=="},
+  {"id":"data-management","name":"@auto-mas/auto-mas-plugin-data-management","version":"0.1.5","integrity":"sha512-MONGEnV7p4lTzBj3iTywzhM12U1fcBcRSR9GTTAlxo5GNALq7p3+2LSuKzXtmf60DssFZp7ooN1/6qfa9HEcZA=="},
+  {"id":"auth","name":"@auto-mas/auto-mas-plugin-auth","version":"0.2.3","integrity":"sha512-jHFQ9fRNp1aHrUfLXZD2sZ6TN21HAsD9LsrnJ07J3SBdkud8vtQaTpSc/ZS55R20dRP9r0sl0CBo2qFtAwgtjQ=="}
 ]
