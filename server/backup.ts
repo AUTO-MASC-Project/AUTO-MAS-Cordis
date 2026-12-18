@@ -6,7 +6,7 @@ import type { MasDatabase } from './database.ts'
 import { Store, type Row } from './storage.ts'
 import { activeRunStatuses, isWorkflowRun, readWorkflow, workflowCollections } from './workflow-model.ts'
 
-const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games', ...workflowCollections, ...blocklyCollections] as const
+const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games', 'installations', ...workflowCollections, ...blocklyCollections] as const
 
 export function makeBackup(store: Store) {
   const data = Object.fromEntries(collections.map(name => [name, store.list(name)]))

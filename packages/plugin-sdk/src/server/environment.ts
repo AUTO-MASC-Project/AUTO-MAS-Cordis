@@ -1,0 +1,11 @@
+export {
+  cloudServices, gameExecutable,
+  type CloudProvider, type Cleanup, type CommandResult, type DesktopProcess, type EmulatorAction, type EmulatorConnection, type EmulatorDiscoveryRules,
+  type EmulatorDriver, type EmulatorInstance, type EmulatorMaintenance, type EmulatorOperation, type EmulatorPrepareContext,
+  type EmulatorProfile, type Environment, type EnvironmentHost, type GamePlatform, type GameProfile, type HostProcess, type InstanceControl,
+  type TargetPlan, type TargetProfile,
+  type GithubAsset, type GithubRelease, type GithubResource, type InstallArtifact, type InstallContext, type Installation, type InstallationAction,
+  type InstallationCheck, type InstallationProvider, type InstallationSnapshot, type InstallationUpdate, type UpdateResult, type UpdateSource,
+} from '../../../../server/environment/index.ts'
+export { adbEnvironment, isTcp, sameAdbEndpoint, waitReady } from '../../../../server/environment/connection.ts'
+export { instanceIndex, prepareManagedInstance } from '../../../../server/environment/managed-instance.ts'

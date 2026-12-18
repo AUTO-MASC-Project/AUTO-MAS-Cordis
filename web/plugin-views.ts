@@ -1,6 +1,6 @@
 import { defineAsyncComponent, type Component } from 'vue'
 
-const targets = defineAsyncComponent(() => import('./plugin-pages/TargetsPage.vue'))
+const environment = defineAsyncComponent(() => import('./plugin-pages/EnvironmentPage.vue'))
 
 export const pluginViews = new Map<string, Component>([
   ['builtin:setup', defineAsyncComponent(() => import('./plugin-pages/SetupPage.vue'))],
@@ -8,8 +8,9 @@ export const pluginViews = new Map<string, Component>([
   ['builtin:queue-editor', defineAsyncComponent(() => import('./plugin-pages/QueueEditorPage.vue'))],
   ['builtin:workflows', defineAsyncComponent(() => import('./plugin-pages/WorkflowPage.vue'))],
   ['builtin:scripts', defineAsyncComponent(() => import('./plugin-pages/ScriptsPage.vue'))],
-  ['builtin:emulators', targets],
-  ['builtin:games', targets],
+  ['builtin:emulators', environment],
+  ['builtin:games', environment],
+  ['builtin:installations', defineAsyncComponent(() => import('./plugin-pages/InstallationsPage.vue'))],
   ['builtin:plans', defineAsyncComponent(() => import('./plugin-pages/PlansPage.vue'))],
   ['builtin:plan-editor', defineAsyncComponent(() => import('./plugin-pages/PlanEditorPage.vue'))],
   ['builtin:history', defineAsyncComponent(() => import('./plugin-pages/HistoryPage.vue'))],

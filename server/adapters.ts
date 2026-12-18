@@ -8,7 +8,8 @@ import type { ContractException, IdleCheck, ManagedFilesService } from './manage
 import { contractLimits } from './adapter-contract.ts'
 import { isSealed, Redactor, type FieldSecrets, type RunCredentials } from './field-secrets.ts'
 import type { RunOptions, TargetRunOptions } from './run-lifecycle.ts'
-import type { TargetPlan } from './targets.ts'
+import type { TargetPlan } from './environment/games.ts'
+import type { InstallationSnapshot } from './environment/installations.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
 import { checkFields } from './fields.ts'
 import type { OptionSourceSpec } from './option-sources.ts'
@@ -80,6 +81,13 @@ export function desktopSessionIssue(spec: Pick<AdapterSpec, 'targets'> | undefin
   return undefined
 }
 
+export type AdapterInstallation = {
+  /** Installation provider kinds (`mas.environment` installations) the adapter accepts. */
+  kinds: readonly string[]
+  /** The script cannot run without one. */
+  required?: boolean
+}
+
 export type AdapterSpec = {
   id: string; title: string; description: string; group?: string; icon?: string
   scriptFields: Field[]; accountFields?: Field[]; run: Adapter
@@ -103,7 +111,8 @@ export type AdapterSpec = {
   runDefaults?: Pick<RunPolicy, 'attempts' | 'idleMinutes'>
   /** Builds a fresh observer per run to accumulate results (drops, sanity…) from the log. */
   observeLog?: (script: Readonly<Script>) => LogObserver
-  prepare?: (input: Input, previous?: Input) => Input | Promise<Input>
+  /** Validates and normalizes the script form. `context.installation` is the selected script program when the adapter declares `installation`. */
+  prepare?: (input: Input, previous?: Input, context?: { installation?: InstallationSnapshot }) => Input | Promise<Input>
   prepareAccount?: (script: Script, input: Input, previous?: Input) => Promise<Input>
   validateAccount?: (script: Script, config: Input) => void | Promise<void>
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
@@ -116,6 +125,11 @@ export type AdapterSpec = {
   exceptions?: ContractException[]
   /** Targets the adapter runs on, see docs/contracts/targets.md. Omitted means `{ supports: [{ kind: 'other' }] }` and no target selection. */
   targets?: AdapterTargets
+  /**
+   * Script programs the adapter runs (docs/contracts/installations.md). The script editor offers the registered
+   * installations of these kinds; the run snapshot carries the chosen one as `script.installation`.
+   */
+  installation?: AdapterInstallation
   /**
    * This adapter's option sources keyed by full name, which must start with `<id>.` (docs/contracts/options.md §2.3).
    * adapterFeature registers them with `adapter: id` and `exceptions`.
@@ -142,7 +156,7 @@ export type AdapterSpec = {
 
 /** Script field keys copied to the top level of a run, and keys the host keeps for itself: never plannable. */
 const unplannableKeys = new Set(['command', 'args', 'cwd', 'env', 'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig',
-  'emulatorId', 'emulatorInstance', 'gameId', 'projectPath', 'installRoot', 'device', 'planId', 'queueId', 'runOverrides', 'day', 'plan', 'target'])
+  'emulatorId', 'emulatorInstance', 'gameId', 'installationId', 'installation', 'projectPath', 'installRoot', 'device', 'planId', 'queueId', 'runOverrides', 'day', 'plan', 'target'])
 
 export function optionalText(value: unknown) { return typeof value === 'string' ? value.trim() : '' }
 

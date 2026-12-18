@@ -136,11 +136,24 @@ function associations(ui: UiRegistry, spec: AdapterSpec | undefined, selected?: 
   return fields
 }
 
-/** Input of the game option source, passed through the form's fixed values: the platforms the adapter supports. */
+/** The script program select, when the adapter declares `installation` (docs/contracts/installations.md). */
+function installationFields(ui: UiRegistry, spec: AdapterSpec | undefined, selected?: { installationId?: unknown }): Field[] {
+  const declared = spec?.installation
+  if (!declared) return []
+  const hint = `可选择${declared.required ? '' : '（可留空）'}在「脚本程序」页登记的程序。设置了运行前更新的程序会在每次运行前检查更新。`
+  if (ui.hasOptionSource('installations.options')) {
+    return [{ key: 'installationId', label: '脚本程序', kind: 'select', source: 'installations.options', sourceInputs: ['kinds'], required: declared.required, hint }]
+  }
+  const value = optionalText(selected?.installationId)
+  return [{ key: 'installationId', label: '脚本程序', kind: 'select', options: value ? [{ value, label: value }] : [], hint: '启用「运行环境」插件后可选择脚本程序。' }]
+}
+
+/** Input of the game and script program option sources, passed through the form's fixed values. */
 function targetPlatforms(spec: AdapterSpec | undefined) {
+  const kinds = spec?.installation ? { kinds: spec.installation.kinds.join(',') } : {}
   const targets = spec?.targets
-  if (!targets) return {}
-  return { platforms: [targetSupport(targets, 'emulator') && 'android', targetSupport(targets, 'pc') && 'pc', targetSupport(targets, 'cloud') && 'cloud'].filter(Boolean).join(',') }
+  if (!targets) return kinds
+  return { ...kinds, platforms: [targetSupport(targets, 'emulator') && 'android', targetSupport(targets, 'pc') && 'pc', targetSupport(targets, 'cloud') && 'cloud'].filter(Boolean).join(',') }
 }
 
 /** States the declared `target.self-launch` exception on the script page (docs/contracts/targets.md §2.9). */
@@ -348,8 +361,9 @@ export function workspace(ctx: Context) {
     const runtime = runtimeFields(spec)
     const plannable = scripts.plans.fields(adapter)
     const plan = plannable.script.length || plannable.account.length ? [planField(scripts.plans.adapterClock(adapter, script), 'script')] : []
-    const fields = [...inSection('基本信息', [...basic, ...runtime.filter(field => field.key === 'enabled')]), ...inSection('专项配置', spec.scriptFields),
-      ...inSection('关联设备', associations(ui, spec, script)), ...plan, ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
+    // The script program comes before the adapter's fields, which often depend on it (profiles, project options).
+    const fields = [...inSection('基本信息', [...basic, ...runtime.filter(field => field.key === 'enabled')]), ...inSection('脚本程序', installationFields(ui, spec, script)),
+      ...inSection('专项配置', spec.scriptFields), ...inSection('关联设备', associations(ui, spec, script)), ...plan, ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
     const noticeFields = notifications()?.scriptFields(spec.id) ?? []
     fields.push(...inSection('通知', noticeFields))
     const unavailable = spec.supports?.()
@@ -359,7 +373,7 @@ export function workspace(ctx: Context) {
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', fields: markSaved(fields, script?.adapterConfig as Input ?? {}), sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec), ...(script ? { id: script.id } : {}) },
         initial: script ? initial({ ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
-          emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId,
+          emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, installationId: script.installationId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId,
           ...scriptNoticeValues(script, noticeFields) }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',

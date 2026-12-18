@@ -11,9 +11,9 @@ const host = 'AUTO-MAS-Cordis'
 // Keep startup order stable across source checkouts, slim releases and compatibility bundles.
 const pluginRepositories: Record<string, string> = {
   storage: host, 'storage-mysql': storageDrivers, 'storage-postgres': storageDrivers, 'storage-mongodb': storageDrivers,
-  webui: host, setup: host, logger: consolePlugins, 'script-manager': host,
-  emulators: host, 'emulator-mumu': devices, 'emulator-ldplayer': devices, 'emulator-modavd': devices,
-  games: host, execution: host, general: host, maafw: adapters,
+  webui: host, setup: host, logger: consolePlugins, hosting: host,
+  environment: host, mirrorchyan: host, 'emulator-mumu': devices, 'emulator-ldplayer': devices, 'emulator-modavd': devices,
+  execution: host, general: host, maafw: adapters,
   maa: adapters, baah: adapters, bettergi: adapters, zenless: adapters,
   okww: adapters, oknte: adapters, whimbox: adapters, m9a: adapters,
   mss: adapters, hsr: adapters, maaend: adapters, src: adapters,
@@ -37,9 +37,9 @@ export const builtinSources: Record<string, string> = {
   storage: './builtin-plugins/storage.ts',
   webui: './builtin-plugins/webui.ts',
   setup: './builtin-plugins/setup.ts',
-  'script-manager': './builtin-plugins/script-manager.ts',
-  emulators: './builtin-plugins/targets.ts',
-  games: './builtin-plugins/targets.ts',
+  hosting: './builtin-plugins/hosting.ts',
+  environment: './builtin-plugins/environment.ts',
+  mirrorchyan: './builtin-plugins/mirrorchyan.ts',
   execution: './builtin-plugins/execution.ts',
   general: './builtin-plugins/runtime-adapters.ts',
   'notification-center': './builtin-plugins/notification-center.ts',
@@ -56,7 +56,7 @@ export const builtinSources: Record<string, string> = {
 
 const specialtyAdapters = new Set(['maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src'])
 const generalAdapters = new Set(['general', 'maafw', 'node-module'])
-const corePlugins = new Set(['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'])
+const corePlugins = new Set(['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'hosting', 'environment', 'mirrorchyan'])
 const workspacePlugins = new Set(['home', 'scripts', 'plans', 'scheduler', 'history', 'blockly'])
 
 export function builtinPluginGroup(id: string) {
@@ -69,7 +69,7 @@ export function builtinPluginGroup(id: string) {
 }
 
 export const defaultPluginIds = new Set([
-  'storage', 'webui', 'setup', 'logger', 'script-manager', 'emulators', 'games', 'execution', 'general', 'devices',
+  'storage', 'webui', 'setup', 'logger', 'hosting', 'environment', 'mirrorchyan', 'execution', 'general', 'devices',
   'settings', 'appearance', 'home', 'scripts', 'plans', 'scheduler', 'history', 'plugins', 'market',
   'data-management', 'auth', 'notification-center', 'hmr',
 ])

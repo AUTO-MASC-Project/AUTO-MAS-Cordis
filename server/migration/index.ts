@@ -94,6 +94,7 @@ function script({ id, type, data }: LegacyEntry, emulators: Map<unknown, LegacyR
     ...(maaProject ? { projectPath: maaProject } : {}),
     enabled: false,
     ...(emulator ? { emulatorId: emulator.id } : {}),
+    ...(emulator && emulator.kind !== 'adb' && device?.index !== undefined && /^\d{1,10}$/u.test(device.index) ? { emulatorInstance: device.index } : {}),
     ...(game ? { gameId: game.id } : {}),
     ...(game?.platform === 'pc' && gameConfig.IfForceClose === true ? { targetClose: 'always' } : {}),
     legacy: { type, paths, ...(device ? { device } : {}),

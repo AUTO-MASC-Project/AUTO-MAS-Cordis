@@ -1,10 +1,10 @@
 {
-  "name": "@auto-mas/auto-mas-plugin-script-manager",
-  "version": "0.2.8",
+  "name": "@auto-mas/auto-mas-plugin-hosting",
+  "version": "0.3.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
-    "directory": "packages/plugins/script-manager"
+    "directory": "packages/plugins/hosting"
   },
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -22,17 +22,17 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS script-manager Cordis component",
+  "description": "AUTO-MAS hosting service: managed scripts, accounts and run snapshots",
   "mas": {
     "hidden": false,
     "category": "game-management",
     "description": {
-      "zh": "管理托管使用的外部脚本安装和版本",
-      "en": "Manage external script installations and versions used by managed tasks"
+      "zh": "提供托管、账号和执行快照",
+      "en": "Managed scripts, accounts and run snapshots"
     }
   },
   "autoMas": {
-    "id": "script-manager",
+    "id": "hosting",
     "abi": 1,
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",
@@ -41,7 +41,7 @@
     }
   },
   "peerDependencies": {
-    "@auto-mas/runtime": "^0.11.1"
+    "@auto-mas/runtime": "^0.11.8"
   },
   "peerDependenciesMeta": {
     "@auto-mas/runtime": {

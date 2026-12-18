@@ -18,7 +18,7 @@ const choices = (items: [string, string][]) => items.map(([value, label]) => ({ 
 const timings = choices([['manual', '手动'], ['daily', '每周指定时段'], ['interval', '按间隔'], ['startup', '服务启动时']])
 const resultStatuses: Record<string, string> = { success: '成功', error: '失败', cancelled: '已取消', skipped: '跳过', blocked: '待处理' }
 const resultStages: Record<string, string> = { preflight: '预检', start: '启动任务', 'prepare-game': '准备游戏', emulator: '模拟器', game: '游戏',
-  'start-script': '启动脚本', 'complete-script': '完成脚本', 'finish-task': '任务收尾', 'script-update': '更新脚本' }
+  'start-script': '启动脚本', 'complete-script': '完成脚本', 'finish-task': '任务收尾', installation: '更新脚本程序' }
 const itemLabel = (name: string, index: number) => `${index + 1}. ${name}`
 
 const legacyQueueFields: Field[] = [

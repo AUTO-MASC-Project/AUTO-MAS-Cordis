@@ -1,76 +1,86 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElCheckbox, ElDialog, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/checkbox/style/css'
+import { ElDialog, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import 'element-plus/es/components/message-box/style/css'
 import { act, errorMessage, query } from '../api'
 
-const props = defineProps<{ profile?: { id: string; name: string; kind?: string; instanceIndex?: number } }>()
+type Field = { key: string; label: string; kind?: string; default?: unknown; options?: { label: string; value: string }[] }
+type Action = { id: string; label: string; target: 'instance' | 'manager'; readonly?: boolean; confirm?: string; showResult?: boolean; removesInstance?: boolean }
+type Maintenance = { actions: Action[]; settings: Field[]; create: boolean; installApk: boolean; screenshot: boolean }
+type Instance = { index: string; name: string; running: boolean; booted: boolean; address?: string }
+
+const props = defineProps<{ profile?: { id: string; name: string; instanceIndex?: number } }>()
 const emit = defineEmits<{ close: [] }>()
 const open = computed({ get: () => !!props.profile, set: value => { if (!value) emit('close') } })
-type Instance = { index: string; name: string; running: boolean; booted: boolean; address?: string }
+const maintenance = ref<Maintenance>()
 const instances = ref<Instance[]>([])
 const selected = ref('')
 const multiple = ref<string[]>([])
-const title = ref('')
-const windowMode = ref(false)
+const settings = ref<Record<string, unknown>>({})
 const apk = ref('')
-const resolution = ref('720')
-const cpu = ref('4')
-const memory = ref('6G')
-const fps = ref('30')
 const busy = ref(false)
 const error = ref('')
 const result = ref('')
 const preview = ref('')
-const ldPlayer = computed(() => props.profile?.kind === 'ldplayer')
+const instanceActions = computed(() => maintenance.value?.actions.filter(action => action.target === 'instance') ?? [])
+const managerActions = computed(() => maintenance.value?.actions.filter(action => action.target === 'manager') ?? [])
 
 async function load() {
   const profile = props.profile
   if (!profile) return
-  instances.value = await act('emulators.operate', { emulatorId: profile.id, operation: 'inspect' }) as Instance[]
+  instances.value = await act('emulators.inspect', { emulatorId: profile.id }) as Instance[]
   if (!instances.value.some(row => row.index === selected.value)) {
     selected.value = instances.value.find(row => row.index === String(profile.instanceIndex))?.index ?? instances.value[0]?.index ?? ''
   }
   multiple.value = multiple.value.filter(index => instances.value.some(row => row.index === index))
 }
 
-async function operate(operation: string) {
+async function run(task: () => Promise<void>) {
   if (!props.profile || busy.value) return
-  if (operation === 'delete') {
-    try { await ElMessageBox.confirm('删除会移除已关机实例的游戏和本地数据。', '删除 ModAVD 实例', { type: 'warning' }) }
-    catch { return }
-  }
   busy.value = true
   error.value = result.value = preview.value = ''
-  try {
-    if (operation === 'inspect') return await load()
-    if (operation === 'screenshot') {
-      const response = await query('emulators.screenshot', { emulatorId: props.profile.id, index: selected.value }) as { png: string }
-      preview.value = response.png
-      return
-    }
-    const response = await act('emulators.operate', {
-      operation: operation === 'batch' ? 'set' : operation, emulatorId: props.profile.id,
-      ...(operation === 'batch' ? { indices: multiple.value } : operation === 'create' ? {} : { index: selected.value }),
-      title: title.value, window: windowMode.value, resolution: resolution.value, cpu: cpu.value, memory: memory.value, fps: fps.value,
-      apk: apk.value, confirmed: operation === 'delete',
-    })
-    result.value = ['check', 'components', 'batch'].includes(operation) ? JSON.stringify(response, null, 2) : '操作已完成'
-    await load()
-  } catch (cause) { error.value = errorMessage(cause) }
+  try { await task() } catch (cause) { error.value = errorMessage(cause) }
   finally { busy.value = false }
 }
 
-watch(() => props.profile?.id, id => {
+function refresh() { return run(load) }
+
+function screenshot() {
+  return run(async () => {
+    const response = await query('emulators.screenshot', { emulatorId: props.profile!.id, index: selected.value }) as { png: string }
+    preview.value = response.png
+  })
+}
+
+async function operate(operation: string, options: { confirm?: string; showResult?: boolean; input?: Record<string, unknown> } = {}) {
+  if (options.confirm) {
+    try { await ElMessageBox.confirm(options.confirm, props.profile?.name ?? '', { type: 'warning' }) }
+    catch { return }
+  }
+  await run(async () => {
+    const response = await act('emulators.operate', { emulatorId: props.profile!.id, operation, ...options.input })
+    result.value = options.showResult ? JSON.stringify(response, null, 2) : '操作已完成'
+    await load()
+  })
+}
+
+function action(item: Action) {
+  return operate(item.id, { confirm: item.confirm, showResult: item.showResult,
+    input: item.target === 'instance' ? { index: selected.value, confirmed: !!item.confirm } : {} })
+}
+
+watch(() => props.profile?.id, async id => {
   if (!id) return
-  selected.value = title.value = ''
+  selected.value = apk.value = ''
   instances.value = []
   multiple.value = []
-  memory.value = ldPlayer.value ? '4096' : '6G'
-  resolution.value = ldPlayer.value ? '1280,720,240' : '720'
-  void operate('inspect')
+  maintenance.value = undefined
+  await run(async () => {
+    maintenance.value = await query('emulators.maintenance', { emulatorId: id }) as Maintenance
+    settings.value = Object.fromEntries(maintenance.value.settings.map(field => [field.key, field.default ?? field.options?.[0]?.value ?? '']))
+    await load()
+  })
 })
 </script>
 
@@ -83,43 +93,36 @@ watch(() => props.profile?.id, id => {
         <el-option v-for="instance in instances" :key="instance.index" :value="instance.index"
           :label="`${instance.name} · ${instance.running ? instance.booted ? '已就绪' : '启动中' : '已关机'}`" />
       </el-select>
-      <el-button :loading="busy" @click="operate('inspect')">刷新</el-button>
-      <el-button :disabled="busy || !selected" @click="operate('start')">启动</el-button>
-      <el-button :disabled="busy || !selected" @click="operate('stop')">关闭实例</el-button>
-      <el-button :disabled="busy || !selected" @click="operate('screenshot')">测试截图</el-button>
+      <el-button :loading="busy" @click="refresh">刷新</el-button>
+      <el-button v-for="item in instanceActions" :key="item.id" :type="item.removesInstance ? 'danger' : undefined" :plain="item.removesInstance"
+        :disabled="busy || !selected" @click="action(item)">{{ item.label }}</el-button>
+      <el-button v-if="maintenance?.screenshot" :disabled="busy || !selected" @click="screenshot">测试截图</el-button>
     </div>
-    <template v-if="profile?.kind === 'modavd'">
-      <ElCheckbox v-model="windowMode">以窗口模式启动</ElCheckbox>
+    <div v-if="managerActions.length" class="instance-actions">
+      <el-button v-for="item in managerActions" :key="item.id" :disabled="busy" @click="action(item)">{{ item.label }}</el-button>
+    </div>
+    <template v-if="maintenance?.settings.length">
+      <div class="instance-settings">
+        <label v-for="field in maintenance.settings" :key="field.key">{{ field.label }}
+          <el-select v-if="field.options" v-model="settings[field.key]">
+            <el-option v-for="option in field.options" :key="option.value" :label="option.label" :value="option.value" />
+          </el-select>
+          <el-input v-else v-model="settings[field.key]" />
+        </label>
+      </div>
       <div class="instance-actions">
-        <el-button :disabled="busy" @click="operate('check')">检查主机</el-button>
-        <el-button :disabled="busy" @click="operate('components')">组件状态</el-button>
-        <el-button :disabled="busy || !selected" @click="operate('hide')">隐藏窗口</el-button>
-        <el-button :disabled="busy || !selected" @click="operate('show')">显示窗口</el-button>
+        <el-button v-if="maintenance.create" :disabled="busy" @click="operate('create', { input: settings })">新建实例</el-button>
+        <el-button :disabled="busy || !selected" @click="operate('set', { input: { ...settings, index: selected } })">保存实例设置</el-button>
+      </div>
+      <div class="instance-actions">
+        <el-select v-model="multiple" multiple collapse-tags placeholder="选中多个实例" aria-label="批量设置的模拟器实例">
+          <el-option v-for="instance in instances" :key="instance.index" :value="instance.index" :label="instance.name" />
+        </el-select>
+        <el-button :disabled="busy || !multiple.length" @click="operate('set', { showResult: true, input: { ...settings, indices: multiple } })">批量保存设置</el-button>
       </div>
     </template>
-    <div class="instance-settings">
-      <label v-if="!ldPlayer">实例名称 <el-input v-model="title" /></label>
-      <label>分辨率 <el-select v-model="resolution"><el-option label="720p" :value="ldPlayer ? '1280,720,240' : '720'" />
-        <el-option label="1080p" :value="ldPlayer ? '1920,1080,320' : '1080'" /></el-select></label>
-      <label>内存 <el-select v-model="memory"><el-option v-for="value in ldPlayer ? ['512', '1024', '2048', '4096', '8192'] : ['3G', '4G', '5G', '6G']"
-        :key="value" :label="ldPlayer ? `${value} MB` : value" :value="value" /></el-select></label>
-      <label>CPU 核数 <el-select v-model="cpu"><el-option v-for="value in ldPlayer ? ['1', '2', '3', '4'] : ['2', '4', '6']"
-        :key="value" :label="value" :value="value" /></el-select></label>
-      <label v-if="!ldPlayer">帧率 <el-select v-model="fps"><el-option label="30" value="30" /><el-option label="60" value="60" /></el-select></label>
-    </div>
-    <div class="instance-actions">
-      <el-button v-if="!ldPlayer" :disabled="busy" @click="operate('create')">新建实例</el-button>
-      <el-button :disabled="busy || !selected" @click="operate('set')">保存实例设置</el-button>
-      <el-button v-if="!ldPlayer" type="danger" plain :disabled="busy || !selected" @click="operate('delete')">删除 ModAVD 实例</el-button>
-    </div>
-    <div class="instance-actions">
-      <el-select v-model="multiple" multiple collapse-tags placeholder="选中多个实例" aria-label="批量设置的模拟器实例">
-        <el-option v-for="instance in instances" :key="instance.index" :value="instance.index" :label="instance.name" />
-      </el-select>
-      <el-button :disabled="busy || !multiple.length" @click="operate('batch')">批量保存设置</el-button>
-    </div>
-    <div class="instance-actions"><el-input v-model="apk" aria-label="主机上的 APK 路径" placeholder="输入主机上的 APK 绝对路径" />
-      <el-button :disabled="busy || !selected || !apk.trim()" @click="operate('install')">安装 APK</el-button></div>
+    <div v-if="maintenance?.installApk" class="instance-actions"><el-input v-model="apk" aria-label="主机上的 APK 路径" placeholder="输入主机上的 APK 绝对路径" />
+      <el-button :disabled="busy || !selected || !apk.trim()" @click="operate('install', { input: { index: selected, apk } })">安装 APK</el-button></div>
     <img v-if="preview" class="instance-preview" :src="preview" alt="所选模拟器的当前画面" />
     <pre v-if="result" class="instance-result">{{ result }}</pre>
   </ElDialog>

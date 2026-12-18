@@ -37,13 +37,9 @@
       "types": "./dist/types/packages/plugin-sdk/src/server/database.d.ts",
       "import": "./dist/server/database.js"
     },
-    "./server/emulator-connection": {
-      "types": "./dist/types/packages/plugin-sdk/src/server/emulator-connection.d.ts",
-      "import": "./dist/server/emulator-connection.js"
-    },
-    "./server/emulator-managers": {
-      "types": "./dist/types/packages/plugin-sdk/src/server/emulator-managers.d.ts",
-      "import": "./dist/server/emulator-managers.js"
+    "./server/environment": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/environment.d.ts",
+      "import": "./dist/server/environment.js"
     },
     "./server/execution": {
       "types": "./dist/types/packages/plugin-sdk/src/server/execution.d.ts",
@@ -72,6 +68,10 @@
     "./server/market": {
       "types": "./dist/types/packages/plugin-sdk/src/server/market.d.ts",
       "import": "./dist/server/market.js"
+    },
+    "./server/mirrorchyan": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/mirrorchyan.d.ts",
+      "import": "./dist/server/mirrorchyan.js"
     },
     "./server/native-config": {
       "types": "./dist/types/packages/plugin-sdk/src/server/native-config.d.ts",
@@ -128,10 +128,6 @@
     "./server/storage": {
       "types": "./dist/types/packages/plugin-sdk/src/server/storage.d.ts",
       "import": "./dist/server/storage.js"
-    },
-    "./server/targets": {
-      "types": "./dist/types/packages/plugin-sdk/src/server/targets.d.ts",
-      "import": "./dist/server/targets.js"
     },
     "./server/ui": {
       "types": "./dist/types/packages/plugin-sdk/src/server/ui.d.ts",

@@ -33,8 +33,7 @@ async function clearOutput(path) {
 const clients = {
   scheduler: { scheduler: 'SchedulerPage', workflows: 'WorkflowPage', 'queue-editor': 'QueueEditorPage' },
   scripts: { scripts: 'ScriptsPage' },
-  emulators: { emulators: 'TargetsPage' },
-  games: { games: 'TargetsPage' },
+  environment: { emulators: 'EnvironmentPage', games: 'EnvironmentPage', installations: 'InstallationsPage' },
   plans: { plans: 'PlansPage' },
   history: { history: 'HistoryPage', 'history-run': 'HistoryRunPage' },
 }

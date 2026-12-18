@@ -3,8 +3,8 @@ import { extname } from 'node:path'
 import type { Field, FieldOption } from './fields.ts'
 import type { OptionContext, OptionSourceSpec } from './option-sources.ts'
 
-/** A select field whose options come from `source`, queried by `scope` (the install path field or the script ID). */
-export function profileOption(key: string, label: string, source: string, scope: 'command' | 'scriptId', required = false): Field {
+/** A select field whose options come from `source`, queried by `scope`: the install path field, the script program or the script ID. */
+export function profileOption(key: string, label: string, source: string, scope: 'command' | 'installationId' | 'scriptId', required = false): Field {
   return { key, label, kind: 'select', source, sourceBy: scope, required }
 }
 

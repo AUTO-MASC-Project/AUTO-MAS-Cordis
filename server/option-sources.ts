@@ -8,6 +8,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { join } from 'node:path'
 import type { AccessPrincipal } from './access.ts'
 import type { Account, Script } from './execution.ts'
+import type { InstallationSnapshot } from './environment/installations.ts'
 import {
   FieldError, mergeOptions, selectedValues, visibleFields,
   type Field, type FieldOption, type FieldScalar, type OptionQuery, type OptionResult,
@@ -39,6 +40,8 @@ export type OptionContext = {
   script?: Readonly<Script>
   /** The saved account values.accountId names; the host checked it belongs to `script`. */
   account?: Readonly<Account>
+  /** The script program values.installationId names, or else the saved script's (docs/contracts/installations.md). */
+  installation?: Readonly<InstallationSnapshot>
   /** The effective script configuration: script.adapterConfig overlaid with the non-empty values except scriptId / accountId. */
   config: Readonly<Input>
   /** OptionQuery.selected, only for sources with `cache: false`. */
@@ -87,6 +90,7 @@ type Accessors = {
   cacheDir?: string
   script(id: string): Readonly<Script> | undefined
   account(id: string): Readonly<Account> | undefined
+  installation?(id: string): Readonly<InstallationSnapshot> | undefined
   /** Replaces globalThis.fetch for cloud reads. */
   fetch?: typeof globalThis.fetch
 }
@@ -249,12 +253,14 @@ export class OptionSources {
     }
     const overlay = Object.fromEntries(Object.entries(values).filter(([key, value]) => key !== 'scriptId' && key !== 'accountId' && !isEmpty(value)))
     const config = { ...script?.adapterConfig as Input | undefined, ...overlay }
+    const installationId = typeof values.installationId === 'string' && values.installationId.trim() ? values.installationId.trim() : script?.installationId
+    const installation = installationId ? this.accessors.installation?.(installationId) : undefined
     const cache = spec.cache === false ? undefined : spec.cache ?? {}
     const controller = new AbortController()
     let staleMessage: string | undefined
     const context: OptionContext = {
       values, config, signal: controller.signal,
-      ...script ? { script } : {}, ...account ? { account } : {},
+      ...script ? { script } : {}, ...account ? { account } : {}, ...installation ? { installation } : {},
       ...!cache && query.selected ? { selected: query.selected } : {},
       ...!cache && actor ? { actor } : {},
       fetch: this.cloud(name, spec, query.refresh === true, controller.signal, message => { staleMessage ??= message }),

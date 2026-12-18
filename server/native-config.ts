@@ -5,6 +5,7 @@ import { lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import type { Runner, Script } from './execution.ts'
+import type { InstallationSnapshot } from './environment/installations.ts'
 import { field, store, text, ui } from './features.ts'
 import type { ScriptManager } from './script-manager.ts'
 import type { Component, Field, Input } from './ui.ts'
@@ -197,12 +198,15 @@ async function replaceNativeConfigurationFile(source: Pick<NativeConfigurationSo
   await replaceFile(directory, source.file, Buffer.from(updated, 'utf8').toString('base64'))
 }
 
-type Archiver = (config: Input, input: Input, reason: string) => Promise<{ created: boolean; date?: string }>
+type Archiver = (config: Input, input: Input, reason: string, installation?: InstallationSnapshot) => Promise<{ created: boolean; date?: string }>
 const archivers = new Map<string, Archiver>()
 
-/** Archives the current native configuration before a run or when an editor opens or closes. Skipped when it equals the latest backup. */
-export function archiveNativeConfiguration(adapter: string, config: Input, input: Input, reason: string) {
-  return archivers.get(adapter)?.(config, input, reason) ?? Promise.resolve({ created: false })
+/**
+ * Archives the current native configuration before a run or when an editor opens or closes. Skipped when it equals the latest backup.
+ * `installation` is the run's script program (`script.installation`).
+ */
+export function archiveNativeConfiguration(adapter: string, config: Input, input: Input, reason: string, installation?: InstallationSnapshot) {
+  return archivers.get(adapter)?.(config, input, reason, installation) ?? Promise.resolve({ created: false })
 }
 
 export function nativeConfigurationComponents(adapter: string, script: Script, options: { open?: false; confirmOpen?: string } = {}): Component[] {
@@ -219,7 +223,7 @@ export function nativeConfigurationComponents(adapter: string, script: Script, o
 }
 
 export function registerNativeConfiguration(ctx: Context, dataDir: string, adapter: string,
-  resolve: (config: Input, input: Input) => Promise<NativeConfigurationSource>, edit?: NativeConfigurationEdit,
+  resolve: (config: Input, input: Input, installation?: InstallationSnapshot) => Promise<NativeConfigurationSource>, edit?: NativeConfigurationEdit,
   describe?: (files: Record<string, string>) => { label: string; value: string | number }[]) {
   const vault = new CredentialVault(dataDir, 'plugin')
   ctx.inject(['mas.ui', 'mas.scripts', 'mas.runner', 'mas.storage-core'], scope => {
@@ -229,7 +233,7 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
     const sourceFor = (input: Input) => {
       const script = scripts.get(text(input, 'scriptId', '托管 ID'))
       if (!script || script.adapter !== adapter) throw new Error('未找到对应专项托管')
-      return resolve(script.adapterConfig as Input ?? {}, input)
+      return resolve(script.adapterConfig as Input ?? {}, input, script.installationId ? scripts.installation(script.installationId) : undefined)
     }
     async function ownerFor(source: NativeConfigurationSource) {
       const root = await realpath(source.root)
@@ -251,8 +255,8 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
       for (const stale of owned.slice(retainedSnapshots - 1)) db.remove(collection, stale.id)
       return { ...saved, created: true }
     }
-    archivers.set(adapter, async (config, input) => {
-      const source = await resolve(config, input)
+    archivers.set(adapter, async (config, input, _reason, installation) => {
+      const source = await resolve(config, input, installation)
       const directory = await configDirectory(source, true)
       if (!directory) return { created: false }
       const content = await readSource(source, directory)
@@ -279,7 +283,7 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
     ui(scope).optionSource(scope, `${adapter}.native.snapshots`, { adapter, cache: false, access: { capability: 'system.manage' },
       async resolve(context) {
         if (!context.script) throw new Error('未找到对应专项托管')
-        const owner = await ownerFor(await resolve(context.script.adapterConfig as Input ?? {}, { ...context.values }))
+        const owner = await ownerFor(await resolve(context.script.adapterConfig as Input ?? {}, { ...context.values }, context.installation))
         return db.list<Snapshot>(collection).filter(entry => entry.owner === owner && entry.count > 0).sort((a, b) => b.date.localeCompare(a.date))
           .map(entry => ({ value: entry.id, label: `${entry.date.replace('T', ' ').replace(/\.\d+Z$/u, ' UTC')} · ${entry.count} 项` }))
       } })

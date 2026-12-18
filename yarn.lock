@@ -75,11 +75,11 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@auto-mas/auto-mas-plugin-emulators@workspace:*, @auto-mas/auto-mas-plugin-emulators@workspace:packages/plugins/emulators":
+"@auto-mas/auto-mas-plugin-environment@workspace:*, @auto-mas/auto-mas-plugin-environment@workspace:packages/plugins/environment":
   version: 0.0.0-use.local
-  resolution: "@auto-mas/auto-mas-plugin-emulators@workspace:packages/plugins/emulators"
+  resolution: "@auto-mas/auto-mas-plugin-environment@workspace:packages/plugins/environment"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.11.8
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -89,17 +89,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-execution@workspace:*, @auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution"
-  peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
-  peerDependenciesMeta:
-    "@auto-mas/runtime":
-      optional: true
-  languageName: unknown
-  linkType: soft
-
-"@auto-mas/auto-mas-plugin-games@workspace:*, @auto-mas/auto-mas-plugin-games@workspace:packages/plugins/games":
-  version: 0.0.0-use.local
-  resolution: "@auto-mas/auto-mas-plugin-games@workspace:packages/plugins/games"
   peerDependencies:
     "@auto-mas/runtime": ^0.11.1
   peerDependenciesMeta:
@@ -143,6 +132,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@auto-mas/auto-mas-plugin-hosting@workspace:*, @auto-mas/auto-mas-plugin-hosting@workspace:packages/plugins/hosting":
+  version: 0.0.0-use.local
+  resolution: "@auto-mas/auto-mas-plugin-hosting@workspace:packages/plugins/hosting"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.8
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
+  languageName: unknown
+  linkType: soft
+
 "@auto-mas/auto-mas-plugin-logger@npm:0.1.6":
   version: 0.1.6
   resolution: "@auto-mas/auto-mas-plugin-logger@npm:0.1.6"
@@ -168,6 +168,17 @@ __metadata:
   checksum: 10c0/baae3497a85cd6b5d94640fbad8a918e18780d5e977ba71ad3dccbe4c845d00279cf8e7ec30940b0f8f1c146fad9469e2698fca71ffe2eb87af16ad408c2b9c6
   languageName: node
   linkType: hard
+
+"@auto-mas/auto-mas-plugin-mirrorchyan@workspace:*, @auto-mas/auto-mas-plugin-mirrorchyan@workspace:packages/plugins/mirrorchyan":
+  version: 0.0.0-use.local
+  resolution: "@auto-mas/auto-mas-plugin-mirrorchyan@workspace:packages/plugins/mirrorchyan"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.11.8
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
+  languageName: unknown
+  linkType: soft
 
 "@auto-mas/auto-mas-plugin-notification-center@workspace:*, @auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center":
   version: 0.0.0-use.local
@@ -205,17 +216,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-scheduler@workspace:*, @auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler"
-  peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
-  peerDependenciesMeta:
-    "@auto-mas/runtime":
-      optional: true
-  languageName: unknown
-  linkType: soft
-
-"@auto-mas/auto-mas-plugin-script-manager@workspace:*, @auto-mas/auto-mas-plugin-script-manager@workspace:packages/plugins/script-manager":
-  version: 0.0.0-use.local
-  resolution: "@auto-mas/auto-mas-plugin-script-manager@workspace:packages/plugins/script-manager"
   peerDependencies:
     "@auto-mas/runtime": ^0.11.1
   peerDependenciesMeta:
@@ -325,19 +325,19 @@ __metadata:
     "@auto-mas/auto-mas-plugin-auth": "workspace:*"
     "@auto-mas/auto-mas-plugin-data-management": "workspace:*"
     "@auto-mas/auto-mas-plugin-devices": "npm:0.1.5"
-    "@auto-mas/auto-mas-plugin-emulators": "workspace:*"
+    "@auto-mas/auto-mas-plugin-environment": "workspace:*"
     "@auto-mas/auto-mas-plugin-execution": "workspace:*"
-    "@auto-mas/auto-mas-plugin-games": "workspace:*"
     "@auto-mas/auto-mas-plugin-history": "workspace:*"
     "@auto-mas/auto-mas-plugin-hmr": "workspace:*"
     "@auto-mas/auto-mas-plugin-home": "npm:0.1.5"
+    "@auto-mas/auto-mas-plugin-hosting": "workspace:*"
     "@auto-mas/auto-mas-plugin-logger": "npm:0.1.6"
     "@auto-mas/auto-mas-plugin-market": "npm:0.4.2"
+    "@auto-mas/auto-mas-plugin-mirrorchyan": "workspace:*"
     "@auto-mas/auto-mas-plugin-notification-center": "workspace:*"
     "@auto-mas/auto-mas-plugin-plans": "workspace:*"
     "@auto-mas/auto-mas-plugin-plugins": "workspace:*"
     "@auto-mas/auto-mas-plugin-scheduler": "workspace:*"
-    "@auto-mas/auto-mas-plugin-script-manager": "workspace:*"
     "@auto-mas/auto-mas-plugin-scripts": "workspace:*"
     "@auto-mas/auto-mas-plugin-settings": "npm:0.1.5"
     "@auto-mas/auto-mas-plugin-setup": "workspace:*"

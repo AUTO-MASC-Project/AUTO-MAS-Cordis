@@ -40,7 +40,7 @@ export const statusLabel: Record<DisplayStatus, string> = {
 
 export const stageLabel: Record<string, string> = {
   preflight: '配置预检', start: '开始执行', 'prepare-game': '准备游戏', emulator: '模拟器', game: '游戏',
-  'script-update': '更新脚本', 'start-script': '启动脚本', 'complete-script': '脚本执行', 'finish-task': '任务收尾',
+  installation: '更新脚本程序', 'start-script': '启动脚本', 'complete-script': '脚本执行', 'finish-task': '任务收尾',
 }
 
 export const triggerLabel: Record<QueueTrigger, string> = { manual: '手动', startup: '启动', daily: '定时', interval: '间隔' }

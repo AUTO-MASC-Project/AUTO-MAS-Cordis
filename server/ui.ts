@@ -13,7 +13,7 @@ import { checkOptionSource, optionQuery, OptionSources, type OptionSourceSpec } 
 import type { ScriptManager } from './script-manager.ts'
 
 export type Input = Record<string, unknown>
-type Handler = (input: Input, actor?: AccessPrincipal, isCurrent?: () => boolean) => unknown | Promise<unknown>
+export type Handler = (input: Input, actor?: AccessPrincipal, isCurrent?: () => boolean) => unknown | Promise<unknown>
 type Registration = [Map<string, unknown>, string, unknown]
 export type UiGuard<T> = AccessRequirement | ((input: T, actor?: AccessPrincipal) => AccessRequirement | undefined)
 export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRequirement) => boolean }
@@ -134,6 +134,7 @@ export class UiRegistry {
       cacheDir: options.cacheDir,
       script: id => options.scripts?.()?.get(id),
       account: id => options.scripts?.()?.getAccount(id),
+      installation: id => options.scripts?.()?.installation(id),
     })
   }
 

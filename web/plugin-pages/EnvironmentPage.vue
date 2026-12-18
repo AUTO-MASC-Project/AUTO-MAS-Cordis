@@ -15,7 +15,7 @@ type TargetEntry = {
   name: string
   enabled?: boolean
   target?: string
-  kind?: 'adb' | 'mumu' | 'ldplayer' | 'modavd'
+  kind?: string
   platform?: 'android' | 'pc' | 'cloud'
   launcher?: 'exe' | 'starward'
   service?: string
