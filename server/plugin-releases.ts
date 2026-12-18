@@ -75,9 +75,9 @@ function ensureDependencies(root: string, packageRoot: string) {
     const path = join(dependencies, name, 'package.json')
     if (!existsSync(path) && manifest?.optionalHostDependencies?.includes(name)) continue
     const installed = existsSync(path) ? json(path).version : undefined
-    // SDK 0.1.1 adds mas.files without changing any 0.1.0 export.
-    const compatibleSdk = name === '@auto-mas/plugin-sdk' && version === '0.1.0' && installed === '0.1.1'
-    if (!compatibleSdk && !(typeof installed === 'string' && typeof version === 'string' && version.trim() && semver.satisfies(installed, version))) {
+    // SDK patch releases only add exports, so an exact SDK version accepts later patches.
+    const range = name === '@auto-mas/plugin-sdk' && typeof version === 'string' && semver.valid(version) ? `~${version}` : version
+    if (!(typeof installed === 'string' && typeof range === 'string' && range.trim() && semver.satisfies(installed, range))) {
       throw new Error(`插件需要运行时依赖 ${name}@${String(version)}，当前版本为 ${installed ?? '未安装'}`)
     }
   }
