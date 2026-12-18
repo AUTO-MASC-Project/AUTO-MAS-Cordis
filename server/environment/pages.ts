@@ -23,7 +23,7 @@ type Section = {
   initial(current: TargetProfile, fields: Field[]): Input
   /** Extra writes in the same transaction as a save. */
   saved?(store: Store, previous: TargetProfile | undefined, next: TargetProfile): void
-  row(profile: TargetProfile): Input
+  row(profile: TargetProfile): Input | Promise<Input>
   /** Profile key the option source can be narrowed by: `values.platforms` lists the accepted values. */
   optionFilter?: 'platform'
 }
@@ -121,14 +121,14 @@ export function emulatorSection(registry: EmulatorRegistry): Section {
         if (instance !== undefined) store.put('scripts', { ...script, emulatorInstance: instance })
       }
     },
-    row(item) {
+    async row(item) {
       const emulator = item as EmulatorProfile
       const managed = managedEmulator(emulator.kind)
       const driver = registry.driver(emulator.kind)
       const address = managed ? undefined : emulator.address
       return { kind: emulator.kind, driverLabel: managed ? registry.label(emulator.kind) : undefined, managed,
         managesInstances: !!driver?.maintenance, instanceIndex: emulator.instanceIndex, address, command: emulator.command,
-        target: address || emulator.command }
+        target: address || emulator.command, version: await registry.version(emulator).catch(() => undefined) }
     },
   }
 }
@@ -210,13 +210,14 @@ export function gameSection(games: GameRegistry): Section {
     timeoutField],
     initial: plainInitial,
     save: (input, current) => gameProfile(input, current, games),
-    row(item) {
+    async row(item) {
       const game = item as GameProfile
       const target = game.platform === 'cloud' ? games.cloudLabel(game.service)
         : game.platform === 'pc' && game.launcher === 'starward' ? starwardGames.find(entry => entry.value === game.gameBiz)?.label ?? game.gameBiz
           : game.platform === 'pc' ? game.command : game.address || game.packageName
       return { platform: game.platform, launcher: game.platform === 'pc' ? game.launcher ?? 'exe' : undefined, service: game.service,
-        address: game.address, packageName: game.packageName, command: game.command, windowExecutable: game.windowExecutable, gameBiz: game.gameBiz, target }
+        address: game.address, packageName: game.packageName, command: game.command, windowExecutable: game.windowExecutable, gameBiz: game.gameBiz, target,
+        version: await games.version(game).catch(() => undefined), versionAt: game.platform === 'android' ? game.versionAt : undefined }
     },
   }
 }
@@ -242,15 +243,11 @@ export function profileSection(ctx: Context, store: Store, section: Section): Pr
   const components: Component[] = [
     { type: 'table', title: `${name}配置列表`, query: `${id}.list`, columns: [
       { key: 'name', label: '配置' }, { key: 'target', label: '目标' }, { key: 'enabled', label: '启用', toggle: `${id}.toggle` }, { key: 'id', label: '配置 ID' },
-    ], rowActions: [{ href: `/${id}/{id}/edit`, label: '编辑' }, { id: `${id}.toggle`, label: '切换启用' }] },
+    ], rowActions: [{ href: `/environment/${id}/{id}/edit`, label: '编辑' }, { id: `${id}.toggle`, label: '切换启用' }] },
     { type: 'form', title: `删除${name}配置`, action: `${id}.remove`, fields: [
       makeField('id', '配置 ID', { required: true }), makeField('confirmed', '确认删除', { kind: 'boolean' }),
     ] },
   ]
-  ui.scope(ctx, {
-    id, path: `/${id}`, view: `builtin:${id}`, title: `${name}管理`, icon: id, description: section.description,
-    links: [{ label: `新建${name}配置`, href: `/${id}/new`, primary: true }], components,
-  }, {}, {}, access)
   ui.optionSource(ctx, `${id}.options`, { cache: false, access, resolve(context) {
     // `platforms` is a list or a comma separated string.
     const raw = section.optionFilter ? context.values.platforms : undefined
@@ -267,12 +264,13 @@ export function profileSection(ctx: Context, store: Store, section: Section): Pr
     }
     return options
   } })
-  const editorPath = new RegExp(`^/${id}/([^/]+)/edit$`)
+  const editorPath = new RegExp(`^/environment/${id}/([^/]+)/edit$`)
+  const listHref = `/environment?tab=${id}`
   ui.pageRoutes(ctx, path => {
-    if (path === `/${id}/new`) {
+    if (path === `/environment/${id}/new`) {
       const title = `新建${name}配置`
-      return { id: `${id}-new`, path, parent: `/${id}`, nav: false, title, icon: id,
-        components: [{ type: 'form', title, action: `${id}.save`, fields: section.fields(), initial: { name: defaultName }, submitLabel: '保存配置', successHref: `/${id}` }] }
+      return { id: `${id}-new`, path, parent: '/environment', nav: false, title, icon: 'environment', description: section.description,
+        components: [{ type: 'form', title, action: `${id}.save`, fields: section.fields(), initial: { name: defaultName }, submitLabel: '保存配置', successHref: listHref }] }
     }
     const match = editorPath.exec(path)
     if (!match) return undefined
@@ -283,13 +281,13 @@ export function profileSection(ctx: Context, store: Store, section: Section): Pr
     const fields = section.fields(current)
     const title = `编辑${name}配置`
     return {
-      id: `${id}-edit`, path, parent: `/${id}`, nav: false, title, icon: id, description: current.name,
+      id: `${id}-edit`, path, parent: '/environment', nav: false, title, icon: 'environment', description: current.name,
       components: [{ type: 'form', title, action: `${id}.save`, fields, initial: section.initial(current, fields), fixed: { id: current.id },
-        submitLabel: '保存配置', successHref: `/${id}` }],
+        submitLabel: '保存配置', successHref: listHref }],
     }
   }, { match: () => access })
   return { components, queries: {
-    [`${id}.list`]: () => store.list<TargetProfile>(id).map(item => ({ id: item.id, name: item.name, enabled: item.enabled !== false, ...section.row(item) })),
+    [`${id}.list`]: () => Promise.all(store.list<TargetProfile>(id).map(async item => ({ id: item.id, name: item.name, enabled: item.enabled !== false, ...await section.row(item) }))),
   }, actions: {
     [`${id}.save`]: input => {
       const current = optionalText(input.id) ? chosen(input) : undefined

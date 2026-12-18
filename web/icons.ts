@@ -15,6 +15,7 @@ const icons: Record<string, Component> = {
   dashboard: Grid,
   devices: Monitor,
   emulators: Iphone,
+  environment: Monitor,
   games: VideoPlay,
   grid: Grid,
   history: Timer,

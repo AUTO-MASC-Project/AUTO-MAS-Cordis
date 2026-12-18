@@ -1,7 +1,10 @@
+import { readFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { TargetClose, TargetKind } from '../adapters.ts'
 import type { TargetRunOptions } from '../run-lifecycle.ts'
 import type { Row, Store } from '../storage.ts'
 import type { EmulatorProfile } from './emulators.ts'
+import { fileVersion } from './file-version.ts'
 import { starwardExecutable } from './starward.ts'
 
 export type GamePlatform = 'android' | 'pc' | 'cloud'
@@ -20,6 +23,8 @@ export type GameProfile = Row & {
   windowExecutable?: string
   waitForWindow?: boolean
   gameBiz?: string; installPath?: string
+  /** Version last read from the device (Android); desktop versions are read from the files when listed. */
+  version?: string; versionAt?: number
   // cloud
   /** Cloud game service, one of `cloudServices` or a registered CloudProvider. */
   service?: string
@@ -67,6 +72,29 @@ export class GameRegistry {
 
   get(id: string) { return this.store.get<GameProfile>('games', id) }
   list() { return this.store.list<GameProfile>('games') }
+
+  recordVersion(id: string, version: string) {
+    const current = this.get(id)
+    if (current && current.version !== version) this.store.put('games', { ...current, version, versionAt: Date.now() })
+  }
+
+  /**
+   * Version of a game. Desktop games: `game_version` from the `config.ini` beside the game (HoYoverse layout,
+   * Starward install directory), otherwise the executable's version resource. Android: the version stored by the last
+   * run or refresh. Undefined for cloud games and when nothing can be read.
+   */
+  async version(game: GameProfile): Promise<string | undefined> {
+    if (game.platform === 'android') return game.version
+    if (game.platform !== 'pc') return undefined
+    const executable = [gameExecutable(game), game.launcher === 'starward' ? undefined : game.command].find(path => path && isAbsolute(path))
+    for (const directory of [game.launcher === 'starward' ? game.installPath : undefined, executable && dirname(executable)]) {
+      if (!directory) continue
+      const ini = await readFile(join(directory, 'config.ini'), 'utf8').catch(() => '')
+      const found = /^\s*game_version\s*=\s*([^\s;#]{1,64})\s*$/mu.exec(ini)?.[1]
+      if (found) return found
+    }
+    return executable ? fileVersion(executable) : undefined
+  }
 
   registerCloud(provider: CloudProvider) {
     if (this.clouds.has(provider.service)) throw new Error(`云游戏服务已注册: ${provider.service}`)

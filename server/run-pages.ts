@@ -49,7 +49,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
     }
     if (issue.kind === 'emulator' || issue.kind === 'game') {
       const collection = issue.kind === 'emulator' ? 'emulators' : 'games'
-      if (issue.targetId && data.get(collection, issue.targetId)) return `/${collection}/${encodeURIComponent(issue.targetId)}/edit`
+      if (issue.targetId && data.get(collection, issue.targetId)) return `/environment/${collection}/${encodeURIComponent(issue.targetId)}/edit`
     }
     return `${detail}/edit`
   }

@@ -213,6 +213,10 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       if (game.platform === 'android') {
         appStarted = await prepareAndroidGame(game, target, !!emulator, runtime, signal, undo, options)
         desktop.settled = appStarted
+        // The version is read along the way; a failure leaves the stored one.
+        const pkg = androidPackage(game.packageName)
+        if (pkg) await new Android(target, runtime).packageVersion(pkg, AbortSignal.any([signal, AbortSignal.timeout(5000)]))
+          .then(version => { if (version) parts.games.recordVersion(game.id, version) }, () => {})
         return
       }
       if (game.platform === 'cloud') {

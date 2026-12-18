@@ -8,6 +8,7 @@ import type { Field, Input } from '../ui.ts'
 import { Android } from './android.ts'
 import { adbEnvironment, type EmulatorConnection } from './connection.ts'
 import { discoverEmulators, emulatorIdentity, type DiscoveredEmulator } from './discovery.ts'
+import { fileVersion } from './file-version.ts'
 import { executablePath, type Cleanup, type EnvironmentHost } from './host.ts'
 import { instanceIndex } from './managed-instance.ts'
 
@@ -122,6 +123,8 @@ export type EmulatorDriver = {
     Promise<EmulatorConnection | undefined>
   /** Instance maintenance offered in the emulator page. */
   maintenance?: EmulatorMaintenance
+  /** File whose version resource tells the emulator version. Defaults to the manager executable. */
+  versionFile?(command: string): string | undefined | Promise<string | undefined>
 }
 
 export const adbKind = 'adb'
@@ -163,6 +166,14 @@ export class EmulatorRegistry {
   }
 
   driver(kind: string | undefined) { return kind ? this.drivers.get(kind) : undefined }
+
+  /** Version of a managed emulator, read from the version resource of its program files. */
+  async version(profile: EmulatorProfile): Promise<string | undefined> {
+    if (!managedEmulator(profile.kind) || !profile.command) return undefined
+    const driver = this.drivers.get(profile.kind)
+    const file = driver?.versionFile ? await Promise.resolve(driver.versionFile(profile.command)).catch(() => undefined) : profile.command
+    return file ? fileVersion(file) : undefined
+  }
 
   requireDriver(kind: string) {
     const driver = this.drivers.get(kind)

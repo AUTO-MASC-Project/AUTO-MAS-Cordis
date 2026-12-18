@@ -55,6 +55,13 @@ export class Android {
     return result.code === 0 ? [...new Set(values)].sort() : []
   }
 
+  /** `versionName` of an installed package, from the package manager. */
+  async packageVersion(pkg: string, signal: AbortSignal) {
+    const result = await this.run(['shell', 'dumpsys', 'package', pkg], signal)
+    const version = /^\s*versionName=(\S{1,64})\s*$/mu.exec(result.stdout)?.[1]
+    return result.code === 0 ? version : undefined
+  }
+
   async currentUser(signal: AbortSignal) {
     const result = await this.run(['shell', 'am', 'get-current-user'], signal)
     const user = result.stdout.trim()

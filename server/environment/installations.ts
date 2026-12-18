@@ -4,7 +4,7 @@
  * downloads and installs updates for all of them, by hand or before a run.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { optionalText } from '../adapters.ts'
 import type { SealedField } from '../field-secrets.ts'
@@ -25,9 +25,23 @@ export type InstallationUpdate = {
   cdk?: SealedField
   /** Check and install updates in the run's「更新脚本程序」stage. */
   beforeRun: boolean
+  /** Daily background check: `check` only records what is new, `install` also installs it while no task runs. */
+  auto?: AutoUpdate
 }
 
-export type InstallationCheck = { at: number; source?: UpdateSource; latest?: string; available?: boolean; error?: string; note?: string }
+export type AutoUpdate = 'off' | 'check' | 'install'
+
+export type CdkCheck = { state: 'none' | 'valid' | 'problem'; problem?: string; expiresAt?: number }
+
+export type InstallationCheck = {
+  at: number; source?: UpdateSource; latest?: string; available?: boolean; error?: string; note?: string
+  /** Release notes of `latest`, as Mirror酱 or GitHub publish them. */
+  releaseNote?: string
+  /** Channel, system and architecture Mirror酱 answered for. */
+  channel?: MirrorChannel; platform?: string
+  /** State of the CDK used, checked without spending a download. */
+  cdk?: CdkCheck
+}
 
 export type Installation = Row & {
   name: string
@@ -94,6 +108,31 @@ export type InstallationProvider = {
   discover?(signal: AbortSignal): Promise<{ name: string; path: string }[]>
   /** Extra row actions of the installations page. */
   actions?: readonly InstallationAction[]
+  /** Releases that can be installed fresh into an empty directory. */
+  catalog?: readonly CatalogEntry[]
+  /** Update source preselected for this kind. Defaults to Mirror酱, then GitHub, when the provider has them. */
+  defaultSource?: UpdateSource
+}
+
+/** A release a provider can install from scratch. */
+export type CatalogEntry = {
+  id: string
+  label: string
+  description?: string
+  mirrorchyan?: MirrorResource
+  github?: GithubResource
+}
+
+export type InstallRequest = {
+  /** ID of the installation to create; a sealed CDK in `update` must already belong to it. */
+  id: string
+  kind: string
+  /** Catalog entry of the provider. */
+  entry: string
+  /** Absolute directory that does not exist yet or is empty. */
+  directory: string
+  name?: string
+  update: InstallationUpdate
 }
 
 export type UpdateResult = {
@@ -109,6 +148,7 @@ export type UpdateResult = {
 
 type Plan = {
   current?: string; latest?: string; available: boolean; source: UpdateSource; reason?: string; cdkProblem?: string
+  cdk?: CdkCheck; releaseNote?: string; channel?: MirrorChannel; platform?: string
   fetch?(work: string): Promise<InstallArtifact>
   /** A full package, when an incremental one cannot be applied. */
   full?(work: string): Promise<InstallArtifact>
@@ -125,7 +165,16 @@ export const builtinExecutable: InstallationProvider = {
 
 const sourceLabels: Record<UpdateSource, string> = { none: '不更新', mirrorchyan: 'Mirror酱', github: 'GitHub' }
 export const updateSourceOptions = Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))
-export const channelOptions = [{ value: 'stable', label: '稳定版' }, { value: 'beta', label: '公测版' }, { value: 'alpha', label: '内测版' }]
+export const autoOptions = [
+  { value: 'off', label: '关闭' },
+  { value: 'check', label: '只检查', description: '每天检查一次，有新版本时在列表中提示' },
+  { value: 'install', label: '自动安装', description: '每天检查一次，有新版本时在没有任务运行的时段安装' },
+]
+export const channelOptions = [
+  { value: 'stable', label: '稳定版', description: '只跟随正式版' },
+  { value: 'beta', label: '公测版', description: '正式版和公测版中较新的一个' },
+  { value: 'alpha', label: '内测版', description: '正式版、公测版和内测版中最新的一个' },
+]
 
 export type InstallationServices = {
   mirrorchyan(): MirrorChyan | undefined
@@ -133,6 +182,8 @@ export type InstallationServices = {
   revealCdk(installation: Installation): Promise<string | undefined>
   /** Holds the installation's resources against runs while it is updated by hand. */
   claim?(installation: Installation): () => void
+  /** Whether no task is running, for automatic installs. */
+  idle?(): boolean
 }
 
 export class InstallationRegistry {
@@ -142,6 +193,8 @@ export class InstallationRegistry {
   private readonly providers = new Map<string, InstallationProvider>([['executable', builtinExecutable]])
   /** Progress line of each installation being updated or maintained. */
   private readonly tasks = new Map<string, string>()
+  /** Fresh installs in progress or failed, until dismissed. */
+  private readonly installs = new Map<string, { id: string; name: string; kind: string; path: string; progress?: string; error?: string }>()
   private readonly changed: () => void
 
   constructor(store: Store, services: InstallationServices, options: { files?: MasFiles; changed?: () => void } = {}) {
@@ -201,10 +254,145 @@ export class InstallationRegistry {
       const detected = await provider.inspect(item.path, signal).catch(() => undefined)
       if (!detected) continue
       this.store.put<Installation>('installations', { id: randomUUID(), name: optionalText(item.name) || detected.name || provider.label, kind, path: item.path,
-        enabled: true, version: detected.version, update: { source: provider.mirrorchyan ? 'mirrorchyan' : provider.github ? 'github' : 'none', channel: 'stable', beforeRun: false } })
+        enabled: true, version: detected.version, update: { source: this.defaultSource(provider), channel: 'stable', beforeRun: false, auto: 'off' } })
       count++
     }
     return { count }
+  }
+
+  defaultSource(provider: InstallationProvider): UpdateSource {
+    return provider.defaultSource ?? (provider.mirrorchyan ? 'mirrorchyan' : provider.github ? 'github' : 'none')
+  }
+
+  /** Fresh installs in progress, or failed until dismissed. */
+  pendingInstalls() { return [...this.installs.values()].map(item => ({ ...item })) }
+
+  dismissInstall(id: string) {
+    const entry = this.installs.get(id)
+    if (entry && !entry.error) throw new Error('安装仍在进行')
+    this.installs.delete(id)
+    this.changed()
+  }
+
+  /** Version and release notes of a catalog entry, asked without a CDK so that nothing is counted. */
+  async preview(kind: string, entryId: string, channel: MirrorChannel = 'stable', signal = AbortSignal.timeout(30_000)) {
+    const provider = this.requireProvider(kind)
+    const entry = provider.catalog?.find(item => item.id === entryId)
+    if (!entry) throw new Error('未知的安装来源')
+    const mirror = this.services.mirrorchyan()
+    if (entry.mirrorchyan && mirror) {
+      const probe = await mirror.check(entry.mirrorchyan, { channel, signal })
+      return { source: 'mirrorchyan' as const, version: probe.version, releaseNote: probe.releaseNote, channel: probe.channel,
+        platform: [probe.os, probe.arch].filter(Boolean).join('/') || undefined }
+    }
+    if (!entry.github) throw new Error(entry.mirrorchyan ? '请启用 Mirror酱插件' : '该来源没有可查询的发行版')
+    const release = await latestGithubRelease(entry.github, channel, signal)
+    return { source: 'github' as const, version: release.version, releaseNote: release.note }
+  }
+
+  /**
+   * Verifies the global CDK against the first Mirror酱 resource offered by a script program plugin. The check asks
+   * as if the newest version were installed, so no download is counted.
+   */
+  async verifyGlobalCdk(signal = AbortSignal.timeout(30_000)) {
+    const mirror = this.services.mirrorchyan()
+    if (!mirror) throw new Error('请启用 Mirror酱插件')
+    if (!mirror.hasGlobalCdk()) return { state: 'none' as const }
+    const resource = this.kinds().flatMap(({ provider }) => provider.catalog ?? []).find(entry => entry.mirrorchyan)?.mirrorchyan
+    if (!resource) throw new Error('没有可用于验证的 Mirror酱资源，请启用 MaaFramework 项目、BAAH 等专项插件')
+    const probe = await mirror.check(resource, { signal })
+    return mirror.verifyCdk(resource, { cdk: mirror.resolveCdk(), latest: probe.version, signal, fresh: true })
+  }
+
+  /**
+   * Downloads a catalog release into an empty directory and registers it. Throws on failure after removing what it
+   * wrote; the failure also stays listed in `pendingInstalls` until dismissed.
+   */
+  async install(request: InstallRequest, options: { signal: AbortSignal; log(line: string): void }) {
+    const provider = this.requireProvider(request.kind)
+    const entry = provider.catalog?.find(item => item.id === request.entry)
+    if (!entry) throw new Error('未知的安装来源')
+    if (provider.pathKind === 'file') throw new Error(`${provider.label}只能登记已有的程序文件`)
+    const directory = request.directory
+    if (!isAbsolute(directory)) throw new Error('请选择主机上的绝对路径')
+    const existing = await stat(directory).catch(() => undefined)
+    if (existing && (!existing.isDirectory() || (await readdir(directory)).length)) throw new Error('安装目录必须为空或尚不存在')
+    if (this.list().some(item => this.root(item).toLowerCase() === directory.toLowerCase())) throw new Error('该目录已登记为脚本程序')
+    if (this.installs.has(request.id) || this.get(request.id)) throw new Error('该安装已在进行')
+    const name = optionalText(request.name) || entry.label
+    const state: { id: string; name: string; kind: string; path: string; progress?: string; error?: string } = { id: request.id, name, kind: request.kind, path: directory, progress: '正在查询版本' }
+    this.installs.set(request.id, state)
+    this.changed()
+    const report = options.log
+    const log = (line: string) => {
+      state.progress = line
+      this.changed()
+      report(line)
+    }
+    const draft: Installation = { id: request.id, name, kind: request.kind, path: directory, enabled: true, update: request.update }
+    let work: string | undefined
+    let created = false
+    try {
+      const plan = await this.planFor(provider, { installation: draft, resource: entry }, options.signal, log, 'download')
+      if (!plan.fetch) throw new Error(plan.reason ?? '没有可下载的安装包')
+      work = this.files ? await this.files.forPlugin('environment').data('updates', randomUUID()) : join(dirname(directory), `.masc-install-${randomUUID()}`)
+      await mkdir(work, { recursive: true })
+      log(`正在下载 ${entry.label} ${plan.latest}（${sourceLabels[plan.source]}）`)
+      let artifact = await plan.fetch(work)
+      if (artifact.type === 'incremental') {
+        if (!plan.full) throw new Error('Mirror酱只返回了增量包，无法全新安装')
+        artifact = await plan.full(work)
+      }
+      log('正在解压')
+      const content = await contentRoot(await extractArchive(artifact.file, join(work, 'content')))
+      await mkdir(directory, { recursive: true })
+      created = true
+      log('正在写入安装目录')
+      // The directory exists by now, so its entries are copied one by one; nothing in it is overwritten.
+      for (const name of await readdir(content)) await cp(join(content, name), join(directory, name), { recursive: true, force: false, errorOnExist: true })
+      await provider.afterUpdate?.(draft, { signal: options.signal, log })
+      const detected = await provider.inspect(directory, options.signal).catch(error => {
+        throw new Error(`安装完成但无法识别为${provider.label}：${error instanceof Error ? error.message : String(error)}`)
+      })
+      const version = detected.version ?? artifact.version
+      this.store.put<Installation>('installations', { ...draft, name: optionalText(request.name) || detected.name || name, version,
+        lastCheck: { ...checkOf(plan), latest: artifact.version, available: false, note: undefined } })
+      this.installs.delete(request.id)
+      log(`${name} ${version} 已安装到 ${directory}`)
+      return { id: request.id, version, path: directory }
+    } catch (error) {
+      if (created) await rm(directory, { recursive: true, force: true }).catch(() => {})
+      if (created && existing) await mkdir(directory, { recursive: true }).catch(() => {})
+      state.progress = undefined
+      state.error = error instanceof Error ? error.message : String(error)
+      throw error
+    } finally {
+      this.changed()
+      if (work) await rm(work, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+
+  /** Starts `install` in the background; progress and failures show in `pendingInstalls`. */
+  startInstall(request: InstallRequest) {
+    const release = this.services.claim?.({ id: request.id, name: request.name ?? '', kind: request.kind, path: request.directory, enabled: true, update: request.update })
+    void this.install(request, { signal: AbortSignal.timeout(2 * 60 * 60_000), log: () => {} }).catch(() => {}).finally(() => release?.())
+    return { started: true, id: request.id }
+  }
+
+  /**
+   * One pass of the daily background check: programs that ask for it and were not checked for a day are checked
+   * without spending a download; `install` programs are then updated while no task runs.
+   */
+  async autoUpdate(now = Date.now()) {
+    for (const item of this.list()) {
+      const auto = item.update.auto ?? 'off'
+      if (auto === 'off' || item.enabled === false || item.update.source === 'none' || !this.provider(item.kind) || this.tasks.has(item.id)) continue
+      const fresh = item.lastCheck && now - item.lastCheck.at < 24 * 3_600_000 && !item.lastCheck.error
+      // An update found while tasks were running is installed on a later idle hour without asking again.
+      const result = fresh ? item.lastCheck : await this.check(item.id).catch(() => undefined)
+      if (auto !== 'install' || !result?.available || this.services.idle?.() === false) continue
+      try { this.startUpdate(item.id) } catch {}
+    }
   }
 
   private compare(provider: InstallationProvider, remote: string, current: string) {
@@ -212,19 +400,31 @@ export class InstallationRegistry {
     catch { return remote.replace(/^v/iu, '') === current.replace(/^v/iu, '') ? 0 : 1 }
   }
 
-  private async plan(installation: Installation, signal: AbortSignal, log: (line: string) => void): Promise<Plan> {
+  /**
+   * What an update would install. Mirror酱 is first asked without the CDK, which costs nothing; only `download` with a
+   * newer version asks again with the CDK for a link, since Mirror酱 counts a download for every link it hands out.
+   * `check` instead verifies the CDK in a way that cannot earn a link.
+   */
+  private async plan(installation: Installation, signal: AbortSignal, log: (line: string) => void, intent: 'check' | 'download'): Promise<Plan> {
     const provider = this.requireProvider(installation.kind)
     const current = (await provider.inspect(installation.path, signal).catch(() => undefined))?.version ?? installation.version
+    return this.planFor(provider, { installation, current, resource: undefined }, signal, log, intent)
+  }
+
+  private async planFor(provider: InstallationProvider, target: { installation: Installation; current?: string; resource?: CatalogEntry }, signal: AbortSignal,
+    log: (line: string) => void, intent: 'check' | 'download'): Promise<Plan> {
+    const { installation, current } = target
     const { source, channel } = installation.update
     if (source === 'none') return { current, available: false, source, reason: '未设置更新源' }
-    const newer = (latest: string) => !current || this.compare(provider, latest, current) > 0
-    const github = async (cdkProblem?: string): Promise<Plan> => {
-      const resource = await provider.github?.(installation)
+    const order = (latest: string) => current ? this.compare(provider, latest, current) : 1
+    const reasonFor = (latest: string) => order(latest) < 0 ? '本地版本高于该通道的最新版本，不降级' : '已是最新版本'
+    const github = async (cdkProblem?: string, cdk?: CdkCheck): Promise<Plan> => {
+      const resource = target.resource ? target.resource.github : await provider.github?.(installation)
       if (!resource) throw new Error(cdkProblem ? `Mirror酱无法下载（${cdkProblem}），且该程序没有 GitHub 更新源` : '该程序没有 GitHub 更新源')
       const release = await latestGithubRelease(resource, channel, signal)
-      const available = newer(release.version)
-      const plan: Plan = { current, latest: release.version, available, source: 'github', cdkProblem, reason: available ? undefined : '已是最新版本' }
-      if (!available) return plan
+      const available = order(release.version) > 0
+      const plan: Plan = { current, latest: release.version, available, source: 'github', cdkProblem, cdk, releaseNote: release.note, reason: available ? undefined : reasonFor(release.version) }
+      if (!available || intent === 'check') return plan
       const asset = release.assets.find(item => resource.asset(item.name))
       if (!asset) return { ...plan, reason: 'GitHub 发行版缺少适用于当前系统且带 SHA-256 的安装包' }
       plan.fetch = async work => ({ file: await downloadVerified({ url: asset.url, directory: work, name: asset.name.replace(/[^\w.-]/gu, '_'), sha256: asset.sha256, size: asset.size,
@@ -233,31 +433,45 @@ export class InstallationRegistry {
     }
     if (source === 'github') return github()
     const mirror = this.services.mirrorchyan()
-    const resource = await provider.mirrorchyan?.(installation)
+    const resource = target.resource ? target.resource.mirrorchyan : await provider.mirrorchyan?.(installation)
     if (!resource) return github()
     if (!mirror) {
-      if (provider.github) return github('Mirror酱插件未启用')
+      if (target.resource?.github ?? provider.github) return github('Mirror酱插件未启用')
       throw new Error('请启用 Mirror酱插件')
     }
     const cdk = mirror.resolveCdk(await this.services.revealCdk(installation))
-    const check = await mirror.check(resource, { channel, currentVersion: current, cdk, signal })
-    const available = newer(check.version)
-    const cdkProblem = check.cdk.problem ?? (cdk ? undefined : '未填写 CDK')
-    if (!available) return { current, latest: check.version, available, source: 'mirrorchyan', cdkProblem: check.cdk.problem, reason: '已是最新版本' }
+    const probe = await mirror.check(resource, { channel, signal })
+    const available = order(probe.version) > 0
+    const answered = { channel: probe.channel, platform: [probe.os, probe.arch].filter(Boolean).join('/') || undefined, releaseNote: probe.releaseNote }
+    if (intent === 'check' || !available) {
+      // Verifying asks as if the latest were installed, so Mirror酱 has no link to count.
+      const state: CdkCheck = cdk ? await mirror.verifyCdk(resource, { cdk, latest: probe.version, channel, signal }) : { state: 'none' }
+      const cdkProblem = state.state === 'problem' ? state.problem : cdk ? undefined : '未填写 CDK'
+      return { current, latest: probe.version, available, source: 'mirrorchyan', cdkProblem, cdk: state, ...answered, reason: available ? undefined : reasonFor(probe.version) }
+    }
+    if (!cdk) {
+      if (target.resource?.github ?? provider.github) {
+        log('未填写 Mirror酱 CDK，改用 GitHub')
+        return github('未填写 CDK', { state: 'none' })
+      }
+      return { current, latest: probe.version, available, source: 'mirrorchyan', cdkProblem: '未填写 CDK', cdk: { state: 'none' }, ...answered, reason: '需要 Mirror酱 CDK 才能下载' }
+    }
+    const check = await mirror.check(resource, { intent: 'download', channel, currentVersion: current, cdk, signal })
     const download = check.download
     if (!download) {
-      if (provider.github) {
-        log(`Mirror酱无法下载（${cdkProblem}），改用 GitHub`)
-        return github(cdkProblem)
+      const problem = check.cdk.problem ?? 'Mirror酱未返回下载地址'
+      if (target.resource?.github ?? provider.github) {
+        log(`Mirror酱无法下载（${problem}），改用 GitHub`)
+        return github(problem, check.cdk)
       }
-      return { current, latest: check.version, available, source: 'mirrorchyan', cdkProblem, reason: `需要可用的 Mirror酱 CDK（${cdkProblem}）` }
+      return { current, latest: check.version, available, source: 'mirrorchyan', cdkProblem: problem, cdk: check.cdk, ...answered, reason: `需要可用的 Mirror酱 CDK（${problem}）` }
     }
     const fetchFull = async (work: string): Promise<InstallArtifact> => {
-      const again = await mirror.check(resource, { channel, cdk, signal })
+      const again = await mirror.check(resource, { intent: 'download', channel, cdk, signal })
       if (!again.download) throw new Error('Mirror酱未返回完整包')
       return { file: await mirror.download(again.download, work, { name: 'full.zip', signal }), type: 'full', version: again.version, source: 'mirrorchyan' }
     }
-    return { current, latest: check.version, available, source: 'mirrorchyan',
+    return { current, latest: check.version, available, source: 'mirrorchyan', cdk: check.cdk, ...answered,
       fetch: async work => ({ file: await mirror.download(download, work, { signal }), type: download.type, version: check.version, source: 'mirrorchyan' }),
       full: download.type === 'incremental' ? fetchFull : undefined }
   }
@@ -271,8 +485,8 @@ export class InstallationRegistry {
   async check(id: string, signal = AbortSignal.timeout(60_000)): Promise<UpdateResult> {
     const installation = this.require(id)
     try {
-      const plan = await this.plan(installation, signal, () => {})
-      this.record(id, { at: Date.now(), source: plan.source, latest: plan.latest, available: plan.available, note: plan.reason ?? (plan.cdkProblem ? `CDK：${plan.cdkProblem}` : undefined) }, plan.current)
+      const plan = await this.plan(installation, signal, () => {}, 'check')
+      this.record(id, checkOf(plan), plan.current)
       return { updated: false, from: plan.current, to: plan.latest, source: plan.source, available: plan.available, reason: plan.reason, cdkProblem: plan.cdkProblem }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -307,8 +521,8 @@ export class InstallationRegistry {
     options = { ...options, log }
     let work: string | undefined
     try {
-      const plan = await this.plan(installation, options.signal, options.log)
-      this.record(installation.id, { at: Date.now(), source: plan.source, latest: plan.latest, available: plan.available, note: plan.reason }, plan.current)
+      const plan = await this.plan(installation, options.signal, options.log, 'download')
+      this.record(installation.id, checkOf(plan), plan.current)
       const context = { signal: options.signal, log: options.log }
       if (!plan.available || !plan.fetch) {
         if (!plan.available) await provider.afterUpdate?.(installation, context)
@@ -337,7 +551,7 @@ export class InstallationRegistry {
       }
       await provider.afterUpdate?.(installation, context)
       const version = (await provider.inspect(installation.path, options.signal).catch(() => undefined))?.version ?? artifact.version
-      this.record(installation.id, { at: Date.now(), source: plan.source, latest: artifact.version, available: false }, version)
+      this.record(installation.id, { ...checkOf(plan), latest: artifact.version, available: false, note: undefined }, version)
       options.log(`${installation.name} 已更新到 ${version}`)
       return { updated: true, from: plan.current, to: version, source: plan.source }
     } catch (error) {
@@ -391,6 +605,12 @@ export class InstallationRegistry {
 
 export function sourceLabel(source: UpdateSource | undefined) { return source ? sourceLabels[source] : '' }
 
+function checkOf(plan: Plan): InstallationCheck {
+  return { at: Date.now(), source: plan.source, latest: plan.latest, available: plan.available, note: plan.reason ?? (plan.cdkProblem ? `CDK：${plan.cdkProblem}` : undefined),
+    ...plan.releaseNote ? { releaseNote: plan.releaseNote.slice(0, 20_000) } : {}, ...plan.channel ? { channel: plan.channel } : {},
+    ...plan.platform ? { platform: plan.platform } : {}, ...plan.cdk ? { cdk: plan.cdk } : {} }
+}
+
 /** Fields of the update settings, shared by the new and edit pages. */
 export function updateFields(): Field[] {
   return [
@@ -401,5 +621,7 @@ export function updateFields(): Field[] {
       hint: '留空使用 Mirror酱插件中的全局 CDK。没有 CDK 时只检查版本，下载改用 GitHub。' },
     { key: 'beforeRun', label: '运行前更新', kind: 'boolean', default: false, section: '更新', visibleWhen: { not: { key: 'source', equals: 'none' } },
       hint: '托管运行前检查并安装更新，失败时沿用当前版本继续运行。' },
+    { key: 'auto', label: '每日自动', kind: 'select', default: 'off', options: autoOptions, section: '更新', visibleWhen: { not: { key: 'source', equals: 'none' } },
+      hint: '每天检查一次所选通道。检查不消耗 Mirror酱 下载次数；「自动安装」在没有任务运行时安装。' },
   ]
 }

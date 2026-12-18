@@ -9,7 +9,8 @@ import type { Store } from '../storage.ts'
 import type { UiRegistry } from '../ui.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
 import type { MirrorChyan } from '../mirrorchyan.ts'
-import { EmulatorRegistry } from './emulators.ts'
+import { Android, androidPackage } from './android.ts'
+import { EmulatorRegistry, managedEmulator } from './emulators.ts'
 import { GameRegistry } from './games.ts'
 import { host as defaultHost, type EnvironmentHost } from './host.ts'
 import { installationSection } from './installation-pages.ts'
@@ -27,7 +28,7 @@ export type { CloudProvider, GamePlatform, GameProfile, TargetPlan } from './gam
 export type { Cleanup, CommandResult, DesktopProcess, EnvironmentHost, HostProcess } from './host.ts'
 export type { InstanceControl } from './managed-instance.ts'
 export type {
-  InstallArtifact, InstallContext, Installation, InstallationAction, InstallationCheck, InstallationProvider, InstallationSnapshot, InstallationUpdate,
+  CatalogEntry, InstallArtifact, InstallContext, Installation, InstallationAction, InstallationCheck, InstallationProvider, InstallationSnapshot, InstallationUpdate,
   UpdateResult, UpdateSource,
 } from './installations.ts'
 export type { GithubAsset, GithubRelease, GithubResource } from './github.ts'
@@ -58,6 +59,26 @@ export class Environment {
       script, options, declaration)
   }
 
+  /**
+   * Reads an Android game's version over ADB from its own address, or from the running emulator it is set on. The
+   * device must be online; the version is stored with the game.
+   */
+  async readGameVersion(id: string, signal = AbortSignal.timeout(15_000)) {
+    const game = this.games.get(id)
+    if (!game) throw new Error('游戏配置不存在')
+    const pkg = androidPackage(game.packageName)
+    if (game.platform !== 'android' || !pkg) throw new Error('只有填写了应用包名的安卓游戏可以读取版本')
+    const emulator = this.emulators.list().find(item => !managedEmulator(item.kind) && item.address && item.address === game.address)
+    const address = optionalText(game.address) || optionalText(emulator?.address)
+    if (!address) throw new Error('请为安卓游戏填写 ADB 地址；使用托管模拟器时，版本会在下次运行时读取')
+    const android = new Android({ address, adbPath: optionalText(game.adbPath) || optionalText(emulator?.adbPath) || 'adb' }, this.host)
+    if (!await android.ready(signal)) throw new Error('ADB 设备未连接或尚未开机')
+    const version = await android.packageVersion(pkg, signal)
+    if (!version) throw new Error(`设备上没有安装 ${pkg}`)
+    this.games.recordVersion(id, version)
+    return version
+  }
+
   /** Keys that keep two runs from using the same emulator instance, ADB device, game or cloud service at once. */
   resourceKeys(script: Script) { return resourceKeys(script, this.installations) }
 }
@@ -78,9 +99,18 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
           return runner?.claim([`installation:${installation.id}`, `path:${environment.installations.root(installation)}`], '脚本程序正在被运行中的任务使用')
             ?? (() => {})
         },
+        idle() {
+          const runner = ctx.get('mas.runner') as Runner | undefined
+          return !runner?.busy()
+        },
       }
       const environment = new Environment(store, { files, services })
       ctx.provide('mas.environment', environment)
+      // Programs set to update daily are looked at once an hour; each is asked at most once a day.
+      const daily = () => { environment.installations.autoUpdate(Date.now()).catch(error => ctx.logger('environment').warn(error)) }
+      const startup = setTimeout(daily, 60_000)
+      const hourly = setInterval(daily, 3_600_000)
+      ctx.effect(() => () => { clearTimeout(startup); clearInterval(hourly) })
       const { emulators } = environment
       const ui = ctx.get('mas.ui') as UiRegistry
       ui.optionSource(ctx, 'emulators.instances', {
@@ -96,10 +126,16 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
         'emulators.inspect': input => emulators.inspect(input.emulatorId),
         'emulators.import': input => emulators.importDiscovered(input.ids),
         'emulators.operate': input => emulators.operate(input, ctx.get('mas.runner') as Runner | undefined),
+        'games.read-version': input => environment.readGameVersion(optionalText(input.id)),
       }, { capability: 'workspace.manage' })
       // Both sections belong to this plugin, so its detail page shows them as one panel.
       const sections = [...[emulatorSection(emulators), gameSection(environment.games)].map(section => profileSection(ctx, store, section)),
         installationSection(ctx, store, environment.installations)]
+      // One page holds all three sections as tabs (`?tab=emulators|games|installations`); editors are sub-routes.
+      ui.scope(ctx, {
+        id: 'environment', path: '/environment', view: 'builtin:environment', title: '运行环境', icon: 'environment',
+        description: '管理模拟器、游戏和脚本程序，查看版本并管理脚本程序的更新。', components: sections.flatMap(section => section.components),
+      }, {}, {}, profileAccess)
       ui.panel(ctx, 'environment', sections.flatMap(section => section.components),
         Object.assign({}, ...sections.map(section => section.queries)), Object.assign({}, ...sections.map(section => section.actions)), profileAccess)
     },
