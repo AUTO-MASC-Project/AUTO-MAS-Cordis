@@ -76,7 +76,7 @@
 | `server/environment/pages.ts` | 三个分区共用的配置页，不再按 ID 分支 |
 | `server/environment/host.ts` | 进程、ADB、桌面窗口等主机操作（原 `TargetHost`） |
 
-`emulator-connection.ts`、`emulator-discovery.ts`、`emulator-managers.ts`、`starward.ts` 移入同一目录。
+`emulator-connection.ts`、`emulator-discovery.ts`、`emulator-managers.ts` 移入同一目录并改名为 `connection.ts`、`discovery.ts`、`managed-instance.ts`；`starward.ts` 原名移入。新增 `android.ts` 承载 ADB 应用操作。
 
 **4.2 服务契约**
 
@@ -100,7 +100,8 @@ type Environment = {
 - `builtin-loader.ts:41`、`app.ts:841`、`App.vue:78`、`plugin-views.ts` 同步改名。
 - 新建 `packages/plugins/environment/package.json`，删除 `packages/plugins/emulators`、`games`；`script-manager` 目录改为 `hosting`。
 - 前端：`TargetsPage.vue` 改为 `EnvironmentPage.vue`，按分区渲染；模拟器发现和实例页随之改路由。
-- `backup.ts`、`setup-flow.ts`、`hosted-access.ts`、`run-pages.ts`、`shared-hosted-pages.ts`、`migration/index.ts` 改用新集合名。原版迁移直接写入新集合。
+- 版本：在 master 0.11.7 / SDK 0.1.7 之上发 Runtime 0.11.8、SDK 0.1.8（测试阶段不按严格语义化跳到 0.12 / 0.2）。改动过的外部插件 SDK 范围 `~0.1.8`、Runtime peer `^0.11.8`。
+- 集合名 `emulators`、`games` 不变，`backup.ts`、`setup-flow.ts`、`hosted-access.ts`、`run-pages.ts`、`shared-hosted-pages.ts` 无需改动。原版迁移为托管模拟器写入 `kind` 和 `emulatorInstance`。
 
 **4.4 验收**
 - 本地运行相关单测，改动的断言不提交。

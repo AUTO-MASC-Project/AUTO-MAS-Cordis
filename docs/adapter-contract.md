@@ -107,14 +107,13 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 - 适配器自己已经通知了用户：在结果里声明 `notify: 'suppress'`，运行结束通知照常进收件箱，但不往外推送。
 - 需要在运行之外发通知时，按通知契约 §2.11 声明 `notice.direct` 例外，通过 `mas.notifications` 发送，不得自建渠道。
 
-## 6. 运行前后更新与用户脚本
+## 6. 脚本程序更新与用户脚本
 
-适配器的自动更新（MaaCore、BAAH、MaaFW、MaaEnd、OK-WW 等）不进宿主，由各自插件挂在 `mas/before-script` 或 `mas/after-script` 上完成，参考 `plugin-maa-updates`：
+脚本程序的登记和更新由「运行环境」统一负责，见[脚本程序契约](contracts/installations.md)：
 
-- 用 `options.report('script-update', 'started' | 'completed' | 'failed' | 'cancelled', 文本)` 上报，历史里会显示“脚本更新”阶段。
-- 更新目录若与其他托管共用，在 `mas/script-resource-keys` 里加资源键，宿主据此避免并发运行互相覆盖。
-- 更新失败时由插件自己的配置决定是中断（抛错）还是继续（只上报 `failed`）。
-- 更新发生在重试循环之外，因此一次运行只更新一次。
+- 专项在 `AdapterSpec.installation` 声明接受的程序类型，并在插件里注册 `InstallationProvider`（识别、版本、Mirror酱 / GitHub 来源、特殊安装步骤、`afterUpdate`）。不得再自建程序路径字段、更新器或 CDK 字段。
+- 程序勾选「运行前更新」时，准备阶段最先执行「更新脚本程序」阶段（`installation`），失败只记警告并沿用当前版本。更新发生在重试循环之外，一次运行只更新一次。
+- 宿主为运行和更新登记 `installation:<id>` 与 `path:<安装根目录>` 资源键。其他共用目录仍可在 `mas/script-resource-keys` 里补充。
 
 用户在账号或队列上配置的前后脚本由宿主执行（`server/user-scripts.ts`），不属于适配器。顺序是：队列前置 → 各账号（更新 → 账号前置 → 专项运行及重试 → 账号后置）→ 队列后置。脚本失败只通知，不中断运行。
 
@@ -134,7 +133,7 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 ## 9. 配置表单分组
 
 - 字段可声明 `section`，同名字段在托管或账号表单中合成一张可折叠卡片，卡片顺序取第一个声明它的字段。用 `scriptSections`、`accountSections` 为卡片补充 `description` 和默认 `collapsed`，适配器的声明优先于宿主默认值。
-- 宿主自带的卡片：托管表单为「基本信息、专项配置、关联设备、计划表、运行限制、通知」，账号表单为「基本信息、登录凭证、专项配置、运行设备、计划表、前后脚本、单独通知」。「计划表」只在专项有 `plannable` 字段时出现，「通知」「单独通知」只在启用通知中心时出现。未声明 `section` 的专项字段归入「专项配置」。账号、密码、服务器、UID 等登录信息放入「登录凭证」。
+- 宿主自带的卡片：托管表单为「基本信息、脚本程序、专项配置、关联设备、计划表、运行限制、通知」，账号表单为「基本信息、登录凭证、专项配置、运行设备、计划表、前后脚本、单独通知」。「脚本程序」只在专项声明 `installation` 时出现，「计划表」只在专项有 `plannable` 字段时出现，「通知」「单独通知」只在启用通知中心时出现。未声明 `section` 的专项字段归入「专项配置」。账号、密码、服务器、UID 等登录信息放入「登录凭证」。
 - 覆盖档案、JSON 计划、调试和自动更新等少用的分组默认折叠。字段少于 5 个的表单可以不分组。
 - 声明式字段表达不了的界面才用插件自带的字段编辑器：用 `ui.fieldEditor(ctx, name, { root, entry, access?, parse?, hosted? })` 登记（浏览器模块以 `builtin:field.<name>` 发布），字段写 `kind`（值的形状，只能是 `text`、`textarea`、`select`、`json`、`json-object`）加 `editor: name`。用了 `editor` 的 `scriptFields` / `accountFields` 必须在 `exceptions` 里声明 `ui.editor` 并在 `scope` 列出字段键，否则专项登记失败。宿主先按 `kind` 做基础校验，再调用 `parse`（必须幂等）；实现 `hosted` 的编辑器字段才能列入 `hostedAccountFields`。模块导出的 `mount(element, context)` 可用 `context.query` / `context.act` 调用插件查询和动作，用 `context.render({ blocks })` 让宿主绘制 `task-list`、`fields`（可 `disabled`）、`notice` 和 `actions`（可带 `confirm`），类型见 `web/plugin-field-kit.ts`。完整规则见 [contracts/ui.md](contracts/ui.md) §2.6。
 

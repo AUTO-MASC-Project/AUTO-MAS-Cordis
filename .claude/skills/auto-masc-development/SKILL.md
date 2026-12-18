@@ -55,7 +55,7 @@ feat(notifications): 新增 webhook 通知渠道
 ## 专项适配器与宿主契约
 
 - 专项适配器（MAA、BAAH、SRC 等）是独立插件仓，对接宿主的约定见 [`docs/adapter-contract.md`](../../../docs/adapter-contract.md)：动作上报 `options.task`、结果 `options.result`、日志观察器 `observeLog`、运行中通知 `options.notice`、`runDefaults`（重试次数与日志超时由宿主处理，适配器内不要自己写）、`fromLegacy`（原版 AUTO-MAS 旧配置映射）、`NonRetryableError`。
-- 宿主已提供的通用能力不要在专项里重复：账号备注、剩余天数、每日代理次数上限、上次状态、账号和队列前后脚本、账号单独通知、托管/账号/计划的删除复制排序。
+- 宿主已提供的通用能力不要在专项里重复：账号备注、剩余天数、每日代理次数上限、上次状态、账号和队列前后脚本、账号单独通知、托管/账号/计划的删除复制排序、脚本程序的路径登记与更新（[`docs/contracts/installations.md`](../../../docs/contracts/installations.md)，专项声明 `installation` 并注册提供者）。
 - 队列编辑页的字段由插件通过 `mas.queue-extensions` 追加；电源动作和定时唤醒属于 `plugin-desktop-session`，订阅 `mas/scheduler-idle`、`mas/queue-finished` 和 `Scheduler.upcoming()`。
 - 运行历史不设上限也不自动清理，运行记录与失败回放按一份数据由用户手动清理（`server/history-storage.ts`）。
 - 适配器要同时在新旧宿主上运行：对新接口用可选调用（`options.task?.()`），类型检查时用临时 tsconfig 把 `@auto-mas/plugin-sdk/*` 映射到 `packages/plugin-sdk/src/*`，用完删除。

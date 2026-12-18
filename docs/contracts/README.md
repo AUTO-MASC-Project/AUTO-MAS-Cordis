@@ -52,6 +52,7 @@ export type AdapterSpec = {
 | C5 凭据 | [credentials.md](credentials.md) | 密码类字段的密封、运行时取用、日志脱敏、跨插件账号 | 已实现 |
 | C6 选项源 | [options.md](options.md) | 下拉框的选项从脚本本地资源或云端读取，带缓存、兜底、过期提示和存量值校验 | 已实现 |
 | C7 计划表 | [plans.md](plans.md) | MASC 统一的"按天变化"计划，由专项翻译成各脚本的配置 | 已实现 |
+| C8 脚本程序 | [installations.md](installations.md) | 用户已安装的脚本程序统一登记，版本检查、Mirror酱 / GitHub 更新和运行前更新 | 已实现 |
 
 工作流节点契约（[../workflow-node-contract.md](../workflow-node-contract.md)）不属于专项，保持独立，但 C2 的字段模型要和它对齐。
 
