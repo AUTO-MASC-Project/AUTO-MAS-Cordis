@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, Delete, Plus } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
+import 'element-plus/es/components/message-box/style/css'
 import { computed, ref, watch } from 'vue'
 import { act, errorMessage, options, query, type Field, type Page } from '../api'
 import { formIssues, visibleFields } from '../../server/fields'

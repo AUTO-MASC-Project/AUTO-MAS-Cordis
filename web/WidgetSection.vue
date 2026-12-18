@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowRight, Download, Files, Refresh, Tickets } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import 'element-plus/es/components/message-box/style/css'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { act, ApiError, errorMessage, query } from './api'
 import FieldInput from './FieldInput.vue'

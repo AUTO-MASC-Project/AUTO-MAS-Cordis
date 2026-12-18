@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowRight, ArrowUp, Rank, Refresh } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
+import 'element-plus/es/components/message-box/style/css'
 import { reactive, ref, watch } from 'vue'
 import type { FieldOption } from './api'
 import { currentValues, useOptionSources, type OptionField } from './field-options'

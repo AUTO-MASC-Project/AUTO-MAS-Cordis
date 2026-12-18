@@ -5,6 +5,9 @@
  */
 import { Expand, Fold } from '@element-plus/icons-vue'
 import { ElCheckbox, ElDialog, ElMessage, ElMessageBox } from 'element-plus'
+import 'element-plus/es/components/checkbox/style/css'
+import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/message-box/style/css'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { act, errorMessage, query, type Page } from '../api'
 import { tr, trf } from '../locale'
