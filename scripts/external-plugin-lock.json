@@ -120,14 +120,6 @@
     "commit": "1d694a3979db934b753d05b6630a276a8d0785dd"
   },
   {
-    "id": "maa-updates",
-    "name": "@auto-mas/auto-mas-plugin-maa-updates",
-    "version": "0.1.6",
-    "integrity": "sha512-pTTEbZy/GKopKCcAC+FM18iviXku+yx8Df1LIPUkhFBF0j7WUrx9ksevElF921PJJqQKxIMPhgwz1Z6gvzko2Q==",
-    "repository": "https://github.com/AUTO-MASC-Project/auto-mas-plugin-maa-updates",
-    "commit": "36958bd348172f9a04b5c8476818003496cfaea6"
-  },
-  {
     "id": "maaend",
     "name": "@auto-mas/auto-mas-plugin-adapter-maaend",
     "version": "0.1.7",

@@ -468,7 +468,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const execution = context.get('mas.runner') as Runner | undefined
     const scheduling = context.get('mas.scheduler') as Scheduler | undefined
     const workflow = context.get('mas.workflow') as WorkflowEngine | undefined
-    if ((execution?.busy() || scheduling?.busy() || workflow?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'execution', 'webui', 'maa-updates'].includes(id))) {
+    if ((execution?.busy() || scheduling?.busy() || workflow?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'execution', 'webui'].includes(id))) {
       throw new Error('仍有任务运行，请完成或停止任务后再更改该插件')
     }
   }
@@ -1271,7 +1271,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (!enabled && id === 'auth' && !auth.hasApiToken() && (!options.desktopToken || !auth.desktopAutoLogin())) {
         throw new Error('停用密码登录前，请配置 MAS_TOKEN 或启用 Desktop 自动登录，以保留超级管理员访问权限')
       }
-      if (!enabled || id === 'maa-updates') preventBusyReconfiguration(id)
+      if (!enabled) preventBusyReconfiguration(id)
       adding.add(id)
       try {
         if (enabled && id !== 'auth') {

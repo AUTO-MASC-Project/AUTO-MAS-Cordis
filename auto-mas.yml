@@ -15,8 +15,6 @@ plugins:
     disabled: false
   - name: "@auto-mas/auto-mas-plugin-adapter-maa"
     disabled: false
-  - name: "@auto-mas/auto-mas-plugin-maa-updates"
-    disabled: false
   - name: "@auto-mas/auto-mas-plugin-adapter-maaend"
     disabled: false
   - name: "@auto-mas/auto-mas-plugin-adapter-src"

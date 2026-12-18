@@ -17,7 +17,7 @@ const pluginRepositories: Record<string, string> = {
   maa: adapters, baah: adapters, bettergi: adapters, zenless: adapters,
   okww: adapters, oknte: adapters, whimbox: adapters, m9a: adapters,
   mss: adapters, hsr: adapters, maaend: adapters, src: adapters,
-  'node-module': workflows, 'maa-updates': adapters, 'maafw-projects': adapters, devices,
+  'node-module': workflows, 'maafw-projects': adapters, devices,
   settings: consolePlugins, appearance: consolePlugins, 'theme-suzuran': consolePlugins, notifications,
   'notification-center': host, 'notification-windows': notifications, 'notification-smtp': notifications, 'notification-satori': notifications,
   'notification-qqbot': notifications, 'notification-serverchan': notifications, 'notification-cmcc': notifications, 'obs-replay': devices,
