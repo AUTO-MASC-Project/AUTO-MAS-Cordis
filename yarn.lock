@@ -62,12 +62,16 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-devices@npm:0.1.4":
-  version: 0.1.4
-  resolution: "@auto-mas/auto-mas-plugin-devices@npm:0.1.4"
+"@auto-mas/auto-mas-plugin-devices@npm:0.1.5":
+  version: 0.1.5
+  resolution: "@auto-mas/auto-mas-plugin-devices@npm:0.1.5"
   peerDependencies:
     "@auto-mas/plugin-sdk": ~0.1.0
-  checksum: 10c0/1a8af665e236c66387b2c42c07b7559f936d9bd036c97669dcd792ee1b9c50e3ebd8a1a8ff92e441e6480b01587fe7a01613868b6bc42aa380298032c5726219
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
+  checksum: 10c0/a04065d02e62bb0680c2c72719570bf17d718ae8846782a6af2bc462f51fd01a39a69d3616d72b63ca0cc3e0f6093ba92fee56aef537fff93c85a76bf5f46da0
   languageName: node
   linkType: hard
 
@@ -126,12 +130,16 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-home@npm:0.1.4":
-  version: 0.1.4
-  resolution: "@auto-mas/auto-mas-plugin-home@npm:0.1.4"
+"@auto-mas/auto-mas-plugin-home@npm:0.1.5":
+  version: 0.1.5
+  resolution: "@auto-mas/auto-mas-plugin-home@npm:0.1.5"
   peerDependencies:
     "@auto-mas/plugin-sdk": ~0.1.0
-  checksum: 10c0/b5ad14a4f06b35c0474c0f4d0910814623167906779a178ea92acd77b6a0371259a09499874c22488731ecb51772a2b80c3028b55128b7ca6dec62606e736877
+    "@auto-mas/runtime": ^0.11.1
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
+  checksum: 10c0/5d54c82b6e160a3daf0ff6137d7110ddb56644ea5f2aa04ad03970a6e8c564bb06488ef136a71e5873e454fd2b95341e6992fcb787ca894f8d59d58747970d10
   languageName: node
   linkType: hard
 
@@ -148,16 +156,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@auto-mas/auto-mas-plugin-market@npm:0.4.1":
-  version: 0.4.1
-  resolution: "@auto-mas/auto-mas-plugin-market@npm:0.4.1"
+"@auto-mas/auto-mas-plugin-market@npm:0.4.2":
+  version: 0.4.2
+  resolution: "@auto-mas/auto-mas-plugin-market@npm:0.4.2"
   peerDependencies:
     "@auto-mas/plugin-sdk": ~0.1.0
     "@auto-mas/runtime": ^0.11.2
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
-  checksum: 10c0/4774da3e4eefeb2e7b1022760a96133433bb9ba1d0011ff4d5f36f9c93d3e813a3a1d27104ec32cecd1c7a0d6d545588d7993a7beae6dac081b3c41d02d3896f
+  checksum: 10c0/baae3497a85cd6b5d94640fbad8a918e18780d5e977ba71ad3dccbe4c845d00279cf8e7ec30940b0f8f1c146fad9469e2698fca71ffe2eb87af16ad408c2b9c6
   languageName: node
   linkType: hard
 
@@ -316,15 +324,15 @@ __metadata:
     "@auto-mas/auto-mas-plugin-appearance": "npm:0.1.5"
     "@auto-mas/auto-mas-plugin-auth": "workspace:*"
     "@auto-mas/auto-mas-plugin-data-management": "workspace:*"
-    "@auto-mas/auto-mas-plugin-devices": "npm:0.1.4"
+    "@auto-mas/auto-mas-plugin-devices": "npm:0.1.5"
     "@auto-mas/auto-mas-plugin-emulators": "workspace:*"
     "@auto-mas/auto-mas-plugin-execution": "workspace:*"
     "@auto-mas/auto-mas-plugin-games": "workspace:*"
     "@auto-mas/auto-mas-plugin-history": "workspace:*"
     "@auto-mas/auto-mas-plugin-hmr": "workspace:*"
-    "@auto-mas/auto-mas-plugin-home": "npm:0.1.4"
+    "@auto-mas/auto-mas-plugin-home": "npm:0.1.5"
     "@auto-mas/auto-mas-plugin-logger": "npm:0.1.6"
-    "@auto-mas/auto-mas-plugin-market": "npm:0.4.1"
+    "@auto-mas/auto-mas-plugin-market": "npm:0.4.2"
     "@auto-mas/auto-mas-plugin-notification-center": "workspace:*"
     "@auto-mas/auto-mas-plugin-plans": "workspace:*"
     "@auto-mas/auto-mas-plugin-plugins": "workspace:*"

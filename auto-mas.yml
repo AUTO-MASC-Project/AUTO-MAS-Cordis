@@ -15,6 +15,8 @@ plugins:
     disabled: false
   - name: "@auto-mas/auto-mas-plugin-adapter-maa"
     disabled: false
+  - name: "@auto-mas/auto-mas-plugin-maa-updates"
+    disabled: false
   - name: "@auto-mas/auto-mas-plugin-adapter-maaend"
     disabled: false
   - name: "@auto-mas/auto-mas-plugin-adapter-src"
@@ -38,4 +40,14 @@ plugins:
   - name: "@auto-mas/auto-mas-plugin-adapter-mss"
     disabled: false
   - name: "@auto-mas/auto-mas-plugin-theme-suzuran"
+    disabled: false
+  - name: "@auto-mas/auto-mas-plugin-adapter-node-module"
+    disabled: false
+  - name: "@auto-mas/auto-mas-plugin-blockly"
+    disabled: false
+  - name: "@auto-mas/auto-mas-plugin-notification-smtp"
+    disabled: false
+  - name: "@auto-mas/auto-mas-plugin-mcp"
+    disabled: false
+  - name: "@auto-mas/auto-mas-plugin-community"
     disabled: false
