@@ -178,7 +178,11 @@ for (const { id, directory } of plugins) {
     await cp(join(directory, 'dist'), join(target, 'dist'), { recursive: true })
     await cp(join(directory, 'package.json'), join(target, 'package.json'))
   }
-  if (storageDrivers.has(id)) await cp(target, join(runtimeDir, 'dist', 'packages', id), { recursive: true })
+  if (storageDrivers.has(id)) await cp(target, join(runtimeDir, 'dist', 'packages', id), {
+    recursive: true,
+    // The published driver archive stays intact. Its vendored test suites are not needed in the runtime.
+    filter: file => !/(?:^|\/)(?:tests?|__tests__)(?:\/|$)|\.(?:spec|test)\.[cm]?[jt]s(?:\.map)?$/u.test(portable(relative(target, file))),
+  })
 }
 await writeSetupRelease(root, officialPluginIds.map(id => byId.get(id)), [join(runtimeDir, 'dist'), release])
 console.log(`Built ${runtime.name} with ${workspaceIds.length} local plugins and ${plugins.length - workspaceIds.length} verified external releases`)
