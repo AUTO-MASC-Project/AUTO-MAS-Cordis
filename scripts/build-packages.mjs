@@ -116,6 +116,11 @@ async function buildPlugin(id, source) {
   if (metadata.name !== builtinPackageName(id) || metadata.autoMas?.id !== id || metadata.autoMas?.abi !== 1) {
     throw new Error(`Invalid workspace manifest for ${id}`)
   }
+  for (const [name, range] of Object.entries(metadata.autoMas.hostDependencies ?? {})) {
+    if (/^v?\d+\.\d+\.\d+$/u.test(String(range).trim())) {
+      throw new Error(`${id} 的宿主依赖 ${name} 写成了精确版本 ${range}：补丁兼容请改为 ~${range}，确需锁定请写 =${range}`)
+    }
+  }
   const dist = join(directory, 'dist')
   await clearOutput(dist)
   const server = join(dist, 'server')
