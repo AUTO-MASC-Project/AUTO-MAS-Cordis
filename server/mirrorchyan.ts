@@ -3,6 +3,7 @@
  * sent, platform parameters only when the resource is uploaded per platform, and download links that are used once
  * and never logged. The CDK is the plugin's secret configuration; scripts and installations may override it.
  */
+import { createHash } from 'node:crypto'
 import type { Context } from 'cordis'
 import type { Feature } from './features.ts'
 import { proxyFetch } from './proxy-fetch.ts'
@@ -32,13 +33,26 @@ export type MirrorCdkState = { state: 'none' | 'valid' | 'problem'; problem?: st
 
 export type MirrorCheck = {
   version: string
+  /** Mirror酱's own ordering number of the version, when returned. */
+  versionNumber?: number
   releaseNote?: string
-  /** Present only with a usable CDK. */
+  /** Channel, system and architecture the answer is for. */
+  channel?: MirrorChannel
+  os?: string
+  arch?: string
+  /** Free-form data the developer attached to the upload. */
+  customData?: string
+  /** Present only with a usable CDK, a newer version and the `download` intent. */
   download?: MirrorDownload
   cdk: MirrorCdkState
 }
 
 export type MirrorCheckOptions = {
+  /**
+   * `probe` (default) asks without the CDK: Mirror酱 counts a download whenever it hands out a link, so version checks
+   * must not send a CDK that could earn one. `download` sends the CDK to get a link that is used right away.
+   */
+  intent?: 'probe' | 'download'
   channel?: MirrorChannel
   /** The installed version. Mirror酱 answers with an incremental package for it when one exists. */
   currentVersion?: string
@@ -75,7 +89,7 @@ const messages: Record<number, string> = {
   7003: 'CDK 今日下载次数已达上限',
   7004: 'CDK 类型和待下载的资源不匹配',
   7005: 'CDK 已被封禁',
-  8001: '当前系统、架构或更新通道没有可用的资源',
+  8001: '当前平台或通道暂无可用更新',
   8002: '系统参数错误',
   8003: '架构参数错误',
   8004: '更新通道参数错误',
@@ -144,6 +158,19 @@ function text(value: unknown) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+function details(data: Record<string, unknown>, version: string) {
+  const channel = text(data.channel)
+  const number = Number(data.version_number)
+  const custom = typeof data.custom_data === 'string' ? data.custom_data.trim() : data.custom_data === undefined || data.custom_data === null ? '' : JSON.stringify(data.custom_data)
+  return {
+    version, releaseNote: text(data.release_note) || undefined,
+    ...Number.isSafeInteger(number) && number > 0 ? { versionNumber: number } : {},
+    ...channel === 'stable' || channel === 'beta' || channel === 'alpha' ? { channel: channel as MirrorChannel } : {},
+    ...text(data.os) ? { os: text(data.os) } : {}, ...text(data.arch) ? { arch: text(data.arch) } : {},
+    ...custom ? { customData: custom.slice(0, 4096) } : {},
+  }
+}
+
 function secureDownloadUrl(raw: string) {
   let url: URL
   try { url = new URL(raw) } catch { throw new MirrorChyanError('service', 'Mirror酱返回了无效的下载地址') }
@@ -158,6 +185,8 @@ export class MirrorChyan {
   private readonly settings: Settings
   private readonly load?: Loader
   private status: MirrorCdkState & { checkedAt?: number } = { state: 'none' }
+  /** CDK verifications by CDK digest and resource, kept for six hours. */
+  private readonly verified = new Map<string, MirrorCdkState & { checkedAt: number }>()
 
   constructor(settings: Partial<Settings> = {}, load?: Loader) {
     this.settings = { cdk: settings.cdk ?? '', proxy: settings.proxy ?? '' }
@@ -184,10 +213,13 @@ export class MirrorChyan {
     try { return await operation(client.request) } finally { client.close() }
   }
 
-  /** Asks `/latest` once. A download is returned only with a usable CDK and a version newer than `currentVersion` is not decided here. */
+  /**
+   * Asks `/latest` once. With the default `probe` intent the CDK is not sent, so no download is counted. The `download`
+   * intent sends the CDK and the installed version; a link comes back only when Mirror酱 has something newer for it.
+   */
   async check(resource: MirrorResource, options: MirrorCheckOptions = {}): Promise<MirrorCheck> {
     if (!/^[\w.-]{1,64}$/u.test(resource.rid)) throw new MirrorChyanError('parameter', 'Mirror酱资源 ID 无效')
-    const cdk = text(options.cdk)
+    const cdk = options.intent === 'download' ? text(options.cdk) : ''
     const query = new URLSearchParams({ current_version: text(options.currentVersion), cdk, channel: options.channel ?? 'stable', user_agent: mirrorChyanUserAgent })
     if (resource.platform?.os) query.set('os', resource.platform.os)
     if (resource.platform?.arch) query.set('arch', resource.platform.arch)
@@ -219,7 +251,7 @@ export class MirrorChyan {
       const kind = errorKind(code)
       if (kind === 'cdk') this.remember(cdk, { state: 'problem', problem: message })
       // A refused CDK still tells the version; the check succeeds without a download.
-      if (kind === 'cdk' && version) return { version, releaseNote: text(data.release_note) || undefined, cdk: { state: 'problem', problem: message } }
+      if (kind === 'cdk' && version) return { ...details(data, version), cdk: { state: 'problem', problem: message } }
       throw new MirrorChyanError(kind, `Mirror酱 ${message}`, { code, http: response.status })
     }
     if (!version) throw new MirrorChyanError('service', 'Mirror酱未返回版本号', { http: response.status })
@@ -234,7 +266,32 @@ export class MirrorChyan {
       size: Number.isSafeInteger(size) && size > 0 ? size : undefined,
       type: data.update_type === 'incremental' ? 'incremental' as const : 'full' as const,
     } : undefined
-    return { version, releaseNote: text(data.release_note) || undefined, download, cdk: state }
+    return { ...details(data, version), download, cdk: state }
+  }
+
+  /**
+   * Checks a CDK against a resource without earning a download: it asks as if `latest` were installed, so Mirror酱
+   * has nothing to hand out and only answers with the CDK's state and expiry. Results are kept for six hours.
+   */
+  async verifyCdk(resource: MirrorResource, options: { cdk?: string; latest: string; channel?: MirrorChannel; signal?: AbortSignal; fresh?: boolean }): Promise<MirrorCdkState & { checkedAt?: number }> {
+    const cdk = text(options.cdk)
+    if (!cdk) return { state: 'none' }
+    const key = `${createHash('sha256').update(cdk).digest('hex').slice(0, 16)}:${resource.rid}:${resource.platform?.os ?? ''}:${resource.platform?.arch ?? ''}`
+    const cached = this.verified.get(key)
+    if (cached && !options.fresh && Date.now() - cached.checkedAt < 6 * 3_600_000) return { ...cached }
+    let state: MirrorCdkState
+    try {
+      const check = await this.check(resource, { intent: 'download', cdk, currentVersion: options.latest, channel: options.channel, signal: options.signal })
+      // A link here means Mirror酱 saw an update after all; it is dropped unused.
+      state = check.cdk
+    } catch (error) {
+      if (!(error instanceof MirrorChyanError) || error.kind !== 'cdk') throw error
+      state = { state: 'problem', problem: error.message.replace(/^Mirror酱 /u, '') }
+    }
+    const entry = { ...state, checkedAt: Date.now() }
+    this.verified.set(key, entry)
+    this.remember(cdk, state)
+    return { ...entry }
   }
 
   private remember(cdk: string, state: MirrorCdkState) {
