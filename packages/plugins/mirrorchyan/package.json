@@ -1,0 +1,51 @@
+{
+  "name": "@auto-mas/auto-mas-plugin-mirrorchyan",
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
+    "directory": "packages/plugins/mirrorchyan"
+  },
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "auto-mas-plugin"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "AUTO-MAS Mirror酱 client and global CDK",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "通过 Mirror酱查询和下载脚本程序的更新，保存全局 CDK",
+      "en": "Check and download script program updates from MirrorChyan with a global CDK"
+    }
+  },
+  "autoMas": {
+    "id": "mirrorchyan",
+    "abi": 1,
+    "hostDependencies": {
+      "cordis": "4.0.0-rc.13",
+      "jsonc-parser": "~3.3.1",
+      "schemastery": "~3.18.0"
+    }
+  },
+  "peerDependencies": {
+    "@auto-mas/runtime": "^0.11.8"
+  },
+  "peerDependenciesMeta": {
+    "@auto-mas/runtime": {
+      "optional": true
+    }
+  }
+}
