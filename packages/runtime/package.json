@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "@auto-mas/auto-mas-plugin-adapter-general": "workspace:*",
-    "@auto-mas/auto-mas-plugin-appearance": "0.1.4",
+    "@auto-mas/auto-mas-plugin-appearance": "0.1.5",
     "@auto-mas/auto-mas-plugin-auth": "workspace:*",
     "@auto-mas/auto-mas-plugin-data-management": "workspace:*",
     "@auto-mas/auto-mas-plugin-devices": "0.1.4",
@@ -38,7 +38,7 @@
     "@auto-mas/auto-mas-plugin-hmr": "workspace:*",
     "@auto-mas/auto-mas-plugin-home": "0.1.4",
     "@auto-mas/auto-mas-plugin-logger": "0.1.6",
-    "@auto-mas/auto-mas-plugin-market": "0.4.0",
+    "@auto-mas/auto-mas-plugin-market": "0.4.1",
     "@auto-mas/auto-mas-plugin-notification-center": "workspace:*",
     "@auto-mas/auto-mas-plugin-plans": "workspace:*",
     "@auto-mas/auto-mas-plugin-plugins": "workspace:*",

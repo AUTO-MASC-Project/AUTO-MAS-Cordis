@@ -16,12 +16,16 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-appearance@npm:0.1.4":
-  version: 0.1.4
-  resolution: "@auto-mas/auto-mas-plugin-appearance@npm:0.1.4"
+"@auto-mas/auto-mas-plugin-appearance@npm:0.1.5":
+  version: 0.1.5
+  resolution: "@auto-mas/auto-mas-plugin-appearance@npm:0.1.5"
   peerDependencies:
-    "@auto-mas/plugin-sdk": ~0.1.0
-  checksum: 10c0/76bffe097de45591244070aa7d1a1ce0e5dcf5239fd0841c42a218989c6618234a084d6f9f31cd7da0d197df8120ef7e83abf9d2b8918780f17d7f8027d67dea
+    "@auto-mas/plugin-sdk": ~0.1.5
+    "@auto-mas/runtime": ^0.11.6
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
+  checksum: 10c0/bbf4815fd0685006be02a09424f02d71289f4fb703a33420bd1003fc6036345a1c5f45b3273e327e1c1eb012edb487111b754216034ffc3db01caf52bd23d385
   languageName: node
   linkType: hard
 
@@ -144,16 +148,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@auto-mas/auto-mas-plugin-market@npm:0.4.0":
-  version: 0.4.0
-  resolution: "@auto-mas/auto-mas-plugin-market@npm:0.4.0"
+"@auto-mas/auto-mas-plugin-market@npm:0.4.1":
+  version: 0.4.1
+  resolution: "@auto-mas/auto-mas-plugin-market@npm:0.4.1"
   peerDependencies:
     "@auto-mas/plugin-sdk": ~0.1.0
     "@auto-mas/runtime": ^0.11.2
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
-  checksum: 10c0/b725b1bf59fd51378ee27fa11ca0d2a201077af6c495821df0dc5ce940cf9422fe1aee159fd6b32d9304b4a0afd5f9f92c9384da7a01b8df24183a5aeb3f9aed
+  checksum: 10c0/4774da3e4eefeb2e7b1022760a96133433bb9ba1d0011ff4d5f36f9c93d3e813a3a1d27104ec32cecd1c7a0d6d545588d7993a7beae6dac081b3c41d02d3896f
   languageName: node
   linkType: hard
 
@@ -309,7 +313,7 @@ __metadata:
   resolution: "@auto-mas/runtime@workspace:packages/runtime"
   dependencies:
     "@auto-mas/auto-mas-plugin-adapter-general": "workspace:*"
-    "@auto-mas/auto-mas-plugin-appearance": "npm:0.1.4"
+    "@auto-mas/auto-mas-plugin-appearance": "npm:0.1.5"
     "@auto-mas/auto-mas-plugin-auth": "workspace:*"
     "@auto-mas/auto-mas-plugin-data-management": "workspace:*"
     "@auto-mas/auto-mas-plugin-devices": "npm:0.1.4"
@@ -320,7 +324,7 @@ __metadata:
     "@auto-mas/auto-mas-plugin-hmr": "workspace:*"
     "@auto-mas/auto-mas-plugin-home": "npm:0.1.4"
     "@auto-mas/auto-mas-plugin-logger": "npm:0.1.6"
-    "@auto-mas/auto-mas-plugin-market": "npm:0.4.0"
+    "@auto-mas/auto-mas-plugin-market": "npm:0.4.1"
     "@auto-mas/auto-mas-plugin-notification-center": "workspace:*"
     "@auto-mas/auto-mas-plugin-plans": "workspace:*"
     "@auto-mas/auto-mas-plugin-plugins": "workspace:*"
