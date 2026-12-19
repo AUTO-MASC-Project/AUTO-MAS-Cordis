@@ -1,6 +1,6 @@
 # C8 脚本程序契约
 
-> 状态：已实现（Runtime 0.11.8、SDK 0.1.8）。
+> 状态：已实现（Runtime 0.12.0、SDK 0.2.0）。
 > 实现：`server/environment/installations.ts`、`server/environment/installation-pages.ts`、`server/mirrorchyan.ts`。
 
 ## 0. 一句话

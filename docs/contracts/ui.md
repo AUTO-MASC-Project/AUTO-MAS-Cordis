@@ -62,7 +62,7 @@
 | 文件 | 份数 | 说明 |
 |---|---|---|
 | `shared/game-plugins/native-config.ts` | 7 | bettergi、maaend、oknte、okww、src、whimbox 六份相同；baah 是超集（`extras` 额外目录、`archiveNativeConfiguration` 运行前归档、`describe` 备份预览、只保留最近 30 份、内容相同不重复备份、按时间排序） |
-| `shared/game-plugins/profile-options.ts` | 7 | baah、bettergi、hsr、maa、maaend、zenless、maa-updates 完全相同；maa-updates 里那份没人引用（maa-updates 已于 0.11.8 删除） |
+| `shared/game-plugins/profile-options.ts` | 7 | baah、bettergi、hsr、maa、maaend、zenless、maa-updates 完全相同；maa-updates 里那份没人引用（maa-updates 已于 0.12.0 删除） |
 | `client/task-queue.js` | 3 | maafw、m9a、mss 完全相同，随 `shared/maa/*` 一起复制，属于 MaaFramework 运行时的整体复制 |
 
 `native.ts`（13 份，进程启动、日志跟随、空闲检查）属于启动与运行，归 C3，不在本分册处理。

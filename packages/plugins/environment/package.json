@@ -35,9 +35,7 @@
     "id": "environment",
     "abi": 1,
     "views": [
-      "emulators",
-      "games",
-      "installations"
+      "environment"
     ],
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",
