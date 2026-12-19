@@ -9,7 +9,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -33,7 +33,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-auth@workspace:packages/plugins/auth"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -44,7 +44,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-data-management@workspace:packages/plugins/data-management"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -55,7 +55,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-desktop@workspace:packages/plugins/desktop"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -79,7 +79,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-emulators@workspace:packages/plugins/emulators"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -90,7 +90,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -101,7 +101,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-games@workspace:packages/plugins/games"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -112,7 +112,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -123,7 +123,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-hmr@workspace:packages/plugins/hmr"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -173,7 +173,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -184,7 +184,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -195,7 +195,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -206,7 +206,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -217,7 +217,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-script-manager@workspace:packages/plugins/script-manager"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -228,7 +228,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -252,7 +252,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-setup@workspace:packages/plugins/setup"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -263,7 +263,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-storage@workspace:packages/plugins/storage"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -274,7 +274,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
@@ -285,7 +285,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-webui@workspace:packages/plugins/webui"
   peerDependencies:
-    "@auto-mas/runtime": ^0.11.1
+    "@auto-mas/runtime": ^0.12.0
   peerDependenciesMeta:
     "@auto-mas/runtime":
       optional: true
