@@ -6,21 +6,6 @@ import type { EmulatorProfile } from './environment/emulators.ts'
 import type { GameProfile } from './environment/games.ts'
 import type { Installation } from './environment/installations.ts'
 import type { Workflow, WorkflowRun, WorkflowStep } from './workflow-model.ts'
-// Modules that declare host tables. Importing them here lets every user of database.ts see all host tables.
-import type {} from './access.ts'
-import type {} from './auth.ts'
-import type {} from './blockly.ts'
-import type {} from './native-config.ts'
-import type {} from './notifications/inbox.ts'
-import type {} from './notifications/service.ts'
-import type {} from './plugin-preferences.ts'
-import type {} from './plugin-releases.ts'
-import type {} from './replay-artifacts.ts'
-import type {} from './scheduler.ts'
-import type {} from './setup.ts'
-import type {} from './theme.ts'
-import type {} from './updates.ts'
-import type {} from './workflow-engine.ts'
 
 /** Hosted scripts keep the target they were bound to. */
 export type ManagedScript = Script & { emulatorId?: string; emulatorInstance?: unknown; gameId?: string; installationId?: string; adapterConfig?: Record<string, unknown> }

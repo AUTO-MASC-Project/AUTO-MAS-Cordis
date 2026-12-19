@@ -1,7 +1,21 @@
 import type { Schema } from './schema.ts'
 import { checkReference } from './storage-references.ts'
-// Declarations of all host tables.
+// Import each MasTables augmentation directly here so TypeScript retains it in the SDK's database.d.ts.
+import type {} from './access.ts'
+import type {} from './auth.ts'
+import type {} from './blockly.ts'
 import type {} from './core-models.ts'
+import type {} from './native-config.ts'
+import type {} from './notifications/inbox.ts'
+import type {} from './notifications/service.ts'
+import type {} from './plugin-preferences.ts'
+import type {} from './plugin-releases.ts'
+import type {} from './replay-artifacts.ts'
+import type {} from './scheduler.ts'
+import type {} from './setup.ts'
+import type {} from './theme.ts'
+import type {} from './updates.ts'
+import type {} from './workflow-engine.ts'
 
 export type Row = { id: string; [key: string]: unknown }
 export type StoredRecord = { collection: string; row: Row }
