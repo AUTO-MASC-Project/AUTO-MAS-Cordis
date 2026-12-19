@@ -116,10 +116,10 @@ plugins:
 
 ## 插件开发工作区
 
-在 AUTO-MAS 源码根目录运行 `npm run plugin:new`，按提示输入插件名和可选的中文简介。也可以传入名称和简介直接生成，再启动开发实例。
+在 AUTO-MAS 源码根目录运行 `npm run plugin:new`，按提示输入插件名、中文简介和公开署名。默认使用 Git 的 `user.name`，可以用 `--author` 指定公开名称。发布前请检查 `package.json` 中的 `author.name`，也可添加 `author.url`。市场优先显示开发者，缺少署名时显示 npm 维护者。也可以传入名称和简介直接生成，再启动开发实例。
 
 ```sh
-npm run plugin:new -- "@team/hello" --description "示例插件"
+npm run plugin:new -- "@team/hello" --description "示例插件" --author "Alice"
 npm run dev
 ```
 

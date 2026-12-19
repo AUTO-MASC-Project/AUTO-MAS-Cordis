@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util'
 const projectRoot = fileURLToPath(new URL('../', import.meta.url))
 const keyword = 'auto-mas-plugin'
 const prefix = `${keyword}-`
-const usage = 'npm run plugin:new -- [插件名称] [--description <中文简介>] [--no-git] [--data-dir <目录>] [--register <本机 WebUI URL>]'
+const usage = 'npm run plugin:new -- [插件名称] [--description <中文简介>] [--author <公开署名>] [--no-git] [--data-dir <目录>] [--register <本机 WebUI URL>]'
 export const workspaceYarnVersion = '4.14.1'
 
 export async function hostCheckout(path) {
@@ -35,7 +35,15 @@ function pluginDescription(value) {
   return description || undefined
 }
 
-async function promptPlugin(description) {
+function defaultAuthor() {
+  try {
+    return execFileSync('git', ['config', 'user.name'], { encoding: 'utf8', stdio: 'pipe' }).trim()
+  } catch {
+    return ''
+  }
+}
+
+async function promptPlugin(description, author) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error(`非交互环境须指定插件名称。\n${usage}`)
   const prompt = createInterface({ input: process.stdin, output: process.stdout })
   const abort = new AbortController()
@@ -44,7 +52,8 @@ async function promptPlugin(description) {
     const name = await prompt.question('插件名称（可用 @scope/name）：', { signal: abort.signal })
     const plugin = pluginName(name.trim())
     const summary = description ?? await prompt.question('中文简介（可留空）：', { signal: abort.signal })
-    return { ...plugin, description: pluginDescription(summary) }
+    const credit = author ?? await prompt.question('公开署名（回车使用 Git 用户名）：', { signal: abort.signal })
+    return { ...plugin, description: pluginDescription(summary), author: credit.trim() || defaultAuthor() }
   } catch (error) {
     if (abort.signal.aborted) return undefined
     throw error
@@ -124,13 +133,13 @@ export async function writeProject(target, files, prepare) {
   }
 }
 
-async function pluginFiles({ packageName, id, title, description }, runtimeVersion) {
+async function pluginFiles({ packageName, id, title, description, author }, runtimeVersion) {
   const json = JSON.stringify
   const main = './dist/index.js'
   return {
     '.github/workflows/publish.yml': await readFile(new URL('./templates/publish.yml', import.meta.url), 'utf8'),
     'package.json': json({
-      name: packageName, version: '0.1.0', description, type: 'module', main,
+      name: packageName, version: '0.1.0', description, author: { name: author }, type: 'module', main,
       exports: { 'mas-development': './index.ts', types: './dist/index.d.ts', default: main },
       files: ['dist'], keywords: [keyword], engines: { node: '>=24' },
       peerDependencies: { '@auto-mas/runtime': `^${runtimeVersion}` },
@@ -293,7 +302,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      description: { type: 'string' }, 'no-git': { type: 'boolean', short: 'G' }, 'data-dir': { type: 'string' },
+      description: { type: 'string' }, author: { type: 'string' }, 'no-git': { type: 'boolean', short: 'G' }, 'data-dir': { type: 'string' },
       register: { type: 'string' }, help: { type: 'boolean', short: 'h' },
     },
   })
@@ -301,8 +310,12 @@ async function main() {
   if (positionals.length > 1) throw new Error(usage)
   const origin = registrationOrigin(values.register)
   const description = pluginDescription(values.description)
-  const plugin = positionals.length ? { ...pluginName(positionals[0]), description } : await promptPlugin(description)
+  const author = values.author?.trim()
+  const plugin = positionals.length
+    ? { ...pluginName(positionals[0]), description, author: author ?? defaultAuthor() }
+    : await promptPlugin(description, author)
   if (!plugin) return
+  if (!plugin.author) console.warn('未设置开发者，请在发布前填写 package.json 的 author.name。')
   const workspaceData = await isWorkspace() ? join(projectRoot, '.mas-data') : undefined
   const host = workspaceData ? await hostCheckout(resolve(process.env.MASC_HOST_DIR ||
     JSON.parse(await readFile(join(projectRoot, '.masc-host.json'), 'utf8')).host)) : projectRoot
