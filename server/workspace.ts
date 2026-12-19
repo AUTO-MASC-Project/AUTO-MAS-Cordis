@@ -277,9 +277,9 @@ export function workspace(ctx: Context) {
         accountsByScript.set(account.scriptId, group)
       }
       const plans = new Map(savedPlans.map(plan => [plan.id, typeof plan.name === 'string' ? plan.name : undefined]))
-      return Promise.all(allScripts.map(async script => {
+      return Promise.all(sortByOrder(allScripts).map(async script => {
         const spec = adapters.get(script.adapter)
-        const accountRows = await Promise.all((accountsByScript.get(script.id) ?? []).map(async account => {
+        const accountRows = await Promise.all(sortByOrder(accountsByScript.get(script.id) ?? []).map(async account => {
           const { id, name, enabled, planId } = account
           const tags = await accountTags(spec, script, account)
           return { id, name, enabled: enabled !== false, plan: planId ? plans.get(planId) : undefined,

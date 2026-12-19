@@ -410,11 +410,7 @@ export class ScriptManager {
   }
 
   toggle(id: string, enabled?: boolean) {
-    return this.database.transaction(async tx => {
-      const script = await tx.get('scripts', id)
-      if (!script) throw new Error('托管不存在')
-      return tx.put('scripts', { ...script, enabled: enabled ?? (script.enabled === false) })
-    })
+    return this.setEnabled('scripts', id, enabled)
   }
 
   async saveAccount(input: Input) {
@@ -648,11 +644,25 @@ export class ScriptManager {
   }
 
   toggleAccount(id: string, enabled?: boolean) {
-    return this.database.transaction(async tx => {
-      const account = await tx.get('accounts', id)
-      if (!account) throw new Error('账号不存在')
-      return tx.put('accounts', { ...account, enabled: enabled ?? (account.enabled === false) })
-    })
+    return this.setEnabled('accounts', id, enabled)
+  }
+
+  private async setEnabled<K extends 'scripts' | 'accounts'>(collection: K, id: string, enabled?: boolean) {
+    try {
+      return await this.database.transaction(async tx => {
+        const row = await tx.get(collection, id)
+        if (!row) throw new Error(collection === 'scripts' ? '托管不存在' : '账号不存在')
+        if (enabled !== undefined && row.enabled === enabled) return row
+        return tx.put(collection, { ...row, enabled: enabled ?? (row.enabled === false) })
+      })
+    } catch (error) {
+      // Another request may already have applied the same explicit setting.
+      if (enabled !== undefined && error instanceof Error && 'code' in error && error.code === 'MAS_STORAGE_CONFLICT') {
+        const current = await this.database.get(collection, id)
+        if (current?.enabled === enabled) return current
+      }
+      throw error
+    }
   }
 
   forAccount(script: Script, accountId: string): Script {
