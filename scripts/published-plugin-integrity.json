@@ -369,5 +369,8 @@
   {"id":"setup","name":"@auto-mas/auto-mas-plugin-setup","version":"0.2.0","integrity":"sha512-o4ik7ujEgPfcHr3s2WfrTo70RvyoNjqMpnAgwIyYJUaQtgOyQi6i53pNcIvbSMBvDBpjfWMyvyKAN8B+khK6DQ=="},
   {"id":"storage","name":"@auto-mas/auto-mas-plugin-storage","version":"0.2.0","integrity":"sha512-oiy+eTDOqD59dGAEPxk7jgnD7wG1mIzlb1Pm7Y67S60ClE7FFTcX2xPk+e50ia2ONA9GBWu5Ut4ZNdhWaxh2TQ=="},
   {"id":"updates","name":"@auto-mas/auto-mas-plugin-updates","version":"0.2.0","integrity":"sha512-ASr3puOgDwArlNP1lNIhWBcsoEmVdLO+7kWtl/ZqCMD/Xys47ck9RE5JDuUew8R+RyCNIc9Ee8zFcb7xSum4wQ=="},
-  {"id":"webui","name":"@auto-mas/auto-mas-plugin-webui","version":"0.5.0","integrity":"sha512-LZltytelnhqSN6pNorL7wzKAH4MttCCdU+NhvMocEAvPvxt+H5nMqy42Mi5v+H2pBOc9gX2VS7yIAYwv6dCNQw=="}
+  {"id":"webui","name":"@auto-mas/auto-mas-plugin-webui","version":"0.5.0","integrity":"sha512-LZltytelnhqSN6pNorL7wzKAH4MttCCdU+NhvMocEAvPvxt+H5nMqy42Mi5v+H2pBOc9gX2VS7yIAYwv6dCNQw=="},
+  {"id":"environment","name":"@auto-mas/auto-mas-plugin-environment","version":"0.4.0","integrity":"sha512-XgVz22JSM59dc5YoPvAFNzkBobfMTnZ9OJLYrQfbxX7UhAzXrBUlI33cDhktAEeEz4FmrHfeV+JJXqcvtM+RZg=="},
+  {"id":"hosting","name":"@auto-mas/auto-mas-plugin-hosting","version":"0.3.0","integrity":"sha512-l8efUD7x+ojL2/T2OkFFkMz/Ms2YvFC/GAbhzOZ/EIhxHqpTMegnwr3mjkXU8IB9WMYuPN55U+oGV6bK0H2xyg=="},
+  {"id":"mirrorchyan","name":"@auto-mas/auto-mas-plugin-mirrorchyan","version":"0.1.0","integrity":"sha512-wzHi+X1GHt0MDWllmfz0V9Ta3sIMTdaRo7xdXzMoS5lZeXvQZt09+1s24pQlcxAARDpDFwrmoMLjOr8NJpBiGA=="}
 ]
