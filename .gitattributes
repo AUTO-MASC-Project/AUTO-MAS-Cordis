@@ -2,5 +2,10 @@ yarn.lock text eol=lf
 packages/plugin-sdk/package.json text eol=lf
 packages/plugin-sdk/LICENSE text eol=lf
 # Match the line endings embedded in published plugin archives on every build host.
+/index.html text eol=lf
+/public/*.html text eol=lf
+/web/** text=auto eol=lf
+/server/**/*.ts text eol=lf
+/packages/plugins/*/package.json text eol=lf
 /LICENSE text eol=crlf
 /server/plugin-hmr.ts text eol=crlf

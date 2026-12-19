@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Parser, create } from 'tar'
 
 async function archiveFiles(archive) {
@@ -39,8 +41,27 @@ export async function sameArchiveContents(left, right) {
   return true
 }
 
-export async function npmPackageArchive(directory, entries = ['package.json', 'dist']) {
-  const stream = create({ cwd: directory, gzip: true, prefix: 'package', portable: true, mtime: new Date(0) }, entries)
+// Keep the same breadth-first order as tar on Linux. Windows may enumerate
+// index.js before LICENSE, which changes the digest in the setup profile.
+async function pluginEntries(directory) {
+  const entries = ['package.json', 'dist']
+  const folders = ['dist']
+  for (const folder of folders) {
+    const children = await readdir(join(directory, folder), { withFileTypes: true })
+    children.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)))
+    for (const child of children) {
+      const path = folder + '/' + child.name
+      entries.push(path)
+      if (child.isDirectory()) folders.push(path)
+    }
+  }
+  return entries
+}
+
+export async function npmPackageArchive(directory, entries) {
+  const stream = create({
+    cwd: directory, gzip: true, prefix: 'package', portable: true, mtime: new Date(0), noDirRecurse: !entries,
+  }, entries ?? await pluginEntries(directory))
   const chunks = []
   const hash = createHash('sha512')
   for await (const chunk of stream) {
