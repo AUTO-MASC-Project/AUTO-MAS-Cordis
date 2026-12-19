@@ -12,7 +12,6 @@ import { parseArgs } from 'node:util'
 // packages, for `pack:plugins --published-archives <dir>`. Published versions
 // stay byte-identical even when their manifests changed since.
 const root = fileURLToPath(new URL('../', import.meta.url))
-const output = join(root, 'release', 'npm')
 const { values } = parseArgs({ options: {
   'dry-run': { type: 'boolean' }, download: { type: 'string' }, 'known-plugins-only': { type: 'boolean' },
 } })
@@ -25,6 +24,7 @@ const plugins = await readdir(join(root, 'packages', 'plugins'), { withFileTypes
 const known = values['known-plugins-only']
   ? new Set((await readJson(join(root, 'scripts', 'published-plugin-integrity.json'))).map(entry => entry.name))
   : null
+const output = known ? join(root, 'dist', 'local-plugin-archives') : join(root, 'release', 'npm')
 const directories = plugins.filter(entry => entry.isDirectory()).map(entry => join(root, 'packages', 'plugins', entry.name)).sort()
 if (!known) {
   directories.unshift(join(root, 'packages', 'plugin-sdk'))
@@ -57,7 +57,7 @@ if (values.download) {
   const failed = []
   for (const { name, version } of packages) {
     const archive = archives.get(name)
-    if (!archive || archive.version !== version) throw new Error(`release/npm is missing ${name}@${version}; run pack:plugins`)
+    if (!archive || archive.version !== version) throw new Error(`${output} is missing ${name}@${version}; rebuild release archives`)
     if (published(name, version)) {
       console.log(`skip ${name}@${version} (already published)`)
       continue
