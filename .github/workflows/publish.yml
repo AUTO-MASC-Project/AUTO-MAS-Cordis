@@ -3,7 +3,7 @@ name: 发布到 npm
 on:
   workflow_dispatch:
   push:
-    tags: ['v*', 'sdk-v*']
+    tags: ['v*', 'sdk-v*', 'plugins-v*']
 
 concurrency:
   group: npm-publish
@@ -39,6 +39,12 @@ jobs:
           if [[ "$version" == *-* ]]; then tag=next; fi
           npm publish --workspaces=false --access public --tag "$tag"
 
+      - name: 核对分批发布的插件标签
+        if: startsWith(github.ref, 'refs/tags/plugins-v')
+        run: |
+          version=$(node -p "require('./packages/runtime/package.json').version")
+          [[ "$GITHUB_REF_NAME" == "plugins-v$version" ]] || exit 1
+
       # 已发布的版本沿用 npm 上的原归档，清单后来的改动不影响它们的摘要
       - name: 构建 npm 包
         if: "!startsWith(github.ref, 'refs/tags/sdk-v')"
@@ -47,7 +53,11 @@ jobs:
           node scripts/publish-npm.mjs --download dist/published-archives
           corepack yarn pack:plugins --published-archives dist/published-archives
 
+      - name: 单独发布已有发行记录的插件
+        if: startsWith(github.ref, 'refs/tags/plugins-v')
+        run: node scripts/publish-npm.mjs --known-plugins-only
+
       # 依次发布 SDK、本仓插件和 Runtime，npm 上已有的版本会跳过
       - name: 发布本仓的包
-        if: "!startsWith(github.ref, 'refs/tags/sdk-v')"
+        if: "!startsWith(github.ref, 'refs/tags/sdk-v') && !startsWith(github.ref, 'refs/tags/plugins-v')"
         run: node scripts/publish-npm.mjs

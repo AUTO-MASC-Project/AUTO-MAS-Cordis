@@ -13,20 +13,27 @@ import { parseArgs } from 'node:util'
 // stay byte-identical even when their manifests changed since.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = join(root, 'release', 'npm')
-const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, download: { type: 'string' } } })
+const { values } = parseArgs({ options: {
+  'dry-run': { type: 'boolean' }, download: { type: 'string' }, 'known-plugins-only': { type: 'boolean' },
+} })
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
 const npm = (args, options) => execFileSync('npm', args, { shell: process.platform === 'win32', ...options })
 
 const plugins = await readdir(join(root, 'packages', 'plugins'), { withFileTypes: true })
-const directories = [
-  join(root, 'packages', 'plugin-sdk'),
-  ...plugins.filter(entry => entry.isDirectory()).map(entry => join(root, 'packages', 'plugins', entry.name)).sort(),
-  join(root, 'packages', 'runtime'),
-]
+// First releases need a maintainer. An early plugin batch must never publish
+// the Runtime while the external catalog is still being promoted.
+const known = values['known-plugins-only']
+  ? new Set((await readJson(join(root, 'scripts', 'published-plugin-integrity.json'))).map(entry => entry.name))
+  : null
+const directories = plugins.filter(entry => entry.isDirectory()).map(entry => join(root, 'packages', 'plugins', entry.name)).sort()
+if (!known) {
+  directories.unshift(join(root, 'packages', 'plugin-sdk'))
+  directories.push(join(root, 'packages', 'runtime'))
+}
 const packages = []
 for (const directory of directories) {
   const manifest = await readJson(join(directory, 'package.json'))
-  if (!manifest.private) packages.push(manifest)
+  if (!manifest.private && (!known || known.has(manifest.name))) packages.push(manifest)
 }
 
 function published(name, version) {
@@ -47,6 +54,7 @@ if (values.download) {
   }
 } else {
   const archives = new Map((await readJson(join(output, 'index.json'))).map(entry => [entry.name, entry]))
+  const failed = []
   for (const { name, version } of packages) {
     const archive = archives.get(name)
     if (!archive || archive.version !== version) throw new Error(`release/npm is missing ${name}@${version}; run pack:plugins`)
@@ -56,6 +64,13 @@ if (values.download) {
     }
     const tag = version.includes('-') ? 'next' : 'latest'
     console.log(`publish ${name}@${version} --tag ${tag}`)
-    if (!values['dry-run']) npm(['publish', join(output, archive.file), '--access', 'public', '--tag', tag], { stdio: 'inherit' })
+    if (values['dry-run']) continue
+    try {
+      npm(['publish', join(output, archive.file), '--access', 'public', '--tag', tag], { stdio: 'inherit' })
+    } catch (error) {
+      if (!known) throw error
+      failed.push(name + '@' + version)
+    }
   }
+  if (failed.length) throw new Error('Plugin releases failed: ' + failed.join(', '))
 }
