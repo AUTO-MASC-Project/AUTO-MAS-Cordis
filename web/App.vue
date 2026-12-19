@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, Bell, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
 import { ElBadge, ElMessage } from 'element-plus'
+import 'element-plus/es/components/badge/style/css'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { shortBuiltinPackageName } from '../server/builtin-sources'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, query, signOut } from './api'

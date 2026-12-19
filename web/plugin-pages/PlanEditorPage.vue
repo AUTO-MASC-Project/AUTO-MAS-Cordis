@@ -5,6 +5,12 @@
  */
 import { Close, Fold, Expand, Plus } from '@element-plus/icons-vue'
 import { ElDatePicker, ElDialog, ElMessage, ElMessageBox, ElPopover, ElRadio, ElRadioGroup } from 'element-plus'
+import 'element-plus/es/components/date-picker/style/css'
+import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/message-box/style/css'
+import 'element-plus/es/components/popover/style/css'
+import 'element-plus/es/components/radio/style/css'
+import 'element-plus/es/components/radio-group/style/css'
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { act, errorMessage, query, type Field, type FieldScalar, type Page, type Widget } from '../api'
 import FieldInput from '../FieldInput.vue'
