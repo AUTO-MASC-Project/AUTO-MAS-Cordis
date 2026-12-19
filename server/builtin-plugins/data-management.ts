@@ -1,10 +1,10 @@
 import type { AdapterCatalog } from '../adapters.ts'
-import { makeDatabaseBackup, restoreDatabaseBackup } from '../backup.ts'
+import { makeBackup, restoreBackup } from '../backup.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import { field, text, ui } from '../features.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 
-export default function createFeature({ dataDir, orm }: FeatureRuntime): Feature {
+export default function createFeature({ dataDir, database }: FeatureRuntime): Feature {
   return { id: 'data-management', name: '数据管理', description: '主机信息、旧数据导入及备份', component: { inject: ['mas.ui', 'mas.database'], apply(ctx) {
     const migrationFields = [
       field('root', '后端主机上的 MAS 安装目录', { required: true, kind: 'hostpath', directory: true }),
@@ -21,7 +21,7 @@ export default function createFeature({ dataDir, orm }: FeatureRuntime): Feature
     }, {
       'backup.restore': input => {
         if (input.confirmed !== true) throw new Error('请确认恢复')
-        return restoreDatabaseBackup(orm, text(input, 'file', '备份文件'))
+        return restoreBackup(database, text(input, 'file', '备份文件'))
       },
       'migration.preview': async input => {
         const { previewMigration } = await import('../migration/index.ts')
@@ -41,14 +41,14 @@ export default function createFeature({ dataDir, orm }: FeatureRuntime): Feature
         const adapters = ctx.get('mas.adapters') as AdapterCatalog | undefined
         const scripts = ctx.get('mas.scripts') as ScriptManager | undefined
         convertLegacyConfigs(preview, adapters)
-        const fresh = async (name: string, rows: typeof preview.scripts) =>
-          (await Promise.all(rows.map(async row => await orm.get(name, String(row.id)) ? undefined : row))).filter(row => row !== undefined)
+        const fresh = async (name: 'scripts' | 'accounts', rows: typeof preview.scripts) =>
+          (await Promise.all(rows.map(async row => await database.get(name, String(row.id)) ? undefined : row))).filter(row => row !== undefined)
         const inserted = { ...preview, scripts: await fresh('scripts', preview.scripts), accounts: await fresh('accounts', preview.accounts) }
-        const restored = await restoreDatabaseBackup(orm, JSON.stringify(migrationBackup(preview, options)))
+        const restored = await restoreBackup(database, JSON.stringify(migrationBackup(preview, options)))
         const converted = scripts ? await applyLegacyDrafts(inserted, scripts) : 0
         return { ...restored, converted, warnings: preview.warnings }
       },
     })
-    ui(ctx).download(ctx, 'backup', () => makeDatabaseBackup(orm))
+    ui(ctx).download(ctx, 'backup', () => makeBackup(database))
   } } }
 }

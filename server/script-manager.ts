@@ -3,12 +3,13 @@ import { stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from 'cordis'
 import { AdapterCatalog, adapterTargets, optionalText, targetSupport, textList, type AdapterSpec, type AdapterTargets, type TargetClose, type TargetKind } from './adapters.ts'
-import type { MasDatabase } from './database.ts'
+import type { DatabaseMirror, MasDatabase } from './database.ts'
+import type { ManagedScript } from './core-models.ts'
 import { managedEmulator } from './emulator-managers.ts'
 import { accountTarget, forAccount, targetsFor, type Account, type AccountNotify, type Script, type ScriptNotify } from './execution.ts'
 import type { Feature } from './features.ts'
 import { starwardSettings } from './starward.ts'
-import { Store, type Row } from './storage.ts'
+import type { Row } from './storage.ts'
 import { mumuIndex, selectedMumuInstance, type CloudProvider, type EmulatorProfile, type GameProfile, type TargetPlan } from './targets.ts'
 import { FieldError, fieldIssue, parseFields, visibleFields } from './fields.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
@@ -17,7 +18,6 @@ import { PlanService } from './plans.ts'
 import type { NotificationService } from './notifications/service.ts'
 import { parseNoticeKind } from './notifications/types.ts'
 
-type ManagedScript = Script & { emulatorId?: string; gameId?: string; adapterConfig?: Input }
 type AssociationReader<T> = { get(id: string): (Partial<T> & { id: string; enabled?: boolean }) | undefined }
 type GameReader = AssociationReader<GameProfile> & { cloudProvider?(service: string | undefined): CloudProvider | undefined; cloudLabel?(service: string | undefined): string }
 type Associations = {
@@ -164,23 +164,56 @@ export function sortByOrder<T extends { order?: number }>(rows: T[]): T[] {
     (left.row.order ?? Number.MAX_SAFE_INTEGER) - (right.row.order ?? Number.MAX_SAFE_INTEGER) || left.index - right.index).map(entry => entry.row)
 }
 
+type Mirrors = { scripts: DatabaseMirror<'scripts'>; accounts: DatabaseMirror<'accounts'>; games: DatabaseMirror<'games'> }
+
 export class ScriptManager {
-  private readonly store: Store
+  private readonly database: MasDatabase
+  /** Synchronous copies for the reads other services make while building pages and run snapshots. */
+  private readonly mirrors: Mirrors
   private readonly adapters: AdapterCatalog
   private readonly associations: Associations
-  private readonly database?: MasDatabase
 
   private readonly secrets?: FieldSecrets
   /** Plans applied to every run snapshot (docs/contracts/plans.md §2.6). */
   readonly plans: PlanService
+  /** Set when `create` made the plan service itself, which then ends with this manager. */
+  private readonly ownedPlans?: PlanService
 
-  constructor(store: Store, adapters: AdapterCatalog, associations: Associations = {}, database?: MasDatabase, secrets?: FieldSecrets, plans?: PlanService) {
-    this.store = store
+  private constructor(database: MasDatabase, mirrors: Mirrors, adapters: AdapterCatalog, associations: Associations, secrets: FieldSecrets | undefined,
+    plans: PlanService, ownedPlans: PlanService | undefined) {
+    this.database = database
+    this.mirrors = mirrors
     this.adapters = adapters
     this.associations = associations
-    this.database = database
     this.secrets = secrets
-    this.plans = plans ?? new PlanService(store, adapters, { ui: () => associations.editors?.() })
+    this.plans = plans
+    this.ownedPlans = ownedPlans
+  }
+
+  /** Loads the mirrors the synchronous reads use. Call `dispose` when the manager is no longer used. */
+  static async create(database: MasDatabase, adapters: AdapterCatalog, associations: Associations = {}, secrets?: FieldSecrets, plans?: PlanService): Promise<ScriptManager> {
+    const opened: { dispose(): void }[] = []
+    try {
+      const open = async <K extends 'scripts' | 'accounts' | 'games'>(collection: K) => {
+        const mirror = await database.mirror(collection)
+        opened.push(mirror)
+        return mirror
+      }
+      const mirrors: Mirrors = { scripts: await open('scripts'), accounts: await open('accounts'), games: await open('games') }
+      const owned = plans ? undefined : await PlanService.create(database, adapters, { ui: () => associations.editors?.() })
+      if (owned) opened.push(owned)
+      return new ScriptManager(database, mirrors, adapters, associations, secrets, plans ?? owned!, owned)
+    } catch (error) {
+      for (const item of opened) item.dispose()
+      throw error
+    }
+  }
+
+  dispose() {
+    this.mirrors.scripts.dispose()
+    this.mirrors.accounts.dispose()
+    this.mirrors.games.dispose()
+    this.ownedPlans?.dispose()
   }
 
   /** The plan a script or account binds: empty is none, otherwise it must exist and belong to the adapter. */
@@ -252,16 +285,16 @@ export class ScriptManager {
     return values
   }
 
-  list() { return this.store.list<ManagedScript>('scripts') }
+  list() { return this.mirrors.scripts.list() }
 
-  get(id: string) { return this.store.get<ManagedScript>('scripts', id) }
+  get(id: string) { return this.mirrors.scripts.get(id) }
 
   listAccounts(scriptId?: string) {
-    const accounts = this.store.list<Account>('accounts')
+    const accounts = this.mirrors.accounts.list()
     return scriptId ? accounts.filter(account => account.scriptId === scriptId) : accounts
   }
 
-  getAccount(id: string) { return this.store.get<Account>('accounts', id) }
+  getAccount(id: string) { return this.mirrors.accounts.get(id) }
 
   private requireScript(id: string) {
     const script = this.get(id)
@@ -304,7 +337,7 @@ export class ScriptManager {
 
   async save(input: Input): Promise<ManagedScript> {
     const requested = input.id ? required(input.id, '托管') : undefined
-    const existing = requested ? await (this.database ? this.database.get<ManagedScript>('scripts', requested) : this.get(requested)) : undefined
+    const existing = requested ? await this.database.get('scripts', requested) : undefined
     if (requested && !existing) throw new Error('托管不存在')
     const adapter = optionalText(input.adapter) || existing?.adapter || 'general'
     if (existing && existing.adapter !== 'legacy' && existing.adapter !== adapter) throw new Error('已配置托管的专项类型不可更改')
@@ -340,25 +373,22 @@ export class ScriptManager {
       enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId, targetClose: close, planId, notify }
     // An imported AUTO-MAS record is converted once. After it is saved for a real adapter only the new configuration remains.
     if (adapter !== 'legacy') delete (script as { legacy?: unknown }).legacy
-    if (this.database) return this.database.transaction(async tx => {
+    return this.database.transaction(async tx => {
       if (existing && JSON.stringify(await tx.get('scripts', id)) !== JSON.stringify(existing)) {
         throw new Error('托管配置已变化，请重新加载后保存')
       }
-      const saved = await tx.put<ManagedScript>('scripts', script)
-      if (!existing) await tx.put<Account>('accounts', { id: randomUUID(), name: '默认账号', scriptId: id, enabled: true })
-      return saved
-    })
-    return this.store.transaction(() => {
-      if (existing && JSON.stringify(this.get(id)) !== JSON.stringify(existing)) throw new Error('托管配置已变化，请重新加载后保存')
-      const saved = this.store.put<ManagedScript>('scripts', script)
-      if (!existing) this.store.put<Account>('accounts', { id: randomUUID(), name: '默认账号', scriptId: id, enabled: true })
+      const saved = await tx.put('scripts', script)
+      if (!existing) await tx.put('accounts', { id: randomUUID(), name: '默认账号', scriptId: id, enabled: true })
       return saved
     })
   }
 
   toggle(id: string, enabled?: boolean) {
-    const script = this.requireScript(id)
-    return this.store.put('scripts', { ...script, enabled: enabled ?? (script.enabled === false) })
+    return this.database.transaction(async tx => {
+      const script = await tx.get('scripts', id)
+      if (!script) throw new Error('托管不存在')
+      return tx.put('scripts', { ...script, enabled: enabled ?? (script.enabled === false) })
+    })
   }
 
   async saveAccount(input: Input) {
@@ -387,13 +417,13 @@ export class ScriptManager {
     const shared = { ...account, id, scriptId, name, loginAccount, enabled, note, remainingDays, scriptBefore, scriptAfter, notify }
     const spec = this.adapters.get(script.adapter)
     const planId = this.planId(input, script.adapter, account?.planId)
-    const persist = (row: Account) => this.database ? this.database.transaction(async tx => {
+    const persist = (row: Account) => this.database.transaction(async tx => {
       if (JSON.stringify(await tx.get('scripts', scriptId)) !== JSON.stringify(script) ||
           JSON.stringify(await tx.get('accounts', id)) !== JSON.stringify(account)) {
         throw new Error('托管或账号已变化，请重新加载后保存')
       }
       return tx.put('accounts', row)
-    }) : this.store.put('accounts', row)
+    })
     if (!spec) return persist({ ...shared, planId })
     const accountFields = spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? []
     await this.checkSourced(accountFields, input, { ...input, scriptId, ...account ? { accountId: id } : {} }, account?.accountConfig)
@@ -423,19 +453,13 @@ export class ScriptManager {
       delete row.legacy
       return persist(row)
     }
-    const saveIfUnchanged = (config: Input) => {
-      if (this.database) return save(config)
-      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(id)) !== JSON.stringify(account)) {
-        throw new Error('托管或账号已变化，请重新加载后保存')
-      }
-      return save(config)
-    }
+    // `persist` checks inside its transaction that neither row changed while the adapter prepared or validated.
     if (spec.prepareAccount) return spec.prepareAccount(script, accountConfig, record(account?.accountConfig) ? account.accountConfig : undefined).then(async config => {
       await spec.validateAccount?.(script, config)
-      return saveIfUnchanged(config)
+      return save(config)
     })
     const validation = spec.validateAccount?.(script, accountConfig)
-    return validation ? validation.then(() => saveIfUnchanged(accountConfig)) : save(accountConfig)
+    return validation ? validation.then(() => save(accountConfig)) : save(accountConfig)
   }
 
   hostedAccountFields(script: Script): Field[] {
@@ -500,37 +524,33 @@ export class ScriptManager {
     }
     const config = spec.prepareAccount ? await spec.prepareAccount(script, updated, previous) : updated
     await spec.validateAccount?.(script, config)
-    this.store.transaction(() => {
+    await this.database.transaction(async tx => {
       authorize()
-      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(accountId)) !== JSON.stringify(account)) {
+      if (JSON.stringify(await tx.get('scripts', scriptId)) !== JSON.stringify(script) || JSON.stringify(await tx.get('accounts', accountId)) !== JSON.stringify(account)) {
         throw new Error('托管或账号已变化，请重新加载后保存')
       }
-      this.store.put<Account>('accounts', { ...account, accountConfig: config })
+      await tx.put('accounts', { ...account, accountConfig: config })
     })
   }
 
-  private requireIdle(scriptId: string, what: string) {
-    if (this.store.list<Row & { status: string; scriptId: string }>('runs').some(run => run.status === 'running' && run.scriptId === scriptId)) {
+  private async requireIdle(scriptId: string, what: string) {
+    if ((await this.database.list('runs', { where: { status: 'running', scriptId }, fields: ['id'], limit: 1 })).length) {
       throw new Error(`${what}正在运行，请先停止`)
     }
   }
 
-  /** Removes a hosted script and its accounts. Refused while it runs or a queue still lists it. */
-  deleteScript(id: string) {
+  /** Removes a hosted script; its accounts go with it. Refused while it runs; the database refuses while a queue or workflow uses it. */
+  async deleteScript(id: string) {
     const script = this.requireScript(id)
-    this.requireIdle(id, `托管「${script.name}」`)
-    const queues = this.store.list<Row & { name: string; items?: Array<{ scriptId: string }>; scriptIds?: string[] }>('queues')
-      .filter(queue => queue.items?.some(item => item.scriptId === id) || queue.scriptIds?.includes(id))
-    if (queues.length) throw new Error(`托管「${script.name}」仍被队列使用：${queues.map(queue => queue.name).join('、')}。请先从队列中移除`)
-    for (const account of this.listAccounts(id)) this.store.remove('accounts', account.id)
-    this.store.remove('scripts', id)
+    await this.requireIdle(id, `托管「${script.name}」`)
+    await this.database.remove('scripts', id)
   }
 
-  deleteAccount(id: string) {
+  async deleteAccount(id: string) {
     const account = this.getAccount(id)
     if (!account) throw new Error('账号不存在')
-    this.requireIdle(account.scriptId, `账号「${account.name}」所属托管`)
-    this.store.remove('accounts', id)
+    await this.requireIdle(account.scriptId, `账号「${account.name}」所属托管`)
+    await this.database.remove('accounts', id)
   }
 
   /** Duplicates a script with its accounts. Run counters and last results start fresh in the copy. */
@@ -539,9 +559,9 @@ export class ScriptManager {
     const copyId = randomUUID()
     const adapterConfig = await this.rebind(script.adapterConfig, { kind: 'script', id }, { kind: 'script', id: copyId })
     const accounts = await Promise.all(this.listAccounts(id).map(account => this.freshAccount(account, copyId)))
-    return this.store.transaction(() => {
-      const copy = this.store.put('scripts', { ...structuredClone(script), id: copyId, adapterConfig, name: `${script.name} 副本`, order: undefined })
-      for (const account of accounts) this.store.put('accounts', account)
+    return this.database.transaction(async tx => {
+      const copy = await tx.put('scripts', { ...script, id: copyId, adapterConfig, name: `${script.name} 副本`, order: undefined })
+      for (const account of accounts) await tx.put('accounts', account)
       return copy
     })
   }
@@ -549,7 +569,7 @@ export class ScriptManager {
   async copyAccount(id: string) {
     const account = this.getAccount(id)
     if (!account) throw new Error('账号不存在')
-    return this.store.put('accounts', { ...await this.freshAccount(account, account.scriptId), name: `${account.name} 副本`, order: undefined })
+    return this.database.put('accounts', { ...await this.freshAccount(account, account.scriptId), name: `${account.name} 副本`, order: undefined })
   }
 
   /** Sealed values are bound to their owner, so a copy gets them sealed again for itself. */
@@ -576,35 +596,48 @@ export class ScriptManager {
   }
 
   /** Moves a script or account one place up or down among its siblings (accounts of the same script). */
-  move(collection: 'scripts' | 'accounts', id: string, direction: 'up' | 'down') {
-    const rows: Array<Row & { order?: number }> = collection === 'scripts' ? this.list() : this.listAccounts(this.getAccount(id)?.scriptId)
-    const ordered = sortByOrder(rows)
-    const index = ordered.findIndex(row => row.id === id)
-    if (index < 0) throw new Error(collection === 'scripts' ? '托管不存在' : '账号不存在')
-    const target = index + (direction === 'up' ? -1 : 1)
-    if (target < 0 || target >= ordered.length) return
-    ;[ordered[index], ordered[target]] = [ordered[target], ordered[index]]
-    // Renumber the whole sibling list so ties and gaps never leave the order ambiguous.
-    ordered.forEach((row, place) => { if (row.order !== place + 1) this.store.put(collection, { ...row, order: place + 1 }) })
+  async move(collection: 'scripts' | 'accounts', id: string, direction: 'up' | 'down') {
+    await this.database.transaction(async tx => {
+      let rows: Array<Row & { order?: number }>
+      if (collection === 'scripts') rows = await tx.list('scripts')
+      else {
+        const scriptId = (await tx.get('accounts', id))?.scriptId
+        rows = scriptId === undefined ? [] : await tx.list('accounts', { where: { scriptId } })
+      }
+      const ordered = sortByOrder(rows)
+      const index = ordered.findIndex(row => row.id === id)
+      if (index < 0) throw new Error(collection === 'scripts' ? '托管不存在' : '账号不存在')
+      const target = index + (direction === 'up' ? -1 : 1)
+      if (target < 0 || target >= ordered.length) return
+      ;[ordered[index], ordered[target]] = [ordered[target], ordered[index]]
+      // Renumber the whole sibling list so ties and gaps never leave the order ambiguous.
+      for (const [place, row] of ordered.entries()) {
+        if (row.order === place + 1) continue
+        if (collection === 'scripts') await tx.put('scripts', { ...row as ManagedScript, order: place + 1 })
+        else await tx.put('accounts', { ...row as Account, order: place + 1 })
+      }
+    })
   }
 
   toggleAccount(id: string, enabled?: boolean) {
-    const account = this.getAccount(id)
-    if (!account) throw new Error('账号不存在')
-    return this.store.put('accounts', { ...account, enabled: enabled ?? (account.enabled === false) })
+    return this.database.transaction(async tx => {
+      const account = await tx.get('accounts', id)
+      if (!account) throw new Error('账号不存在')
+      return tx.put('accounts', { ...account, enabled: enabled ?? (account.enabled === false) })
+    })
   }
 
   forAccount(script: Script, accountId: string): Script {
     const account = this.getAccount(accountId)
     if (!account) throw new Error('账号不存在')
-    return forAccount(this.store, script, account)
+    return forAccount(this.mirrors.games, script, account)
   }
 
   targetsFor(script: Script, selectedIds?: string[]): Script[] {
-    if (selectedIds === undefined) return targetsFor(this.store, script)
+    if (selectedIds === undefined) return targetsFor(this.listAccounts(script.id), this.mirrors.games, script)
     const enabled = this.listAccounts(script.id).filter(account => account.enabled !== false)
     if (selectedIds.some(id => !enabled.some(account => account.id === id))) throw new Error(`托管 ${script.name} 的账号范围已经失效`)
-    return enabled.filter(account => selectedIds.includes(account.id)).map(account => forAccount(this.store, script, account))
+    return enabled.filter(account => selectedIds.includes(account.id)).map(account => forAccount(this.mirrors.games, script, account))
   }
 
   async snapshot(id: string, options?: unknown): Promise<Script> {
@@ -755,20 +788,31 @@ export class ScriptManager {
 
 export function createScriptManagerFeature(): Feature {
   return { id: 'script-manager', name: '脚本管理服务', description: '提供托管、账号和执行快照', required: true, component: {
-    inject: ['mas.storage-core', 'mas.database', 'mas.field-secrets'], provide: ['mas.scripts', 'mas.adapters', 'mas.plans'],
-    apply(ctx: Context) {
+    inject: ['mas.database', 'mas.field-secrets'], provide: ['mas.scripts', 'mas.adapters', 'mas.plans'],
+    async apply(ctx: Context) {
       const adapters = new AdapterCatalog()
-      const store = ctx.get('mas.storage-core') as Store
+      const database = ctx.get('mas.database') as MasDatabase
       const editors = () => ctx.get('mas.ui') as UiRegistry | undefined
-      const plans = new PlanService(store, adapters, { ui: editors })
+      const plans = await PlanService.create(database, adapters, { ui: editors })
+      let scripts: ScriptManager
+      try {
+        scripts = await ScriptManager.create(database, adapters, {
+          emulators: () => ctx.get('mas.emulators') as AssociationReader<EmulatorProfile> | undefined,
+          games: () => ctx.get('mas.games') as GameReader | undefined,
+          editors,
+          notifications: () => ctx.get('mas.notifications') as NotificationService | undefined,
+        }, ctx.get('mas.field-secrets') as FieldSecrets, plans)
+      } catch (error) {
+        plans.dispose()
+        throw error
+      }
+      ctx.effect(() => () => {
+        scripts.dispose()
+        plans.dispose()
+      })
       ctx.provide('mas.adapters', adapters)
       ctx.provide('mas.plans', plans)
-      ctx.provide('mas.scripts', new ScriptManager(store, adapters, {
-        emulators: () => ctx.get('mas.emulators') as AssociationReader<EmulatorProfile> | undefined,
-        games: () => ctx.get('mas.games') as GameReader | undefined,
-        editors,
-        notifications: () => ctx.get('mas.notifications') as NotificationService | undefined,
-      }, ctx.get('mas.database') as MasDatabase, ctx.get('mas.field-secrets') as FieldSecrets, plans))
+      ctx.provide('mas.scripts', scripts)
     },
   } }
 }

@@ -5,7 +5,7 @@ import { lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import type { Runner, Script } from './execution.ts'
-import { field, store, text, ui } from './features.ts'
+import { database as databaseOf, field, text, ui } from './features.ts'
 import type { ScriptManager } from './script-manager.ts'
 import type { Component, Field, Input } from './ui.ts'
 
@@ -41,7 +41,13 @@ export type NativeConfigurationEdit = NativeConfigurationEditor | { fields: read
 
 type Snapshot = { id: string; owner: string; date: string; count: number; secret: EncryptedCredential }
 type Content = Record<string, string>
-const collection = 'native-config-backups'
+const collection = 'native-config-backups' as const
+
+declare module './database.ts' {
+  interface MasTables {
+    'native-config-backups': Snapshot
+  }
+}
 const maxFiles = 256
 const maxBytes = 8 * 1024 * 1024
 const retainedSnapshots = 30
@@ -222,10 +228,10 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
   resolve: (config: Input, input: Input) => Promise<NativeConfigurationSource>, edit?: NativeConfigurationEdit,
   describe?: (files: Record<string, string>) => { label: string; value: string | number }[]) {
   const vault = new CredentialVault(dataDir, 'plugin')
-  ctx.inject(['mas.ui', 'mas.scripts', 'mas.runner', 'mas.storage-core'], scope => {
+  ctx.inject(['mas.ui', 'mas.scripts', 'mas.runner', 'mas.database'], scope => {
     const scripts = scope.get('mas.scripts') as ScriptManager
     const runner = scope.get('mas.runner') as Runner
-    const db = store(scope)
+    const db = databaseOf(scope)
     const sourceFor = (input: Input) => {
       const script = scripts.get(text(input, 'scriptId', '托管 ID'))
       if (!script || script.adapter !== adapter) throw new Error('未找到对应专项托管')
@@ -239,7 +245,7 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
     }
     const canonical = (content: Content) => JSON.stringify(Object.keys(content).sort().map(name => [name, content[name]]))
     async function writeSnapshot(owner: string, content: Content, force = true) {
-      const owned = db.list<Snapshot>(collection).filter(entry => entry.owner === owner).sort((a, b) => b.date.localeCompare(a.date))
+      const owned = (await db.list(collection, { where: { owner } })).sort((a, b) => b.date.localeCompare(a.date))
       if (!force && owned[0]) {
         const latest = decode(await vault.reveal(`${collection}:${owned[0].id}`, owned[0].secret))
         if (canonical(latest) === canonical(content)) return { ...owned[0], created: false }
@@ -247,8 +253,11 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
       const id = randomUUID()
       const date = new Date().toISOString()
       const secret = await vault.seal(`${collection}:${id}`, JSON.stringify(content))
-      const saved = db.put<Snapshot>(collection, { id, owner, date, count: Object.keys(content).length, secret })
-      for (const stale of owned.slice(retainedSnapshots - 1)) db.remove(collection, stale.id)
+      const saved = await db.transaction(async tx => {
+        const row = await tx.put(collection, { id, owner, date, count: Object.keys(content).length, secret })
+        for (const stale of owned.slice(retainedSnapshots - 1)) await tx.remove(collection, stale.id)
+        return row
+      })
       return { ...saved, created: true }
     }
     archivers.set(adapter, async (config, input) => {
@@ -280,7 +289,7 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
       async resolve(context) {
         if (!context.script) throw new Error('未找到对应专项托管')
         const owner = await ownerFor(await resolve(context.script.adapterConfig as Input ?? {}, { ...context.values }))
-        return db.list<Snapshot>(collection).filter(entry => entry.owner === owner && entry.count > 0).sort((a, b) => b.date.localeCompare(a.date))
+        return (await db.list(collection, { where: { owner } })).filter(entry => entry.count > 0).sort((a, b) => b.date.localeCompare(a.date))
           .map(entry => ({ value: entry.id, label: `${entry.date.replace('T', ' ').replace(/\.\d+Z$/u, ' UTC')} · ${entry.count} 项` }))
       } })
     ui(scope).scope(scope, undefined, { [`${adapter}.native.info`]: async input => {
@@ -293,7 +302,7 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
       ...(describe ? { [`${adapter}.native.preview`]: async (input: Input) => {
         const source = await sourceFor(input)
         const owner = await ownerFor(source)
-        const backup = db.get<Snapshot>(collection, text(input, 'backupId', '备份'))
+        const backup = await db.get(collection, text(input, 'backupId', '备份'))
         if (!backup || backup.owner !== owner || !backup.count) throw new Error('请选择属于当前原生配置的备份')
         const content = decode(await vault.reveal(`${collection}:${backup.id}`, backup.secret), allowedFor(source))
         const rows = [{ label: '备份时间', value: backup.date.replace('T', ' ').replace(/\.\d+Z$/u, ' UTC') as string | number },
@@ -347,7 +356,7 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
       [`${adapter}.native.restore`]: input => useSource(input, async source => {
         if (input.confirmed !== true) throw new Error('请确认覆盖所选备份中的同名配置文件')
         const owner = await ownerFor(source)
-        const backup = db.get<Snapshot>(collection, text(input, 'backupId', '备份'))
+        const backup = await db.get(collection, text(input, 'backupId', '备份'))
         if (!backup || backup.owner !== owner || !backup.count) throw new Error('该备份不属于当前原生配置目录')
         const directory = (await configDirectory(source))!
         const before = await readSource(source, directory)

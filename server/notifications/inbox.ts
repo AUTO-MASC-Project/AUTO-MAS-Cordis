@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DatabaseQuery, MasDatabase } from '../database.ts'
+import { Schema } from '../schema.ts'
 import type { ResultSection } from '../run-lifecycle.ts'
 import type { NoticeAttachment, NoticeContext, NoticeLevel } from './types.ts'
 
@@ -40,6 +41,16 @@ export type InboxEntry = {
 
 /** The stored row: context ids are copied to the top level so they can be queried. */
 type StoredEntry = InboxEntry & { scriptId?: string; accountId?: string }
+
+declare module '../database.ts' {
+  interface MasTables { 'notification-inbox': StoredEntry }
+}
+
+/** Checks the fields the inbox queries by. */
+const storedEntrySchema = Schema.object({
+  time: Schema.string(), level: Schema.string(), kind: Schema.string(), source: Schema.string(),
+  read: Schema.boolean(), failed: Schema.boolean(), scriptId: Schema.string(), accountId: Schema.string(),
+})
 
 export type InboxFilter = {
   levels?: NoticeLevel[]; source?: string; kind?: string; scriptId?: string; accountId?: string
@@ -84,11 +95,9 @@ export class NotificationInbox {
     this.directory = directory
   }
 
-  /** Declares the queryable fields. Returns a function that removes the declaration. */
-  define() {
-    return this.database.defineModel(inboxCollection, { fields: {
-      time: 'string', level: 'string', kind: 'string', source: 'string', read: 'boolean', failed: 'boolean', scriptId: 'string', accountId: 'string',
-    } })
+  /** Registers the inbox model. Resolves to a function that removes the declaration. */
+  define(): Promise<() => void> {
+    return this.database.registerModel(inboxCollection, { label: '通知', schema: storedEntrySchema })
   }
 
   /** Entry ids hold ':' and other characters that are not valid in file names, so their folder is named by a hash. */
@@ -117,11 +126,11 @@ export class NotificationInbox {
    */
   async recover(before: string) {
     const left = (delivery: Delivery) => delivery.status === 'pending' && delivery.at < before
-    const rows = await this.database.list<StoredEntry>(inboxCollection)
+    const rows = await this.database.list(inboxCollection)
     for (const row of rows) {
       if (!row.deliveries?.some(left)) continue
       await this.serial(row.id, async () => {
-        const current = await this.database.get<StoredEntry>(inboxCollection, row.id)
+        const current = await this.database.get(inboxCollection, row.id)
         if (!current) return
         const deliveries = current.deliveries.map(delivery => left(delivery) ? { ...delivery, status: 'failed' as const, error: pendingInterrupted } : delivery)
         await this.database.put(inboxCollection, { ...current, deliveries, failed: entryFailed(deliveries) })
@@ -151,14 +160,14 @@ export class NotificationInbox {
   }
 
   async get(id: string): Promise<InboxEntry | undefined> {
-    const row = await this.database.get<StoredEntry>(inboxCollection, id)
+    const row = await this.database.get(inboxCollection, id)
     return row && entry(row)
   }
 
   /** Changes one entry under its lock. `change` returns the new entry, or undefined to leave it as it is. */
   update(id: string, change: (current: InboxEntry) => InboxEntry | undefined | Promise<InboxEntry | undefined>): Promise<InboxEntry | undefined> {
     return this.serial(id, async () => {
-      const row = await this.database.get<StoredEntry>(inboxCollection, id)
+      const row = await this.database.get(inboxCollection, id)
       if (!row) return undefined
       const next = await change(entry(row))
       if (!next) return entry(row)
@@ -178,8 +187,8 @@ export class NotificationInbox {
     return result
   }
 
-  private where(filter: InboxFilter): DatabaseQuery['where'] {
-    const where: NonNullable<DatabaseQuery['where']> = {}
+  private where(filter: InboxFilter): DatabaseQuery<StoredEntry>['where'] {
+    const where: NonNullable<DatabaseQuery<StoredEntry>['where']> = {}
     if (filter.levels?.length) where.level = { in: filter.levels }
     for (const key of ['source', 'kind', 'scriptId', 'accountId'] as const) if (filter[key]) where[key] = filter[key]
     if (filter.unread) where.read = false
@@ -193,7 +202,7 @@ export class NotificationInbox {
     const offset = filter.offset ?? 0
     const limit = Math.min(filter.limit ?? 50, inboxLimit)
     const needle = filter.text?.trim().toLowerCase()
-    let rows = await this.database.list<StoredEntry>(inboxCollection, { where: this.where(filter), orderBy: { time: 'desc' } })
+    let rows = await this.database.list(inboxCollection, { where: this.where(filter), orderBy: { time: 'desc' } })
     if (needle) rows = rows.filter(row => String(row.title ?? '').toLowerCase().includes(needle) || String(row.body ?? '').toLowerCase().includes(needle))
     const page = rows.slice(offset, offset + limit)
     return { hasMore: rows.length > offset + limit, items: page.map(row => {
@@ -207,13 +216,13 @@ export class NotificationInbox {
   }
 
   async counts() {
-    const rows = await this.database.list<StoredEntry>(inboxCollection, { fields: ['read', 'failed'] })
+    const rows = await this.database.list(inboxCollection, { fields: ['read', 'failed'] })
     return { unread: rows.filter(row => !row.read).length, failed: rows.filter(row => row.failed).length }
   }
 
   /** Sources, kinds, 托管 and accounts that occur in the inbox, with the latest names seen. */
   async filters() {
-    const rows = await this.database.list<StoredEntry>(inboxCollection, { fields: ['source', 'kind', 'context'], orderBy: { time: 'desc' } })
+    const rows = await this.database.list(inboxCollection, { fields: ['source', 'kind', 'context'], orderBy: { time: 'desc' } })
     const sources = new Set<string>(), kinds = new Set<string>()
     const scripts = new Map<string, string>(), accounts = new Map<string, { name: string; scriptId?: string }>()
     for (const row of rows) {
@@ -229,7 +238,7 @@ export class NotificationInbox {
 
   async markRead(target: { ids?: string[]; all?: boolean }, read: boolean) {
     const ids = target.all
-      ? (await this.database.list<StoredEntry>(inboxCollection, { where: { read: !read }, fields: ['read'] })).map(row => row.id)
+      ? (await this.database.list(inboxCollection, { where: { read: !read }, fields: ['read'] })).map(row => row.id)
       : target.ids ?? []
     let changed = 0
     for (const id of ids) {
@@ -252,7 +261,7 @@ export class NotificationInbox {
   }
 
   async clear(scope: 'read' | 'all') {
-    const rows = await this.database.list<StoredEntry>(inboxCollection, { ...scope === 'read' ? { where: { read: true } } : {}, fields: ['read'] })
+    const rows = await this.database.list(inboxCollection, { ...scope === 'read' ? { where: { read: true } } : {}, fields: ['read'] })
     let removed = 0
     for (const row of rows) if (await this.remove(row.id)) removed++
     return removed

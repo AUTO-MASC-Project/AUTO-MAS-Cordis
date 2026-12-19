@@ -3,11 +3,12 @@
  * into the run snapshot before the adapter runs.
  */
 import type { AdapterCatalog } from './adapters.ts'
+import type { DatabaseMirror, MasDatabase } from './database.ts'
 import type { Account, Script } from './execution.ts'
 import { FieldError, fieldIssue, fieldKinds, visibleFields, type Field } from './fields.ts'
 import { checkGameClock, dateOrdinal, defaultGameClock, gameDay, ordinalDate, type GameClock, type GameDay } from './game-clock.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
-import type { Row, Store } from './storage.ts'
+import type { Row } from './storage.ts'
 import type { Input, UiRegistry } from './ui.ts'
 
 /** One slot: a sparse override of plannable fields; keys not written inherit from the layer below. */
@@ -158,15 +159,43 @@ type ResolverOptions = {
   ui?: () => Pick<UiRegistry, 'editorFor' | 'checkSourcedValues'> | undefined
 }
 
+/** The collections plans are resolved against. They are read while a run snapshot is taken, so they are kept in memory. */
+type PlanRecords = {
+  plans: DatabaseMirror<'plans'>
+  queues: DatabaseMirror<'queues'>
+  scripts: DatabaseMirror<'scripts'>
+  accounts: DatabaseMirror<'accounts'>
+}
+
 export class PlanService {
-  private readonly store: Store
+  private readonly records: PlanRecords
   private readonly adapters: AdapterCatalog
   private readonly options: ResolverOptions
 
-  constructor(store: Store, adapters: AdapterCatalog, options: ResolverOptions = {}) {
-    this.store = store
+  /** Use `PlanService.create`. */
+  private constructor(records: PlanRecords, adapters: AdapterCatalog, options: ResolverOptions) {
+    this.records = records
     this.adapters = adapters
     this.options = options
+  }
+
+  /** Keeps plans, queues, scripts and accounts in memory until `dispose`. */
+  static async create(database: MasDatabase, adapters: AdapterCatalog, options: ResolverOptions = {}): Promise<PlanService> {
+    const mirrors: Partial<PlanRecords> = {}
+    try {
+      mirrors.plans = await database.mirror('plans')
+      mirrors.queues = await database.mirror('queues')
+      mirrors.scripts = await database.mirror('scripts')
+      mirrors.accounts = await database.mirror('accounts')
+    } catch (error) {
+      for (const mirror of Object.values(mirrors)) mirror.dispose()
+      throw error
+    }
+    return new PlanService(mirrors as PlanRecords, adapters, options)
+  }
+
+  dispose() {
+    for (const mirror of Object.values(this.records)) mirror.dispose()
   }
 
   /** Plannable fields of an adapter. */
@@ -198,13 +227,15 @@ export class PlanService {
     return gameDay(this.clockFor(script), now)
   }
 
-  get(id: string) { return this.store.get<Plan>('plans', id) }
+  get(id: string): Plan | undefined { return this.records.plans.get(id) }
+
+  list(): Plan[] { return this.records.plans.list() }
 
   /** Plans a run target uses, lowest scope first. Missing plans or plans of another adapter throw. */
   private bound(script: Script): { scope: PlanScope; plan: Plan }[] {
     const found: { scope: PlanScope; plan: Plan }[] = []
     const missing = (label: string) => new NonRetryableError(`${label}引用的计划不存在，请重新选择`)
-    const queue = script.queueId ? this.store.get<Row & { name?: string; planIds?: unknown }>('queues', script.queueId) : undefined
+    const queue = script.queueId ? this.records.queues.get(script.queueId) : undefined
     if (queue && Array.isArray(queue.planIds)) {
       for (const id of queue.planIds) {
         const plan = typeof id === 'string' ? this.get(id) : undefined
@@ -215,14 +246,14 @@ export class PlanService {
         }
       }
     }
-    const row = this.store.get<Script>('scripts', script.id)
+    const row = this.records.scripts.get(script.id)
     const scriptPlanId = row ? row.planId : script.planId
     if (scriptPlanId) {
       const plan = this.get(scriptPlanId)
       if (!plan || plan.adapter !== script.adapter) throw missing(`托管「${row?.name ?? script.name}」`)
       found.push({ scope: 'script', plan })
     }
-    const account = script.accountId ? this.store.get<Account>('accounts', script.accountId) : undefined
+    const account = script.accountId ? this.records.accounts.get(script.accountId) : undefined
     if (account?.planId) {
       const plan = this.get(account.planId)
       if (!plan || plan.adapter !== script.adapter) throw missing(`账号「${account.name}」`)
@@ -333,19 +364,19 @@ export class PlanService {
 
   /** The reference script of a plan: the stored one, the first bound script, or the adapter's first script. */
   referenceScript(plan: Pick<Plan, 'adapter' | 'id' | 'referenceScriptId'>): Script | undefined {
-    const scripts = this.store.list<Script>('scripts').filter(script => script.adapter === plan.adapter)
+    const scripts = this.records.scripts.list().filter(script => script.adapter === plan.adapter)
     const own = plan.referenceScriptId ? scripts.find(script => script.id === plan.referenceScriptId) : undefined
     if (own) return own
-    const accountScript = this.store.list<Account>('accounts').find(account => account.planId === plan.id)?.scriptId
+    const accountScript = this.records.accounts.list().find(account => account.planId === plan.id)?.scriptId
     return scripts.find(script => script.planId === plan.id) ?? scripts.find(script => script.id === accountScript) ?? scripts[0]
   }
 
   /** Accounts, scripts and queues bound to a plan. */
   bindings(id: string) {
     return {
-      accounts: this.store.list<Account>('accounts').filter(account => account.planId === id),
-      scripts: this.store.list<Script>('scripts').filter(script => script.planId === id),
-      queues: this.store.list<Row & { name: string; planIds?: string[] }>('queues').filter(queue => Array.isArray(queue.planIds) && queue.planIds.includes(id)),
+      accounts: this.records.accounts.list().filter(account => account.planId === id),
+      scripts: this.records.scripts.list().filter(script => script.planId === id),
+      queues: this.records.queues.list().filter(queue => Array.isArray(queue.planIds) && queue.planIds.includes(id)),
     }
   }
 
@@ -363,7 +394,7 @@ export class PlanService {
     if (!plannable.script.length && !plannable.account.length) throw new Error(`${spec.title}没有可在计划中设置的字段`)
     const cycle = readCycle(input.cycle)
     const referenceScriptId = typeof input.referenceScriptId === 'string' && input.referenceScriptId
-      && this.store.get<Script>('scripts', input.referenceScriptId)?.adapter === adapter ? input.referenceScriptId : undefined
+      && this.records.scripts.get(input.referenceScriptId)?.adapter === adapter ? input.referenceScriptId : undefined
     const reference = this.referenceScript({ adapter, id: existing?.id ?? '', referenceScriptId })
     const today = gameDay(this.adapterClock(adapter, reference), now)
     const slot = async (value: unknown, label: string, previous: PlanSlot | undefined): Promise<PlanSlot | undefined> => {

@@ -11,8 +11,8 @@ import { accountActive, runPolicy } from './run-policy.ts'
 import type { GameDay } from './game-clock.ts'
 import type { PlanTrace } from './plans.ts'
 import { runUserScript } from './user-scripts.ts'
-import type { MasDatabase, ModelReference } from './database.ts'
-import type { Store, Row, RunStorageQueries } from './storage.ts'
+import type { MasDatabase } from './database.ts'
+import type { Row, RunStorageQueries } from './storage.ts'
 import { runPhases, type PreparedTargets, type RunOptions, type RunResult, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
 import type { TargetPlan } from './targets.ts'
 import type { WorkflowContext } from './workflow-model.ts'
@@ -127,21 +127,16 @@ export type Account = Row & { name: string; loginAccount?: string; scriptId: str
   /** Counter state kept by the host: day key, successful runs that day, last verdict and time. */
   proxyDay?: string; proxyCount?: number; lastStatus?: string; lastRunAt?: string }
 
-export const accountPlanReference: ModelReference = {
-  path: 'planId', target: 'plans', sourceLabel: '账号', targetLabel: '计划',
-}
+/** Where the platform of a game profile is read; a mirror of `games` fits. */
+export type GameLookup = { get(id: string): { platform?: string } | undefined }
 
-export const scriptPlanReference: ModelReference = {
-  path: 'planId', target: 'plans', sourceLabel: '托管', targetLabel: '计划',
-}
-
-export function forAccount(store: Store, script: Script, account: Account): Script {
+export function forAccount(games: GameLookup, script: Script, account: Account): Script {
   if (account.scriptId !== script.id || account.enabled === false) throw new Error('账号已停用或不属于此托管')
   if (!accountActive(account)) throw new Error(`账号「${account.name}」的剩余天数已用完`)
   return { ...script, name: `${script.name} · ${account.name}`, accountId: account.id, accountConfig: account.accountConfig, loginAccount: account.loginAccount,
     userScriptBefore: account.scriptBefore, userScriptAfter: account.scriptAfter,
     args: [...script.args ?? [], ...account.args ?? []],
-    ...accountTarget(script, account, id => store.get<Row & { platform?: string }>('games', id)?.platform) }
+    ...accountTarget(script, account, id => games.get(id)?.platform) }
 }
 
 type TargetSelection = { emulatorId?: string; emulatorInstance?: string; gameId?: string }
@@ -161,10 +156,11 @@ export function accountTarget(script: TargetSelection, account: TargetSelection,
   return result
 }
 
-export function targetsFor(store: Store, script: Script): Script[] {
-  const accounts = store.list<Account>('accounts').filter(account => account.scriptId === script.id)
-  if (!accounts.length) return [script]
-  return accounts.filter(accountActive).map(account => forAccount(store, script, account))
+/** The run targets of a script: one per active account, or the script itself when it has no accounts. `accounts` may hold other scripts' accounts. */
+export function targetsFor(accounts: readonly Account[], games: GameLookup, script: Script): Script[] {
+  const own = accounts.filter(account => account.scriptId === script.id)
+  if (!own.length) return [script]
+  return own.filter(accountActive).map(account => forAccount(games, script, account))
 }
 
 export function stopProcess(child: ChildProcess): void {
@@ -234,24 +230,22 @@ export class Runner {
   private startPauses = new Set<symbol>()
   private owners = new Map<string, { execute: Adapter; owner: symbol }>()
 
-  private store: Store
+  private readonly database: MasDatabase
+  private readonly history: RunStorageQueries
   private changed: () => void
   private finished: (run: Run) => void
   private options: { logLineLimit?: number; defaultTimeoutSeconds?: number }
   private readonly lifecycle: RunnerLifecycle
-  private readonly persistence?: { database: MasDatabase; history: RunStorageQueries }
 
-  constructor(store: Store, changed: () => void, finished: (run: Run) => void = () => {}, options: { logLineLimit?: number; defaultTimeoutSeconds?: number } = {},
-    lifecycle: RunnerLifecycle = {}, persistence?: { database: MasDatabase; history: RunStorageQueries }) {
-    this.store = store
+  /** Call `recoverInterrupted` once before the first start, so runs left `running` by an earlier process are closed. */
+  constructor(database: MasDatabase, history: RunStorageQueries, changed: () => void, finished: (run: Run) => void = () => {},
+    options: { logLineLimit?: number; defaultTimeoutSeconds?: number } = {}, lifecycle: RunnerLifecycle = {}) {
+    this.database = database
+    this.history = history
     this.changed = changed
     this.finished = finished
     this.options = options
     this.lifecycle = lifecycle
-    this.persistence = persistence
-    if (!persistence) for (const run of this.store.list<Run>('runs').filter(run => run.status === 'running')) {
-      this.store.put('runs', this.interrupted(run, this.store.get<Script>('scripts', run.scriptId)))
-    }
   }
 
   private interrupted(run: Run, script?: Script): Run {
@@ -278,11 +272,9 @@ export class Runner {
   }
 
   async recoverInterrupted() {
-    if (!this.persistence) return
-    const { database } = this.persistence
-    await database.transaction(async tx => {
-      const runs = await tx.list<Run>('runs', { where: { status: 'running' } })
-      for (const run of runs) await tx.put('runs', this.interrupted(run, await tx.get<Script>('scripts', run.scriptId)))
+    await this.database.transaction(async tx => {
+      const runs = await tx.list('runs', { where: { status: 'running' } })
+      for (const run of runs) await tx.put('runs', this.interrupted(run, await tx.get('scripts', run.scriptId)))
     })
   }
 
@@ -316,20 +308,16 @@ export class Runner {
     }
   }
 
-  start(input: Script): { run: Run; done: Promise<Run> } {
-    const { run, done } = this.startRun(input)
-    return { run, done }
-  }
-
+  /** Starts a run once its record is saved. `mayStart` is asked again after saving; a false answer removes the record. */
   async startAsync(input: Script, mayStart?: () => boolean): Promise<{ run: Run; done: Promise<Run> }> {
     if (mayStart && !mayStart()) throw new Error('运行请求已失效')
-    if (!this.persistence) return this.start(input)
-    const { run, done, ready } = this.startRun(input, this.persistence.database, mayStart)
+    const { run, done, ready } = this.startRun(input, mayStart)
     await ready
     return { run, done }
   }
 
-  private startRun(input: Script, database?: MasDatabase, mayStart?: () => boolean) {
+  private startRun(input: Script, mayStart?: () => boolean) {
+    const database = this.database
     if (!this.accepting) throw new Error('执行服务正在退出')
     if (this.hold) throw new Error('调度已锁定，请先取消暂停并等待任务收尾')
     if (this.startsPaused) throw new Error('插件正在热重载，请稍后启动任务')
@@ -346,7 +334,6 @@ export class Runner {
     if (keys.some(key => this.conflict(key))) throw new ResourceBusyError()
     const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, accountId: script.accountId, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
       workflow: script.workflow && Object.freeze(script.workflow), executionTarget: script.executionTarget, ...script.queueId ? { queueId: script.queueId } : {} }
-    if (!database) this.store.put('runs', run)
     keys.forEach(key => this.claimed.add(key))
     const claimAdb = (address: string, serverPort?: number) => {
       const key = serverPort && serverPort !== 5037 ? `adb:${serverPort}:${address.trim().toLowerCase()}` : `adb:${address.trim().toLowerCase()}`
@@ -364,7 +351,7 @@ export class Runner {
       this.active.delete(run.id)
       if (this.hold?.state.runId === run.id) { this.hold = undefined; this.changed() }
     }
-    const ready = database ? database.put('runs', run).then(async () => {
+    const ready = database.put('runs', run).then(async () => {
       try {
         if (mayStart && !mayStart()) throw new Error('运行请求已失效')
       } catch (error) {
@@ -372,30 +359,28 @@ export class Runner {
         throw error
       }
       this.changed()
-    }) : Promise.resolve()
+    })
     const done = ready.then(async () => {
       const timeout = setTimeout(() => controller.abort(new Error('运行超时')), (script.timeoutSeconds ?? this.defaultTimeout()) * 1000)
       try {
-        await this.execute(run, script, adapter, controller.signal, claimAdb, database)
+        await this.execute(run, script, adapter, controller.signal, claimAdb)
       } finally {
         clearTimeout(timeout)
         run.finished = new Date().toISOString()
-        if (database) await database.put('runs', run)
-        else this.store.put('runs', run)
+        await database.put('runs', run)
         release()
         this.changed()
         try { this.finished(run) } catch (error) { console.error('运行结束事件处理失败', error) }
       }
       return run
     }).finally(release)
-    if (database) void done.catch(error => console.error('运行记录保存失败', error))
+    void done.catch(error => console.error('运行记录保存失败', error))
     this.active.set(run.id, { controller, done, snapshot: run })
-    if (!database) this.changed()
     return { run, done, ready }
   }
 
-  private async execute(run: Run, original: Script, adapter: Adapter, signal: AbortSignal, claimAdb: TargetRunOptions['claimAdb'],
-    database?: MasDatabase) {
+  private async execute(run: Run, original: Script, adapter: Adapter, signal: AbortSignal, claimAdb: TargetRunOptions['claimAdb']) {
+    const database = this.database
     const stages = run.stages!
     let writing = Promise.resolve()
     const log: RunOptions['log'] = line => {
@@ -415,16 +400,11 @@ export class Runner {
         this.changed()
         try { this.lifecycle.stage?.(event) } catch (error) { log(`运行事件处理失败: ${String(error)}`) }
       }
-      if (database) {
-        const snapshot = structuredClone(run)
-        writing = writing.then(async () => {
-          await database.put('runs', snapshot)
-          announce()
-        }).catch(error => console.error('运行阶段保存失败', error))
-      } else {
-        this.store.put('runs', run)
+      const snapshot = structuredClone(run)
+      writing = writing.then(async () => {
+        await database.put('runs', snapshot)
         announce()
-      }
+      }).catch(error => console.error('运行阶段保存失败', error))
     }
     const options: RunOptions = { signal, log, report }
     let targets: PreparedTargets | undefined
@@ -600,24 +580,18 @@ export class Runner {
     return run && parse ? restoreTaskProgress(run, parse) : run
   }
 
-  get(id: string): Run | undefined { return this.active.get(id)?.snapshot ?? this.withTaskHistory(this.store.get<Run>('runs', id)) }
+  /** A run of this process that has not finished yet. Finished and earlier runs are read with `getAsync`. */
+  activeRun(id: string): Run | undefined { return this.active.get(id)?.snapshot }
+
+  /** Runs of this process that have not finished yet. */
+  activeRuns(): Run[] { return [...this.active.values()].map(task => task.snapshot) }
 
   async getAsync(id: string): Promise<Run | undefined> {
-    if (!this.persistence) return this.get(id)
-    return this.active.get(id)?.snapshot ?? this.withTaskHistory(await this.persistence.database.get<Run>('runs', id))
-  }
-
-  list(): Run[] {
-    return this.store.recentRuns<Run>().map(run => this.active.get(run.id)?.snapshot ?? run)
-  }
-
-  summary() {
-    return this.list().map(({ logs, stages, output, result, ...summary }) => summary)
+    return this.active.get(id)?.snapshot ?? this.withTaskHistory(await this.database.get('runs', id))
   }
 
   async listAsync(): Promise<Run[]> {
-    if (!this.persistence) return this.list()
-    const runs = await this.persistence.history.recentRuns() as Run[]
+    const runs = await this.history.recentRuns() as Run[]
     return runs.map(run => this.active.get(run.id)?.snapshot ?? run)
   }
 

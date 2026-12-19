@@ -2,12 +2,13 @@ import type { Context } from 'cordis'
 import type { AccessPrincipal, AccessRequirement, AccessService } from './access.ts'
 import type { AdapterCatalog } from './adapters.ts'
 import type { Run, Runner, Script } from './execution.ts'
+import { database as getDatabase } from './features.ts'
 import { restoreRunAccountIds } from './hosted-run-history.ts'
 import { manualScriptQueue, startManualRun } from './manual-run.ts'
 import { runStageLabels, runStageStatusLabels } from './run-lifecycle.ts'
 import type { Scheduler } from './scheduler.ts'
 import type { ScriptManager } from './script-manager.ts'
-import type { Store } from './storage.ts'
+import type { RunStorageQueries } from './storage.ts'
 import { hostedHistoryTable, registerSharedHostedPages } from './shared-hosted-pages.ts'
 import type { Component, Field, Input, Page, UiRegistry } from './ui.ts'
 
@@ -44,24 +45,25 @@ function configMetrics(fields: Field[], values: Input, allowed?: readonly string
   })
 }
 
-export function registerHostedAccess(ctx: Context) {
+export async function registerHostedAccess(ctx: Context, runHistory: RunStorageQueries) {
   const ui = ctx.get('mas.ui') as UiRegistry
-  const store = ctx.get('mas.storage-core') as Store
+  const database = getDatabase(ctx)
   const scripts = ctx.get('mas.scripts') as ScriptManager
   const access = ctx.get('mas.access') as AccessService
-  restoreRunAccountIds(store)
+  await restoreRunAccountIds(database)
   const adapters = () => ctx.get('mas.adapters') as AdapterCatalog | undefined
-  const getRun = (id: string) => (ctx.get('mas.runner') as Runner | undefined)?.get(id) ?? store.get<Run>('runs', id)
+  const getRun = async (id: string) => {
+    const runner = ctx.get('mas.runner') as Runner | undefined
+    return runner ? runner.getAsync(id) : database.get('runs', id)
+  }
   const allowedScripts = (actor?: AccessPrincipal, capability: HostedCapability = 'accounts.read') =>
     scripts.list().filter(script => access.allows(actor, { capability, scriptId: script.id }))
   const allowedAccounts = (actor?: AccessPrincipal, scriptId?: string, capability: HostedCapability = 'accounts.read') =>
     scripts.listAccounts(scriptId).filter(account => access.allows(actor, { capability, scriptId: account.scriptId, accountId: account.id }))
   const runRule = (run?: Run) => run && requirement(run, 'history.read', true)
-  const forRun = (id: unknown) => {
-    const run = typeof id === 'string' && scriptIdPattern.test(id) ? getRun(id) : undefined
-    return runRule(run)
-  }
-  const runRequirement = (input: Input) => forRun(input.id)
+  // Stored runs are read asynchronously, so the guard only checks the capability; requireRun checks the run's script and account.
+  const runRequirement = (input: Input): AccessRequirement | undefined =>
+    typeof input.id === 'string' && scriptIdPattern.test(input.id) ? { capability: 'history.read' } : undefined
   const scheduler = () => {
     const engine = ctx.get('mas.scheduler') as Scheduler | undefined
     return engine?.supportsGuardedManualStart && typeof engine.idleForManualStart === 'function' ? engine : undefined
@@ -78,19 +80,19 @@ export function registerHostedAccess(ctx: Context) {
     return script
   }
 
-  function requireRun(input: Input, actor?: AccessPrincipal): Run {
-    const run = typeof input.id === 'string' && scriptIdPattern.test(input.id) ? getRun(input.id) : undefined
+  async function requireRun(input: Input, actor?: AccessPrincipal): Promise<Run> {
+    const run = typeof input.id === 'string' && scriptIdPattern.test(input.id) ? await getRun(input.id) : undefined
     const rule = runRule(run)
     if (!run || !rule || !access.allows(actor, rule)) throw new Error('无法访问此运行记录')
     return run
   }
 
-  function history(actor: AccessPrincipal | undefined, scriptId: string, accountId?: string, active = false) {
+  async function history(actor: AccessPrincipal | undefined, scriptId: string, accountId?: string, active = false) {
     const accounts = allowedAccounts(actor, scriptId, 'history.read').filter(account => !accountId || account.id === accountId)
     if (!accounts.length) return []
     const ids = new Set(accounts.map(account => account.id))
-    return store.runHistory<Run>({ scriptId, accountIds: [...ids], status: active ? 'running' : undefined, limit: 200, offset: 0 })
-      .filter(run => run.scriptId === scriptId && run.accountId && ids.has(run.accountId)).map(runSummary)
+    const rows = await runHistory.runHistory({ scriptId, accountIds: [...ids], status: active ? 'running' : undefined, limit: 200, offset: 0 }) as Run[]
+    return rows.filter(run => run.scriptId === scriptId && run.accountId && ids.has(run.accountId)).map(runSummary)
   }
 
   const page: Page = { id: 'my-hosted', path: root, title: '我的托管', icon: 'scripts', components: [{
@@ -104,28 +106,32 @@ export function registerHostedAccess(ctx: Context) {
       id: script.id, name: script.name, adapter: adapters()?.get(script.adapter)?.title ?? script.adapter,
       availability: script.enabled === false ? '已停用' : '已启用',
     })),
-    'hosted-access.config': (input, actor) => {
+    'hosted-access.config': async (input, actor) => {
       const script = requireScript(input, actor)
       const spec = adapters()?.get(script.adapter)
-      const nameOf = (collection: string, id?: string) => id ? store.get(collection, id)?.name : undefined
+      const nameOf = async (collection: 'emulators' | 'games' | 'plans', id?: string) => id ? (await database.get(collection, id))?.name : undefined
       const config = script.adapterConfig && typeof script.adapterConfig === 'object' ? { ...script, ...script.adapterConfig } : script
+      const [emulator, game, plan] = await Promise.all([nameOf('emulators', script.emulatorId), nameOf('games', script.gameId), nameOf('plans', script.planId)])
       return [
         { label: '专项类型', value: spec?.title ?? script.adapter },
         { label: '调度状态', value: script.enabled === false ? '已停用' : '已启用' },
         { label: '执行超时（秒）', value: script.timeoutSeconds ?? '默认值' },
         { label: '执行环境', value: script.executionTarget === 'desktop-session' ? '桌面分身' : '当前主机' },
-        ...(script.emulatorId ? [{ label: '关联模拟器', value: nameOf('emulators', script.emulatorId) ?? '不可用' }] : []),
-        ...(script.gameId ? [{ label: '关联游戏', value: nameOf('games', script.gameId) ?? '不可用' }] : []),
-        ...(script.planId ? [{ label: '计划表', value: nameOf('plans', script.planId) ?? '不可用' }] : []),
+        ...(script.emulatorId ? [{ label: '关联模拟器', value: emulator ?? '不可用' }] : []),
+        ...(script.gameId ? [{ label: '关联游戏', value: game ?? '不可用' }] : []),
+        ...(script.planId ? [{ label: '计划表', value: plan ?? '不可用' }] : []),
         ...configMetrics(spec?.scriptFields ?? [], config, spec?.hostedScriptFields),
       ]
     },
-    'hosted-access.accounts': (input, actor) => {
+    'hosted-access.accounts': async (input, actor) => {
       const script = requireScript(input, actor)
       const fields = hasBusinessEditor ? scripts.hostedAccountFields(script) : []
-      return allowedAccounts(actor, script.id).filter(account => !input.accountId || account.id === input.accountId).map(account => ({
+      const accounts = allowedAccounts(actor, script.id).filter(account => !input.accountId || account.id === input.accountId)
+      const planIds = [...new Set(accounts.flatMap(account => account.planId ? [account.planId] : []))]
+      const plans = new Map((await Promise.all(planIds.map(id => database.get('plans', id)))).flatMap(plan => plan ? [[plan.id, plan.name]] : []))
+      return accounts.map(account => ({
         id: account.id, name: account.name, enabled: account.enabled === false ? '已停用' : '已启用',
-        plan: account.planId ? store.get('plans', account.planId)?.name : undefined,
+        plan: account.planId ? plans.get(account.planId) : undefined,
         config: account.accountConfig && typeof account.accountConfig === 'object'
           ? configMetrics(fields, account.accountConfig as Input, fields.map(field => field.key))
             .map(({ label, value }) => `${label}：${value}`).join(' · ') : undefined,
@@ -135,12 +141,12 @@ export function registerHostedAccess(ctx: Context) {
       const script = requireScript(input, actor, 'history.read')
       return history(actor, script.id, input.accountId as string | undefined)
     },
-    'hosted-access.all-history': (input, actor) => allowedScripts(actor, 'history.read')
-      .flatMap(script => history(actor, script.id, undefined, input.active === true))
+    'hosted-access.all-history': async (input, actor) => (await Promise.all(allowedScripts(actor, 'history.read')
+      .map(script => history(actor, script.id, undefined, input.active === true)))).flat()
       .sort((a, b) => b.started.localeCompare(a.started)).slice(0, 200),
-    'hosted-access.run-info': (input, actor) => [runSummary(requireRun(input, actor))],
-    'hosted-access.run-logs': (input, actor) => requireRun(input, actor).logs ?? [],
-    'hosted-access.run-timeline': (input, actor) => requireRun(input, actor).stages?.map(({ sequence, stage, taskLabel, status, at, progress }) =>
+    'hosted-access.run-info': async (input, actor) => [runSummary(await requireRun(input, actor))],
+    'hosted-access.run-logs': async (input, actor) => (await requireRun(input, actor)).logs ?? [],
+    'hosted-access.run-timeline': async (input, actor) => (await requireRun(input, actor)).stages?.map(({ sequence, stage, taskLabel, status, at, progress }) =>
       ({ sequence, stage: taskLabel ?? runStageLabels[stage], status: runStageStatusLabels[status], at,
         ...progress ? { progress: progress.total === undefined ? String(progress.current) : `${progress.current}/${progress.total}` } : {} })) ?? [],
   }, {
@@ -228,5 +234,5 @@ export function registerHostedAccess(ctx: Context) {
     const scriptId = detailPattern.exec(path)?.[1] ?? scriptPath.exec(path)?.[1]
     return scriptId ? { capability: 'accounts.read', scriptId } : undefined
   } })
-  if (typeof ui.sharedPage === 'function') registerSharedHostedPages(ctx, ui, store, allowedScripts, allowedAccounts)
+  if (typeof ui.sharedPage === 'function') registerSharedHostedPages(ctx, ui, database, allowedScripts, allowedAccounts)
 }

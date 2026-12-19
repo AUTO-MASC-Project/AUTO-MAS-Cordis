@@ -17,7 +17,8 @@ type QueueConfig = {
   scriptBefore: string
   scriptAfter: string
   extensionFields: ExtensionField[]
-  extensions: Record<string, string | number | boolean>
+  /** Values by plugin and then field key; every plugin of `extensionFields` has an entry. */
+  extensions: Record<string, Record<string, string | number | boolean>>
   desktopEnabled: boolean
   items: QueueItem[]
   triggers: {
@@ -34,21 +35,31 @@ type QueueConfig = {
   plans: { id: string; name: string; adapter: string }[]
 }
 type Option = { label: string; value: string }
-type ExtensionField = Field & { kind?: 'text' | 'number' | 'boolean' | 'select' }
+/** `plugin` names the namespace that holds the value: `extensions[plugin][key]`. */
+type ExtensionField = Field & { kind?: 'text' | 'number' | 'boolean' | 'select'; plugin: string }
 
+/** Each plugin's fields form their own form: visibility and issues only look at that plugin's values. */
+const extensionPlugins = computed(() => {
+  const plugins = new Map<string, ExtensionField[]>()
+  for (const field of draft.value?.extensionFields ?? []) plugins.set(field.plugin, [...plugins.get(field.plugin) ?? [], field])
+  return [...plugins]
+})
+const extensionValues = (plugin: string) => draft.value?.extensions[plugin] ?? {}
 const extensionGroups = computed(() => {
-  const config = draft.value
   const groups = new Map<string, ExtensionField[]>()
-  for (const field of visibleFields(config?.extensionFields ?? [], config?.extensions ?? {}) as ExtensionField[]) {
-    const name = field.section ?? '扩展设置'
-    groups.set(name, [...groups.get(name) ?? [], field])
+  for (const [plugin, fields] of extensionPlugins.value) {
+    for (const field of visibleFields(fields, extensionValues(plugin)) as ExtensionField[]) {
+      const name = field.section ?? '扩展设置'
+      groups.set(name, [...groups.get(name) ?? [], field])
+    }
   }
   return [...groups]
 })
+const extensionKey = (plugin: string, key: string) => `${plugin}\u0000${key}`
 // Required and constraint issues of the visible extension fields, checked the same way the server does.
-const extensionIssues = computed(() => new Map(formIssues(draft.value?.extensionFields ?? [], draft.value?.extensions ?? {})
-  .map(issue => [issue.key, issue.message])))
-const extensionIssue = (field: ExtensionField) => extensionIssues.value.get(field.key)
+const extensionIssues = computed(() => new Map(extensionPlugins.value.flatMap(([plugin, fields]) => formIssues(fields, extensionValues(plugin))
+  .map(issue => [extensionKey(plugin, issue.key), issue.message] as const))))
+const extensionIssue = (field: ExtensionField) => extensionIssues.value.get(extensionKey(field.plugin, field.key))
 const extensionsValid = computed(() => !extensionIssues.value.size)
 
 const props = defineProps<{ page: Page; refresh: number }>()
@@ -94,6 +105,7 @@ watch([id, () => props.refresh], async ([queueId], _, onCleanup) => {
       // The saved snapshot is kept separate so background refreshes cannot replace the draft.
       const editable: QueueConfig = JSON.parse(JSON.stringify(config))
       if (!editable.items.length) editable.items.push(newItem())
+      for (const field of editable.extensionFields) editable.extensions[field.plugin] ??= {}
       draft.value = editable
       loadedId = queueId
     }
@@ -341,17 +353,17 @@ async function deleteQueue() {
       </fieldset>
       <fieldset v-for="[group, fields] in extensionGroups" :key="group" class="queue-fieldset">
         <legend>{{ group }}</legend>
-        <template v-for="field in fields" :key="field.key">
+        <template v-for="field in fields" :key="extensionKey(field.plugin, field.key)">
           <label v-if="field.kind === 'boolean'" class="queue-enabled">
-            <input v-model="draft.extensions[field.key]" type="checkbox" /> {{ field.label }}
+            <input v-model="draft.extensions[field.plugin][field.key]" type="checkbox" /> {{ field.label }}
           </label>
           <label v-else class="queue-field">
             <span>{{ field.label }}</span>
-            <el-select v-if="field.kind === 'select'" v-model="draft.extensions[field.key]" :aria-label="field.label">
+            <el-select v-if="field.kind === 'select'" v-model="draft.extensions[field.plugin][field.key]" :aria-label="field.label">
               <el-option v-for="option in field.options" :key="String(option.value)" :label="option.label" :value="option.value" />
             </el-select>
-            <el-input-number v-else-if="field.kind === 'number'" v-model="draft.extensions[field.key] as number" :min="field.min" :max="field.max" :step="field.step" />
-            <el-input v-else v-model="draft.extensions[field.key] as string" :maxlength="field.maxLength" />
+            <el-input-number v-else-if="field.kind === 'number'" v-model="draft.extensions[field.plugin][field.key] as number" :min="field.min" :max="field.max" :step="field.step" />
+            <el-input v-else v-model="draft.extensions[field.plugin][field.key] as string" :maxlength="field.maxLength" />
           </label>
           <span v-if="extensionIssue(field)" class="queue-error" role="alert">{{ extensionIssue(field) }}</span>
           <span v-if="field.hint" class="queue-hint">{{ field.hint }}</span>

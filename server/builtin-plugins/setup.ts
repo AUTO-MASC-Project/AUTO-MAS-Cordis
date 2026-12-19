@@ -1,5 +1,5 @@
 import type { Context } from 'cordis'
-import { store, text, ui, type Feature } from '../features.ts'
+import { database, text, ui, type Feature } from '../features.ts'
 import { Schema } from '../schema.ts'
 import { SetupFlow, type SetupHost } from '../setup-flow.ts'
 import type { Input } from '../ui.ts'
@@ -14,7 +14,7 @@ const Config = Schema.object({ initialized: Schema.boolean().default(false).desc
 
 export default function createFeature(): Feature {
   return { id: 'setup', name: '初始化', description: '首次启动时配置组件、界面和旧数据导入', component: {
-    Config, inject: ['mas.setup-host', 'mas.storage-core', 'mas.theme', 'mas.ui'], apply(ctx: Context, config: ReturnType<typeof Config>) {
+    Config, inject: ['mas.setup-host', 'mas.database', 'mas.theme', 'mas.ui'], async apply(ctx: Context, config: ReturnType<typeof Config>) {
       if (config.initialized) return
       const host = ctx.get('mas.setup-host')!
       const installation = host.installation
@@ -25,8 +25,8 @@ export default function createFeature(): Feature {
         if (!handle) throw new Error('数据管理插件未启用，可在初始化完成后再导入旧 MAS 配置')
         return handle(input)
       }
-      const flow = new SetupFlow({ store: store(ctx), agreement: host.agreement, installation, finish: () => host.finish(),
-        setAppearance: input => { theme.select(input) }, migrationPreview: input => migration('migration.preview', input),
+      const flow = await SetupFlow.load({ database: database(ctx), agreement: host.agreement, installation, finish: () => host.finish(),
+        setAppearance: async input => { await theme.select(input) }, migrationPreview: input => migration('migration.preview', input),
         migrationImport: input => migration('migration.import', input) })
       registry.scope(ctx, { id: 'setup', title: '初始化', path: '/setup', nav: false, view: 'builtin:setup', components: [] }, {
         'setup.flow': () => flow.status(),

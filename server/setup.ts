@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fetchPluginTarball } from './market.ts'
 import { releaseCollection, selectedRelease, stageBuiltinArchive, type PackageRelease, type ReleaseSelection } from './plugin-releases.ts'
 import { parseSetupProfile, type SetupLockEntry, type SetupProfileEntry } from './setup-profile.ts'
-import type { Row, Store } from './storage.ts'
+import type { DatabaseTransaction, MasDatabase, Row } from './database.ts'
 
 export type { SetupLockEntry } from './setup-profile.ts'
 
@@ -28,11 +28,17 @@ export type SetupStatus = {
   prompt: boolean; registry?: string; items: SetupStatusItem[]; error?: string; restartRequired: boolean
 }
 
+/** Initialization state: `setup` (installation status), `wizard` (completed steps) and `rerun` (wizard requested again). */
+declare module './database.ts' {
+  interface MasTables { initialization: Row }
+}
+
 type SetupOptions = {
-  store: Store; dataDir: string; defaultYaml: string; lock: readonly SetupLockEntry[]; fresh: boolean; reinitializing?: boolean
+  database: MasDatabase; dataDir: string; defaultYaml: string; lock: readonly SetupLockEntry[]; fresh: boolean; reinitializing?: boolean
   inspect(id: string): SetupInstalled | undefined
   enableKey?(id: string): string
-  prepareConfig?(id: string, draft: unknown, release?: PackageRelease): Promise<() => void>
+  /** Validates a configuration and returns its write, which runs in the transaction that commits the installation. */
+  prepareConfig?(id: string, draft: unknown, release?: PackageRelease): Promise<(tx: DatabaseTransaction) => Promise<void>>
   publish(): void
   request?: typeof fetch
 }
@@ -61,15 +67,23 @@ export class SetupCoordinator {
   private archivePins = new Map<string, string>()
   private closed = false
 
-  constructor(options: SetupOptions) {
-    this.options = options
-    const stored = options.store.get<Row & SetupStatus>(collection, marker)
+  /** Reads and saves the stored status, marking an interrupted installation as failed. */
+  static async create(options: SetupOptions) {
+    const stored = await options.database.get(collection, marker) as (Row & SetupStatus) | undefined
     const { id: _, ...prior } = stored ?? { id: marker, phase: 'idle' as const, prompt: options.fresh, items: [], restartRequired: false }
     if (options.fresh && prior.phase === 'idle') prior.prompt = true
-    this.current = interrupted.has(prior.phase)
+    const current: SetupStatus = interrupted.has(prior.phase)
       ? { ...prior, phase: 'failed', error: '上一次初始化被中断，请重新安装。' }
       : prior
-    this.saveStatus(this.current)
+    const coordinator = new SetupCoordinator(options, current)
+    await coordinator.saveStatus(current)
+    return coordinator
+  }
+
+  /** Prefer `SetupCoordinator.create`, which restores the saved status. */
+  constructor(options: SetupOptions, current: SetupStatus) {
+    this.options = options
+    this.current = current
   }
 
   get busy() { return this.operation !== undefined }
@@ -90,7 +104,7 @@ export class SetupCoordinator {
     return structuredClone(preview)
   }
 
-  apply(previewId: string, selectedIds?: unknown): SetupStatus {
+  async apply(previewId: string, selectedIds?: unknown): Promise<SetupStatus> {
     if (this.closed || this.busy) throw new Error('初始化正在运行')
     if (this.current.restartRequired) throw new Error('请先重启后端以应用上一批初始化')
     const pending = this.planned
@@ -111,13 +125,15 @@ export class SetupCoordinator {
     this.controller = controller
     const start = { ...this.current, phase: 'downloading' as const, registry: plan.preview.registry,
       items: plan.preview.items.map(item => ({ ...item, state: 'waiting' as const })), error: undefined, restartRequired: false }
-    this.saveStatus(start)
-    this.operation = Promise.resolve().then(() => this.install(plan, controller.signal)).finally(() => {
+    const prior = this.current
+    const started = this.saveStatus(start)
+    this.operation = started.then(() => this.install(plan, controller.signal), () => { this.current = prior }).finally(() => {
       this.controller = undefined
       this.operation = undefined
       this.options.publish()
     })
     this.options.publish()
+    await started
     return this.status()
   }
 
@@ -127,9 +143,9 @@ export class SetupCoordinator {
     return this.status()
   }
 
-  reconcile() {
+  async reconcile() {
     if (this.current.phase !== 'pending-restart') return
-    this.saveStatus(this.actualStatus())
+    await this.saveStatus(this.actualStatus())
     this.options.publish()
   }
 
@@ -140,18 +156,20 @@ export class SetupCoordinator {
     await this.operation
   }
 
-  private saveStatus(status: SetupStatus) {
-    this.options.store.put(collection, { id: marker, ...status })
+  /** Takes effect in memory at once; the returned promise settles when the status is stored. */
+  private async saveStatus(status: SetupStatus) {
     this.current = status
+    await this.options.database.put(collection, { id: marker, ...status })
   }
 
-  private updateStatus(patch: Partial<SetupStatus>) {
-    this.saveStatus({ ...this.current, ...patch })
+  private async updateStatus(patch: Partial<SetupStatus>) {
+    const saved = this.saveStatus({ ...this.current, ...patch })
     this.options.publish()
+    await saved
   }
 
   private markItem(id: string, state: SetupStatusItem['state'], message?: string) {
-    this.updateStatus({ items: this.current.items.map(item => item.id === id ? { ...item, state, message } : item) })
+    return this.updateStatus({ items: this.current.items.map(item => item.id === id ? { ...item, state, message } : item) })
   }
 
   private clearPreview() {
@@ -251,7 +269,7 @@ export class SetupCoordinator {
   private async install(plan: Plan, signal: AbortSignal) {
     const archives: Pick<CachedArchive, 'key' | 'path'>[] = []
     const staged = new Map<string, PackageRelease & { key: string }>()
-    const configWrites: (() => void)[] = []
+    const configWrites: ((tx: DatabaseTransaction) => Promise<void>)[] = []
     let focus: string | undefined
     let preparingConfig = false
     try {
@@ -259,7 +277,7 @@ export class SetupCoordinator {
         signal.throwIfAborted()
         focus = entry.item.id
         if (entry.item.action === 'download') {
-          this.markItem(focus, 'downloading')
+          await this.markItem(focus, 'downloading')
           const archive = await this.archive(entry.input, plan.preview.registry, signal)
           const { key, release } = await stageBuiltinArchive(this.options.dataDir, focus, entry.item.version, archive.body,
             { name: entry.item.name, signal })
@@ -267,19 +285,19 @@ export class SetupCoordinator {
           await this.rememberArchive(archive, signal)
           archives.push({ key: archive.key, path: archive.path })
         } else if (entry.pending) {
-          const selected = this.options.store.get<ReleaseSelection>(releaseCollection, focus)
+          const selected = await this.options.database.get(releaseCollection, focus)
           if (selected?.version !== entry.item.version) throw new Error('插件待生效版本已变化，请重新读取安装清单')
           selectedRelease(this.options.dataDir, selected)
         }
-        this.markItem(focus, 'staged')
+        await this.markItem(focus, 'staged')
       }
-      this.updateStatus({ phase: 'validating' })
+      await this.updateStatus({ phase: 'validating' })
       for (const entry of plan.entries) {
         signal.throwIfAborted()
         if (entry.item.config !== 'import') continue
         focus = entry.item.id
         preparingConfig = true
-        const selected = this.options.store.get<ReleaseSelection>(releaseCollection, focus)
+        const selected = await this.options.database.get(releaseCollection, focus)
         const release = staged.get(focus) ?? (selected?.version === entry.item.version ? selectedRelease(this.options.dataDir, selected) : undefined)
         configWrites.push(await this.options.prepareConfig!(focus, entry.input.config, release))
         preparingConfig = false
@@ -287,22 +305,22 @@ export class SetupCoordinator {
       signal.throwIfAborted()
       focus = undefined
       this.assertPlanCurrent(plan.entries)
-      this.updateStatus({ phase: 'committing' })
+      await this.updateStatus({ phase: 'committing' })
       const restartRequired = !!(staged.size || configWrites.length || plan.entries.some(entry => entry.pending || entry.changeEnabled !== undefined))
       const status: SetupStatus = restartRequired ? { ...this.current, phase: 'pending-restart', restartRequired,
         items: this.current.items.map(item => ({ ...item, state: 'staged' })) } : this.actualStatus()
-      this.options.store.transaction(() => {
+      await this.options.database.transaction(async tx => {
         for (const [id, release] of staged) {
-          const existing = this.options.store.get<ReleaseSelection>(releaseCollection, id)
+          const existing = await tx.get(releaseCollection, id)
           const previous = existing && existing.key === this.options.inspect(id)?.activeKey
             ? { key: existing.key, version: existing.version } : existing?.previous
-          this.options.store.put<ReleaseSelection>(releaseCollection, { id, version: release.version, key: release.key, previous })
+          await tx.put(releaseCollection, { id, version: release.version, key: release.key, ...previous && { previous } } satisfies ReleaseSelection)
         }
         for (const entry of plan.entries) if (entry.changeEnabled !== undefined) {
-          this.options.store.put('plugins', { id: this.options.enableKey?.(entry.item.id) ?? entry.item.id, enabled: entry.changeEnabled })
+          await tx.put('plugins', { id: this.options.enableKey?.(entry.item.id) ?? entry.item.id, enabled: entry.changeEnabled })
         }
-        for (const write of configWrites) write()
-        this.options.store.put(collection, { id: marker, ...status })
+        for (const write of configWrites) await write(tx)
+        await tx.put(collection, { id: marker, ...status })
       })
       this.current = status
       this.options.publish()
@@ -317,7 +335,8 @@ export class SetupCoordinator {
           : error instanceof Error ? error.message : '初始化失败'
       const items = this.current.items.map((item): SetupStatusItem => !cancelled && item.id === focus
         ? { ...item, state: 'failed', message } : item)
-      this.updateStatus({ phase: cancelled ? 'cancelled' : 'failed', items, error: message, restartRequired: false })
+      // The status stays in memory when it cannot be stored.
+      await this.updateStatus({ phase: cancelled ? 'cancelled' : 'failed', items, error: message, restartRequired: false }).catch(() => undefined)
     } finally {
       for (const entry of plan.entries) entry.input.config = undefined
     }

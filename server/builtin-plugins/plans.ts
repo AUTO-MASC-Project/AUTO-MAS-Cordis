@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
 import type { AdapterCatalog, AdapterSpec } from '../adapters.ts'
-import type { MasDatabase } from '../database.ts'
-import type { Account, Script } from '../execution.ts'
-import { store, text, ui } from '../features.ts'
-import type { Feature, FeatureRuntime } from '../features.ts'
+import type { Script } from '../execution.ts'
+import { database as databaseOf, text, ui } from '../features.ts'
+import type { Feature } from '../features.ts'
 import { fieldIssue, parseFields, type Field } from '../fields.ts'
 import { gameDay, gameDays, type GameDay } from '../game-clock.ts'
 import { cycleKeyOf, cycleSummary, planSlots, slotEmpty, weekdayLabel, type Plan, type PlanBody, type PlanFields, type PlanService, type PlanSlot } from '../plans.ts'
@@ -33,15 +32,14 @@ function hasPlannable(spec: AdapterSpec) {
   return [...spec.scriptFields, ...spec.accountFields ?? []].some(field => field.plannable)
 }
 
-export default function createFeature({ orm }: FeatureRuntime): Feature {
+export default function createFeature(): Feature {
   return { id: 'plans', name: '计划', description: '按游戏日覆盖托管和账号设置的计划表', component: {
-    inject: ['mas.ui', 'mas.database', 'mas.storage-core', 'mas.adapters', 'mas.scripts', 'mas.plans'], apply(ctx: Context) {
-      const data = store(ctx)
+    inject: ['mas.ui', 'mas.database', 'mas.adapters', 'mas.scripts', 'mas.plans'], apply(ctx: Context) {
       const registry = ui(ctx)
       const adapters = ctx.get('mas.adapters') as AdapterCatalog
       const scripts = ctx.get('mas.scripts') as ScriptManager
       const plans = ctx.get('mas.plans') as PlanService
-      const database = orm as MasDatabase
+      const database = databaseOf(ctx)
 
       const requirePlan = (id: string) => {
         const plan = plans.get(id)
@@ -56,7 +54,7 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
       }
       const bindingNames = (id: string) => {
         const { accounts, scripts: bound, queues } = plans.bindings(id)
-        const scriptName = (scriptId: string) => data.get<Script>('scripts', scriptId)?.name ?? scriptId
+        const scriptName = (scriptId: string) => scripts.get(scriptId)?.name ?? scriptId
         return {
           accounts: accounts.map(account => ({ id: account.id, name: `${scriptName(account.scriptId)} · ${account.name}`, href: `/scripts/${account.scriptId}/accounts/${account.id}/edit` })),
           scripts: bound.map(script => ({ id: script.id, name: script.name, href: `/scripts/${script.id}/edit` })),
@@ -95,23 +93,23 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
       }
 
       const save = async (id: string, values: PlanFields, previous?: Plan) => database.transaction(async tx => {
-        const current = await tx.get<Plan>('plans', id)
+        const current = await tx.get('plans', id)
         if (previous && JSON.stringify(current) !== JSON.stringify(previous)) throw new Error('计划已被修改，请重新加载后保存')
         if (!previous && current) throw new Error('计划已存在')
-        return tx.put<Plan>('plans', { id, ...values })
+        return tx.put('plans', { id, ...values })
       })
 
       registry.optionSource(ctx, 'plans.options', { cache: false, access: { capability: 'workspace.manage' }, resolve: ({ values, script }) => {
         const adapter = script?.adapter ?? (typeof values.adapter === 'string' ? values.adapter : undefined)
         if (!adapter) return null
-        return data.list<Plan>('plans').filter(plan => plan.adapter === adapter)
+        return plans.list().filter(plan => plan.adapter === adapter)
           .map(plan => ({ label: plan.name, value: plan.id, description: `${cycleSummary(plan.cycle)} · 今天：${todayLabel(plan)}` }))
       } })
 
       registry.scope(ctx, { id: 'plans', view: 'builtin:plans', layout: 'full', title: '计划', icon: 'plans',
         description: '按游戏日覆盖托管和账号的设置，绑定到账号、托管或队列后在运行时生效。', components: [] }, {
         'plans.list': () => {
-          const all = data.list<Plan>('plans')
+          const all = plans.list()
           const groups = new Map<string, { adapter: string; title: string; icon?: string; clock?: string; plans: unknown[] }>()
           for (const plan of all) {
             const spec = plan.adapter ? adapters.get(plan.adapter) : undefined
@@ -136,9 +134,9 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
           return { plan, adapter: { id: spec.id, title: spec.title, icon: spec.icon }, fields: fieldsOf(plan.adapter),
             clock: day.clock.label, today: day, todayKey: plan.cycle ? cycleKeyOf(plan.cycle, day) ?? null : null,
             referenceScriptId: reference?.id ?? null,
-            scripts: data.list<Script>('scripts').filter(script => script.adapter === plan.adapter).map(script => ({ id: script.id, name: script.name })),
-            accounts: data.list<Account>('accounts').filter(account => data.get<Script>('scripts', account.scriptId)?.adapter === plan.adapter)
-              .map(account => ({ id: account.id, scriptId: account.scriptId, name: `${data.get<Script>('scripts', account.scriptId)?.name ?? ''} · ${account.name}`,
+            scripts: scripts.list().filter(script => script.adapter === plan.adapter).map(script => ({ id: script.id, name: script.name })),
+            accounts: scripts.listAccounts().filter(account => scripts.get(account.scriptId)?.adapter === plan.adapter)
+              .map(account => ({ id: account.id, scriptId: account.scriptId, name: `${scripts.get(account.scriptId)?.name ?? ''} · ${account.name}`,
                 bound: account.planId === plan.id })),
             bindings: bindingNames(plan.id),
             importers: (spec.plans?.importers ?? []).map(({ id, label, description, fields }) => ({ id, label, description, fields: fields ?? [] })) }
@@ -147,13 +145,13 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
         'plans.context': input => {
           const plan = requirePlan(text(input, 'planId', '计划'))
           const scriptId = text(input, 'scriptId', '托管', false)
-          const chosen = scriptId ? data.get<Script>('scripts', scriptId) : undefined
+          const chosen = scriptId ? scripts.get(scriptId) : undefined
           // `automatic`: the editor cleared the reference script but has not saved yet.
           const script = chosen?.adapter === plan.adapter ? chosen
             : plans.referenceScript(input.automatic === true ? { ...plan, referenceScriptId: undefined } : plan)
           if (!script) return { scriptId: null, values: {} }
           const accountId = text(input, 'accountId', '账号', false)
-          const account = accountId ? data.get<Account>('accounts', accountId) : undefined
+          const account = accountId ? scripts.getAccount(accountId) : undefined
           const { script: scriptFields, account: accountFields } = fieldsOf(plan.adapter)
           const keys = new Set([...scriptFields, ...accountFields].flatMap(field => [field.sourceBy, ...field.sourceInputs ?? []]).filter((key): key is string => !!key))
           const all = [...adapters.get(plan.adapter)?.scriptFields ?? [], ...adapters.get(plan.adapter)?.accountFields ?? []]
@@ -171,8 +169,8 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
           const days = Math.min(31, Math.max(1, Number(input.days) || 7))
           const accountId = text(input, 'accountId', '账号', false)
           const scriptId = text(input, 'scriptId', '托管', false)
-          const account = accountId ? data.get<Account>('accounts', accountId) : undefined
-          const script = data.get<Script>('scripts', account?.scriptId ?? scriptId)
+          const account = accountId ? scripts.getAccount(accountId) : undefined
+          const script = scripts.get(account?.scriptId ?? scriptId)
           const fields = fieldsOf(plan.adapter)
           const label = (part: 'script' | 'account', key: string) => fields[part].find(field => field.key === key)?.label ?? key
           const row = (day: GameDay, merged: { script: Input; account: Input; run: boolean }, origin: (part: string, key: string) => string) => ({
@@ -226,9 +224,7 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
         },
         'plans.delete': async input => {
           const plan = requirePlan(text(input, 'id', '计划'))
-          const { accounts, scripts: bound, queues } = bindingNames(plan.id)
-          const users = [...accounts.map(item => `账号「${item.name}」`), ...bound.map(item => `托管「${item.name}」`), ...queues.map(item => `队列「${item.name}」`)]
-          if (users.length) throw new Error(`计划「${plan.name}」仍被使用：${users.join('、')}。请先改选其他计划`)
+          // The database refuses to remove a plan that an account, a script or a queue still uses.
           await database.transaction(async tx => {
             if (!await tx.get('plans', plan.id)) throw new Error('计划不存在')
             await tx.remove('plans', plan.id)
@@ -259,14 +255,14 @@ export default function createFeature({ orm }: FeatureRuntime): Feature {
             adapter: spec.id, referenceScriptId: existing?.referenceScriptId ?? script.id, ...cleaned }, existing)
           const id = existing?.id ?? randomUUID()
           await database.transaction(async tx => {
-            const current = await tx.get<Plan>('plans', id)
+            const current = await tx.get('plans', id)
             if (existing && JSON.stringify(current) !== JSON.stringify(existing)) throw new Error('计划已被修改，请重新加载后导入')
-            await tx.put<Plan>('plans', { id, ...normalized })
+            await tx.put('plans', { id, ...normalized })
             if (bind === 'script') {
-              const row = await tx.get<Script>('scripts', script.id)
+              const row = await tx.get('scripts', script.id)
               if (row) await tx.put('scripts', { ...row, planId: id })
             } else if (bind === 'account' && account) {
-              const row = await tx.get<Account>('accounts', account.id)
+              const row = await tx.get('accounts', account.id)
               if (row) await tx.put('accounts', { ...row, planId: id })
             }
           })

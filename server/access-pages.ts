@@ -3,9 +3,10 @@ import { capabilityLabels, guestQueueRoute, readCapabilities, readLevel } from '
 import type { AccessPreset, AccessService } from './access.ts'
 import { confirmHistoryOwnership, historyOwnershipCandidates } from './hosted-run-history.ts'
 import { primaryAccountId, type WebAuth } from './auth.ts'
-import type { Account, Script } from './execution.ts'
-import { columns, field, store, text, ui } from './features.ts'
+import { columns, database as getDatabase, field, text, ui } from './features.ts'
+import type { ScriptManager } from './script-manager.ts'
 import type { SettingsService } from './settings.ts'
+import type { RunStorageQueries } from './storage.ts'
 import type { Component, FieldOption, Input, Page } from './ui.ts'
 
 const accessPath = '/settings/accounts'
@@ -83,11 +84,13 @@ function presetWidget(preset: AccessPreset): Component {
   }
 }
 
-export function registerAccessPages(ctx: Context) {
+export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
   const registry = ui(ctx)
   const auth = ctx.get('mas.auth') as WebAuth
   const access = ctx.get('mas.access') as AccessService
-  const database = store(ctx)
+  const database = getDatabase(ctx)
+  // Page routes resolve synchronously, so they read game accounts from the script manager when it runs.
+  const gameAccount = (id: string) => (ctx.get('mas.scripts') as ScriptManager | undefined)?.getAccount(id)
 
   function account(id: string) {
     if (id !== primaryAccountId) return auth.account(id)
@@ -103,20 +106,21 @@ export function registerAccessPages(ctx: Context) {
     return { userId: requireAccount(input), scriptId: text(input, 'scriptId', '托管'), accountId: text(input, 'accountId', '游戏账号') }
   }
 
-  function setRunPermission(input: Input, runNow: boolean) {
+  async function setRunPermission(input: Input, runNow: boolean) {
     const { userId, scriptId, accountId } = grantIds(input)
     if (!access.listHostedGrants(userId).some(grant => grant.scriptId === scriptId && grant.accountId === accountId)) {
       throw new Error('游戏账号授权已被回收')
     }
-    access.setHostedGrant(userId, scriptId, accountId, { runNow })
+    await access.setHostedGrant(userId, scriptId, accountId, { runNow })
   }
 
   const guestRoutes = () => registry.delegatedRoutes().filter(route => route.id.startsWith('page:'))
   const queries = {
-    'access.history.candidates': () => historyOwnershipCandidates(database).map(({ records, ...group }) => ({ ...group, count: records.length })),
-    'access.history.records': (input: Input) => {
+    'access.history.candidates': async () => (await historyOwnershipCandidates(database, history))
+      .map(({ records, ...group }) => ({ ...group, count: records.length })),
+    'access.history.records': async (input: Input) => {
       const accountId = text(input, 'accountId', '游戏账号')
-      const group = historyOwnershipCandidates(database).find(group => group.accountId === accountId)
+      const group = (await historyOwnershipCandidates(database, history)).find(group => group.accountId === accountId)
       return group?.records.map(({ id, name, started }) => ({ runId: id, name, started, accountId, revision: group.revision })) ?? []
     },
     'access.accounts': () => auth.listAccounts().filter(({ id }) => id !== primaryAccountId)
@@ -128,16 +132,15 @@ export function registerAccessPages(ctx: Context) {
       level, name, permissions: capabilities.map(cap => capabilityLabels[cap]).join('、') || '无',
       scope: allAccounts ? '全部账号' : '逐账号分配',
     })),
-    'access.hosted.list': (input: Input) => {
+    'access.hosted.list': async (input: Input) => {
       const userId = requireAccount(input)
-      return access.listHostedGrants(userId).map(({ scriptId, accountId, runNow }) => {
-        const script = database.get<Script>('scripts', scriptId)
-        const gameAccount = database.get<Account>('accounts', accountId)
+      return Promise.all(access.listHostedGrants(userId).map(async ({ scriptId, accountId, runNow }) => {
+        const [script, gameAccount] = await Promise.all([database.get('scripts', scriptId), database.get('accounts', accountId)])
         const exists = !!script && gameAccount?.scriptId === scriptId
         return { userId, scriptId, accountId, runNow, canEnableRun: exists && !runNow,
           name: script?.name ?? `已删除的托管（${scriptId}）`,
           accountName: exists ? gameAccount.name : `已移除的游戏账号（${accountId}）`, runNowLabel: runNow ? '允许' : '不允许' }
-      })
+      }))
     },
     'access.routes.list': (input: Input) => {
       const userId = requireAccount(input)
@@ -149,7 +152,7 @@ export function registerAccessPages(ctx: Context) {
     },
   }
   const actions = {
-    'access.history.confirm': (input: Input) => confirmHistoryOwnership(database,
+    'access.history.confirm': (input: Input) => confirmHistoryOwnership(database, history,
       text(input, 'accountId', '游戏账号'), text(input, 'revision', '候选版本'), input.runId === undefined ? undefined : text(input, 'runId', '运行记录')),
     'access.account.create': (input: Input) => auth.createAccount({ username: text(input, 'username', '用户名'), password: readPassword(input) }),
     'access.account.toggle': (input: Input) => auth.setAccountEnabled(requireAccount(input, 'id'), readBoolean(input, 'value')),
@@ -163,23 +166,23 @@ export function registerAccessPages(ctx: Context) {
       const routes = input.routes
       const available = new Set([...guestRoutes().map(route => route.id), ...access.guestSettings().routes])
       if (!Array.isArray(routes) || !routes.every(route => typeof route === 'string' && available.has(route))) throw new Error('请选择可用的游客页面')
-      access.setGuestSettings(!readBoolean(input, 'requireLogin'), routes)
+      return access.setGuestSettings(!readBoolean(input, 'requireLogin'), routes)
     },
     'access.hosted.grant': (input: Input) => {
       const { userId, scriptId, accountId } = grantIds(input)
-      access.setHostedGrant(userId, scriptId, accountId, { runNow: input.runNow === undefined ? false : readBoolean(input, 'runNow') })
+      return access.setHostedGrant(userId, scriptId, accountId, { runNow: input.runNow === undefined ? false : readBoolean(input, 'runNow') })
     },
     'access.hosted.enable-run': (input: Input) => setRunPermission(input, true),
     'access.hosted.disable-run': (input: Input) => setRunPermission(input, false),
     'access.hosted.revoke': (input: Input) => {
       const { userId, scriptId, accountId } = grantIds(input)
-      access.setHostedGrant(userId, scriptId, accountId, null)
+      return access.setHostedGrant(userId, scriptId, accountId, null)
     },
     'access.routes.grant': (input: Input) => {
       const userId = requireAccount(input)
       const routeId = text(input, 'routeId', '页面')
       if (!registry.delegatedRoutes().some(route => route.id === routeId)) throw new Error('页面当前不可授权')
-      access.setRouteGrant(userId, routeId, true)
+      return access.setRouteGrant(userId, routeId, true)
     },
     'access.routes.revoke': (input: Input) => access.setRouteGrant(requireAccount(input), text(input, 'routeId', '页面'), false),
   }
@@ -200,11 +203,13 @@ export function registerAccessPages(ctx: Context) {
     ],
   }
   registry.scope(ctx, page, queries, actions, { page: manage, queries: guards(queries), actions: guards(actions) })
-  const options: Record<string, (values: Input) => FieldOption[]> = {
+  const options: Record<string, (values: Input) => FieldOption[] | Promise<FieldOption[]>> = {
     'access.levels.options': () => access.presets().map(({ level, name }) => ({ value: String(level), label: `${level} 级 · ${name}` })),
-    'access.hosted.options': () => database.list<Script>('scripts').map(({ id, name }) => ({ value: id, label: name })),
-    'access.hosted.account-options': values => database.list<Account>('accounts')
-      .filter(account => account.scriptId === text(values, 'scriptId', '托管')).map(({ id, name }) => ({ value: id, label: name })),
+    'access.hosted.options': async () => (await database.list('scripts', { fields: ['name'] })).map(({ id, name }) => ({ value: id, label: name })),
+    'access.hosted.account-options': async values => {
+      const scriptId = text(values, 'scriptId', '托管')
+      return (await database.list('accounts', { where: { scriptId }, fields: ['name'] })).map(({ id, name }) => ({ value: id, label: name }))
+    },
     'access.routes.options': () => registry.delegatedRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` })),
   }
   for (const [name, list] of Object.entries(options)) {
@@ -233,7 +238,7 @@ export function registerAccessPages(ctx: Context) {
     }
     const ownership = /^history\/([\w-]+)$/u.exec(subpage)
     if (ownership) {
-      const account = database.get<Account>('accounts', ownership[1])
+      const account = gameAccount(ownership[1])
       if (!account) return
       return { id: 'access-history-account', path, nav: false, parent: historyPath, title: `核对旧历史 · ${account.name}`,
         components: [{ type: 'table', title: '候选记录', query: 'access.history.records', queryInput: { accountId: account.id },

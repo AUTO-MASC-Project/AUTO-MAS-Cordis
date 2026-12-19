@@ -3,7 +3,7 @@ import { readFileSync, realpathSync, statSync, watch } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Context } from 'cordis'
-import type { Store } from './storage.ts'
+import type { DatabaseMirror, MasDatabase } from './database.ts'
 import type { Input } from './ui.ts'
 
 const themeColors = [
@@ -51,6 +51,15 @@ const imageTypes = new Map([
 const videoTypes = new Map([['.mp4', 'video/mp4'], ['.webm', 'video/webm']])
 const defaultTheme = { id: 'default', label: '内置默认' } as const
 const preferenceId = 'appearance'
+
+/** Console settings: `appearance` holds the theme preference, `browser-access` an older HTTPS origin setting. */
+export type WebUiRecord = { id: string; themeId?: unknown; mode?: unknown; railCollapsed?: unknown; enabled?: boolean; origin?: string
+  /** Desktop UI language, kept in the `desktop-language` record. */
+  locale?: string }
+
+declare module './database.ts' {
+  interface MasTables { webui: WebUiRecord }
+}
 
 type Manifest = { id: string; label: string; palettes: Palettes; assets: Record<string, string>; surfaces?: ThemeSurfaces; wallpaper?: ThemeWallpaper }
 type RegisteredTheme = { root: string; revision: string; manifest: Manifest }
@@ -164,13 +173,25 @@ function readManifest(root: string, relativePath: string) {
 
 export class ThemeService {
   private readonly themes = new Map<string, RegisteredTheme>()
-  private readonly store: Store
+  private readonly database: MasDatabase
+  private readonly preferences: DatabaseMirror<'webui'>
   private readonly publish: () => void
   private revision = randomUUID()
 
-  constructor(store: Store, publish: () => void) {
-    this.store = store
+  /** Reads the saved preference into memory. Call `dispose` when the service stops. */
+  static async create(database: MasDatabase, publish: () => void) {
+    return new ThemeService(database, await database.mirror('webui'), publish)
+  }
+
+  /** Prefer `ThemeService.create`. */
+  constructor(database: MasDatabase, preferences: DatabaseMirror<'webui'>, publish: () => void) {
+    this.database = database
+    this.preferences = preferences
     this.publish = publish
+  }
+
+  dispose() {
+    this.preferences.dispose()
   }
 
   register(ctx: Context, manifest: ThemeManifest | string, options: { root: string }) {
@@ -211,7 +232,7 @@ export class ThemeService {
   }
 
   snapshot(): ThemeSnapshot {
-    const saved = this.store.get('webui', preferenceId)
+    const saved = this.preferences.get(preferenceId)
     const themeId = isId(saved?.themeId) && this.themes.has(saved.themeId) ? saved.themeId : defaultTheme.id
     const mode = isMode(saved?.mode) ? saved.mode : 'light'
     const railCollapsed = typeof saved?.railCollapsed === 'boolean' ? saved.railCollapsed : undefined
@@ -227,15 +248,15 @@ export class ThemeService {
     return { revision: this.revision, preference: { themeId, mode, ...(railCollapsed === undefined ? {} : { railCollapsed }) }, themes }
   }
 
-  select(input: Input) {
+  async select(input: Input) {
     const { themeId, mode, railCollapsed } = input
     if (!isId(themeId) || (themeId !== defaultTheme.id && !this.themes.has(themeId))) throw new Error('所选主题已停用或不存在')
     if (!isMode(mode)) throw new Error('请选择浅色、深色或跟随系统')
     if (railCollapsed !== undefined && typeof railCollapsed !== 'boolean') throw new Error('请选择有效的侧栏布局')
-    const saved = this.store.get('webui', preferenceId)
+    const saved = this.preferences.get(preferenceId)
     const layout = railCollapsed ?? (typeof saved?.railCollapsed === 'boolean' ? saved.railCollapsed : undefined)
     if (saved?.themeId !== themeId || saved.mode !== mode || saved.railCollapsed !== layout) {
-      this.store.put('webui', { id: preferenceId, themeId, mode, ...(layout === undefined ? {} : { railCollapsed: layout }) })
+      await this.database.put('webui', { id: preferenceId, themeId, mode, ...(layout === undefined ? {} : { railCollapsed: layout }) })
       this.changed()
     }
     return this.snapshot()

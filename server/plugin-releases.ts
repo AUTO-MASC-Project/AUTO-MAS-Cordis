@@ -8,11 +8,15 @@ import { checkRuntimePeer, hostDependencyRange } from './plugin-compatibility.ts
 import { builtinPackageName, builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
 import { exactVersion, fetchPluginTarball, stagePluginArchive } from './market.ts'
 import { retainStorageDriverArchive } from './storage-driver-loader.ts'
-import type { Row, Store } from './storage.ts'
+import type { MasDatabase } from './database.ts'
 
 export const releaseCollection = 'builtin-releases'
 
-export type ReleaseSelection = Row & { version: string; key: string; previous?: { version: string; key: string } }
+export type ReleaseSelection = { id: string; version: string; key: string; previous?: { version: string; key: string } }
+
+declare module './database.ts' {
+  interface MasTables { 'builtin-releases': ReleaseSelection }
+}
 export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[]; key?: string; restartRequired?: boolean }
 
 function json(path: string): Record<string, any> { return JSON.parse(readFileSync(path, 'utf8')) }
@@ -113,7 +117,7 @@ export function selectedRelease(dataDir: string, selection: ReleaseSelection): P
 }
 
 export async function stageBuiltinArchive(dataDir: string, id: string, version: string, body: Buffer,
-  options: { name?: string; signal?: AbortSignal; register?: (release: PackageRelease, key: string) => void } = {}) {
+  options: { name?: string; signal?: AbortSignal; register?: (release: PackageRelease, key: string) => void | Promise<void> } = {}) {
   if (options.name && builtinPluginId(options.name) !== id) throw new Error('插件包名称与登记 ID 不匹配')
   const root = join(dataDir, 'plugin-versions')
   let release: PackageRelease | undefined
@@ -121,13 +125,13 @@ export async function stageBuiltinArchive(dataDir: string, id: string, version: 
     release = describeRelease(folder, id)
     if (entry !== 'dist/index.js' || version !== release.version) throw new Error('插件版本与归档不匹配')
     ensureDependencies(root, folder)
-    options.register?.(release, key)
+    await options.register?.(release, key)
   }, options.signal)
   if (!release) throw new Error('插件版本尚未完成验证')
   return { key: staged.key, release }
 }
 
-export async function stageBuiltinRelease(store: Store, dataDir: string, id: string, version: string, archive?: Buffer,
+export async function stageBuiltinRelease(database: MasDatabase, dataDir: string, id: string, version: string, archive?: Buffer,
   options: { name?: string; activeKey?: string; preserveEnabled?: boolean; keepSelection?: boolean } = {}) {
   const { name = builtinPackageName(id), activeKey, preserveEnabled } = options
   if (builtinPluginId(name) !== id) throw new Error('插件包名称与登记 ID 不匹配')
@@ -135,22 +139,20 @@ export async function stageBuiltinRelease(store: Store, dataDir: string, id: str
   await retainStorageDriverArchive(dataDir, id, version, body)
   const staged = await stageBuiltinArchive(dataDir, id, version, body, {
     name: archive ? undefined : name,
-    register(_release, key) {
-      const existing = store.get<ReleaseSelection>(releaseCollection, id)
+    register: (_release, key) => database.transaction(async tx => {
+      const existing = await tx.get(releaseCollection, id)
       if (existing?.key === key) return
       const previous = existing && existing.key === activeKey
         ? { key: existing.key, version: existing.version } : existing?.previous
-      store.transaction(() => {
-        store.put<ReleaseSelection>(releaseCollection, options.keepSelection && existing
-          ? { ...existing, previous: { version, key } } : { id, version, key, previous })
-        if (preserveEnabled !== undefined && !store.get('plugins', id)) store.put('plugins', { id, enabled: preserveEnabled })
-      })
-    },
+      await tx.put(releaseCollection, options.keepSelection && existing
+        ? { ...existing, previous: { version, key } } : { id, version, key, previous })
+      if (preserveEnabled !== undefined && !await tx.get('plugins', id)) await tx.put('plugins', { id, enabled: preserveEnabled })
+    }),
   })
   return { name: staged.release.name, version, restartRequired: true, message: '已保存版本选择，重启后端后生效' }
 }
 
-export async function retainBundledRelease(store: Store, dataDir: string, release: PackageRelease, enabled: boolean, keepSelection = false) {
+export async function retainBundledRelease(database: MasDatabase, dataDir: string, release: PackageRelease, enabled: boolean, keepSelection = false) {
   const chunks: Buffer[] = []
   let bytes = 0
   const archive = create({ cwd: release.root, gzip: true, prefix: 'package', portable: true, mtime: new Date(0) }, ['package.json', 'dist'])
@@ -160,6 +162,6 @@ export async function retainBundledRelease(store: Store, dataDir: string, releas
     if (bytes > 16 * 1024 * 1024) throw new Error('插件归档过大')
     chunks.push(buffer)
   }
-  return stageBuiltinRelease(store, dataDir, release.id, release.version, Buffer.concat(chunks),
+  return stageBuiltinRelease(database, dataDir, release.id, release.version, Buffer.concat(chunks),
     { name: release.name, activeKey: release.key, preserveEnabled: enabled, keepSelection })
 }

@@ -18,6 +18,7 @@ function session(store: Store): DatabaseSession & RunStorageQueries {
   return {
     get: async (name, id) => store.get(name, id),
     list: async name => store.list(name),
+    query: async (name, where) => store.query(name, where),
     put: async (name, row) => { store.put(name, row) },
     remove: async (name, id) => store.remove(name, id),
     scan: async (after, limit) => store.scan(after, limit),

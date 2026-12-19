@@ -1,14 +1,5 @@
+import type { QueueExtensionValues } from './queue-extensions.ts'
 import type { Row } from './storage.ts'
-import type { ModelReference } from './database.ts'
-
-export const queueScriptReference: ModelReference = {
-  path: 'items[].scriptId', fallbackPath: 'scriptIds[]', target: 'scripts', sourceLabel: '队列', targetLabel: '托管',
-}
-
-/** Per adapter at most one plan, applied only while this queue runs (docs/contracts/plans.md §2.5). */
-export const queuePlanReference: ModelReference = {
-  path: 'planIds[]', target: 'plans', sourceLabel: '队列', targetLabel: '计划',
-}
 
 export type QueueItem = { id: string; scriptId: string; weekdays?: number[] }
 export type DailySlot = { id: string; time: string; enabled: boolean; weekdays?: number[] }
@@ -25,8 +16,8 @@ export type Queue = Row & {
   /** Programs the user wants run once before the first and after the last task of a queue run. */
   scriptBefore?: string
   scriptAfter?: string
-  /** Values of fields other plugins add to the queue editor, see queue-extensions.ts. */
-  extensions?: Record<string, string | number | boolean>
+  /** Values of fields other plugins add to the queue editor, by plugin and then field key, see queue-extensions.ts. */
+  extensions?: Record<string, QueueExtensionValues>
   items?: QueueItem[]
   triggers?: QueueTriggers
   /** Plans used while this queue runs, at most one per adapter. */

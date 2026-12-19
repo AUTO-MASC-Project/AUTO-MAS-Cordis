@@ -4,7 +4,7 @@ import type { WebAuth } from './auth.ts'
 import type { Runner } from './execution.ts'
 import type { DesktopHost } from './desktop-host.ts'
 import type { MasDatabase, StorageDrivers } from './database.ts'
-import type { RunStorageQueries, Store } from './storage.ts'
+import type { RunStorageQueries } from './storage.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 
@@ -18,8 +18,7 @@ export type FeatureRuntime = {
   files: MasFiles
   version: string
   dataDir: string
-  database: Store
-  orm: MasDatabase
+  database: MasDatabase
   storageStatus: StorageStatus
   storageDrivers: StorageDrivers
   historyQueries: RunStorageQueries
@@ -34,7 +33,7 @@ export type FeatureRuntime = {
 }
 
 export const ui = (ctx: Context) => ctx.get('mas.ui') as UiRegistry
-export const store = (ctx: Context) => ctx.get('mas.storage-core') as Store
+export const database = (ctx: Context) => ctx.get('mas.database') as MasDatabase
 export const runner = (ctx: Context) => ctx.get('mas.runner') as Runner
 
 export function text(input: Input, key: string, label: string, required = true): string {

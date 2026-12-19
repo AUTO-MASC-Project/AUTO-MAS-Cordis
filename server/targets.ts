@@ -9,12 +9,12 @@ import { adapterTargets, optionalText, targetSupport, textList, type AdapterTarg
 import { isTcp, sameAdbEndpoint, waitReady } from './emulator-connection.ts'
 import { adbEnvironment, instanceIndex, managedEmulator, managerCommand, NativeEmulator, nativeManagerKind, type NativeInstance, type ManagerKind } from './emulator-managers.ts'
 import { discoverEmulators, emulatorIdentity, type DiscoveredEmulator } from './emulator-discovery.ts'
+import type { DatabaseMirror, MasDatabase, Row } from './database.ts'
 import { stopProcess, type Runner, type Script } from './execution.ts'
-import type { Feature } from './features.ts'
+import { database as getDatabase, type Feature } from './features.ts'
 import type { MasFiles } from './files.ts'
 import type { PreparedTargets, RunOutcome, RunTarget, TargetProcess, TargetRunOptions } from './run-lifecycle.ts'
 import { starwardExecutable, starwardGames, starwardLaunchUri, starwardSettings } from './starward.ts'
-import type { Row, Store } from './storage.ts'
 import type { Component, Field, FieldOption, Input, UiRegistry } from './ui.ts'
 
 type Program = { command?: string; args?: string[]; cwd?: string }
@@ -323,7 +323,7 @@ export function mumuIndex(value: unknown) {
   return instanceIndex(value)
 }
 
-export function selectedMumuInstance(script: Script, emulator?: Partial<EmulatorProfile>) {
+export function selectedMumuInstance(script: { emulatorInstance?: unknown; legacy?: unknown }, emulator?: Partial<EmulatorProfile>) {
   if (!emulator || !managedEmulator(emulator.kind)) return undefined
   if (script.emulatorInstance !== undefined) return mumuIndex(script.emulatorInstance)
   const legacy = record(record(script.legacy).device)
@@ -395,7 +395,8 @@ function androidActivity(value: unknown) {
 }
 
 export class Emulators {
-  private readonly store: Store
+  private readonly database: MasDatabase
+  private readonly profiles: DatabaseMirror<'emulators'>
   private readonly runtime: TargetHost
   private discoveries = new Map<string, { row: DiscoveredEmulator; expires: number }>()
   private readonly maintenance = new Set<string>()
@@ -403,13 +404,21 @@ export class Emulators {
   private readonly drivers = new Map<ManagerKind, NativeEmulatorDriver>()
   private mumu?: MumuDriver
 
-  constructor(store: Store, runtime: TargetHost = host, optionalManagers = true) {
-    this.store = store
+  /** Loads the emulator profiles for synchronous reads. Call `dispose` when done. */
+  static async open(database: MasDatabase, runtime: TargetHost = host, optionalManagers = true) {
+    return new Emulators(database, await database.mirror('emulators'), runtime, optionalManagers)
+  }
+
+  /** Prefer `Emulators.open`. Takes ownership of `profiles`. */
+  constructor(database: MasDatabase, profiles: DatabaseMirror<'emulators'>, runtime: TargetHost = host, optionalManagers = true) {
+    this.database = database
+    this.profiles = profiles
     this.runtime = runtime
     this.available = new Set(optionalManagers ? ['ldplayer', 'modavd'] : [])
   }
-  get(id: string) { return this.store.get<EmulatorProfile>('emulators', id) }
-  list() { return this.store.list<EmulatorProfile>('emulators') }
+  get(id: string) { return this.profiles.get(id) }
+  list() { return this.profiles.list() }
+  dispose() { this.profiles.dispose() }
   managedBusy(profile: EmulatorProfile) { return this.maintenance.has(emulatorKey({ ...profile, instanceIndex: undefined })) }
   supports(kind: string) { return kind === 'mumu' ? !!this.mumu : !nativeManagerKind(kind) || this.drivers.has(kind) || this.available.has(kind) }
   register(kind: string) {
@@ -466,7 +475,7 @@ export class Emulators {
     return { ...result, rows: result.rows.map(row => ({ ...row, imported: identities.has(emulatorKey(row)), available: this.supports(row.kind) })) }
   }
 
-  importDiscovered(ids: unknown) {
+  async importDiscovered(ids: unknown) {
     if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => typeof id !== 'string')) throw new Error('请选择要导入的发现结果')
     const now = Date.now()
     const selected = [...new Set<string>(ids)].map(id => {
@@ -474,14 +483,14 @@ export class Emulators {
       if (!entry || entry.expires <= now) throw new Error('发现结果已过期，请重新扫描')
       return entry.row
     })
-    return this.store.transaction(() => {
-      const identities = new Set(this.list().map(emulatorKey))
+    return this.database.transaction(async tx => {
+      const identities = new Set((await tx.list('emulators')).map(emulatorKey))
       let count = 0
       for (const row of selected) {
         if (!this.supports(row.kind)) throw new Error(`请在插件市场安装并启用 emulator-${row.kind}`)
         const identity = emulatorKey(row)
         if (identities.has(identity)) continue
-        this.store.put<EmulatorProfile>('emulators', { id: randomUUID(), kind: row.kind, name: row.name, enabled: true,
+        await tx.put('emulators', { id: randomUUID(), kind: row.kind, name: row.name, enabled: true,
           address: row.kind === 'adb' ? row.address : undefined, command: row.command, instanceIndex: row.instanceIndex, timeoutSeconds: 90 })
         identities.add(identity)
         count++
@@ -529,7 +538,9 @@ export class Emulators {
       }
       if (action === 'delete' && index !== undefined) {
         const profiles = new Map(this.list().filter(item => emulatorKey({ ...item, instanceIndex: undefined }) === key).map(item => [item.id, item]))
-        const references = [...this.store.list<Script>('scripts'), ...this.store.list<Script>('accounts')]
+        const ids = [...profiles.keys()]
+        const references = (await Promise.all([this.database.list('scripts', { where: { emulatorId: { in: ids } } }),
+          this.database.list('accounts', { where: { emulatorId: { in: ids } } })])).flat()
         if ([...profiles.values()].some(item => item.instanceIndex === Number(index)) || references.some(row =>
           row.emulatorId && selectedMumuInstance(row, profiles.get(row.emulatorId)) === index)) {
           throw new Error('此模拟器实例被 Cordis 配置、托管或账号引用，请先解除绑定')
@@ -596,21 +607,28 @@ function exitGrace(targets: AdapterTargets, script: Readonly<Script>) {
 }
 
 export class Games {
-  private readonly store: Store
+  private readonly profiles: DatabaseMirror<'games'>
   private readonly emulators: Emulators
   private readonly runtime: TargetHost
   private readonly files?: MasFiles
   private readonly clouds = new Map<string, CloudProvider>()
 
-  constructor(store: Store, emulators = new Emulators(store), runtime = host, files?: MasFiles) {
-    this.store = store
+  /** Loads the game profiles for synchronous reads. Call `dispose` when done. */
+  static async open(database: MasDatabase, emulators: Emulators, runtime = host, files?: MasFiles) {
+    return new Games(await database.mirror('games'), emulators, runtime, files)
+  }
+
+  /** Prefer `Games.open`. Takes ownership of `profiles`. */
+  constructor(profiles: DatabaseMirror<'games'>, emulators: Emulators, runtime = host, files?: MasFiles) {
+    this.profiles = profiles
     this.emulators = emulators
     this.runtime = runtime
     this.files = files
   }
 
-  get(id: string) { return this.store.get<GameProfile>('games', id) }
-  list() { return this.store.list<GameProfile>('games') }
+  get(id: string) { return this.profiles.get(id) }
+  list() { return this.profiles.list() }
+  dispose() { this.profiles.dispose() }
 
   registerCloud(provider: CloudProvider) {
     if (this.clouds.has(provider.service)) throw new Error(`云游戏服务已注册: ${provider.service}`)
@@ -1026,17 +1044,19 @@ function gameProfile(input: Input, current: Profile | undefined, games: Games): 
 }
 
 function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] | ((current?: Profile) => Field[]),
-  store: Store, save: (input: Input, current?: Profile) => Profile) {
+  profiles: { get(id: string): Profile | undefined; list(): Profile[] }, save: (input: Input, current?: Profile) => Profile) {
   const ui = ctx.get('mas.ui') as UiRegistry
+  const database = getDatabase(ctx)
   const name = id === 'emulators' ? '模拟器' : '游戏'
   const defaultName = `新${name}配置`
   const chosen = (input: Input) => {
     const idValue = optionalText(input.id)
-    const current = store.get<Profile>(id, idValue)
+    const current = profiles.get(idValue)
     if (!current) throw new Error(`${name}配置不存在`)
     return current
   }
-  const rows = () => store.list<Profile>(id)
+  const rows = () => profiles.list()
+  const write = (tx: Pick<MasDatabase, 'put'>, row: Profile) => tx.put(id, row as EmulatorProfile & GameProfile)
   const fieldsFor = (current?: Profile) => typeof fields === 'function' ? fields(current) : fields
   const components: Component[] = [
     { type: 'table', title: `${name}配置列表`, query: `${id}.list`, columns: [
@@ -1064,7 +1084,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
     if (!match) return undefined
     let profileId: string
     try { profileId = decodeURIComponent(match[1]) } catch { return undefined }
-    const current = store.get<Profile>(id, profileId)
+    const current = profiles.get(profileId)
     if (!current) return undefined
     const editorFields = fieldsFor(current)
     const initial = Object.fromEntries(editorFields.filter(field => !managedEmulator(current.kind) || !['address', 'adbPath', 'command'].includes(field.key))
@@ -1103,40 +1123,35 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
     [`${id}.save`]: input => {
       const current = optionalText(input.id) ? chosen(input) : undefined
       const updated = { ...current, ...save(input, current) }
-      return store.transaction(() => {
+      return database.transaction(async tx => {
         if (id === 'emulators' && current && managedEmulator(current.kind) && current.instanceIndex !== undefined && updated.kind === current.kind
           && updated.instanceIndex !== current.instanceIndex) {
-          for (const script of store.list<Script>('scripts').filter(script => script.emulatorId === current.id && script.emulatorInstance === undefined)) {
+          for (const script of await tx.list('scripts', { where: { emulatorId: current.id } })) {
+            if (script.emulatorInstance !== undefined) continue
             const instance = selectedMumuInstance(script, current)
-            if (instance !== undefined) store.put('scripts', { ...script, emulatorInstance: instance })
+            if (instance !== undefined) await tx.put('scripts', { ...script, emulatorInstance: instance })
           }
         }
-        const result = store.put(id, updated)
+        const result = await write(tx, updated)
         return { id: result.id, name: result.name }
       })
     },
-    [`${id}.toggle`]: input => {
+    [`${id}.toggle`]: async input => {
       const current = chosen(input)
       const { value } = input
       if (value !== undefined && typeof value !== 'boolean') throw new Error('启用状态必须为布尔值')
-      return { enabled: store.put(id, { ...current, enabled: value ?? (current.enabled === false) }).enabled }
+      return { enabled: (await write(database, { ...current, enabled: value ?? (current.enabled === false) })).enabled }
     },
     [`${id}.remove`]: input => {
       if (input.confirmed !== true) throw new Error(`请确认删除${name}配置`)
       const current = chosen(input)
-      const key = id === 'emulators' ? 'emulatorId' : 'gameId'
       const runner = ctx.get('mas.runner') as Runner | undefined
       if (runner?.busy()) throw new Error('请在当前任务结束后删除设备配置')
-      return store.transaction(() => {
-        let detached = 0
-        for (const collection of ['scripts', 'accounts']) {
-          for (const row of store.list(collection)) {
-            if (row[key] !== current.id) continue
-            store.put(collection, { ...row, [key]: undefined, ...(key === 'emulatorId' ? { emulatorInstance: undefined } : {}) })
-            detached++
-          }
-        }
-        store.remove(id, current.id)
+      const where = id === 'emulators' ? { emulatorId: current.id } : { gameId: current.id }
+      // The database detaches the scripts and accounts that use the profile; the count is reported to the user.
+      return database.transaction(async tx => {
+        const detached = (await tx.list('scripts', { where, fields: ['id'] })).length + (await tx.list('accounts', { where, fields: ['id'] })).length
+        await tx.remove(id, current.id)
         return { detached }
       })
     },
@@ -1162,9 +1177,9 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
 export function targetFeatures(files?: MasFiles): Feature[] {
   return [
     { id: 'emulators', name: '通用模拟器', description: '通过 ADB 连接模拟器，支持以前台程序启动和注册多开器插件', required: true, component: {
-      inject: ['mas.storage-core', 'mas.ui'], provide: ['mas.emulators'], apply(ctx: Context) {
-        const store = ctx.get('mas.storage-core') as Store
-        const emulators = new Emulators(store, host, false)
+      inject: ['mas.database', 'mas.ui'], provide: ['mas.emulators'], async apply(ctx: Context) {
+        const emulators = await Emulators.open(getDatabase(ctx), host, false)
+        ctx.effect(() => () => emulators.dispose())
         ctx.provide('mas.emulators', emulators)
         const ui = ctx.get('mas.ui') as UiRegistry
         ui.optionSource(ctx, 'emulators.instances', {
@@ -1192,7 +1207,7 @@ export function targetFeatures(files?: MasFiles): Feature[] {
         makeField('modavdCommand', 'ModAVD 命令行', { visibleWhen: { key: 'kind', equals: 'modavd' }, kind: 'hostpath', required: true, hint: '选择整包 tools 目录的 modavd.exe。' }),
         makeField('window', '以窗口模式启动', { visibleWhen: { key: 'kind', equals: 'modavd' }, kind: 'boolean', default: false }),
         makeField('command', '启动程序', { ...adbOnly, kind: 'hostpath', hint: '可选择保持运行的前台程序。' }),
-        ...programFields.slice(1).map(field => ({ ...field, ...adbOnly })), timeout], store, (input, current) => {
+        ...programFields.slice(1).map(field => ({ ...field, ...adbOnly })), timeout], emulators, (input, current) => {
           const kind = input.kind ?? current?.kind ?? 'adb'
           const command = kind === 'ldplayer' ? input.ldCommand : kind === 'modavd' ? input.modavdCommand : input.managerCommand
           const config = profile(managedEmulator(kind)
@@ -1217,9 +1232,9 @@ export function targetFeatures(files?: MasFiles): Feature[] {
       },
     } },
     { id: 'games', name: '游戏管理', description: '配置安卓、桌面和云游戏及运行前后的生命周期', required: true, component: {
-      inject: ['mas.storage-core', 'mas.ui', 'mas.emulators'], provide: ['mas.games'], apply(ctx: Context) {
-        const store = ctx.get('mas.storage-core') as Store
-        const games = new Games(store, ctx.get('mas.emulators') as Emulators, host, files)
+      inject: ['mas.database', 'mas.ui', 'mas.emulators'], provide: ['mas.games'], async apply(ctx: Context) {
+        const games = await Games.open(getDatabase(ctx), ctx.get('mas.emulators') as Emulators, host, files)
+        ctx.effect(() => () => games.dispose())
         ctx.provide('mas.games', games)
         profilePanel(ctx, 'games', () => [...basics, makeField('platform', '平台', { kind: 'select', required: true, default: 'android', options: [
           { label: '安卓', value: 'android' }, { label: '桌面', value: 'pc' }, { label: '云游戏', value: 'cloud' },
@@ -1243,7 +1258,7 @@ export function targetFeatures(files?: MasFiles): Feature[] {
         makeField('waitForWindow', '等待主窗口', { ...pcOnly, kind: 'boolean', hint: '游戏出现主窗口后才交给脚本，仅适用于 Windows。' }),
         makeField('service', '云游戏服务', { ...cloudOnly, kind: 'select', required: true, options: games.cloudOptions() }),
         makeField('settleSeconds', '就绪后等待（秒）', { kind: 'number', min: 0, max: 300, step: 1, default: 0, hint: '宿主启动游戏后再等待的时间。' }),
-        timeout], store, (input, current) => gameProfile(input, current, games))
+        timeout], games, (input, current) => gameProfile(input, current, games))
       },
     } },
   ]

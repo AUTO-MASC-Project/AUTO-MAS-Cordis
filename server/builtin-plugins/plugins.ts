@@ -1,16 +1,16 @@
 import { text, ui } from '../features.ts'
 import type { PluginLoadKind } from '../plugin-workspace.ts'
-import type { Row } from '../storage.ts'
+import type { Row } from '../database.ts'
 import type { Feature } from '../features.ts'
 
 type PluginManager = {
   list(): Row[]; toggle(id: string, enabled?: boolean): Promise<unknown>;
   detail(id: string): Promise<unknown>; save(id: string, config: unknown, profileId?: string): Promise<unknown>;
   inspect(id: string): Promise<unknown>;
-  groups(): string[]; createGroup(name: string): void; moveGroup(id: string, group?: string | null): void;
-  rename(id: string, name: string): void; reload(id: string): Promise<void>;
-  cloneProfile(id: string, name: string): unknown; renameProfile(id: string, profileId: string, name: string): void;
-  removeProfile(id: string, profileId: string): void; switchProfile(id: string, profileId: string): Promise<void>;
+  groups(): string[]; createGroup(name: string): Promise<void>; moveGroup(id: string, group?: string | null): Promise<void>;
+  rename(id: string, name: string): Promise<void>; reload(id: string): Promise<void>;
+  cloneProfile(id: string, name: string): Promise<unknown>; renameProfile(id: string, profileId: string, name: string): Promise<void>;
+  removeProfile(id: string, profileId: string): Promise<void>; switchProfile(id: string, profileId: string): Promise<void>;
   install(name: string, source: string): Promise<unknown>; uninstall(id: string): Promise<void>;
   workspaceOptions?: () => Promise<{ value: string; label: string }[]>;
   installWorkspace?: (folder: string) => Promise<unknown>;

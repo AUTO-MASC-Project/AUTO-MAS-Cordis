@@ -20,7 +20,7 @@ import type { Feature } from './features.ts'
 import type { Runner } from './execution.ts'
 import type { Scheduler } from './scheduler.ts'
 import type { WorkflowEngine } from './workflow-engine.ts'
-import type { Store, Row } from './storage.ts'
+import type { TableName } from './database.ts'
 import { startStorage } from './storage-runtime.ts'
 import { writeStorageFile } from './storage-config.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
@@ -38,7 +38,8 @@ import { httpsOrigins, isLoopback, loadListenerSettings, registerListenerSetting
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
 import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl, watchWorkspacePluginModules } from './plugin-hmr.ts'
 import { listWorkspacePlugins, officialWorkspaceOverrides, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
-import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences, savePluginProfiles } from './plugin-preferences.ts'
+import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, mirrorPluginDisplay, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences,
+  savePluginProfiles, type ExternalPlugin, type ExternalPluginVersion } from './plugin-preferences.ts'
 import { hostDependencyVersion, officialLockUrl, releaseCollection, selectedRelease, retainBundledRelease, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
 import { describeMarketPackage } from './market.ts'
 import { SetupCoordinator, type SetupInstalled, type SetupLockEntry } from './setup.ts'
@@ -129,8 +130,21 @@ export async function createApp(options: AppOptions) {
 
 async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof startStorage>>, options: AppOptions, listenerSettings: ListenerSettings,
   newDataDirectory: boolean) {
-  const { legacy: database, fresh } = storage
-  const previousBrowser = database.get<Row & { enabled?: boolean; origin?: string }>('webui', 'browser-access')
+  const { database, fresh } = storage
+  /** A synchronous copy of a small configuration collection, released with the app. */
+  async function mirror<K extends TableName>(collection: K) {
+    const copy = await database.mirror(collection)
+    context.effect(() => () => copy.dispose())
+    return copy
+  }
+  const pluginStates = await mirror('plugins')
+  const pluginConfigs = await mirror('plugin-config')
+  const pluginSchemas = await mirror('plugin-schema')
+  const pluginServiceRows = await mirror('plugin-services')
+  const releases = await mirror(releaseCollection)
+  const display = await mirrorPluginDisplay(database)
+  context.effect(() => () => display.dispose())
+  const previousBrowser = await database.get('webui', 'browser-access')
   const inheritedOrigin = previousBrowser?.enabled ? previousBrowser.origin : undefined
   const webOrigins = httpsOrigins(options.webOrigin ?? listenerSettings.active.webOrigin ?? inheritedOrigin) ?? []
   const proxyOrigin = (request: IncomingMessage) => {
@@ -150,18 +164,18 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     client.send(JSON.stringify({ type: 'auth-changed' }))
     client.close(4001, 'Authentication changed')
   }
-  const auth = await WebAuth.load(database, storage.orm, { token: options.token, desktopToken: options.desktopToken,
+  const auth = await WebAuth.load(database, { token: options.token, desktopToken: options.desktopToken,
     changed: () => {
       for (const client of ws.clients) closeAuthSocket(client)
     } })
-  const savedAuthEnabled = (await storage.orm.get('plugins', 'auth'))?.enabled
+  const savedAuthEnabled = pluginStates.get('auth')?.enabled
   const configured = auth.configuration().configured
   if (savedAuthEnabled === true && !configured) {
     throw new Error('控制台认证已启用，但保存的凭据无法读取。请从备份恢复认证配置。')
   }
   const tokenAdmin = auth.hasApiToken() || !!options.desktopToken && auth.desktopAutoLogin()
   const authEnabled = configured && (savedAuthEnabled !== false || !tokenAdmin)
-  if (authEnabled && savedAuthEnabled !== true) await storage.orm.put('plugins', { id: 'auth', enabled: true })
+  if (authEnabled && savedAuthEnabled !== true) await database.put('plugins', { id: 'auth', enabled: true })
   auth.setEnabled(authEnabled)
   const registrationFile = resolve(options.dataDir, 'admin-registration.key')
   const registrationKey = !configured && !options.headless ? randomBytes(32).toString('base64url') : undefined
@@ -212,7 +226,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }, 125)
     eventTimer.unref()
   }
-  registerAccess(context, publish)
+  registerAccess(context, publish, storage.historyQueries)
   const publishLogs = () => {
     if (!publishing || logEventTimer || !ws.clients.size) return
     logEventTimer = setTimeout(() => {
@@ -247,9 +261,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   const fieldSecrets = new FieldSecrets(options.dataDir)
   await context.use({ name: 'mas-field-secrets', provide: ['mas.field-secrets'], apply(ctx) { ctx.provide('mas.field-secrets', fieldSecrets) } })
   const overrides = await officialWorkspaceOverrides()
-  const builtins = createBuiltinLoader({
+  const builtins = await createBuiltinLoader({
     version: appRelease.version, dataDir: options.dataDir, files, database, auth, desktopHost: options.desktopHost, publish, publishLogs,
-    orm: storage.orm, storageStatus: storage.status, storageDrivers: storage.drivers, historyQueries: storage.historyQueries,
+    storageStatus: storage.status, storageDrivers: storage.drivers, historyQueries: storage.historyQueries,
     listener() {
       const address = server.address()
       return address && typeof address === 'object' ? { address: address.address, port: address.port, source: options.listenerSource } : undefined
@@ -273,8 +287,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const feature = await builtins.load(id)
     if (feature) catalog.set(id, feature)
   }
-  type ExternalVersion = { name: string; source: string }
-  type External = Row & ExternalVersion & { enabled: boolean; pending?: ExternalVersion; previous?: ExternalVersion }
+  type ExternalVersion = ExternalPluginVersion
+  type External = ExternalPlugin
   const external = new Map<string, External>()
   const localPackages = new Map<string, { name: string; version?: string }>()
   function rememberPackage(id: string, metadata?: Record<string, unknown>) {
@@ -286,11 +300,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   const inspected = new Set<string>()
   for (const feature of catalog.values()) if (isSchema(feature.component.Config)) schemas.set(feature.id, feature.component.Config)
   const vault = new CredentialVault(options.dataDir, 'plugin')
-  type StoredConfig = Row & { secret: EncryptedCredential }
   const unreadableConfigs = new Set<string>()
   const configUnavailable = '无法解密此插件的配置。请恢复正确的本机配置密钥，然后重启服务。'
   async function readConfig(id: string) {
-    const row = await storage.orm.get<StoredConfig>('plugin-config', id)
+    const row = await database.get('plugin-config', id)
     if (!row) return undefined
     try { return await decryptConfig(id, row.secret) }
     catch {
@@ -349,10 +362,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         rememberPackage(name, metadata)
         const { component, schema } = externalComponent(await import(url))
         const services = declaredServices(component)
-        database.transaction(() => {
-          database.put('plugin-services', { id: name, ...services })
-          if (schema) database.put('plugin-schema', { id: name, schema: describeSchema(schema) })
-          else database.remove('plugin-schema', name)
+        await database.transaction(async tx => {
+          await tx.put('plugin-services', { id: name, ...services })
+          if (schema) await tx.put('plugin-schema', { id: name, schema: describeSchema(schema) })
+          else await tx.remove('plugin-schema', name)
         })
         if (schema) schemas.set(name, schema)
         else schemas.delete(name)
@@ -373,7 +386,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   const adding = new Set<string>()
   let setup: SetupCoordinator | undefined
   let restartLease: ReturnType<typeof setTimeout> | undefined
-  const getStore = () => context.get('mas.storage-core') as Store
   const getUI = () => context.get('mas.ui') as UiRegistry
   const getThemes = () => context.get('mas.theme') as ThemeService | undefined
   const enableSetting = (id: string) => id === 'hmr' ? (options.hmr ? 'hmr:dev' : 'hmr:start') : id
@@ -412,14 +424,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   }
   function pendingBuiltinVersion(id: string) {
     if (builtins.usingSource(id)) return undefined
-    const selection = database.get<ReleaseSelection>(releaseCollection, id)
+    const selection = releases.get(id)
     const active = builtins.release(id)
     if (selection) return active?.key === selection.key ? undefined : selection.version
     return active?.key ? builtins.bundledVersion(id) : undefined
   }
   function pluginServices(id: string) {
     return catalog.has(id) ? declaredServices(catalog.get(id)?.component)
-      : database.get<Row & ReturnType<typeof declaredServices>>('plugin-services', id)
+      : pluginServiceRows.get(id)
   }
   const describe = (feature: Pick<Feature, 'id' | 'name' | 'packageName' | 'description' | 'required'>) => {
     const entryId = ids.get(feature.id)
@@ -429,9 +441,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     else if (entry?.innerFiber?.state === 2) status = '已启用'
     else if (entryId && pluginFailed(feature.id, entryId)) status = '启动失败'
     if (unreadableConfigs.has(feature.id)) status = '配置不可读'
-    if (status === '等待依赖' && storage.status.backend !== 'sqlite' && pluginServices(feature.id)?.dependsOn.includes('mas.store')) {
-      status = '需要 SQLite 兼容接口'
-    }
     const plugin = external.get(feature.id)
     const fromWorkspace = plugin && workspaceFolder(plugin.source) !== undefined
     const packageName = plugin ? (fromWorkspace ? plugin.name : marketplaceName(plugin) ?? localPackages.get(feature.id)?.name ?? basename(plugin.source).replace(/\.[cm]?[jt]s$/i, ''))
@@ -446,11 +455,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       : pendingBuiltinVersion(feature.id)
     const sourceManaged = plugin ? !marketplaceName(plugin) : builtins.usingSource(feature.id)
     return { id: feature.id, name: feature.name, packageName, sourceManaged, version, pendingVersion,
-      pendingApply: pendingVersion ? pendingApply(feature.id) : undefined, ...displayPreferences(database, feature.id, group),
+      pendingApply: pendingVersion ? pendingApply(feature.id) : undefined, ...displayPreferences(display, feature.id, group),
       description: feature.description, enabled: !entry?.disabled, canUninstall: !!plugin, marketInstalled: !!(plugin && marketplaceName(plugin)),
       required: feature.required === true, status,
       canManageProfiles: schemas.has(feature.id) && feature.id !== 'setup' && feature.id !== 'auth' && !unreadableConfigs.has(feature.id),
-      configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
+      configurable: schemas.has(feature.id) || pluginSchemas.has(feature.id) }
   }
   function externalFeature(plugin: External) {
     const folder = workspaceFolder(plugin.source)
@@ -488,13 +497,13 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     return schema
   }
 
-  async function applyPluginConfig(id: string, entryId: string, current: unknown, next: unknown, commit: () => void) {
+  async function applyPluginConfig(id: string, entryId: string, current: unknown, next: unknown, commit: () => Promise<unknown>) {
     preventBusyReconfiguration(id)
     try {
       await loader.update(entryId, { config: next })
       await loader.await()
       if (!loader.resolve(entryId).disabled && pluginFailed(id, entryId)) throw new Error('插件初始化失败')
-      commit()
+      await commit()
     } catch {
       try {
         await loader.update(entryId, { config: current })
@@ -528,7 +537,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const currentNames = new Set(lock.map(entry => entry.name))
     return { yaml, lock: [...lock, ...published.filter(entry => !currentNames.has(entry.name))] }
   }
-  const setupAssets = options.headless || database.get('plugins', 'setup')?.enabled === false ? undefined
+  const setupAssets = options.headless || pluginStates.get('setup')?.enabled === false ? undefined
     : options.setupAssets ?? await loadSetupAssets().catch(() => {
       context.logger('setup').warn('初始化清单或发行锁不可读取')
       return undefined
@@ -544,10 +553,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       await loader.update(entry, { config: next, disabled: true })
       await loader.await()
       if (!loader.resolve(entry).disabled) throw new Error('初始化插件未停用')
-      database.transaction(() => {
-        database.put<StoredConfig>('plugin-config', { id: 'setup', secret })
-        database.put('plugins', { id: 'setup', enabled: false })
-        database.remove('initialization', 'rerun')
+      await database.transaction(async tx => {
+        await tx.put('plugin-config', { id: 'setup', secret })
+        await tx.put('plugins', { id: 'setup', enabled: false })
+        await tx.remove('initialization', 'rerun')
       })
     } catch (error) {
       await loader.update(entry, { config: { initialized: false }, disabled: false }).catch(() => undefined)
@@ -565,36 +574,36 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const entryId = ids.get(id)
       const entry = entryId ? loader.resolve(entryId) : undefined
       const enabled = entry ? !entry.disabled : undefined
-      const selection = database.get<ReleaseSelection>(releaseCollection, id)
+      const selection = releases.get(id)
       const release = builtins.release(id)
       const pending = !builtins.usingSource(id) && selection && release?.key !== selection.key
-      const savedEnabled = database.get('plugins', enableSetting(id))?.enabled
+      const savedEnabled = pluginStates.get(enableSetting(id))?.enabled
       return {
         version: feature ? builtins.version(id) : undefined,
         pendingVersion: pending ? selection.version : undefined,
         versionPinned: builtins.usingSource(id) || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1' || storage.activeDriver?.id === id,
         activeKey: release?.key,
         enabled, savedEnabled: typeof savedEnabled === 'boolean' ? savedEnabled : undefined,
-        configured: id === 'auth' ? auth.configuration().configured : !!database.get('plugin-config', id),
+        configured: id === 'auth' ? auth.configuration().configured : pluginConfigs.has(id),
         required: feature?.required,
         unavailable: id === 'hmr' && !hmrCapable ? '当前后端未开启热重载运行环境' : setupPlatformIssue(id, options.desktopHost),
         failed: unreadableConfigs.has(id) || enabled === true && entry?.innerFiber?.state !== 2,
       }
     }
     const assets = setupAssets
-    const installation = new SetupCoordinator({ store: database, dataDir: options.dataDir, defaultYaml: assets.yaml,
-      lock: assets.lock, fresh, reinitializing: !!database.get('initialization', 'rerun'), inspect: inspectSetup, enableKey: enableSetting, publish,
+    const installation = await SetupCoordinator.create({ database, dataDir: options.dataDir, defaultYaml: assets.yaml,
+      lock: assets.lock, fresh, reinitializing: !!await database.get('initialization', 'rerun'), inspect: inspectSetup, enableKey: enableSetting, publish,
       async prepareConfig(id, draft, release) {
         if (id === 'auth') {
           const credentials = await auth.prepareCredentials(draft)
-          return () => { auth.writePreparedCredentials(credentials) }
+          return async tx => { await auth.writePreparedCredentials(tx, credentials) }
         }
         const schema = release ? (await builtins.inspectRelease(release)).component.Config : schemas.get(id)
         if (!isSchema(schema)) throw new Error('该插件未声明可导入的配置')
         const next = mergeConfig(describeSchema(schema), undefined, draft)
         parseConfig(schema, next)
         const secret = await vault.seal(id, JSON.stringify(next ?? null))
-        return () => { database.put<StoredConfig>('plugin-config', { id, secret }) }
+        return async tx => { await tx.put('plugin-config', { id, secret }) }
       },
     })
     setup = installation
@@ -686,7 +695,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       try {
         const plugin = external.get(id)
         if (plugin) await switchExternalPending(id, plugin)
-        else await applyBuiltinSelection(id, database.get<ReleaseSelection>(releaseCollection, id), true)
+        else await applyBuiltinSelection(id, releases.get(id), true)
       } catch (error) {
         context.logger('loader').warn(`插件 ${id} 切换到待应用版本失败，已保留当前版本，重启后会再次尝试。${(error as Error).message}`)
       } finally {
@@ -711,9 +720,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   }
 
   // A new entry imports the selected module. Restarting the old fiber would reuse its component.
-  async function replaceEntry(id: string, activate: () => void | Promise<void>, restore: () => void, commit = () => {}) {
+  async function replaceEntry(id: string, activate: () => void | Promise<void>, restore: () => void, commit: () => unknown = () => {}) {
     const old = ids.get(id)
-    const disabled = old ? loader.resolve(old).disabled : database.get('plugins', id)?.enabled !== true
+    const disabled = old ? loader.resolve(old).disabled : pluginStates.get(id)?.enabled !== true
     const config = old ? loader.resolve(old).options.config : await readConfig(id)
     async function remove() {
       const current = ids.get(id)
@@ -739,7 +748,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       unloading = false
       await activate()
       await create()
-      commit()
+      await commit()
       return true
     } catch (error) {
       await remove()
@@ -757,7 +766,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
 
   async function applyBuiltinSelection(id: string, prior: ReleaseSelection | undefined, idle = false) {
     try {
-      const selection = database.get<ReleaseSelection>(releaseCollection, id)
+      const selection = releases.get(id)
       const release = selection ? selectedRelease(options.dataDir, selection) : builtins.bundledRelease(id)
       const version = release?.version ?? builtins.bundledVersion(id)
       const old = catalog.get(id)
@@ -782,7 +791,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (switched) return { id, version, restartRequired: false }
       return { id, version, ...(tasksRunning() ? switchWhenIdle(id) : restartWhenIdle(id)) }
     } catch (error) {
-      if (prior) database.put(releaseCollection, prior); else database.remove(releaseCollection, id)
+      if (prior) await database.put(releaseCollection, prior); else await database.remove(releaseCollection, id)
       throw error
     }
   }
@@ -846,7 +855,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (hotReloading) throw new Error('插件正在热重载')
       for (const release of builtins.optionalBundled()) {
         if (!catalog.has(release.id) || adding.has(release.id)) continue
-        const selection = database.get<ReleaseSelection>(releaseCollection, release.id)
+        const selection = releases.get(release.id)
         const activeKey = builtins.release(release.id)?.key
         if (activeKey && (selection?.key === activeKey || selection?.previous?.key === activeKey)) continue
         adding.add(release.id)
@@ -870,7 +879,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (archive && (archive.length > 20 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(archive))) throw new Error('插件归档无效或过大')
       adding.add(id)
       try {
-        const prior = database.get<ReleaseSelection>(releaseCollection, id)
+        const prior = releases.get(id)
         const active = builtins.release(id)
         const staged = await stageBuiltinRelease(database, options.dataDir, id, version,
           archive ? Buffer.from(archive, 'base64') : undefined, { name, activeKey: active?.key })
@@ -883,24 +892,25 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       preventSetupReconfiguration()
       if (builtinPluginId(builtinPackageName(id)) !== id || adding.has(id)) throw new Error('插件不存在或正在更新')
       assertReleaseMode(id)
-      const release = database.get<ReleaseSelection>(releaseCollection, id)
-      const activeKey = builtins.release(id)?.key
-      if (!release && activeKey) {
-        database.put(releaseCollection, { id, key: activeKey, version: builtins.version(id) })
+      const release = releases.get(id)
+      const active = builtins.release(id)
+      const activeKey = active?.key
+      if (!release && active && activeKey) {
+        await database.put(releaseCollection, { id, key: activeKey, version: active.version })
         publish()
         return { id, version: builtins.version(id), restartRequired: false }
       }
       if (release && release.key !== activeKey) {
-        if (release.previous && release.previous.key === activeKey) database.put<ReleaseSelection>(releaseCollection, { id, ...release.previous })
-        else database.remove(releaseCollection, id)
+        if (release.previous && release.previous.key === activeKey) await database.put(releaseCollection, { id, ...release.previous })
+        else await database.remove(releaseCollection, id)
         publish()
         return { id, version: builtins.version(id), restartRequired: false }
       }
       if (release?.previous) {
         const { key, version } = release
-        database.put<ReleaseSelection>(releaseCollection, { id, ...release.previous, previous: { key, version } })
+        await database.put(releaseCollection, { id, ...release.previous, previous: { key, version } })
       } else if (builtins.bundledVersion(id)) {
-        database.remove(releaseCollection, id)
+        await database.remove(releaseCollection, id)
       } else throw new Error('尚无可回退的插件版本')
       adding.add(id)
       try { return await applyBuiltinSelection(id, release) }
@@ -917,50 +927,51 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         return { ...restored, version: plugin.previous.name.match(/@([^@]+)$/u)?.[1] }
       }
       const next = { ...plugin, pending: undefined }
-      database.put('external-plugins', next)
+      await database.put('external-plugins', next)
       external.set(next.id, next)
       publish()
       return { id: next.id, version: next.name.match(/@([^@]+)$/u)?.[1], restartRequired: false }
     },
     list: () => [...[...catalog.values(), ...[...external.values()].map(externalFeature)].map(describe),
-      ...database.list<ReleaseSelection>(releaseCollection).filter(release => !catalog.has(release.id)).map(release => ({
+      ...releases.list().filter(release => !catalog.has(release.id)).map(release => ({
         id: release.id, name: builtinPackageName(release.id), packageName: builtinPackageName(release.id),
-        ...displayPreferences(database, release.id, builtinPluginGroup(release.id)),
+        ...displayPreferences(display, release.id, builtinPluginGroup(release.id)),
         status: '待重启或加载失败', enabled: false, pendingVersion: release.version, pendingApply: 'restart' as const,
         description: '重启服务后加载已暂存的插件版本。若仍不可用，请检查系统日志。',
       }))],
-    groups: () => customPluginGroups(database),
-    createGroup(name: string): void {
+    groups: () => customPluginGroups(display),
+    async createGroup(name: string): Promise<void> {
       const group = displayName(name, 48)
       if ([...pluginManager.groups(), ...pluginManager.list().map(plugin => plugin.defaultGroup)].some(existing =>
         existing?.toLowerCase() === group.toLowerCase())) throw new Error('此分组已存在')
-      addPluginGroup(database, group)
+      await addPluginGroup(database, group)
       publish()
     },
-    moveGroup(id: string, group?: string | null): void {
+    async moveGroup(id: string, group?: string | null): Promise<void> {
       const plugins = pluginManager.list()
       if (!plugins.some(plugin => plugin.id === id)) throw new Error('插件不存在')
       if (typeof group === 'string' && !pluginManager.groups().includes(group) && !plugins.some(plugin => plugin.defaultGroup === group)) {
         throw new Error('分组不存在')
       }
-      saveDisplayPreferences(database, id, { group })
+      await database.transaction(tx => saveDisplayPreferences(tx, id, { group }))
       publish()
     },
-    rename(id: string, name: string): void {
-      if (!installedFeature(id) && !database.get(releaseCollection, id)) throw new Error('插件不存在')
-      saveDisplayPreferences(database, id, { label: displayName(name, 80) || undefined })
+    async rename(id: string, name: string): Promise<void> {
+      if (!installedFeature(id) && !releases.has(id)) throw new Error('插件不存在')
+      const label = displayName(name, 80) || undefined
+      await database.transaction(tx => saveDisplayPreferences(tx, id, { label }))
       publish()
     },
     async detail(id: string) {
       const feature = installedFeature(id)
       if (!feature) throw new Error('插件不存在')
       const schema = schemas.get(id)
-      const wire = schema ? describeSchema(schema) : database.get('plugin-schema', id)?.schema as SchemaNode | undefined
+      const wire: SchemaNode | undefined = schema ? describeSchema(schema) : pluginSchemas.get(id)?.schema
       const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', 'script-manager': '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
         market: '/market', settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', emulators: '/emulators', games: '/games', blockly: '/blockly' }
       const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
       const credential = id === 'auth' ? auth.configuration() : undefined
-      const profiles = schema && id !== 'auth' && id !== 'setup' ? publicPluginProfiles(readPluginProfiles(database, id)) : undefined
+      const profiles = schema && id !== 'auth' && id !== 'setup' ? publicPluginProfiles(await readPluginProfiles(database, id)) : undefined
       const config = credential ? authPluginConfig() : await readConfig(id).catch(() => undefined)
       const summary = describe(feature)
       const target = placement ?? (feature.adapter ? `/scripts/new/${feature.id}` : featureLinks[id])
@@ -980,7 +991,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       return { ...summary, href, provides, dependsOn, optionalServices, panels: placement ? [] : getUI().panels.get(id) ?? [],
         profiles: configError ? undefined : profiles,
         credentialConfigured: credential?.configured, schema: wire, editable: !!schema && !configError &&
-          (id !== 'setup' || database.get('plugins', 'setup')?.enabled === false),
+          (id !== 'setup' || pluginStates.get('setup')?.enabled === false),
         configError, configValidationError,
         canInspect: external.has(id) && !inspected.has(id) && !configError,
         config: wire ? publicConfig(wire,
@@ -1006,7 +1017,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const entryId = ids.get(id)
       if (!schema || !entryId) throw new Error('该插件的配置 Schema 尚未加载')
       if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
-      if (profileId !== undefined && readPluginProfiles(database, id).active !== profileId) throw new Error('生效的配置已切换，请刷新后再保存')
+      if (profileId !== undefined && (await readPluginProfiles(database, id)).active !== profileId) throw new Error('生效的配置已切换，请刷新后再保存')
       preventBusyReconfiguration(id)
       adding.add(id)
       try {
@@ -1017,18 +1028,18 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const wire = describeSchema(schema)
         const current = await readConfig(id)
         if (id === 'setup') {
-          if (database.get('plugins', id)?.enabled !== false || !loader.resolve(entryId).disabled ||
+          if (pluginStates.get(id)?.enabled !== false || !loader.resolve(entryId).disabled ||
               !draft || typeof draft !== 'object' || !('initialized' in draft) || draft.initialized !== false) {
             throw new Error('请在完成初始化后关闭「已初始化」开关，并重启后端')
           }
           const next = { initialized: false }
           const secret = await vault.seal(id, JSON.stringify(next))
-          database.transaction(() => {
-            database.put<StoredConfig>('plugin-config', { id, secret })
-            database.remove('initialization', 'wizard')
-            database.remove('initialization', 'setup')
-            database.put('initialization', { id: 'rerun' })
-            database.put('plugins', { id, enabled: true })
+          await database.transaction(async tx => {
+            await tx.put('plugin-config', { id, secret })
+            await tx.remove('initialization', 'wizard')
+            await tx.remove('initialization', 'setup')
+            await tx.put('initialization', { id: 'rerun' })
+            await tx.put('plugins', { id, enabled: true })
           })
           return next
         }
@@ -1059,36 +1070,43 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         if (!entry.disabled && pluginFailed(id, entryId)) throw new Error('插件重载失败，请查看后端日志')
       } finally { adding.delete(id); publish() }
     },
-    cloneProfile(id: string, name: string) {
+    async cloneProfile(id: string, name: string) {
       requireProfileSchema(id)
       if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
-      const profiles = readPluginProfiles(database, id)
-      const profile = { id: randomUUID(), name: displayName(name, 80), secret: database.get<StoredConfig>('plugin-config', id)?.secret }
-      if (profiles.items.some(item => item.name === profile.name)) throw new Error('此配置名称已存在')
-      profiles.items.push(profile)
-      savePluginProfiles(database, profiles)
+      const profile = await database.transaction(async tx => {
+        const profiles = await readPluginProfiles(tx, id)
+        const profile = { id: randomUUID(), name: displayName(name, 80), secret: (await tx.get('plugin-config', id))?.secret }
+        if (profiles.items.some(item => item.name === profile.name)) throw new Error('此配置名称已存在')
+        profiles.items.push(profile)
+        await savePluginProfiles(tx, profiles)
+        return profile
+      })
       publish()
       return { id: profile.id, name: profile.name }
     },
-    renameProfile(id: string, profileId: string, name: string) {
+    async renameProfile(id: string, profileId: string, name: string) {
       requireProfileSchema(id)
       if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
-      const profiles = readPluginProfiles(database, id)
-      const profile = profiles.items.find(item => item.id === profileId)
-      if (!profile) throw new Error('配置不存在')
-      const next = displayName(name, 80)
-      if (profiles.items.some(item => item.id !== profileId && item.name === next)) throw new Error('此配置名称已存在')
-      profile.name = next
-      savePluginProfiles(database, profiles)
+      await database.transaction(async tx => {
+        const profiles = await readPluginProfiles(tx, id)
+        const profile = profiles.items.find(item => item.id === profileId)
+        if (!profile) throw new Error('配置不存在')
+        const next = displayName(name, 80)
+        if (profiles.items.some(item => item.id !== profileId && item.name === next)) throw new Error('此配置名称已存在')
+        profile.name = next
+        await savePluginProfiles(tx, profiles)
+      })
       publish()
     },
-    removeProfile(id: string, profileId: string) {
+    async removeProfile(id: string, profileId: string) {
       requireProfileSchema(id)
       if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
-      const profiles = readPluginProfiles(database, id)
-      if (profiles.active === profileId) throw new Error('请先切换到另一份配置')
-      profiles.items = profiles.items.filter(item => item.id !== profileId)
-      savePluginProfiles(database, profiles)
+      await database.transaction(async tx => {
+        const profiles = await readPluginProfiles(tx, id)
+        if (profiles.active === profileId) throw new Error('请先切换到另一份配置')
+        profiles.items = profiles.items.filter(item => item.id !== profileId)
+        await savePluginProfiles(tx, profiles)
+      })
       publish()
     },
     async switchProfile(id: string, profileId: string) {
@@ -1098,7 +1116,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (!entryId) throw new Error('插件不存在')
       if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
       preventBusyReconfiguration(id)
-      const profiles = readPluginProfiles(database, id)
+      const profiles = await readPluginProfiles(database, id)
       if (profiles.active === profileId) return
       const active = profiles.items.find(item => item.id === profiles.active)
       const target = profiles.items.find(item => item.id === profileId)
@@ -1108,14 +1126,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const current = await readConfig(id)
         const next = await decryptConfig(id, target.secret)
         if (next !== undefined || !loader.resolve(entryId).disabled) parseConfig(schema, next)
-        active.secret = database.get<StoredConfig>('plugin-config', id)?.secret
+        active.secret = (await database.get('plugin-config', id))?.secret
         const secret = target.secret
         delete target.secret
         profiles.active = target.id
-        await applyPluginConfig(id, entryId, current, next, () => database.transaction(() => {
-          if (secret) database.put('plugin-config', { id, secret })
-          else database.remove('plugin-config', id)
-          savePluginProfiles(database, profiles)
+        await applyPluginConfig(id, entryId, current, next, () => database.transaction(async tx => {
+          if (secret) await tx.put('plugin-config', { id, secret })
+          else await tx.remove('plugin-config', id)
+          await savePluginProfiles(tx, profiles)
         }))
       } finally { adding.delete(id); publish() }
     },
@@ -1224,7 +1242,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         external.set(id, plugin)
         try {
           ids.set(id, await loader.create({ name: id, disabled: true }))
-          getStore().put('external-plugins', plugin)
+          await database.put('external-plugins', plugin)
         } catch (error) {
           external.delete(id)
           throw error
@@ -1241,12 +1259,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         await loader.update(entry, { disabled: true })
         loader.remove(entry)
         await loader.await()
-        getStore().remove('external-plugins', id)
-        getStore().remove('plugins', id)
-        getStore().remove('plugin-schema', id)
-        getStore().remove('plugin-services', id)
-        getStore().remove('plugin-config', id)
-        clearPluginPreferences(database, id)
+        await database.transaction(async tx => {
+          await tx.remove('external-plugins', id)
+          await tx.remove('plugins', id)
+          await tx.remove('plugin-schema', id)
+          await tx.remove('plugin-services', id)
+          await tx.remove('plugin-config', id)
+          await clearPluginPreferences(tx, id)
+        })
         schemas.delete(id)
         localPackages.delete(id)
         inspected.delete(id)
@@ -1288,7 +1308,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
           if (enabled) await loader.update(entryId, { disabled: true }).catch(() => undefined)
           throw new Error(enabled ? '插件启动失败，请查看后端日志' : '插件停用失败，请查看后端日志')
         }
-        getStore().put('plugins', { id: enableSetting(id), enabled })
+        await database.put('plugins', { id: enableSetting(id), enabled })
         if (id === 'auth') auth.setEnabled(enabled)
         return describe(feature)
       } finally {
@@ -1302,7 +1322,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const authEntry = feature.id === 'auth'
     const credential = authEntry ? auth.configuration() : undefined
     const config = credential ? authPluginConfig() : await readConfig(feature.id).catch(() => undefined)
-    const persisted = getStore()?.get('plugins', enableSetting(feature.id))?.enabled
+    const persisted = pluginStates.get(enableSetting(feature.id))?.enabled
     const defaultEnabled = feature.id === 'setup' ? !!agreement : feature.id === 'hmr' ? !!options.hmr : feature.id === 'desktop' ? !!options.desktopHost
       : feature.id.startsWith('storage-') ? false
       : !feature.id.match(/^notification-(?!center$)/u) && builtins.bundledByDefault(feature.id)
@@ -1324,7 +1344,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
     ids.set(feature.id, entry)
   }
-  for (const plugin of getStore().list<External>('external-plugins')) {
+  for (const plugin of await database.list('external-plugins')) {
     const folder = workspaceFolder(plugin.source)
     if (folder !== undefined && (!workspaceRoot || plugin.id !== workspacePluginId(workspaceRoot, folder))) continue
     if (!marketplaceName(plugin)) {
@@ -1340,7 +1360,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
     external.set(plugin.id, selected)
     const config = await readConfig(plugin.id).catch(() => undefined)
-    const disabled = unreadableConfigs.has(plugin.id) || getStore().get('plugins', plugin.id)?.enabled !== true
+    const disabled = unreadableConfigs.has(plugin.id) || pluginStates.get(plugin.id)?.enabled !== true
     let entry = await loader.create({ name: plugin.id, disabled, config })
     await loader.await()
     if (pending && (failedImports.has(plugin.id) || !disabled && pluginFailed(plugin.id, entry))) {
@@ -1353,10 +1373,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       context.logger('loader').warn(`市场插件 ${plugin.id} 更新后启动失败，已恢复上一版本。`)
     }
     ids.set(plugin.id, entry)
-    if (pending) getStore().put('external-plugins', selected)
+    if (pending) await database.put('external-plugins', selected)
   }
   pluginsReady = true
-  setup?.reconcile()
+  await setup?.reconcile()
   const root = options.webDir || builtins.webRoot() || fileURLToPath(new URL('../dist/web/', import.meta.url))
   function sameOrigin(request: IncomingMessage): boolean {
     try {

@@ -3,9 +3,9 @@ import type { AccessPrincipal } from './access.ts'
 import { publishedNodeCollection } from './blockly.ts'
 import type { Account, Script } from './execution.ts'
 import type { MarketItem } from './market.ts'
-import type { Row, Store } from './storage.ts'
+import type { MasDatabase } from './database.ts'
 import { pageGrantId, type Component, type UiRegistry } from './ui.ts'
-import { isWorkflow, walkStatements, type Workflow, type WorkflowStatement } from './workflow-model.ts'
+import { isWorkflow, walkStatements, type WorkflowStatement } from './workflow-model.ts'
 
 export const hostedHistoryTable: Component = {
   type: 'table', title: '运行记录', query: 'hosted-access.all-history',
@@ -20,12 +20,11 @@ const hostedTable: Component = {
   rowActions: [{ label: '查看配置', href: '/my-hosted/{id}' }],
 }
 
-type Profile = Row & { name: string; enabled?: boolean }
 const projectTable = (title: string, query: string): Component => ({
   type: 'table', title, query, columns: [{ key: 'name', label: '名称' }, { key: 'availability', label: '状态' }],
 })
 
-export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: Store, allowedScripts: (actor?: AccessPrincipal) => Script[],
+export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, database: MasDatabase, allowedScripts: (actor?: AccessPrincipal) => Script[],
   allowedAccounts: (actor?: AccessPrincipal) => Account[]) {
   ui.sharedPage(ctx, 'scripts', [hostedTable])
   ui.sharedPage(ctx, 'dashboard', [hostedTable, hostedHistoryTable])
@@ -60,11 +59,10 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
     ],
   }])
 
-  function profiles(collection: string, ids: (string | undefined)[]) {
-    return [...new Set(ids)].flatMap(id => {
-      const profile = id ? store.get<Profile>(collection, id) : undefined
-      return profile ? [{ id, name: profile.name, availability: profile.enabled === false ? '已停用' : '可用' }] : []
-    })
+  async function profiles(collection: 'emulators' | 'games' | 'plans', ids: (string | undefined)[]) {
+    const rows = await Promise.all([...new Set(ids)].map(async id => id ? database.get(collection, id) : undefined))
+    return rows.flatMap(profile => profile
+      ? [{ id: profile.id, name: profile.name, availability: 'enabled' in profile && profile.enabled === false ? '已停用' : '可用' }] : [])
   }
 
   ui.scope(ctx, undefined, {
@@ -86,9 +84,9 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
       return rows?.filter(({ label }) => label === '监听端口' || label === '控制台认证') ?? []
     },
     'shared-access.community': () => ui.queries.get('community.calendar.games')?.({}) ?? [],
-    'shared-access.workflows': (_input, actor) => {
+    'shared-access.workflows': async (_input, actor) => {
       const accounts = new Map(allowedAccounts(actor).map(account => [account.id, account.scriptId]))
-      return store.list<Workflow>('workflows').filter(isWorkflow).flatMap(workflow => {
+      return (await database.list('workflows')).filter(isWorkflow).flatMap(workflow => {
         const statements: WorkflowStatement[] = []
         for (const thread of workflow.program.threads) walkStatements(thread.body, statement => { statements.push(statement) })
         const hosted = statements.filter(statement => statement.kind === 'run-script')
@@ -99,7 +97,7 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: S
         return [{ id: workflow.id, name: workflow.name, nodes: statements.length, timed: !timed ? '无' : workflow.enabled ? '已启用' : '未启用' }]
       })
     },
-    'shared-access.blockly': () => store.list<Row & { name: string; version: number }>(publishedNodeCollection)
+    'shared-access.blockly': async () => (await database.list(publishedNodeCollection))
       .map(({ id, name, version }) => ({ id, name, version })),
     'shared-access.market': async input => {
       const result = await ui.queries.get('market.search')?.({ search: input.search }) as { items: MarketItem[] } | undefined

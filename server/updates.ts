@@ -4,11 +4,17 @@ import { join } from 'node:path'
 import type { Feature } from './features.ts'
 import { npmConfigRegistry } from './market.ts'
 import { installRuntime, latestRuntime, launcherInfo, readRuntimeState, selectRuntime } from './runtime-releases.ts'
-import { Store } from './storage.ts'
+import type { MasDatabase } from './database.ts'
 import { DownloadFile, UiRegistry } from './ui.ts'
 
 type Asset = { platform: string; arch: string; name: string; url: string; sha256: string; size: number }
 const maximum = 1024 * 1024 * 1024
+
+type UpdateRecord = { id: 'settings'; url: string } | { id: 'staged'; version: string; path: string; name: string }
+
+declare module './database.ts' {
+  interface MasTables { updates: UpdateRecord }
+}
 
 function secureUrl(value: string): URL {
   const url = new URL(value)
@@ -105,15 +111,22 @@ export async function stageAsset(directory: string, asset: Asset, load = fetch, 
 
 export function createUpdatesFeature(dataDir: string, installed: string): Feature {
   return { id: 'updates', name: '应用更新', description: '检查 AUTO-MASC 发布清单并验证平台安装包', component: {
-    inject: ['mas.ui', 'mas.storage-core'],
+    inject: ['mas.ui', 'mas.database'],
     apply(ctx) {
       const ui = ctx.get('mas.ui') as UiRegistry
-      const store = ctx.get('mas.storage-core') as Store
+      const database = ctx.get('mas.database') as MasDatabase
       const lifetime = new AbortController()
       let pending: Promise<unknown> | undefined
-      const readSettings = () => store.get('updates', 'settings')
+      const readSettings = async () => {
+        const row = await database.get('updates', 'settings')
+        return row?.id === 'settings' ? row : undefined
+      }
+      const readStaged = async () => {
+        const row = await database.get('updates', 'staged')
+        return row?.id === 'staged' ? row : undefined
+      }
       const check = async () => {
-        const address = readSettings()?.url
+        const address = (await readSettings())?.url
         if (typeof address !== 'string' || !address) throw new Error('请先配置 AUTO-MASC 发布清单')
         return fetchRelease(address, installed, process.platform, process.arch, fetch, AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]))
       }
@@ -153,15 +166,18 @@ export function createUpdatesFeature(dataDir: string, installed: string): Featur
         { type: 'form', title: '恢复随附 Runtime', action: 'updates.runtime-reset', result: true, submitLabel: '恢复随附版本' },
       ], {
         'updates.runtime': runtimeStatus,
-        'updates.source': () => ({ url: readSettings()?.url ?? '' }),
-        'updates.hasStaged': () => !!store.get('updates', 'staged')?.path,
-        'updates.status': () => [{ label: '当前版本', value: installed }, { label: '运行平台', value: `${process.platform} ${process.arch}` },
-          { label: '已校验版本', value: store.get('updates', 'staged')?.version ?? '暂无' }],
+        'updates.source': async () => ({ url: (await readSettings())?.url ?? '' }),
+        'updates.hasStaged': async () => !!(await readStaged())?.path,
+        'updates.status': async () => [{ label: '当前版本', value: installed }, { label: '运行平台', value: `${process.platform} ${process.arch}` },
+          { label: '已校验版本', value: (await readStaged())?.version ?? '暂无' }],
       }, {
-        'updates.source': input => {
+        'updates.source': async input => {
           if (pending) throw new Error('更新下载正在进行')
           const url = secureUrl(String(input.url ?? '')).href
-          store.transaction(() => { store.put('updates', { id: 'settings', url }); store.remove('updates', 'staged') })
+          await database.transaction(async tx => {
+            await tx.put('updates', { id: 'settings', url })
+            await tx.remove('updates', 'staged')
+          })
           return { url }
         },
         'updates.runtime-check': async () => {
@@ -200,14 +216,14 @@ export function createUpdatesFeature(dataDir: string, installed: string): Featur
             const release = await check()
             if (!release.available || !release.asset) throw new Error('没有适用于本机的新版安装包')
             const file = await stageAsset(join(dataDir, 'updates'), release.asset, fetch, AbortSignal.any([lifetime.signal, AbortSignal.timeout(600000)]))
-            store.put('updates', { id: 'staged', version: release.version, path: file, name: release.asset.name })
+            await database.put('updates', { id: 'staged', version: release.version, path: file, name: release.asset.name })
             return { 版本: release.version, 文件: release.asset.name, SHA256: release.asset.sha256 }
           })().finally(() => { pending = undefined })
           return pending
         },
       })
-      ui.download(ctx, 'installer', () => {
-        const file = store.get('updates', 'staged')
+      ui.download(ctx, 'installer', async () => {
+        const file = await readStaged()
         if (typeof file?.path !== 'string' || typeof file.name !== 'string') throw new Error('请先下载并校验安装包')
         return new DownloadFile(file.path, file.name)
       })

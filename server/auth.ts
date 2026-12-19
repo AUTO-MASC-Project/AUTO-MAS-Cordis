@@ -1,29 +1,37 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { isIP } from 'node:net'
-import type { MasDatabase } from './database.ts'
+import type { DatabaseTransaction, MasDatabase } from './database.ts'
 import { isLoopback } from './runtime-listener.ts'
 import { Schema } from './schema.ts'
-import type { Row, Store } from './storage.ts'
 
 type RequestAuth = Pick<IncomingMessage, 'headers'> & { socket: { remoteAddress?: string } }
-type Credentials = Row & { username: string; salt: string; verifier: string; scheme: 'scrypt-v1'; desktopAutoLogin?: boolean }
+type Credentials = { id: string; username: string; salt: string; verifier: string; scheme: 'scrypt-v1'; desktopAutoLogin?: boolean }
 type UserCredentials = Credentials & { enabled: boolean }
 type Attempt = { count: number; until: number }
 type LoginAttempt = { key: string; credentials?: Credentials } | { retryAfter: number }
 type Session = { expiry: number; userId?: string }
 type LoginResult = { status: 200; cookie: string; identity: AuthIdentity } | { status: 401 } | { status: 429; retryAfter: number }
 type AuthOptions = { token?: string; desktopToken?: string; secure?: boolean; changed?: () => void; now?: () => number }
-type AuthStorage = { database: MasDatabase; credentials?: Credentials; users: Map<string, UserCredentials>; sessions?: Row[] }
+type SavedSession = { id: string; expiry?: unknown; userId?: unknown; stamp?: unknown }
+type AuthState = { credentials?: Credentials; users: UserCredentials[]; sessions: SavedSession[] }
+
+declare module './database.ts' {
+  interface MasTables {
+    auth: Credentials
+    'auth-users': UserCredentials
+    'auth-sessions': SavedSession
+  }
+}
 
 export type AuthIdentity = { kind: 'trusted' } | { kind: 'account'; userId: string; username: string }
 export type AuthAccount = { id: string; username: string; enabled: boolean }
 export type AuthStatus = { required: boolean; authenticated: boolean; methods: { password: boolean; token: boolean } }
 
 export const primaryAccountId = 'credentials'
-const userCollection = 'auth-users'
+const userCollection = 'auth-users' as const
 // Account sessions survive a restart. Rows are keyed by the digest of the cookie, so they cannot be replayed as one.
-const sessionCollection = 'auth-sessions'
+const sessionCollection = 'auth-sessions' as const
 const cookieName = 'mas_session'
 const SESSION_SECONDS = 12 * 60 * 60
 const SESSION_LIMIT = 512
@@ -115,33 +123,34 @@ export class WebAuth {
   private globalAttempts: Attempt = { count: 0, until: 0 }
   private verifying = 0
 
-  static async load(store: Store, database: MasDatabase, options: AuthOptions = {}) {
+  static async load(database: MasDatabase, options: AuthOptions = {}) {
     const [credentials, users, sessions] = await Promise.all([
-      database.get<Credentials>('auth', primaryAccountId), database.list<UserCredentials>(userCollection), database.list(sessionCollection),
+      database.get('auth', primaryAccountId), database.list(userCollection), database.list(sessionCollection),
     ])
-    return new WebAuth(store, options, { database, credentials, users: new Map(users.map(user => [user.id, user])), sessions })
+    return new WebAuth(database, options, { credentials, users, sessions })
   }
 
-  constructor(privateStore: Store, options: AuthOptions = {}, storage?: AuthStorage) {
-    this.store = privateStore
+  /** Prefer `WebAuth.load`, which reads `state` from the database. */
+  constructor(database: MasDatabase, options: AuthOptions = {}, state: AuthState = { users: [], sessions: [] }) {
+    this.database = database
     this.secure = !!options.secure
     this.changed = options.changed ?? (() => {})
     this.now = options.now ?? Date.now
     this.tokenDigest = options.token ? digest(options.token) : undefined
     this.desktopTokenDigest = options.desktopToken ? digest(options.desktopToken) : undefined
-    this.storage = storage
-    const saved = storage ? storage.credentials : this.store.get<Credentials>('auth', primaryAccountId)
+    this.users = new Map(state.users.map(user => [user.id, user]))
+    const saved = state.credentials
     if (saved && !validCredentials(saved)) throw new Error('保存的超级管理员凭据无法读取，请从备份恢复认证配置。')
     this.credentials = saved
-    this.savedSessions = storage?.sessions
+    this.savedSessions = state.sessions
   }
 
-  private savedSessions?: Row[]
+  private savedSessions?: SavedSession[]
   private sessionWrites = Promise.resolve()
 
   private persist(work: (database: MasDatabase) => Promise<unknown>) {
-    const database = this.storage?.database
-    if (database) this.sessionWrites = this.sessionWrites.then(() => work(database)).then(() => {}, () => {})
+    const database = this.database
+    this.sessionWrites = this.sessionWrites.then(() => work(database)).then(() => {}, () => {})
   }
 
   // Ties a stored session to the password it was opened with, so a credential restored or changed elsewhere ends it.
@@ -156,7 +165,7 @@ export class WebAuth {
     return existed
   }
 
-  private restoreSessions(saved: Row[]) {
+  private restoreSessions(saved: SavedSession[]) {
     const now = this.now()
     for (const { id, expiry, userId, stamp } of saved) {
       const valid = this.enabled && this.sessions.size < SESSION_LIMIT && /^[0-9a-f]{64}$/u.test(id)
@@ -167,8 +176,8 @@ export class WebAuth {
     }
   }
 
-  private readonly store: Store
-  private readonly storage?: AuthStorage
+  private readonly database: MasDatabase
+  private readonly users: Map<string, UserCredentials>
   private readonly secure: boolean
   private readonly changed: () => void
   private readonly now: () => number
@@ -197,9 +206,12 @@ export class WebAuth {
     return { id: primaryAccountId, username, scheme: 'scrypt-v1', salt, verifier, desktopAutoLogin: autoLogin }
   }
 
-  writePreparedCredentials(credentials: Credentials) {
-    if (this.userByName(credentials.username)) throw new Error('此用户名已存在')
-    return this.store.put<Credentials>('auth', credentials)
+  /** Writes credentials from `prepareCredentials` inside the caller's transaction. */
+  async writePreparedCredentials(tx: DatabaseTransaction, credentials: Credentials) {
+    if ((await tx.list('auth-users', { where: { username: credentials.username } })).some(user => user.id !== credentials.id)) {
+      throw new Error('此用户名已存在')
+    }
+    return tx.put('auth', credentials)
   }
 
   async configure(input: unknown) {
@@ -211,25 +223,18 @@ export class WebAuth {
   private async saveCredentials(credentials: Credentials, previous?: Credentials, registering = false) {
     if (previous !== this.credentials) throw new Error('管理员凭据已发生变化，请重新保存')
     if (credentials === previous) return this.configuration()
-    const database = this.storage?.database
-    this.credentials = database ? await database.transaction(async tx => {
-      const current = await tx.get<Credentials>('auth', primaryAccountId)
+    this.credentials = await this.database.transaction(async tx => {
+      const current = await tx.get('auth', primaryAccountId)
       if (registering && current) throw new Error('超级管理员已注册')
       if ((validCredentials(current) ? current?.verifier : undefined) !== previous?.verifier ||
           (validCredentials(current) ? current?.username : undefined) !== previous?.username ||
           (validCredentials(current) ? current?.desktopAutoLogin : undefined) !== previous?.desktopAutoLogin) {
         throw new Error('管理员凭据已发生变化，请重新保存')
       }
-      if ((await tx.list<UserCredentials>(userCollection, { where: { username: credentials.username } }))
+      if ((await tx.list(userCollection, { where: { username: credentials.username } }))
         .some(user => user.id !== primaryAccountId)) throw new Error('此用户名已存在')
       if (registering) await tx.put('plugins', { id: 'auth', enabled: true })
       return tx.put('auth', credentials)
-    }) : this.store.transaction(() => {
-      if (registering) {
-        if (this.store.get('auth', primaryAccountId)) throw new Error('超级管理员已注册')
-        this.store.put('plugins', { id: 'auth', enabled: true })
-      }
-      return this.writePreparedCredentials(credentials)
     })
     if (this.enabled) {
       if (credentials.username !== previous?.username || credentials.verifier !== previous.verifier) this.invalidate()
@@ -247,13 +252,12 @@ export class WebAuth {
   }
 
   private userByName(username: string): UserCredentials | undefined {
-    const users = this.storage?.users.values() ?? this.store.list<UserCredentials>(userCollection)
-    return Array.from(users).find(user => user.id !== primaryAccountId && user.username === username)
+    return Array.from(this.users.values()).find(user => user.id !== primaryAccountId && user.username === username)
   }
 
   private userCredentials(id: string): UserCredentials | undefined {
     if (id === primaryAccountId) return
-    const user = this.storage ? this.storage.users.get(id) : this.store.get<UserCredentials>(userCollection, id)
+    const user = this.users.get(id)
     if (user && validCredentials(user) && typeof user.enabled === 'boolean') return user
   }
 
@@ -266,7 +270,7 @@ export class WebAuth {
   }
 
   listAccounts(): AuthAccount[] {
-    return (this.storage ? [...this.storage.users.values()] : this.store.list<UserCredentials>(userCollection))
+    return [...this.users.values()]
       .filter(user => user.id !== primaryAccountId && validCredentials(user) && typeof user.enabled === 'boolean')
       .map(publicAccount)
   }
@@ -275,62 +279,41 @@ export class WebAuth {
     const username = checkedUsername(input.username)
     const { salt, verifier } = await passwordCredentials(input.password)
     const user: UserCredentials = { id: randomUUID(), username, enabled: true, scheme: 'scrypt-v1', salt, verifier }
-    if (this.storage) {
-      const saved = await this.storage.database.transaction(async tx => {
-        const admin = await tx.get<Credentials>('auth', primaryAccountId)
-        const duplicates = await tx.list<UserCredentials>(userCollection, { where: { username } })
-        if (admin?.username === username || duplicates.some(row => row.id !== primaryAccountId)) throw new Error('此用户名已存在')
-        return tx.put(userCollection, user)
-      })
-      this.storage.users.set(saved.id, saved)
-      return publicAccount(saved)
-    }
-    const savedAdmin = this.store.get<Credentials>('auth', primaryAccountId)
-    if (this.credentials?.username === username || savedAdmin?.username === username || this.userByName(username)) {
-      throw new Error('此用户名已存在')
-    }
-    return publicAccount(this.store.put(userCollection, user))
+    const saved = await this.database.transaction(async tx => {
+      const admin = await tx.get('auth', primaryAccountId)
+      const duplicates = await tx.list(userCollection, { where: { username } })
+      if (admin?.username === username || duplicates.some(row => row.id !== primaryAccountId)) throw new Error('此用户名已存在')
+      return tx.put(userCollection, user)
+    })
+    this.users.set(saved.id, saved)
+    return publicAccount(saved)
   }
 
   async resetAccountPassword(id: string, password: unknown): Promise<AuthAccount> {
     const previous = this.userCredentials(id)
     if (!previous) throw new Error('用户不存在')
     const update = await passwordCredentials(password)
-    if (this.storage) return this.changeAccount(id, user => {
+    return this.changeAccount(id, user => {
       if (user.salt !== previous.salt || user.verifier !== previous.verifier) throw new Error('用户凭据已发生变化，请重试')
       return { ...user, ...update }
     })
-    const user = this.userCredentials(id)
-    if (!user || user.salt !== previous.salt || user.verifier !== previous.verifier) {
-      throw new Error('用户凭据已发生变化，请重试')
-    }
-    const saved = this.store.put(userCollection, { ...user, ...update })
-    this.invalidateAccount(id)
-    return publicAccount(saved)
   }
 
-  setAccountEnabled(id: string, enabled: boolean): AuthAccount | Promise<AuthAccount> {
+  async setAccountEnabled(id: string, enabled: boolean): Promise<AuthAccount> {
     if (typeof enabled !== 'boolean') throw new Error('用户启用状态必须是布尔值')
-    if (this.storage) return this.changeAccount(id, user => user.enabled === enabled ? user : { ...user, enabled })
-    const user = this.userCredentials(id)
-    if (!user) throw new Error('用户不存在')
-    if (user.enabled === enabled) return publicAccount(user)
-    const saved = this.store.put(userCollection, { ...user, enabled })
-    this.invalidateAccount(id)
-    return publicAccount(saved)
+    return this.changeAccount(id, user => user.enabled === enabled ? user : { ...user, enabled })
   }
 
   private async changeAccount(id: string, change: (user: UserCredentials) => UserCredentials) {
     if (id === primaryAccountId) throw new Error('用户不存在')
-    const { database, users } = this.storage!
-    const { saved, changed } = await database.transaction(async tx => {
-      const user = await tx.get<UserCredentials>(userCollection, id)
+    const { saved, changed } = await this.database.transaction(async tx => {
+      const user = await tx.get(userCollection, id)
       if (!user || !validCredentials(user) || typeof user.enabled !== 'boolean') throw new Error('用户不存在')
       const saved = change(user)
       if (saved !== user) await tx.put(userCollection, saved)
       return { saved, changed: saved !== user }
     })
-    users.set(id, saved)
+    this.users.set(id, saved)
     if (changed) this.invalidateAccount(id)
     return publicAccount(saved)
   }

@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { queryRows, type Row, type StorageCursor, type StoredRecord } from './database.ts'
+import { queryRows, type DatabaseWhere, type Row, type StorageCursor, type StoredRecord } from './database.ts'
 
 export type { Row } from './database.ts'
 
@@ -22,16 +22,6 @@ export interface RunStorageQueries {
   runHistory(filter: RunHistoryFilter): Promise<Row[]>
 }
 
-export interface StoreBridge {
-  get(collection: string, id: string): Row | undefined
-  list(collection: string): Row[]
-  put(collection: string, row: Row): void
-  remove(collection: string, id: string): void
-  transaction<T>(work: () => T): T
-  recentRuns(scriptId?: string): Row[]
-  runHistory(filter: RunHistoryFilter): Row[]
-}
-
 export function filterRunHistory(rows: Row[], { scriptId, accounts, accountIds, from, before, name, status, offset, limit }: RunHistoryFilter) {
   const where = { ...(from || before ? { started: { gte: from, lt: before } } : {}),
     ...(scriptId !== undefined ? { scriptId } : {}), ...(accountIds ? { accountId: { in: accountIds } } : {}),
@@ -49,11 +39,8 @@ export function filterRunHistory(rows: Row[], { scriptId, accounts, accountIds, 
 export class Store {
   private db!: DatabaseSync
   private lease?: DatabaseSync
-  private readonly bridge?: StoreBridge
 
-  constructor(directory: string, options: { path?: string; lease?: boolean; readOnly?: boolean; bridge?: StoreBridge } = {}) {
-    this.bridge = options.bridge
-    if (this.bridge) return
+  constructor(directory: string, options: { path?: string; lease?: boolean; readOnly?: boolean } = {}) {
     mkdirSync(directory, { recursive: true })
     if (options.lease !== false) {
       this.lease = new DatabaseSync(join(directory, 'session.db'))
@@ -88,7 +75,6 @@ export class Store {
   }
 
   recentRuns<T extends Row>(scriptId?: string): T[] {
-    if (this.bridge) return this.bridge.recentRuns(scriptId) as T[]
     const scriptFilter = scriptId === undefined ? '' : "AND json_extract(value, '$.scriptId') = ?"
     return this.db.prepare(`SELECT value FROM entries WHERE collection = 'runs' ${scriptFilter}
       ORDER BY unixepoch(json_extract(value, '$.started'), 'subsec') DESC, rowid DESC LIMIT 200`)
@@ -96,7 +82,6 @@ export class Store {
   }
 
   runHistory<T extends Row>(filter: RunHistoryFilter): T[] {
-    if (this.bridge) return this.bridge.runHistory(filter) as T[]
     const { scriptId, accounts, accountIds, from, before, name, status, offset, limit } = filter
     const conditions = ["collection = 'runs'"]
     const params: SQLInputValue[] = []
@@ -137,34 +122,70 @@ export class Store {
   }
 
   list<T extends Row = Row>(collection: string): T[] {
-    if (this.bridge) return this.bridge.list(collection) as T[]
     const rows = this.db.prepare('SELECT value FROM entries WHERE collection = ? ORDER BY rowid').all(collection)
     return rows.map(row => JSON.parse(String(row.value)))
   }
 
+  /**
+   * Rows that may match `where`. Conditions on fields with names outside [\w-] are left to the caller,
+   * which filters the result again with the exact JavaScript semantics.
+   */
+  query<T extends Row = Row>(collection: string, where: DatabaseWhere): T[] {
+    const conditions = ['collection = ?']
+    const params: SQLInputValue[] = [collection]
+    const typed = (path: string, value: unknown) => {
+      if (value === null) return `json_type(value, '${path}') = 'null'`
+      if (typeof value === 'boolean') return `json_type(value, '${path}') = '${value}'`
+      params.push(value as SQLInputValue)
+      return typeof value === 'number'
+        ? `json_type(value, '${path}') IN ('integer', 'real') AND json_extract(value, '${path}') = ?`
+        : `json_type(value, '${path}') = 'text' AND json_extract(value, '${path}') = ?`
+    }
+    const compare = (path: string, operator: string, value: unknown) => {
+      if (typeof value !== 'string' && typeof value !== 'number') return undefined
+      params.push(value)
+      const type = typeof value === 'number' ? "IN ('integer', 'real')" : "= 'text'"
+      return `json_type(value, '${path}') ${type} AND json_extract(value, '${path}') ${operator} ?`
+    }
+    for (const [key, spec] of Object.entries(where)) {
+      if (!/^[\w-]{1,128}$/u.test(key)) continue
+      const path = `$."${key}"`
+      if (spec === null || typeof spec !== 'object') {
+        conditions.push(typed(path, spec))
+        continue
+      }
+      if ('eq' in spec && spec.eq !== undefined) conditions.push(typed(path, spec.eq))
+      if (spec.in) conditions.push(spec.in.length ? `(${spec.in.map(item => `(${typed(path, item)})`).join(' OR ')})` : '0')
+      if (spec.contains !== undefined) {
+        conditions.push(`json_type(value, '${path}') = 'text' AND instr(mas_lower(json_extract(value, '${path}')), ?) > 0`)
+        params.push(spec.contains.toLowerCase())
+      }
+      for (const [operator, value] of [['>', spec.gt], ['>=', spec.gte], ['<', spec.lt], ['<=', spec.lte]] as const) {
+        if (value === undefined) continue
+        const condition = compare(path, operator, value)
+        if (condition) conditions.push(condition)
+      }
+    }
+    return this.db.prepare(`SELECT value FROM entries WHERE ${conditions.map(item => `(${item})`).join(' AND ')} ORDER BY rowid`)
+      .all(...params).map(row => JSON.parse(String(row.value)))
+  }
+
   get<T extends Row = Row>(collection: string, id: string): T | undefined {
-    if (this.bridge) return this.bridge.get(collection, id) as T | undefined
     const row = this.db.prepare('SELECT value FROM entries WHERE collection = ? AND id = ?').get(collection, id)
     return row && JSON.parse(String(row.value))
   }
 
   put<T extends Row>(collection: string, entry: T): T {
-    if (this.bridge) {
-      this.bridge.put(collection, JSON.parse(JSON.stringify(entry)))
-      return entry
-    }
     this.db.prepare('INSERT INTO entries VALUES (?, ?, ?) ON CONFLICT(collection, id) DO UPDATE SET value = excluded.value')
       .run(collection, entry.id, JSON.stringify(entry))
     return entry
   }
 
   remove(collection: string, id: string): void {
-    if (this.bridge) return this.bridge.remove(collection, id)
     this.db.prepare('DELETE FROM entries WHERE collection = ? AND id = ?').run(collection, id)
   }
 
   transaction<T>(callback: () => T): T {
-    if (this.bridge) return this.bridge.transaction(callback)
     this.begin()
     try {
       const result = callback()

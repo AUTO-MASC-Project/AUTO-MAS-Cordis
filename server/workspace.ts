@@ -200,9 +200,9 @@ export function workspace(ctx: Context) {
   async function listAccounts(input: Input) {
     const scriptId = optionalText(input.scriptId)
     const [accounts, plans, owners] = await Promise.all([
-      database.list<Account>('accounts', { where: scriptId ? { scriptId } : undefined }),
+      database.list('accounts', { where: scriptId ? { scriptId } : undefined }),
       database.list('plans', { fields: ['name'] }),
-      scriptId ? database.get<Script>('scripts', scriptId).then(script => script ? [script] : []) : database.list<Script>('scripts'),
+      scriptId ? database.get('scripts', scriptId).then(script => script ? [script] : []) : database.list('scripts'),
     ])
     const names = new Map(plans.map(plan => [plan.id, plan.name]))
     const scriptById = new Map(owners.map(script => [script.id, script]))
@@ -247,15 +247,15 @@ export function workspace(ctx: Context) {
         fields: [{ key: 'template', label: '模板 JSON', kind: 'textarea', required: true, hint: '粘贴分享的模板，字段与通用脚本配置页一致。导入后请核对可执行文件和路径。' }] },
     ] }, {
     'scripts.list': async () => {
-      const [scripts, accounts] = await Promise.all([database.list<Script>('scripts'),
-        database.list<Account>('accounts', { fields: ['scriptId'] })])
+      const [scripts, accounts] = await Promise.all([database.list('scripts'),
+        database.list('accounts', { fields: ['scriptId'] })])
       const counts = new Map<string, number>()
       for (const account of accounts) counts.set(account.scriptId, (counts.get(account.scriptId) ?? 0) + 1)
       return sortByOrder(scripts).map(script => summary(script, counts.get(script.id) ?? 0))
     }, 'accounts.list': listAccounts,
     'scripts.workbench': async () => {
       const [allScripts, accounts, savedPlans] = await Promise.all([
-        database.list<Script>('scripts'), database.list<Account>('accounts'), database.list('plans', { fields: ['name'] }),
+        database.list('scripts'), database.list('accounts'), database.list('plans', { fields: ['name'] }),
       ])
       const accountsByScript = new Map<string, Account[]>()
       for (const account of accounts) {
@@ -326,10 +326,10 @@ export function workspace(ctx: Context) {
     'accounts.copy': async input => ({ id: (await scripts.copyAccount(required(input, 'id', '账号'))).id }),
     'accounts.move-up': input => scripts.move('accounts', required(input, 'id', '账号'), 'up'),
     'accounts.move-down': input => scripts.move('accounts', required(input, 'id', '账号'), 'down'),
-    'accounts.toggle': input => {
+    'accounts.toggle': async input => {
       const value = input.value === undefined ? input.enabled : input.value
       if (value !== undefined && typeof value !== 'boolean') throw new Error('参与调度必须为布尔值')
-      const account = scripts.toggleAccount(required(input, 'id', '账号'), value)
+      const account = await scripts.toggleAccount(required(input, 'id', '账号'), value)
       return { id: account.id, enabled: account.enabled !== false }
     },
   }, { capability: 'workspace.manage', workflow: {

@@ -4,11 +4,11 @@ import type { Input } from '../ui.ts'
 import type { Context } from 'cordis'
 import { adapterTargets, desktopSessionIssue, type AdapterCatalog } from '../adapters.ts'
 import type { DesktopSession } from '../desktop-session.ts'
-import { Runner, type Account, type Run, type Script } from '../execution.ts'
+import { Runner, type Run } from '../execution.ts'
 import { defaultGameClock, gameDay, type GameDay } from '../game-clock.ts'
 import { applyRun } from '../run-policy.ts'
 import type { MasDatabase } from '../database.ts'
-import { store, text, ui } from '../features.ts'
+import { text, ui } from '../features.ts'
 import { runStageLabels, runStageStatusLabels } from '../run-lifecycle.ts'
 import { historyAccess } from '../history-access.ts'
 import { Schema } from '../schema.ts'
@@ -21,8 +21,8 @@ const executionConfig = Schema.object({
   defaultTimeoutSeconds: Schema.natural().min(1).max(86400).default(3600).description('托管未指定超时时使用的默认秒数。'),
 })
 
-export default function createFeature({ publish, isReloading, orm, historyQueries }: FeatureRuntime): Feature {
-  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.database', 'mas.storage-core', 'mas.scripts', 'mas.adapters', 'mas.games'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
+export default function createFeature({ publish, isReloading, historyQueries }: FeatureRuntime): Feature {
+  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.database', 'mas.scripts', 'mas.adapters', 'mas.games'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
     const adapters = ctx.get('mas.adapters') as AdapterCatalog
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const games = ctx.get('mas.games') as Games
@@ -38,10 +38,10 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
       const accountId = run.accountId
       if (!accountId) return
       await database.transaction(async tx => {
-        const account = await tx.get<Account>('accounts', accountId)
+        const account = await tx.get('accounts', accountId)
         if (!account) return
         // Counted on the game day of the account's own clock, falling back to the default clock.
-        const script = await tx.get<Script>('scripts', account.scriptId)
+        const script = await tx.get('scripts', account.scriptId)
         let day: GameDay
         try { day = script ? scripts.plans.dayFor({ adapter: script.adapter, adapterConfig: script.adapterConfig, accountConfig: account.accountConfig }) : gameDay(defaultGameClock) }
         catch { day = gameDay(defaultGameClock) }
@@ -49,7 +49,7 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
         if (next !== account) await tx.put('accounts', next)
       })
     }
-    const executor = new Runner(store(ctx), publish, run => {
+    const executor = new Runner(database, historyQueries, publish, run => {
       void recordAccount(run).catch(logEventFailure)
       void ctx.parallel('mas/run-finished', run).catch(logEventFailure)
     }, config, {
@@ -97,7 +97,7 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
       before: (script, options) => ctx.serial('mas/before-script', structuredClone(script), options),
       after: (script, options, outcome) => ctx.serial('mas/after-script', structuredClone(script), options, outcome),
       stage: event => { void ctx.parallel('mas/run-stage', event).catch(logEventFailure) },
-    }, { database: orm, history: historyQueries })
+    })
     await executor.recoverInterrupted()
     ctx.provide('mas.runner', executor)
     ctx.effect(() => () => executor.close())
@@ -105,28 +105,37 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
       const history = historyAccess(nested, executor)
       const byRun = (input: Input, actor?: AccessPrincipal) => history.runRule(input.id, actor)
       ui(nested).scope(nested, undefined, {
-        'runs.logs': async input => {
+        'runs.logs': async (input, actor) => {
           const id = text(input, 'id', '任务 ID', false)
+          if (id) await history.verifyRun(id, actor)
           return (id ? await executor.getAsync(id) : (await executor.listAsync())[0])?.logs ?? []
         },
-        'runs.timeline': async input => {
-          const run = await executor.getAsync(text(input, 'id', '任务 ID'))
+        'runs.timeline': async (input, actor) => {
+          const id = text(input, 'id', '任务 ID')
+          await history.verifyRun(id, actor)
+          const run = await executor.getAsync(id)
           return run?.stages?.map(event => ({ ...event, stageLabel: event.taskLabel ?? runStageLabels[event.stage], statusLabel: runStageStatusLabels[event.status],
             ...event.progress ? { progressLabel: event.progress.total === undefined ? String(event.progress.current) : `${event.progress.current}/${event.progress.total}` } : {} })) ?? []
         },
         // One run as data: what a workflow needs to judge a run it did not start itself.
-        'runs.read': async input => {
-          const run = await executor.getAsync(text(input, 'id', '任务 ID'))
+        'runs.read': async (input, actor) => {
+          const id = text(input, 'id', '任务 ID')
+          await history.verifyRun(id, actor)
+          const run = await executor.getAsync(id)
           if (!run) return null
           const { stages: _stages, logs, ...rest } = run
           return { ...rest, logs: logs.slice(-200), logLines: logs.length }
         },
-        'runs.result': async input => {
-          const result = (await executor.getAsync(text(input, 'id', '任务 ID')))?.result
+        'runs.result': async (input, actor) => {
+          const id = text(input, 'id', '任务 ID')
+          await history.verifyRun(id, actor)
+          const result = (await executor.getAsync(id))?.result
           return result ? describeResult(result) : []
         },
-        'runs.output': async input => {
-          const output = (await executor.getAsync(text(input, 'id', '任务 ID')))?.output
+        'runs.output': async (input, actor) => {
+          const id = text(input, 'id', '任务 ID')
+          await history.verifyRun(id, actor)
+          const output = (await executor.getAsync(id))?.output
           return output === undefined ? [] : JSON.stringify(output, null, 2).split('\n')
         },
       }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { capability: 'workspace.manage',

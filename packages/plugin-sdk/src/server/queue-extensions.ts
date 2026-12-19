@@ -1,1 +1,3 @@
-export { type QueueExtensions, type QueueExtensionField, type QueueExtensionValues } from '../../../../server/queue-extensions.ts'
+export {
+  type QueueEditorField, type QueueExtensions, type QueueExtensionField, type QueueExtensionsByPlugin, type QueueExtensionValues,
+} from '../../../../server/queue-extensions.ts'

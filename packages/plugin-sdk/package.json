@@ -125,10 +125,6 @@
       "types": "./dist/types/packages/plugin-sdk/src/server/settings.d.ts",
       "import": "./dist/server/settings.js"
     },
-    "./server/storage": {
-      "types": "./dist/types/packages/plugin-sdk/src/server/storage.d.ts",
-      "import": "./dist/server/storage.js"
-    },
     "./server/targets": {
       "types": "./dist/types/packages/plugin-sdk/src/server/targets.d.ts",
       "import": "./dist/server/targets.js"

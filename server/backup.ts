@@ -2,25 +2,19 @@ import { homedir } from 'node:os'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { delimiter, isAbsolute, relative, sep } from 'node:path'
 import { blocklyCollections } from './blockly.ts'
-import type { MasDatabase } from './database.ts'
-import { Store, type Row } from './storage.ts'
+import type { MasDatabase, Row, TableRow } from './database.ts'
 import { activeRunStatuses, isWorkflowRun, readWorkflow, workflowCollections } from './workflow-model.ts'
 
 const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games', ...workflowCollections, ...blocklyCollections] as const
+type BackupCollection = typeof collections[number]
 
-export function makeBackup(store: Store) {
-  const data = Object.fromEntries(collections.map(name => [name, store.list(name)]))
-  return backupFile(data)
-}
-
-function backupFile(data: Record<string, Row[]>) {
-  return { format: 'cordis-mas-backup', version: 1, created: new Date().toISOString(), data }
-}
-
-export function makeDatabaseBackup(database: MasDatabase) {
-  return database.transaction(async tx => backupFile(Object.fromEntries(await Promise.all(
-    collections.map(async name => [name, await tx.list(name)] as const),
-  ))))
+/** Reads every backed up collection in one transaction, so the file is a consistent snapshot. */
+export function makeBackup(database: MasDatabase) {
+  return database.transaction(async tx => {
+    const data: Record<string, Row[]> = {}
+    for (const name of collections) data[name] = await tx.list(name)
+    return { format: 'cordis-mas-backup', version: 1, created: new Date().toISOString(), data }
+  })
 }
 
 function importedEntry(name: string, row: Row): Row {
@@ -40,7 +34,7 @@ function importedEntry(name: string, row: Row): Row {
 function backupEntries(source: string) {
   const backup = JSON.parse(source)
   if (backup?.format !== 'cordis-mas-backup' || backup.version !== 1 || !backup.data || Array.isArray(backup.data)) throw new Error('备份格式或版本不受支持')
-  const incoming = new Map<string, Row[]>()
+  const incoming = new Map<BackupCollection, Row[]>()
   for (const name of collections) {
     const entries: unknown = backup.data[name] ?? []
     if (!Array.isArray(entries) || entries.some(row => !row || typeof row !== 'object' || Array.isArray(row) || typeof row.id !== 'string' || !row.id)) {
@@ -51,23 +45,11 @@ function backupEntries(source: string) {
   return incoming
 }
 
-export function restoreBackup(store: Store, source: string) {
-  const incoming = backupEntries(source)
-  return store.transaction(() => {
-    const counts: Record<string, number> = {}
-    for (const [name, rows] of incoming) {
-      counts[name] = 0
-      for (const row of rows) {
-        if (store.get(name, row.id)) continue
-        store.put(name, importedEntry(name, row))
-        counts[name]++
-      }
-    }
-    return { inserted: counts }
-  })
-}
-
-export function restoreDatabaseBackup(database: MasDatabase, source: string) {
+/**
+ * Adds the records of a backup that do not exist yet and keeps saved records unchanged. All collections
+ * are written in one transaction, so references between restored records are checked together.
+ */
+export function restoreBackup(database: MasDatabase, source: string) {
   const incoming = backupEntries(source)
   return database.transaction(async tx => {
     const inserted: Record<string, number> = {}
@@ -75,7 +57,7 @@ export function restoreDatabaseBackup(database: MasDatabase, source: string) {
       inserted[name] = 0
       for (const row of rows) {
         if (await tx.get(name, row.id)) continue
-        await tx.put(name, importedEntry(name, row))
+        await tx.put(name, importedEntry(name, row) as TableRow<BackupCollection>)
         inserted[name]++
       }
     }

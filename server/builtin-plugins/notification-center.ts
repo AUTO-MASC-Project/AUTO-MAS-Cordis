@@ -1,10 +1,9 @@
 import type { Context } from 'cordis'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import type { MasDatabase } from '../database.ts'
-import type { Account, Run, Script } from '../execution.ts'
+import type { Run } from '../execution.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
-import { store, ui, type Feature, type FeatureRuntime } from '../features.ts'
+import { database as databaseOf, ui, type Feature, type FeatureRuntime } from '../features.ts'
 import { runEventNotice, runNotice, queueNotice, scriptFailureNotice } from '../notifications/digest.ts'
 import { NotificationInbox, inboxLimit, type InboxFilter } from '../notifications/inbox.ts'
 import { defaultRoute, type ChannelRoute, type NotificationRules } from '../notifications/rules.ts'
@@ -13,7 +12,6 @@ import { isNoticeLevel, parseNoticeKind, type NoticeInput, type NoticeLevel, typ
 import { contractLimits } from '../adapter-contract.ts'
 import { Schema } from '../schema.ts'
 import type { SettingsService } from '../settings.ts'
-import type { Row } from '../storage.ts'
 import { DownloadFile, type Component, type Input, type Page } from '../ui.ts'
 import { workflowNodes } from '../workflow-nodes.ts'
 
@@ -99,28 +97,30 @@ const words = (value: unknown, fallback: string) => typeof value === 'string' ? 
 export default function createFeature({ publish, dataDir }: FeatureRuntime): Feature {
   return { id: 'notification-center', name: '通知中心', description: '收件箱、推送规则，以及把通知分发到各渠道',
     optionalServices: ['mas.ui', 'mas.settings', 'mas.workflow-nodes'], component: {
-      inject: ['mas.storage-core', 'mas.database'], provide: ['mas.notifications'], apply(ctx: Context) {
-        const data = store(ctx)
-        const inbox = new NotificationInbox(ctx.get('mas.database') as MasDatabase, join(dataDir, 'notifications'))
-        ctx.effect(() => inbox.define())
+      inject: ['mas.database'], provide: ['mas.notifications'], async apply(ctx: Context) {
+        const database = databaseOf(ctx)
+        const inbox = new NotificationInbox(database, join(dataDir, 'notifications'))
+        const undefine = await inbox.define()
+        ctx.effect(() => undefine)
         const logger = ctx.logger('notification-center')
         const warn = (error: unknown) => logger.warn(error)
-        const service = new NotificationService({ store: data, inbox, changed: publish, secrets: () => ctx.get('mas.field-secrets') as FieldSecrets | undefined })
+        const service = await NotificationService.create({ database, inbox, changed: publish, secrets: () => ctx.get('mas.field-secrets') as FieldSecrets | undefined })
+        ctx.effect(() => () => service.dispose())
         ctx.provide('mas.notifications', service)
         service.catalog(ctx, 'host', hostKinds, { label: '宿主' })
         const host = hostNotices(service)
         // Only deliveries started before this point belong to an earlier process; later ones are in flight now.
         void inbox.recover(new Date().toISOString()).then(publish, warn)
 
-        const scriptOf = (id: string | undefined) => id ? data.get<Script>('scripts', id) : undefined
-        const accountOf = (id: string | undefined) => id ? data.get<Account>('accounts', id) : undefined
-        const queueName = (id: string | undefined) => id ? data.get<Row & { name?: string }>('queues', id)?.name : undefined
+        const scriptOf = async (id: string | undefined) => id ? await database.get('scripts', id) : undefined
+        const accountOf = async (id: string | undefined) => id ? await database.get('accounts', id) : undefined
+        const queueName = async (id: string | undefined) => id ? (await database.get('queues', id))?.name : undefined
         ctx.on('mas/run-finished', (run: Run) => {
-          void host.emit(runNotice(run, scriptOf(run.scriptId), accountOf(run.accountId), queueName(run.queueId)),
-            { deliver: run.result?.notify !== 'suppress' }).catch(warn)
+          void (async () => host.emit(runNotice(run, await scriptOf(run.scriptId), await accountOf(run.accountId), await queueName(run.queueId)),
+            { deliver: run.result?.notify !== 'suppress' }))().catch(warn)
         })
         ctx.on('mas/run-notice', event => {
-          void host.emit(runEventNotice(event, scriptOf(event.scriptId), accountOf(event.accountId))).catch(warn)
+          void (async () => host.emit(runEventNotice(event, await scriptOf(event.scriptId), await accountOf(event.accountId))))().catch(warn)
         })
         ctx.on('mas/queue-finished', event => { void host.emit(queueNotice(event)).catch(warn) })
         ctx.on('mas/queue-script-failed', event => { void host.emit(scriptFailureNotice(event)).catch(warn) })
@@ -204,23 +204,23 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
               if (index !== undefined && (typeof index !== 'number' || !Number.isInteger(index) || index < 0)) throw new Error('投递序号无效')
               return service.retry(requiredId(input), index as number | undefined)
             },
-            'notification-center.rules.save': input => {
+            'notification-center.rules.save': async input => {
               const next = checkRules(input.rules)
               const current = service.rules()
               // Keys of kinds and channels that are gone stay until the user prunes them: their plugin may only be disabled.
               const kinds = new Set(service.kinds().map(entry => entry.kind))
               const channels = new Set(service.channels().map(channel => channel.id))
-              service.saveRules({
+              await service.saveRules({
                 kinds: { ...Object.fromEntries(Object.entries(current.kinds).filter(([kind]) => !kinds.has(kind))), ...next.kinds },
                 channels: { ...Object.fromEntries(Object.entries(current.channels).filter(([id]) => !channels.has(id))), ...next.channels },
               })
               return service.rules()
             },
-            'notification-center.rules.prune': () => {
+            'notification-center.rules.prune': async () => {
               const current = service.rules()
               const kinds = new Set(service.kinds().map(entry => entry.kind))
               const channels = new Set(service.channels().map(channel => channel.id))
-              service.saveRules({
+              await service.saveRules({
                 kinds: Object.fromEntries(Object.entries(current.kinds).filter(([kind]) => kinds.has(kind))),
                 channels: Object.fromEntries(Object.entries(current.channels).filter(([id]) => channels.has(id)).map(([id, route]) => [id,
                   { ...route, overrides: Object.fromEntries(Object.entries(route.overrides).filter(([kind]) => kinds.has(kind))) }])),

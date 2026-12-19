@@ -133,8 +133,18 @@ type HostData = {
   changed(): void
 }
 
+/** The database with collections named at run time by the workflow, so they are not checked against `MasTables`. */
+type AnyCollection = {
+  get(collection: string, id: string): Promise<Row | undefined>
+  list(collection: string, query?: DatabaseQuery): Promise<Row[]>
+  put(collection: string, row: Row): Promise<Row>
+  remove(collection: string, id: string): Promise<void>
+}
+type AnyDatabase = AnyCollection & { transaction<T>(work: (tx: AnyCollection) => Promise<T>): Promise<T> }
+
 /** Nodes that read and write the host's own records and plugin settings. Returns a function that removes them. */
 export function registerHostDataNodes(nodes: WorkflowNodeRegistry, host: HostData): () => void {
+  const database = host.database as unknown as AnyDatabase
   const secret = (key: string) => credentialKey.test(key) || host.fields().some(field => field.kind === 'password' && field.key === key)
   const collection = Schema.union(hostCollections.map(name => Schema.const(name))).default('scripts').description('集合')
   const id = Schema.string().default('').description('记录 ID')
@@ -183,14 +193,14 @@ export function registerHostDataNodes(nodes: WorkflowNodeRegistry, host: HostDat
         // Otherwise a credential could be guessed one comparison at a time.
         if (Object.keys(where).some(secret)) throw new Error('不能按凭据字段筛选')
         const only = options.only.split(/[,，\s]+/u).filter(Boolean)
-        const rows = await host.database.list(collectionOf(config, input), {
+        const rows = await database.list(collectionOf(config, input), {
           ...(Object.keys(where).length ? { where } : {}), ...(only.length ? { fields: [...new Set(['id', ...only])] } : {}), limit: options.limit })
         return { output: fit(maskRecord(rows, secret), log) }
       } },
     { id: 'host:db-get', name: '读取记录', category, description: '按 ID 读出一条记录，不存在时得到空值。凭据字段显示为占位符。',
       fields: Schema.object({ collection, id }), input: { label: 'ID' }, output: { label: '记录' },
       async run({ config, input }) {
-        const row = await host.database.get(collectionOf(config, input), recordId(config, input))
+        const row = await database.get(collectionOf(config, input), recordId(config, input))
         return { output: row === undefined ? null : maskRecord(row, secret) }
       } },
     { id: 'host:db-put', name: '写入记录', category,
@@ -199,8 +209,12 @@ export function registerHostDataNodes(nodes: WorkflowNodeRegistry, host: HostDat
       async run({ config, input }) {
         if (!isRecord(input) || typeof input.id !== 'string' || !input.id.trim()) throw new Error('「记录」需要一个带 id 的对象')
         const name = collectionOf(config, undefined)
-        const next = unmaskRecord(input, await host.database.get(name, input.id), secret) as Row
-        await host.database.put(name, next)
+        const id = input.id
+        const next = await database.transaction(async tx => {
+          const row = unmaskRecord(input, await tx.get(name, id), secret) as Row
+          await tx.put(name, row)
+          return row
+        })
         host.changed()
         return { output: maskRecord(next, secret) }
       } },
@@ -209,8 +223,11 @@ export function registerHostDataNodes(nodes: WorkflowNodeRegistry, host: HostDat
       async run({ config, input }) {
         const name = collectionOf(config, input)
         const target = recordId(config, input)
-        const existed = await host.database.get(name, target) !== undefined
-        if (existed) await host.database.remove(name, target)
+        const existed = await database.transaction(async tx => {
+          if (await tx.get(name, target) === undefined) return false
+          await tx.remove(name, target)
+          return true
+        })
         host.changed()
         return { output: existed }
       } },

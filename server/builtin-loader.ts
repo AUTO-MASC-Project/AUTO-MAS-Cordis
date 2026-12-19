@@ -50,7 +50,7 @@ export function officialFeature(factory: Factory, runtime: FeatureRuntime, id: s
   return packaged ? clientFeature(feature, packaged) : feature
 }
 
-export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boolean; preferSource: boolean;
+export async function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boolean; preferSource: boolean;
   overrides: Awaited<ReturnType<typeof officialWorkspaceOverrides>>; activeDriver?: PackageRelease }, warn: (message: string) => void) {
   const key = options.hot ? randomUUID() : undefined
   const compiled = import.meta.url.endsWith('.js')
@@ -61,6 +61,7 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
   const selected = new Map<string, PackageRelease>()
   const previous = new Map<string, PackageRelease>()
   const bundled = new Map<string, PackageRelease>()
+  const selections = new Map<string, ReleaseSelection>((await runtime.database.list(releaseCollection)).map(row => [row.id, row]))
   for (const id of officialPluginIds) {
     if (options.activeDriver?.id === id && !options.overrides.has(id)) {
       bundled.set(id, options.activeDriver)
@@ -72,7 +73,7 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
       }
     }
     if (usingSource(id) || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') continue
-    const requested = runtime.database.get<ReleaseSelection>(releaseCollection, id)
+    const requested = selections.get(id)
     if (!requested) continue
     if (requested.previous) {
       try { previous.set(id, selectedRelease(runtime.dataDir, { id, ...requested.previous })) }
@@ -103,10 +104,11 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
     const dependencies = Inject.resolve(component.inject)
     if (id === 'storage') {
       const provided = Array.isArray(component.provide) ? component.provide : [component.provide]
-      return provided.includes('mas.storage-core') && provided.includes('mas.database')
+      return provided.includes('mas.database') && !provided.includes('mas.storage-core')
     }
-    if (id === 'execution') return Object.hasOwn(dependencies, 'mas.database')
-    return runtime.storageStatus.backend === 'sqlite' || !Object.hasOwn(dependencies, 'mas.store')
+    if (id === 'execution' && !Object.hasOwn(dependencies, 'mas.database')) return false
+    // Releases written for the removed synchronous store cannot start on this runtime.
+    return !Object.hasOwn(dependencies, 'mas.storage-core') && !Object.hasOwn(dependencies, 'mas.store')
   }
 
   function rejectStaged(id: string) {
@@ -181,7 +183,7 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
     bundledRelease(id: string) { return bundled.get(id) },
     async releasedFeature(release: PackageRelease) {
       const feature = officialFeature(await importFactory(release), runtime, release.id, release)
-      if (defaultPluginIds.has(release.id) && !withStorageSupport(feature)) throw new Error('此版本不支持当前运行时的存储接口')
+      if (defaultPluginIds.has(release.id) && !withStorageSupport(feature)) throw new Error(`${release.id} 的此版本不支持当前运行时的存储接口`)
       return feature
     },
     bundledVersion(id: string) { return bundled.get(id)?.version ?? sourceVersion(id) },
@@ -211,7 +213,7 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
         try {
           const feature = officialFeature(loaded.factory, runtime, id, loaded.release)
           if (defaultPluginIds.has(id) && !withStorageSupport(feature)) {
-            throw new Error('此版本不支持当前运行时的存储接口')
+            throw new Error(`${id} 的此版本不支持当前运行时的存储接口`)
           }
           return feature
         }

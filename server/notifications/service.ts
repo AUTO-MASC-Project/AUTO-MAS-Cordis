@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { contractLimits, normalizeNotice } from '../adapter-contract.ts'
 import type { Account, Script } from '../execution.ts'
 import { isSealed, type FieldSecrets } from '../field-secrets.ts'
-import type { Store } from '../storage.ts'
+import type { DatabaseMirror, MasDatabase } from '../database.ts'
 import type { Field } from '../ui.ts'
 import { entryFailed, type Delivery, type InboxEntry, type NotificationInbox } from './inbox.ts'
 import { renderNotice, type ChannelCapabilities, type OutgoingNotification, type RenderSource } from './render.ts'
@@ -62,6 +62,14 @@ type LastDelivery = { id: string; time: string; status: string; error?: string }
 type Recipient = { value?: string; error?: string }
 
 const results = 'notification-channel-results'
+
+declare module '../database.ts' {
+  interface MasTables {
+    'notification-rules': NotificationRules & { id: string }
+    /** The last delivery outcome of each channel. */
+    'notification-channel-results': LastDelivery
+  }
+}
 const contextKeys: readonly (keyof NoticeContext)[] = ['adapter', 'runId', 'runName', 'scriptId', 'scriptName', 'accountId', 'accountName',
   'queueId', 'queueName', 'workflowId', 'workflowRunId']
 const hostAccess = new WeakMap<NotificationService, HostNotices>()
@@ -90,8 +98,8 @@ export function deliveryError(error: unknown): string {
 }
 
 export type NotificationServiceOptions = {
-  /** The host store: channel status rows, rules, 托管 and accounts. */
-  store: Pick<Store, 'get' | 'put'>
+  /** Channel status rows, rules, 托管 and accounts. */
+  database: MasDatabase
   inbox: NotificationInbox
   /** Reveals account recipients; without it secret recipients are not delivered. */
   secrets?: () => FieldSecrets | undefined
@@ -102,19 +110,40 @@ export type NotificationServiceOptions = {
 export class NotificationService {
   private readonly entries = new Map<string, ChannelEntry>()
   private readonly sources = new Map<string, CatalogSource>()
-  private readonly store: NotificationServiceOptions['store']
+  private readonly database: MasDatabase
+  private readonly savedRules: DatabaseMirror<typeof rulesCollection>
+  private readonly lastDeliveries: DatabaseMirror<typeof results>
   private readonly secrets: () => FieldSecrets | undefined
   private readonly changed: () => void
   private readonly watchers = new Set<() => void>()
   readonly inbox: NotificationInbox
 
-  constructor(options: NotificationServiceOptions) {
-    this.store = options.store
+  /** Reads the rules and channel status into memory. Call `dispose` when the service stops. */
+  static async create(options: NotificationServiceOptions) {
+    const savedRules = await options.database.mirror(rulesCollection)
+    try {
+      return new NotificationService(options, savedRules, await options.database.mirror(results))
+    } catch (error) {
+      savedRules.dispose()
+      throw error
+    }
+  }
+
+  /** Prefer `NotificationService.create`. */
+  constructor(options: NotificationServiceOptions, savedRules: DatabaseMirror<typeof rulesCollection>, lastDeliveries: DatabaseMirror<typeof results>) {
+    this.database = options.database
+    this.savedRules = savedRules
+    this.lastDeliveries = lastDeliveries
     this.inbox = options.inbox
     this.secrets = options.secrets ?? (() => undefined)
     this.changed = options.changed ?? (() => {})
     hostAccess.set(this, { emit: (notice, emitOptions) => this.emitNotice(notice, emitOptions, true),
       sendTo: (channel, notice, recipient) => this.sendNotice(channel, notice, recipient) })
+  }
+
+  dispose() {
+    this.savedRules.dispose()
+    this.lastDeliveries.dispose()
   }
 
   register(ctx: Context, channel: NotificationChannel) {
@@ -181,7 +210,7 @@ export class NotificationService {
 
   channels(): ChannelInfo[] {
     return [...this.entries.values()].map(({ channel }) => {
-      const last = this.store.get<LastDelivery>(results, channel.id)
+      const last = this.lastDeliveries.get(channel.id)
       return { id: channel.id, label: channel.label, capabilities: channel.capabilities, ...channel.recipient ? { recipient: channel.recipient } : {},
         ...this.unavailable(channel) ? { unavailable: this.unavailable(channel) } : {},
         ...last ? { last: { time: last.time, status: last.status, ...last.error ? { error: last.error } : {} } } : {} }
@@ -189,12 +218,12 @@ export class NotificationService {
   }
 
   rules(): NotificationRules {
-    const saved = this.store.get<NotificationRules & { id: string }>(rulesCollection, rulesId)
+    const saved = this.savedRules.get(rulesId)
     return { kinds: saved?.kinds ?? {}, channels: saved?.channels ?? {} }
   }
 
-  saveRules(rules: NotificationRules) {
-    this.store.put(rulesCollection, { id: rulesId, ...rules })
+  async saveRules(rules: NotificationRules) {
+    await this.database.put(rulesCollection, { id: rulesId, ...rules })
     this.changed()
   }
 
@@ -287,8 +316,8 @@ export class NotificationService {
     const { kind, spec, notice } = this.prepare(input, host)
     const level = notice.level ?? spec.level
     const context = notice.context ?? {}
-    const script = context.scriptId ? this.store.get<Script>('scripts', context.scriptId) : undefined
-    const account = context.accountId ? this.store.get<Account>('accounts', context.accountId) : undefined
+    const script: Script | undefined = context.scriptId ? await this.database.get('scripts', context.scriptId) : undefined
+    const account: Account | undefined = context.accountId ? await this.database.get('accounts', context.accountId) : undefined
     const routes = options.deliver === false ? { shared: [], account: [] } : routeNotice({ kind, level, context }, {
       catalog: spec, rules: this.rules(), script, account,
       channels: [...this.entries.values()].map(({ channel }) => ({ id: channel.id, recipient: !!channel.recipient })) })
@@ -365,7 +394,7 @@ export class NotificationService {
   /** The current recipient of an account route. Never stored with the entry: it is read again for every attempt. */
   private async accountRecipient(entry: InboxEntry, channel: string): Promise<Recipient> {
     const accountId = entry.context.accountId
-    const account = accountId ? this.store.get<Account>('accounts', accountId) : undefined
+    const account: Account | undefined = accountId ? await this.database.get('accounts', accountId) : undefined
     const value = account?.notify?.to?.[channel]
     if (!account || !value) return { error: '账号未设置该渠道的接收方' }
     if (typeof value === 'string') return { value }
@@ -410,6 +439,11 @@ export class NotificationService {
     }))
   }
 
+  /** The channel status is informational: a failed write does not change the delivery outcome. */
+  private async recordDelivery(row: LastDelivery) {
+    await this.database.put(results, row).catch(error => console.error('无法保存通知渠道状态', error))
+  }
+
   private deliver(entry: ChannelEntry, message: OutgoingNotification, recipient?: string) {
     const { channel, stopped, pending } = entry
     const task = Promise.resolve().then(async (): Promise<DeliveryOutcome> => {
@@ -420,14 +454,14 @@ export class NotificationService {
         // Once `send` resolves the message is out: its outcome is recorded even if the channel stops right after.
         const result = await channel.send(message, { signal: AbortSignal.any([stopped.signal, AbortSignal.timeout(timeoutMs)]), ...recipient ? { recipient } : {} })
         if (result !== 'skipped') {
-          this.store.put<LastDelivery>(results, { id: channel.id, time: new Date().toISOString(), status: result === 'sent' ? '已发送' : '已提交' })
+          await this.recordDelivery({ id: channel.id, time: new Date().toISOString(), status: result === 'sent' ? '已发送' : '已提交' })
           this.changed()
         }
         return result
       } catch (error) {
         const message = stopped.signal.aborted ? '通知渠道已停用' : deliveryError(error)
         if (!stopped.signal.aborted) {
-          this.store.put<LastDelivery>(results, { id: channel.id, time: new Date().toISOString(), status: '发送失败', error: message })
+          await this.recordDelivery({ id: channel.id, time: new Date().toISOString(), status: '发送失败', error: message })
           this.changed()
         }
         throw new NotificationError(message)

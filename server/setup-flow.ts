@@ -1,6 +1,6 @@
 import { text } from './features.ts'
 import type { SetupCoordinator } from './setup.ts'
-import type { Row, Store } from './storage.ts'
+import type { MasDatabase } from './database.ts'
 import type { Input } from './ui.ts'
 
 export type SetupHost = {
@@ -14,14 +14,13 @@ export type SetupHost = {
 
 type MigrationInput = { root: string; includeHistory: boolean }
 type SetupFlowOptions = Pick<SetupHost, 'agreement' | 'installation' | 'finish'> & {
-  store: Store
-  setAppearance(input: Input): void
+  database: MasDatabase
+  setAppearance(input: Input): void | Promise<void>
   migrationPreview(input: MigrationInput): unknown
   migrationImport(input: MigrationInput & { confirmed: true }): unknown
 }
 
 type Step = { id: string; title: string; complete(input: Input): void | Promise<void> }
-type Progress = Row & { completed: string[] }
 
 const collection = 'initialization'
 const marker = 'wizard'
@@ -39,7 +38,14 @@ export class SetupFlow {
   private initialized = false
   private previewedMigration?: MigrationInput
 
-  constructor(options: SetupFlowOptions) {
+  /** Restores the completed steps saved by an earlier run. */
+  static async load(options: SetupFlowOptions) {
+    const saved = (await options.database.get(collection, marker))?.completed
+    return new SetupFlow(options, Array.isArray(saved) ? saved : [])
+  }
+
+  /** Prefer `SetupFlow.load`. `saved` lists the step ids completed earlier. */
+  constructor(options: SetupFlowOptions, saved: readonly unknown[] = []) {
     this.options = options
     this.steps = [
       { id: 'license', title: '同意用户协议', complete: input => {
@@ -55,8 +61,7 @@ export class SetupFlow {
       { id: 'appearance', title: '选择主题与界面', complete: input => this.options.setAppearance(input) },
       { id: 'migration', title: '导入旧 MAS 配置', complete: input => this.completeMigration(input) },
     ]
-    const saved = options.store.get<Progress>(collection, marker)?.completed
-    this.completed = new Set(Array.isArray(saved) ? this.steps.filter(step => saved.includes(step.id)).map(step => step.id) : [])
+    this.completed = new Set(this.steps.filter(step => saved.includes(step.id)).map(step => step.id))
   }
 
   status() {
@@ -79,7 +84,7 @@ export class SetupFlow {
         await this.options.finish()
         this.initialized = true
       } else {
-        this.options.store.put(collection, { id: marker, completed: [...this.completed, step.id] })
+        await this.options.database.put(collection, { id: marker, completed: [...this.completed, step.id] })
         this.completed.add(step.id)
       }
       return this.status()

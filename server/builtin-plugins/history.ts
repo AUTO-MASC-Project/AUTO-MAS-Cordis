@@ -1,11 +1,10 @@
 import type { AccessPrincipal } from '../access.ts'
 import { historyAccess } from '../history-access.ts'
 import type { Input } from '../ui.ts'
-import { columns, field, runColumns, runner, store, text, ui } from '../features.ts'
+import { columns, database as databaseOf, field, runColumns, runner, text, ui } from '../features.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 import { replayDownload, replayReference } from '../replay-artifacts.ts'
 import { clearRuns, historyUsage, removeRun } from '../history-storage.ts'
-import type { MasDatabase } from '../database.ts'
 
 import { Schema } from '../schema.ts'
 
@@ -19,15 +18,16 @@ function historyBoundary(value: unknown) {
 }
 
 export default function createFeature({ dataDir, historyQueries }: FeatureRuntime): Feature {
-  return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.storage-core', 'mas.database'], apply(ctx) {
-    const database = ctx.get('mas.database') as MasDatabase
+  return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.database'], apply(ctx) {
+    const database = databaseOf(ctx)
     const executor = runner(ctx)
-    const data = store(ctx)
     const access = historyAccess(ctx, executor)
     const listGuard = (input: Input, actor?: AccessPrincipal) => input.id ? access.runRule(input.id, actor) : access.listRule(actor)
-    ui(ctx).download(ctx, 'obs-replay', async params => {
+    ui(ctx).download(ctx, 'obs-replay', async (params, actor) => {
       const id = params.get('id')
-      if (id && await executor.getAsync(id)) return replayDownload(data, dataDir, id)
+      if (!id) return
+      await access.verifyRun(id, actor)
+      if (await executor.getAsync(id)) return replayDownload(database, dataDir, id)
     }, (params, actor) => access.runRule(params.get('id'), actor))
     const listHistory = async (input: Input, actor?: AccessPrincipal) => {
       const id = text(input, 'id', '任务 ID', false)
@@ -42,23 +42,24 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
           typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) {
           throw new Error('历史分页参数无效')
         }
-        const accounts = access.accounts(actor)
+        const accounts = await access.accounts(actor)
         if (accounts && !accounts.length) return []
         const recent = !accounts && from === undefined && before === undefined && !name && !status && offset === 0 && limit === 200
         const rows = recent ? await executor.summaryAsync() : await historyQueries.runHistory({ accounts, from, before, name, status, offset, limit })
         // Recheck even unrestricted reads: a steward can lose workspace access while the worker is reading.
-        const currentAccounts = access.accounts(actor)
+        const currentAccounts = await access.accounts(actor)
         if (!currentAccounts) return rows
-        const current = new Map(currentAccounts.map(account => [account.id, account.scriptId]))
+        const current = new Map(currentAccounts.map((account: { id: string; scriptId: string }) => [account.id, account.scriptId] as const))
         return rows.filter(row => typeof row.accountId === 'string' && typeof row.scriptId === 'string' && current.get(row.accountId) === row.scriptId)
           .map(({ id, name, status, started, finished, error }) => ({ id, name, status, started, finished, error }))
       }
+      await access.verifyRun(id, actor)
       const result = await executor.getAsync(id)
       if (!result) return []
       const { logs, stages, output, result: _verdict, ...summary } = result
       const { name, status, started, finished, error } = result
       const visible = !access.unrestricted(actor) ? { id, name, status, started, finished, error } : summary
-      return [{ ...visible, replay: replayReference(data, id) }]
+      return [{ ...visible, replay: await replayReference(database, id) }]
     }
     ui(ctx).scope(ctx, { id: 'history', view: 'builtin:history', title: '运行历史', icon: 'history', description: '检查每次运行的结果和日志', components: [
       { type: 'metrics', title: '历史占用', query: 'history.storage' },
@@ -71,20 +72,20 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
     ] }, {
       'history.list': listHistory,
       'history.storage': async () => {
-        const usage = await historyUsage(historyQueries, database, data)
+        const usage = await historyUsage(historyQueries, database)
         const mb = (bytes: number) => (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1) + ' MB'
         return [{ label: '运行记录', value: usage.runs, detail: usage.oldest ? `最早 ${usage.oldest}` : undefined },
           { label: '记录与日志', value: mb(usage.recordBytes) }, { label: '失败回放', value: mb(usage.replayBytes) },
           { label: '合计', value: mb(usage.recordBytes + usage.replayBytes) }]
       },
     }, {
-      'history.remove': async input => { await removeRun(database, data, dataDir, text(input, 'id', '运行记录')) },
+      'history.remove': async input => { await removeRun(database, dataDir, text(input, 'id', '运行记录')) },
       'history.clear': async input => {
         if (input.confirmed !== true) throw new Error('请先确认清理')
         const days = Number(input.days ?? 30)
         if (!Number.isInteger(days) || days < 0 || days > 36500) throw new Error('天数必须是 0 到 36500 的整数')
         const before = days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined
-        return { 已清理: await clearRuns(historyQueries, database, data, dataDir, before) }
+        return { 已清理: await clearRuns(historyQueries, database, dataDir, before) }
       },
     }, { capability: 'workspace.manage', delegatedRead: { capability: 'history.read' }, queries: {
       'history.list': listGuard, 'history.storage': listGuard,
@@ -98,15 +99,17 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
     ui(ctx).optionSource(ctx, 'history.options', { cache: false, access: (_values, actor) => access.listRule(actor),
       resolve: async context => (await listHistory({}, context.actor)).map(run => ({ label: `${run.name} · ${run.started}`, value: run.id })) })
     ui(ctx).pageRoutes(ctx, path => {
-      const match = /^\/history\/run\/([\w-]+)$/.exec(path)
-      const run = match ? executor.get(match[1]) : undefined
-      if (!run) return undefined
-      return { id: 'run-detail', path, nav: false, view: 'builtin:history-run', parent: '/history', title: run.name, description: '任务状态与完整运行日志', components: [
-        { type: 'table', title: '本次任务', query: 'history.list', queryInput: { id: run.id }, columns: runColumns },
-        { type: 'table', title: '运行步骤', query: 'runs.timeline', queryInput: { id: run.id }, columns: stageColumns },
-        ...(run.result ? [{ type: 'logs' as const, title: '专项结果', query: 'runs.result', queryInput: { id: run.id } }] : []),
-        ...(run.output === undefined ? [] : [{ type: 'logs' as const, title: '节点输出', query: 'runs.output', queryInput: { id: run.id } }]),
-        { type: 'logs', title: '任务日志', query: 'runs.logs', queryInput: { id: run.id } },
+      const id = /^\/history\/run\/([\w-]+)$/.exec(path)?.[1]
+      if (!id) return undefined
+      // Stored runs are read asynchronously, so the page is resolved from the id; the queries report a missing run.
+      // A run still in progress keeps its name as the title.
+      const run = executor.activeRun(id)
+      return { id: 'run-detail', path, nav: false, view: 'builtin:history-run', parent: '/history', title: run?.name ?? '运行详情', description: '任务状态与完整运行日志', components: [
+        { type: 'table', title: '本次任务', query: 'history.list', queryInput: { id }, columns: runColumns },
+        { type: 'table', title: '运行步骤', query: 'runs.timeline', queryInput: { id }, columns: stageColumns },
+        { type: 'logs', title: '专项结果', query: 'runs.result', queryInput: { id } },
+        { type: 'logs', title: '节点输出', query: 'runs.output', queryInput: { id } },
+        { type: 'logs', title: '任务日志', query: 'runs.logs', queryInput: { id } },
       ] }
     }, { match: (path, actor) => access.runRule(/^\/history\/run\/([\w-]+)$/.exec(path)?.[1], actor) })
   } } }

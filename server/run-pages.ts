@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
-import type { MasDatabase } from './database.ts'
+import type { DatabaseMirror, MasDatabase } from './database.ts'
 import type { DesktopSession } from './desktop-session.ts'
 import { optionalText, textList, type AdapterCatalog } from './adapters.ts'
 import { Runner, type Account, type Script } from './execution.ts'
@@ -9,7 +9,6 @@ import type { QueueExtensions } from './queue-extensions.ts'
 import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queue } from './queue-config.ts'
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
 import { accountSelectionId, schedulerTargetId } from './scheduler-target.ts'
-import { Store, type Row } from './storage.ts'
 import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
 
 import { Schema } from './schema.ts'
@@ -32,15 +31,31 @@ const legacyQueueFields: Field[] = [
   { key: 'enabled', label: '启用调度', kind: 'boolean', default: true },
 ]
 
-export function runPages(ctx: Context, engine: Scheduler) {
+/** Loads the mirrors the page routes read synchronously; they are released when `ctx` is disposed. */
+export async function runPages(ctx: Context, engine: Scheduler) {
   const ui = ctx.get('mas.ui') as UiRegistry
-  const data = ctx.get('mas.storage-core') as Store
   const database = ctx.get('mas.database') as MasDatabase
+  const opened: { dispose(): void }[] = []
+  const open = async <K extends 'scripts' | 'queues' | 'accounts' | 'emulators' | 'games'>(collection: K) => {
+    const mirror = await database.mirror(collection)
+    opened.push(mirror)
+    return mirror
+  }
+  let data: { scripts: DatabaseMirror<'scripts'>; queues: DatabaseMirror<'queues'>; accounts: DatabaseMirror<'accounts'>
+    emulators: DatabaseMirror<'emulators'>; games: DatabaseMirror<'games'> }
+  try {
+    data = { scripts: await open('scripts'), queues: await open('queues'), accounts: await open('accounts'),
+      emulators: await open('emulators'), games: await open('games') }
+  } catch (error) {
+    for (const mirror of opened) mirror.dispose()
+    throw error
+  }
+  ctx.effect(() => () => { for (const mirror of opened) mirror.dispose() })
   const runner = ctx.get('mas.runner') as Runner
   const desktop = () => ctx.get('mas.desktop-session') as DesktopSession | undefined
   const extensions = () => ctx.get('mas.queue-extensions') as QueueExtensions | undefined
-  const getScript = (id: string) => data.get<Script>('scripts', id)
-  const getQueue = (id: string) => data.get<Queue>('queues', id)
+  const getScript = (id: string) => data.scripts.get(id)
+  const getQueue = (id: string) => data.queues.get(id)
   function editLink(script: Script, issue?: QueueIssue) {
     const detail = `/scripts/${script.id}`
     if (!issue) return detail
@@ -49,7 +64,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
     }
     if (issue.kind === 'emulator' || issue.kind === 'game') {
       const collection = issue.kind === 'emulator' ? 'emulators' : 'games'
-      if (issue.targetId && data.get(collection, issue.targetId)) return `/${collection}/${encodeURIComponent(issue.targetId)}/edit`
+      if (issue.targetId && data[collection].has(issue.targetId)) return `/${collection}/${encodeURIComponent(issue.targetId)}/edit`
     }
     return `${detail}/edit`
   }
@@ -58,11 +73,11 @@ export function runPages(ctx: Context, engine: Scheduler) {
   async function runSelection(input: Record<string, unknown>): Promise<{ queue: Queue; scope: RunScope }> {
     const id = optionalText(input.targetId ?? input.id)
     const itemIds = input.itemIds === undefined ? undefined : textList(input.itemIds)
-    const script = input.kind === 'script' ? await database.get<Script>('scripts', id) : undefined
+    const script = input.kind === 'script' ? await database.get('scripts', id) : undefined
     const queue: Queue | undefined = input.kind === 'selection'
       ? { id: accountSelectionId, name: '托管与账号', items: [...new Set(itemIds)].map(scriptId => ({ id: scriptId, scriptId })) }
       : script ? manualScriptQueue(script)
-      : input.kind === undefined || input.kind === 'queue' ? await database.get<Queue>('queues', id) : undefined
+      : input.kind === undefined || input.kind === 'queue' ? await database.get('queues', id) : undefined
     if (!queue) throw new Error('执行目标不存在')
     const scriptIds = input.scriptIds === undefined ? undefined : textList(input.scriptIds)
     if (input.kind === 'selection' && (!itemIds?.length || input.itemId || input.accountId)) throw new Error('请选择本次运行的托管或账号')
@@ -83,7 +98,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
       const item = items.find(entry => entry.id === (itemId || script?.id))
       if (!item) throw new Error('所选托管已不属于此目标')
       if (accountId) {
-        const account = await database.get<Account>('accounts', accountId)
+        const account = await database.get('accounts', accountId)
         if (!account || account.scriptId !== item.scriptId) throw new Error('所选账号已不属于此托管')
         const chosen = accountsByItem.get(item.id) ?? accounts.get(item.scriptId)
         accountsByItem.set(item.id, !chosen || chosen.includes(accountId) ? [accountId] : [])
@@ -99,7 +114,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
 
   /** What the queue editor needs to offer one plan per adapter: script adapters, adapter titles and plans. */
   async function planChoices() {
-    const [scripts, plans] = await Promise.all([database.list<Script>('scripts', { fields: ['adapter'] }), database.list<Row & { name?: string; adapter?: string }>('plans', { fields: ['name', 'adapter'] })])
+    const [scripts, plans] = await Promise.all([database.list('scripts', { fields: ['adapter'] }), database.list('plans', { fields: ['name', 'adapter'] })])
     const adapters = ctx.get('mas.adapters') as AdapterCatalog | undefined
     return { scriptAdapters: Object.fromEntries(scripts.map(script => [script.id, script.adapter])),
       planAdapters: [...new Set(scripts.map(script => script.adapter))].flatMap(id => {
@@ -114,12 +129,12 @@ export function runPages(ctx: Context, engine: Scheduler) {
     const ids = [...new Set(textList(value))]
     const adapters = new Set<string>()
     for (const scriptId of new Set(scriptIds)) {
-      const script = await tx.get<Script>('scripts', scriptId)
+      const script = await tx.get('scripts', scriptId)
       if (script) adapters.add(script.adapter)
     }
     const used = new Set<string>()
     for (const planId of ids) {
-      const plan = await tx.get<Row & { adapter?: string; name?: string }>('plans', planId)
+      const plan = await tx.get('plans', planId)
       if (!plan || typeof plan.adapter !== 'string' || !adapters.has(plan.adapter)) throw new Error('队列计划不存在或不属于队列中的专项')
       if (used.has(plan.adapter)) throw new Error('每个专项只能选择一个队列计划')
       used.add(plan.adapter)
@@ -145,7 +160,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
       { type: 'table', title: '运行中的任务', query: 'runs.active', columns, rowActions: [{ href: '/history/run/{id}', label: '查看' }, { id: 'runs.stop', label: '停止' }] },
       { type: 'logs', title: '实时日志', query: 'runs.logs' },
     ] }, {
-    'queues.list': async () => Promise.all((await database.list<Queue>('queues')).map(async queue => {
+    'queues.list': async () => Promise.all((await database.list('queues')).map(async queue => {
       const { startup, daily, interval } = queueTriggers(queue)
       const modes = [startup !== 'never' && (startup === 'daily-first' ? '每日首次启动' : '服务启动时'),
         daily.enabled && '每周指定时段', interval.enabled && '按间隔'].filter(Boolean)
@@ -155,7 +170,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
     })),
     'queues.config': async input => {
       const id = optionalText(input.id)
-      const queue = id ? await database.get<Queue>('queues', id) : undefined
+      const queue = id ? await database.get('queues', id) : undefined
       if (id && !queue) throw new Error('队列不存在')
       return { id, name: queue?.name ?? '', enabled: queue?.enabled !== false, items: queue ? queueItems(queue) : [],
         executionTarget: queue?.executionTarget ?? null, desktopEnabled: process.platform === 'win32' && !!desktop(),
@@ -166,8 +181,8 @@ export function runPages(ctx: Context, engine: Scheduler) {
     },
     'runs.active': async () => (await runner.summaryAsync()).filter(run => run.status === 'running'),
     'scheduler.targets': async () => {
-      const [accounts, queues, scripts] = await Promise.all([database.list<Account>('accounts'),
-        database.list<Queue>('queues'), database.list<Script>('scripts')])
+      const [accounts, queues, scripts] = await Promise.all([database.list('accounts'),
+        database.list('queues'), database.list('scripts')])
       return {
         running: engine.activeIds(), pause: engine.pauseState,
         desktopEnabled: process.platform === 'win32' && !!desktop(),
@@ -183,8 +198,8 @@ export function runPages(ctx: Context, engine: Scheduler) {
       const id = input.kind === 'selection' ? accountSelectionId : (await runSelection(input)).queue.id
       const progress = await engine.readProgress(id)
       const rows = await Promise.all(progress.rows.map(async row => ({
-        ...row, name: (await database.get<Script>('scripts', row.scriptId))?.name ?? row.scriptId,
-        accountName: row.accountId ? (await database.get<Account>('accounts', row.accountId))?.name : undefined,
+        ...row, name: (await database.get('scripts', row.scriptId))?.name ?? row.scriptId,
+        accountName: row.accountId ? (await database.get('accounts', row.accountId))?.name : undefined,
       })))
       const pausableRunId = rows.find(row => row.status === 'running' && row.id && runner.canPause?.(row.id))?.id
       return { ...progress, pausableRunId, connecting: desktop()?.waiting(id) ?? false, rows }
@@ -194,17 +209,17 @@ export function runPages(ctx: Context, engine: Scheduler) {
       return engine.preflight(queue, scope)
     },
     'queues.results': async input => {
-      const result = await database.get<Row & { results?: QueueResult[] }>('queue-results', optionalText(input.id))
+      const result = await database.get('queue-results', optionalText(input.id))
       const rows = Array.isArray(result?.results) ? result.results : []
       return Promise.all(rows.map(async ({ scriptId, accountId, status, id, stage, error }) => ({
-        id, name: (await database.get<Script>('scripts', scriptId))?.name ?? scriptId,
-        accountName: accountId ? (await database.get<Account>('accounts', accountId))?.name : undefined,
+        id, name: (await database.get('scripts', scriptId))?.name ?? scriptId,
+        accountName: accountId ? (await database.get('accounts', accountId))?.name : undefined,
         status: resultStatuses[status] ?? status, stage: stage && (resultStages[stage] ?? stage), error, hasRun: typeof id === 'string',
       })))
     },
   }, {
     'queues.run': async input => {
-      const queue = await database.get<Queue>('queues', optionalText(input.id))
+      const queue = await database.get('queues', optionalText(input.id))
       if (!queue) throw new Error('队列不存在')
       return engine.start(queue)
     },
@@ -222,7 +237,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
       return session.connect()
     },
     'queues.toggle': input => database.transaction(async tx => {
-      const queue = await tx.get<Queue>('queues', optionalText(input.id))
+      const queue = await tx.get('queues', optionalText(input.id))
       if (!queue) throw new Error('队列不存在')
       const enabled = typeof input.value === 'boolean' ? input.value : queue.enabled === false
       return tx.put('queues', { ...queue, enabled })
@@ -232,13 +247,13 @@ export function runPages(ctx: Context, engine: Scheduler) {
       return engine.remove(id, () => desktop()?.waiting(id) ?? false)
     },
     'queues.reset-interval': async input => {
-      const queue = await database.get<Queue>('queues', optionalText(input.id))
+      const queue = await database.get('queues', optionalText(input.id))
       if (!queue) throw new Error('队列不存在')
       await engine.resetInterval(queue)
     },
     'queues.save': input => database.transaction(async tx => {
       const id = optionalText(input.id) || randomUUID()
-      const existing = input.id ? await tx.get<Queue>('queues', id) : undefined
+      const existing = input.id ? await tx.get('queues', id) : undefined
       if (input.id && !existing) throw new Error('队列不存在')
       const name = optionalText(input.name)
       if (!name) throw new Error('请填写队列名称')
@@ -264,7 +279,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
         if (items.some(item => prior.has(item.id) && prior.get(item.id) !== item.scriptId)) throw new Error('更换托管时需新建队列项')
         const triggers = readQueueTriggers(input.triggers)
         const planIds = input.planIds === undefined ? existing?.planIds ?? [] : await readPlanIds(tx, input.planIds, items.map(item => item.scriptId))
-        return tx.put<Queue>('queues', { ...existing, id, name, enabled, items, triggers, executionTarget, scriptBefore, scriptAfter, extensions: ext,
+        return tx.put('queues', { ...existing, id, name, enabled, items, triggers, executionTarget, scriptBefore, scriptAfter, extensions: ext,
           planIds: planIds.length ? planIds : undefined })
       }
       if (existing?.items || existing?.triggers) throw new Error('请刷新页面后编辑此队列')
@@ -280,7 +295,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
       if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 10080) throw new Error('间隔必须介于 1 至 10080 分钟')
       const weekdays = textList(input.weekdays).map(Number)
       if (weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) throw new Error('星期范围无效')
-      return tx.put<Queue>('queues', { ...existing, id, name, mode, time, times: times.length > 1 ? times : undefined, intervalMinutes, weekdays,
+      return tx.put('queues', { ...existing, id, name, mode, time, times: times.length > 1 ? times : undefined, intervalMinutes, weekdays,
         anchor: input.anchor === 'finish' ? 'finish' : 'start', scriptIds, enabled, executionTarget })
     }),
     'runs.start': async input => {
@@ -296,7 +311,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
   } })
 
   ui.optionSource(ctx, 'queues.scripts', { cache: false, access: { capability: 'workspace.manage' },
-    resolve: async () => (await database.list<Script>('scripts', { fields: ['name'] })).map(script => ({ label: script.name, value: script.id })) })
+    resolve: async () => (await database.list('scripts', { fields: ['name'] })).map(script => ({ label: script.name, value: script.id })) })
 
   ui.pageRoutes(ctx, path => {
     if (path === '/queues/manage') return { id: 'queue-manager', path, nav: false, parent: '/scheduler', title: '调度队列', description: '管理可反复运行的队列与触发规则。',
@@ -322,8 +337,8 @@ export function runPages(ctx: Context, engine: Scheduler) {
     if (path === '/queues/new-run') return {
       id: 'run-target', path, nav: false, parent: '/scheduler', title: '新建任务', description: '先选择要运行的托管或队列，再确定本次账号范围。',
       components: [
-        { type: 'choices', title: '按队列运行', items: data.list<Queue>('queues').map(queue => ({ label: queue.name, href: `/queues/new-run/queue/${queue.id}`, tag: `${queueItems(queue).length} 项` })) },
-        { type: 'choices', title: '按托管运行', items: data.list<Script>('scripts').filter(runnable).map(script => ({ label: script.name, href: `/queues/new-run/script/${script.id}` })) },
+        { type: 'choices', title: '按队列运行', items: data.queues.list().map(queue => ({ label: queue.name, href: `/queues/new-run/queue/${queue.id}`, tag: `${queueItems(queue).length} 项` })) },
+        { type: 'choices', title: '按托管运行', items: data.scripts.list().filter(runnable).map(script => ({ label: script.name, href: `/queues/new-run/script/${script.id}` })) },
       ],
     }
     const target = /^\/queues\/new-run\/(script|queue)\/([\w-]+)$/.exec(path)
@@ -339,7 +354,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
     const selectionKey = legacyScope ? 'scriptIds' : 'itemIds'
     const readyItems: Array<{ id: string; label: string }> = []
     const blocked: NonNullable<Component['items']> = []
-    const savedAccounts = data.list<Account>('accounts')
+    const savedAccounts = data.accounts.list()
     for (const [index, entry] of items.entries()) {
       const item = getScript(entry.scriptId)
       if (!item) {
@@ -379,7 +394,8 @@ export function runPages(ctx: Context, engine: Scheduler) {
       queryInput: { kind, targetId: id, [selectionKey]: readyItems.map(item => item.id) }, columns: [
         { key: 'name', label: '托管' }, { key: 'accountName', label: '账号' }, { key: 'statusLabel', label: '预检' }, { key: 'reason', label: '检查详情' },
       ], rowActions: [{ label: '查看托管', href: '/scripts/{scriptId}', visibleWhen: { key: 'status', equals: 'blocked' } }] })
-    if (queue && data.get('queue-results', queue.id)) components.push({ type: 'table', title: '最近一次队列结果', query: 'queues.results',
+    // The last result is stored per queue and read by the table's query, which is empty before the first run.
+    if (queue) components.push({ type: 'table', title: '最近一次队列结果', query: 'queues.results',
       queryInput: { id: queue.id }, columns: [
         { key: 'name', label: '托管' }, { key: 'accountName', label: '账号' }, { key: 'status', label: '状态' },
         { key: 'stage', label: '失败阶段' }, { key: 'error', label: '详情' },

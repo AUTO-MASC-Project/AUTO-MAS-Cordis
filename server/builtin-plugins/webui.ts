@@ -5,7 +5,7 @@ import type { ScriptManager } from '../script-manager.ts'
 import { listenerHostname } from '../runtime-listener.ts'
 import { UiRegistry } from '../ui.ts'
 import { ThemeService } from '../theme.ts'
-import { store } from '../features.ts'
+import { database } from '../features.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 
 declare module 'cordis' {
@@ -19,9 +19,11 @@ declare module 'cordis' {
 
 export default function createFeature({ dataDir, publish }: FeatureRuntime): Feature {
   return { id: 'webui', name: 'Web 控制台', description: '同源 API、声明式配置、插件页面和主题插槽', required: true,
-    component: { inject: ['mas.storage-core'], provide: ['mas.ui', 'mas.theme'], apply(ctx) {
+    component: { inject: ['mas.database'], provide: ['mas.ui', 'mas.theme'], async apply(ctx) {
       ctx.provide('mas.ui', new UiRegistry(publish, { cacheDir: dataDir, scripts: () => ctx.get('mas.scripts') as ScriptManager | undefined }))
-      ctx.provide('mas.theme', new ThemeService(store(ctx), publish))
+      const themes = await ThemeService.create(database(ctx), publish)
+      ctx.effect(() => () => themes.dispose())
+      ctx.provide('mas.theme', themes)
       ctx.inject(['mas.ui'], nested => registerPaths(nested, dataDir))
       ctx.on('mas/web-listening', ({ address, port }) => {
         ctx.logger('webui').info(webUiListeningFormat, listenerHostname(address), port)

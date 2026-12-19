@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads'
-import { DatabaseConflictError, DatabaseReferenceError, MasDatabase, StorageDrivers, type DatabaseConnection, type DatabaseSession, type Row, type StoredRecord } from './database.ts'
-import { Store, type RunHistoryFilter, type StoreBridge } from './storage.ts'
+import { MessageChannel, Worker } from 'node:worker_threads'
+import { DatabaseConflictError, DatabaseReferenceError, MasDatabase, StorageDrivers, type DatabaseChange, type DatabaseConnection, type DatabaseSession,
+  type Row, type StoredRecord } from './database.ts'
+import type { RunHistoryFilter } from './storage.ts'
 import type { PackageRelease } from './plugin-releases.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import { stageStorageTransaction } from './storage-transaction.ts'
-import { queuePlanReference, queueScriptReference } from './queue-config.ts'
-import { accountPlanReference, scriptPlanReference } from './execution.ts'
+import { registerCoreModels } from './core-models.ts'
 import type { StorageCommand, StorageReply, StorageRequest } from './storage-transport.ts'
 
 const requestTimeout = 30_000
@@ -29,7 +29,7 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
     terminating ??= worker.terminate()
   }
 
-  worker.on('error', () => fail(new Error('无法运行数据库进程')))
+  worker.on('error', error => fail(new Error(`无法运行数据库进程：${error.message}`)))
   worker.on('exit', () => { if (!closing) fail(new Error('数据库进程已停止')) })
   worker.on('message', (message: Partial<StorageReady> & { locked?: boolean; ready?: boolean; startupError?: string }) => {
     if (message.startupError) fail(new Error(message.startupError))
@@ -44,20 +44,23 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
     }
   })
 
+  const listeners = new Set<(changes: DatabaseChange[]) => void>()
   function value<T>(reply: StorageReply): T {
     if ('error' in reply) {
       if (reply.code === 'MAS_STORAGE_CONFLICT') throw new DatabaseConflictError()
       if (reply.code === 'MAS_STORAGE_REFERENCE') throw new DatabaseReferenceError(reply.reason, reply.conflicts)
       throw new Error(reply.error)
     }
+    // Deliver committed changes before the writer continues, so mirrors are current when it reads them.
+    if (reply.changes?.length) for (const listener of listeners) listener(reply.changes)
     return reply.result as T
   }
 
-  function send(command: StorageCommand, transaction?: string, signal?: SharedArrayBuffer) {
+  function send(command: StorageCommand) {
     if (failure) throw failure
     if (closing && command.kind !== 'close') throw new Error('数据库连接正在关闭')
     const { port1, port2 } = new MessageChannel()
-    const request: StorageRequest = { command, transaction, port: port2, signal }
+    const request: StorageRequest = { command, port: port2 }
     try {
       worker.postMessage(request, [port2])
       return port1
@@ -68,8 +71,8 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
     }
   }
 
-  async function request<T>(command: StorageCommand, transaction?: string): Promise<T> {
-    const port = send(command, transaction)
+  async function request<T>(command: StorageCommand): Promise<T> {
+    const port = send(command)
     const pending = Promise.withResolvers<StorageReply>()
     aborters.add(pending.reject)
     const timer = setTimeout(() => fail(new Error('数据库操作超时')), requestTimeout)
@@ -80,19 +83,6 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
       clearTimeout(timer)
       port.close()
     }
-  }
-
-  function sync<T>(command: StorageCommand, transaction?: string): T {
-    const signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
-    const port = send(command, transaction, signal.buffer as SharedArrayBuffer)
-    try {
-      Atomics.wait(signal, 0, 0, requestTimeout)
-      const response = receiveMessageOnPort(port)
-      if (response) return value<T>(response.message as StorageReply)
-      const error = new Error('数据库操作超时')
-      fail(error)
-      throw error
-    } finally { port.close() }
   }
 
   const abortStartup = () => fail(new Error('已取消数据库启动'))
@@ -106,6 +96,7 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
   const source: DatabaseSession = {
     get: (collection, id) => request<Row | undefined>({ kind: 'get', collection, id }),
     list: collection => request<Row[]>({ kind: 'list', collection }),
+    query: (collection, where) => request<Row[]>({ kind: 'query', collection, where }),
     put: (collection, row) => request<void>({ kind: 'put', collection, row }),
     remove: (collection, id) => request<void>({ kind: 'remove', collection, id }),
     scan: (after, limit) => request<StoredRecord[]>({ kind: 'scan', after, limit }),
@@ -141,52 +132,14 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
     },
   }
 
-  // Built-in features with synchronous lifecycle callbacks and legacy SQLite
-  // plugins use the same selected database and real transaction as the async API.
-  let legacyTransaction: string | undefined
-  const legacy: StoreBridge = {
-    get: (collection, id) => sync({ kind: 'get', collection, id }, legacyTransaction),
-    list: collection => sync({ kind: 'list', collection }, legacyTransaction),
-    put(collection, row) {
-      if (collection === '$models') throw new Error('请通过 registerModel 修改数据库模型')
-      checkWrite()
-      sync({ kind: 'put', collection, row }, legacyTransaction)
-    },
-    remove(collection, id) {
-      if (collection === '$models') throw new Error('请通过 registerModel 修改数据库模型')
-      checkWrite()
-      sync({ kind: 'remove', collection, id }, legacyTransaction)
-    },
-    recentRuns: scriptId => sync({ kind: 'recentRuns', scriptId }, legacyTransaction),
-    runHistory: filter => sync({ kind: 'runHistory', filter }, legacyTransaction),
-    transaction(work) {
-      checkWrite()
-      if (legacyTransaction) throw new Error('数据库暂不支持嵌套事务')
-      const id = sync<string>({ kind: 'begin' })
-      legacyTransaction = id
-      let result
-      try { result = work() }
-      catch (error) {
-        try { sync({ kind: 'finish', commit: false }, id) }
-        catch (rollback) { throw new AggregateError([error, rollback], '无法完成数据库回滚') }
-        throw error
-      } finally { legacyTransaction = undefined }
-      sync({ kind: 'finish', commit: true }, id)
-      return result
-    },
-  }
-  // Install core schemas on upgrade even when the owning features are disabled.
-  const orm = new MasDatabase(connection)
+  const database = new MasDatabase(connection, listener => { listeners.add(listener) })
   try {
-    await orm.registerModel('queues', { fields: {}, references: [queueScriptReference, queuePlanReference] })
-    await orm.registerModel('accounts', { fields: {}, references: [accountPlanReference] })
-    await orm.registerModel('scripts', { fields: {}, references: [scriptPlanReference] })
+    await registerCoreModels(database)
   } catch (error) {
     await connection.close()
     throw error
   }
-  return { ...startup, legacy: new Store(dataDir, { bridge: legacy }), orm,
-    drivers: new StorageDrivers(), historyQueries: {
+  return { ...startup, database, drivers: new StorageDrivers(), historyQueries: {
       recentRuns: (scriptId?: string) => request<Row[]>({ kind: 'recentRuns', scriptId }),
       runHistory: (filter: RunHistoryFilter) => request<Row[]>({ kind: 'runHistory', filter }),
     }, close: () => connection.close() }

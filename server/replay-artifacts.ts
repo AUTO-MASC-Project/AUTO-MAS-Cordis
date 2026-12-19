@@ -4,12 +4,21 @@ import { lstat, mkdir, open, readdir, realpath, rename, rm, stat } from 'node:fs
 import { basename, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { DownloadFile } from './download.ts'
-import type { Row, Store } from './storage.ts'
+import type { MasDatabase } from './database.ts'
 
-const collection = 'obs-replays'
+/** One archived OBS replay, keyed by the id of its run. */
+export type ReplayRecord = { id: string; extension: string; bytes: number }
+
+declare module './database.ts' {
+  interface MasTables {
+    'obs-replays': ReplayRecord
+  }
+}
+
+const collection = 'obs-replays' as const
 const runId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 const mediaTypes = new Set(['.mkv', '.mp4', '.mov', '.flv', '.webm', '.ts'])
-type Replay = Row & { extension: string; bytes: number }
+type Replay = ReplayRecord
 type Limits = { file: number; total: number }
 
 function inside(root: string, path: string) {
@@ -26,21 +35,21 @@ async function archiveDirectory(dataDir: string, create = false) {
   return canonical
 }
 
-function archivedReplay(store: Store, id: string): Replay | undefined {
+async function archivedReplay(database: Pick<MasDatabase, 'get'>, id: string): Promise<Replay | undefined> {
   if (!runId.test(id)) return undefined
-  const row = store.get<Replay>(collection, id)
+  const row = await database.get(collection, id)
   if (row && typeof row.extension === 'string' && mediaTypes.has(row.extension) && Number.isSafeInteger(row.bytes) && row.bytes > 0) return row
 }
 
 const displayName = (replay: Replay) => '失败回放-' + replay.id.slice(0, 8) + replay.extension
 
-export function replayReference(store: Store, id: string) {
-  const replay = archivedReplay(store, id)
+export async function replayReference(database: Pick<MasDatabase, 'get'>, id: string) {
+  const replay = await archivedReplay(database, id)
   return replay && { name: displayName(replay), bytes: replay.bytes, href: '/api/ui/v1/download/obs-replay?id=' + encodeURIComponent(id) }
 }
 
-export async function replayDownload(store: Store, dataDir: string, id: string) {
-  const replay = archivedReplay(store, id)
+export async function replayDownload(database: Pick<MasDatabase, 'get'>, dataDir: string, id: string) {
+  const replay = await archivedReplay(database, id)
   if (!replay) return undefined
   try {
     const root = await archiveDirectory(dataDir)
@@ -76,11 +85,11 @@ async function usedBytes(root: string, signal: AbortSignal) {
   return total
 }
 
-export async function archiveReplay(store: Store, dataDir: string, sourceRoot: string, id: string,
+export async function archiveReplay(database: Pick<MasDatabase, 'get' | 'put'>, dataDir: string, sourceRoot: string, id: string,
   saved: { path: string; started: number }, limits: Limits, signal: AbortSignal) {
   signal.throwIfAborted()
   if (!runId.test(id)) throw new Error('运行记录 ID 无效')
-  if (archivedReplay(store, id)) return
+  if (await archivedReplay(database, id)) return
   if (!isAbsolute(sourceRoot) || !isAbsolute(saved.path)) throw new Error('请输入 OBS 写入回放的绝对目录')
   const approved = await realpath(sourceRoot).catch(() => { throw new Error('无法读取配置的 OBS 回放目录') })
   if (!(await stat(approved)).isDirectory()) throw new Error('配置的 OBS 回放目录无效')
@@ -110,7 +119,7 @@ export async function archiveReplay(store: Store, dataDir: string, sourceRoot: s
     signal.throwIfAborted()
     await rename(temporary, target)
     renamed = true
-    store.put<Replay>(collection, { id, bytes: copied.size, extension })
+    await database.put(collection, { id, bytes: copied.size, extension })
   } catch (error) {
     if (renamed) await rm(target, { force: true })
     throw error
