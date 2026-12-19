@@ -37,7 +37,7 @@ function clientFeature(feature: Feature, packaged: PackageRelease): Feature {
     await component.apply(ctx, config)
     await ctx.inject(['mas.ui'], scope => {
       const ui = scope.get('mas.ui') as UiRegistry
-      const workspace = ['scheduler', 'scripts', 'emulators', 'games', 'plans', 'history'].includes(feature.id)
+      const workspace = ['scheduler', 'scripts', 'environment', 'plans', 'history'].includes(feature.id)
       for (const view of packaged.views) ui.client(scope, `builtin:${view}`, { root, entry: 'index.js', ownerPage: feature.id,
         ...(workspace && { access: { capability: 'workspace.manage' } as const }) })
     })

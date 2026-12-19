@@ -477,7 +477,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const execution = context.get('mas.runner') as Runner | undefined
     const scheduling = context.get('mas.scheduler') as Scheduler | undefined
     const workflow = context.get('mas.workflow') as WorkflowEngine | undefined
-    if ((execution?.busy() || scheduling?.busy() || workflow?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'execution', 'webui', 'maa-updates'].includes(id))) {
+    if ((execution?.busy() || scheduling?.busy() || workflow?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'execution', 'webui'].includes(id))) {
       throw new Error('仍有任务运行，请完成或停止任务后再更改该插件')
     }
   }
@@ -967,8 +967,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (!feature) throw new Error('插件不存在')
       const schema = schemas.get(id)
       const wire: SchemaNode | undefined = schema ? describeSchema(schema) : pluginSchemas.get(id)?.schema
-      const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', 'script-manager': '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
-        market: '/market', settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', emulators: '/emulators', games: '/games', blockly: '/blockly' }
+      const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', hosting: '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
+        market: '/market', settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', environment: '/environment', blockly: '/blockly' }
       const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
       const credential = id === 'auth' ? auth.configuration() : undefined
       const profiles = schema && id !== 'auth' && id !== 'setup' ? publicPluginProfiles(await readPluginProfiles(database, id)) : undefined
@@ -1291,7 +1291,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (!enabled && id === 'auth' && !auth.hasApiToken() && (!options.desktopToken || !auth.desktopAutoLogin())) {
         throw new Error('停用密码登录前，请配置 MAS_TOKEN 或启用 Desktop 自动登录，以保留超级管理员访问权限')
       }
-      if (!enabled || id === 'maa-updates') preventBusyReconfiguration(id)
+      if (!enabled) preventBusyReconfiguration(id)
       adding.add(id)
       try {
         if (enabled && id !== 'auth') {

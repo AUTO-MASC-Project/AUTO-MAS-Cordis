@@ -4,7 +4,7 @@ import { Cellphone, Monitor, Search } from '@element-plus/icons-vue'
 import { ElDialog, ElMessage, ElSwitch } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import 'element-plus/es/components/switch/style/css'
-import { act, errorMessage, type Page } from '../api'
+import { act, errorMessage } from '../api'
 import EmulatorDiscovery from './EmulatorDiscovery.vue'
 import EmulatorInstances from './EmulatorInstances.vue'
 import { usePageList } from './usePageList'
@@ -15,7 +15,7 @@ type TargetEntry = {
   name: string
   enabled?: boolean
   target?: string
-  kind?: 'adb' | 'mumu' | 'ldplayer' | 'modavd'
+  kind?: string
   platform?: 'android' | 'pc' | 'cloud'
   launcher?: 'exe' | 'starward'
   service?: string
@@ -28,14 +28,16 @@ type TargetEntry = {
   packageName?: string
   command?: string
   instanceIndex?: number
+  version?: string
+  versionAt?: number
 }
 
-const props = defineProps<{ page: Page; refresh: number }>()
+const props = defineProps<{ section: 'emulators' | 'games'; refresh: number }>()
 const emit = defineEmits<{ changed: [] }>()
-const emulator = computed(() => props.page.id === 'emulators')
+const emulator = computed(() => props.section === 'emulators')
 const name = computed(() => emulator.value ? '模拟器' : '游戏')
 const listTitle = computed(() => `${name.value}配置列表`)
-const { rows, loading, error, load } = usePageList<TargetEntry>(() => `${props.page.id}.list`, () => props.refresh)
+const { rows, loading, error, load } = usePageList<TargetEntry>(() => `${props.section}.list`, () => props.refresh)
 const keyword = ref('')
 const actionError = ref('')
 const removeError = ref('')
@@ -80,7 +82,7 @@ function primaryFact(entry: TargetEntry) {
 }
 
 function editHref(entry: TargetEntry) {
-  return `/${props.page.id}/${encodeURIComponent(entry.id)}/edit`
+  return `/environment/${props.section}/${encodeURIComponent(entry.id)}/edit`
 }
 
 async function update(entry: TargetEntry, change: { value: boolean } | { confirmed: true }) {
@@ -90,7 +92,7 @@ async function update(entry: TargetEntry, change: { value: boolean } | { confirm
   failure.value = ''
   busy.value = entry.id
   try {
-    const result = await act(`${props.page.id}.${removing ? 'remove' : 'toggle'}`, { id: entry.id, ...change }) as { enabled: boolean } | null
+    const result = await act(`${props.section}.${removing ? 'remove' : 'toggle'}`, { id: entry.id, ...change }) as { enabled: boolean } | null
     if (removing) {
       pendingRemoval.value = undefined
       ElMessage.success('配置已删除')
@@ -113,6 +115,27 @@ function requestRemoval(entry: TargetEntry) {
   pendingRemoval.value = entry
 }
 
+function versionText(entry: TargetEntry) {
+  if (entry.version) return `版本 ${entry.version}`
+  if (entry.platform === 'android' && entry.packageName) return '版本将在下次运行时读取'
+  return ''
+}
+
+async function readVersion(entry: TargetEntry) {
+  if (busy.value) return
+  actionError.value = ''
+  busy.value = `version:${entry.id}`
+  try {
+    const version = await act('games.read-version', { id: entry.id }) as string
+    ElMessage.success(`${entry.name}：版本 ${version}`)
+    await load()
+  } catch (cause) {
+    actionError.value = errorMessage(cause)
+  } finally {
+    busy.value = ''
+  }
+}
+
 async function discovered() {
   await load()
   emit('changed')
@@ -125,6 +148,7 @@ async function discovered() {
       <div class="management-heading-actions">
         <h2>{{ listTitle }}</h2>
         <span class="management-count">{{ entries.length }} 项</span>
+        <el-button tag="a" type="primary" :href="`/environment/${section}/new`">新建{{ name }}配置</el-button>
         <EmulatorDiscovery v-if="emulator" @changed="discovered" />
       </div>
       <el-input v-if="rows.length" v-model="keyword" :prefix-icon="Search" clearable :aria-label="`筛选${name}配置`"
@@ -137,7 +161,7 @@ async function discovered() {
           <span class="management-icon" aria-hidden="true"><component :is="desktopIcon(entry) ? Monitor : Cellphone" /></span>
           <div class="target-identification">
             <h3>{{ entry.name }}</h3>
-            <p>{{ mode(entry) }}</p>
+            <p>{{ mode(entry) }}<template v-if="versionText(entry)"> · <span class="target-version">{{ versionText(entry) }}</span></template></p>
           </div>
         </div>
         <dl class="target-destination">
@@ -149,6 +173,8 @@ async function discovered() {
           @change="value => typeof value === 'boolean' && update(entry, { value })" />
         <div class="management-actions target-actions">
           <el-button v-if="entry.managesInstances" size="small" @click="managing = entry">管理实例</el-button>
+          <el-button v-if="entry.platform === 'android' && entry.packageName" size="small" :disabled="!!busy"
+            :loading="busy === `version:${entry.id}`" @click="readVersion(entry)">读取版本</el-button>
           <el-button tag="a" size="small" :href="editHref(entry)">编辑</el-button>
           <el-button size="small" type="danger" plain :disabled="!!busy" @click="requestRemoval(entry)">删除</el-button>
         </div>
@@ -187,6 +213,7 @@ async function discovered() {
 .target-destination { margin: 0; }
 .target-destination dd { margin: 4px 0 0; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; }
 .target-switch { justify-self: end; }
+.target-version { font-variant-numeric: tabular-nums; }
 .target-remove-error { margin-top: 12px; }
 @media (max-width: 740px) {
   .target-row { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 13px; }

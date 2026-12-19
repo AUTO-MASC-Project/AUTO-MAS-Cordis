@@ -1,10 +1,10 @@
 {
-  "name": "@auto-mas/auto-mas-plugin-script-manager",
-  "version": "0.3.0",
+  "name": "@auto-mas/auto-mas-plugin-mirrorchyan",
+  "version": "0.1.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
-    "directory": "packages/plugins/script-manager"
+    "directory": "packages/plugins/mirrorchyan"
   },
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -22,17 +22,17 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS script-manager Cordis component",
+  "description": "AUTO-MAS Mirror酱 client and global CDK",
   "mas": {
     "hidden": false,
-    "category": "game-management",
+    "category": "core",
     "description": {
-      "zh": "管理托管使用的外部脚本安装和版本",
-      "en": "Manage external script installations and versions used by managed tasks"
+      "zh": "通过 Mirror酱查询和下载脚本程序的更新，保存全局 CDK",
+      "en": "Check and download script program updates from MirrorChyan with a global CDK"
     }
   },
   "autoMas": {
-    "id": "script-manager",
+    "id": "mirrorchyan",
     "abi": 1,
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",

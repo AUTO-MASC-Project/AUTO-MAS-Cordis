@@ -9,11 +9,11 @@ import type { RunNotice } from './notifications/types.ts'
 export type RunOutcome = 'success' | 'error' | 'cancelled'
 export const runPhases = ['prepare-game', 'start-script', 'complete-script', 'finish-task'] as const
 export type RunPhase = typeof runPhases[number]
-export type RunStage = RunPhase | 'emulator' | 'game' | 'script-update' | 'adapter-task'
+export type RunStage = RunPhase | 'emulator' | 'game' | 'installation' | 'adapter-task'
 export type RunStageStatus = 'started' | 'completed' | 'failed' | 'skipped' | 'delegated' | 'cancelled'
 export const runStageLabels: Record<RunStage, string> = {
   'prepare-game': '准备模拟器和游戏', 'start-script': '启动脚本', 'complete-script': '完成脚本', 'finish-task': '结束任务',
-  emulator: '模拟器', game: '游戏', 'script-update': '脚本更新', 'adapter-task': '专项任务',
+  emulator: '模拟器', game: '游戏', installation: '更新脚本程序', 'adapter-task': '专项任务',
 }
 export const runStageStatusLabels: Record<RunStageStatus, string> = {
   started: '开始', completed: '完成', failed: '失败', skipped: '跳过', delegated: '上游托管', cancelled: '已取消',

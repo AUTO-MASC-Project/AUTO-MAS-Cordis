@@ -5,7 +5,7 @@ import { blocklyCollections } from './blockly.ts'
 import type { MasDatabase, Row, TableRow } from './database.ts'
 import { activeRunStatuses, isWorkflowRun, readWorkflow, workflowCollections } from './workflow-model.ts'
 
-const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games', ...workflowCollections, ...blocklyCollections] as const
+const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games', 'installations', ...workflowCollections, ...blocklyCollections] as const
 type BackupCollection = typeof collections[number]
 
 /** Reads every backed up collection in one transaction, so the file is a consistent snapshot. */

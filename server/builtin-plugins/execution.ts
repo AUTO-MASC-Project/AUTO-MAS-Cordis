@@ -13,7 +13,7 @@ import { runStageLabels, runStageStatusLabels } from '../run-lifecycle.ts'
 import { historyAccess } from '../history-access.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
-import type { Games } from '../targets.ts'
+import type { Environment } from '../environment/index.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 
 const executionConfig = Schema.object({
@@ -22,10 +22,10 @@ const executionConfig = Schema.object({
 })
 
 export default function createFeature({ publish, isReloading, historyQueries }: FeatureRuntime): Feature {
-  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.database', 'mas.scripts', 'mas.adapters', 'mas.games'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
+  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.database', 'mas.scripts', 'mas.adapters', 'mas.environment'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
     const adapters = ctx.get('mas.adapters') as AdapterCatalog
     const scripts = ctx.get('mas.scripts') as ScriptManager
-    const games = ctx.get('mas.games') as Games
+    const environment = ctx.get('mas.environment') as Environment
     const desktop = () => {
       const target = ctx.get('mas.desktop-session') as DesktopSession | undefined
       if (!target) throw new Error('请先启用 Windows 桌面分身插件')
@@ -60,7 +60,7 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
       notice: event => { void ctx.parallel('mas/run-notice', event).catch(logEventFailure) },
       snapshot: script => scripts.prepareRun(script),
       resourceKeys(script) {
-        const keys = new Set(games.resourceKeys(script))
+        const keys = new Set(environment.resourceKeys(script))
         ctx.emit('mas/script-resource-keys', structuredClone(script), keys)
         return [...keys]
       },
@@ -80,7 +80,7 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
         }
         try {
           await ctx.serial('mas/before-targets', structuredClone(script), options, leases)
-          const targets = await games.prepare(script, options, adapterTargets(spec))
+          const targets = await environment.prepare(script, options, adapterTargets(spec))
           return { ...targets, async close(outcome) {
             try { await targets.close(outcome) } finally { await release() }
           } }

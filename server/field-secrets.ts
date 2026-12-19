@@ -8,7 +8,7 @@ import type { Field, Input } from './ui.ts'
  */
 
 export type SealedField = { $sealed: EncryptedCredential }
-export type SecretOwner = { kind: 'script' | 'account'; id: string }
+export type SecretOwner = { kind: 'script' | 'account' | 'installation'; id: string }
 
 /** Form input key listing password fields whose saved value should be dropped. */
 export const clearSecretsKey = '$clearSecrets'

@@ -6,9 +6,8 @@ import 'element-plus/es/components/checkbox-group/style/css'
 import 'element-plus/es/components/dialog/style/css'
 import { act, errorMessage, query } from '../api'
 
-type Discovery = { id: string; name: string; kind: 'adb' | 'mumu' | 'ldplayer' | 'modavd'; command?: string; address?: string;
-  instanceIndex?: number; version?: string; source: string; status: string; imported?: boolean; available?: boolean }
-const labels = { adb: 'ADB', mumu: 'MuMu', ldplayer: '雷电', modavd: 'ModAVD' }
+type Discovery = { id: string; name: string; kind: string; label: string; command?: string; address?: string;
+  instanceIndex?: number; version?: string; source: string; status: string; imported?: boolean }
 const emit = defineEmits<{ changed: [] }>()
 const open = ref(false)
 const busy = ref(false)
@@ -50,13 +49,12 @@ async function add() {
   <ElDialog v-model="open" title="发现模拟器" width="min(720px, calc(100% - 32px))" append-to-body :close-on-click-modal="!busy">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <p v-if="busy && !rows.length">正在检查已安装的模拟器和 ADB 设备…</p>
-    <p v-else-if="!rows.length && !error">没有发现模拟器。可以手动选择模拟器管理程序。</p>
+    <p v-else-if="!rows.length && !error">没有发现模拟器。可以手动选择模拟器管理程序，或在插件市场启用对应的模拟器插件。</p>
     <ElCheckboxGroup v-model="picked" class="discovery-list" aria-label="要导入的模拟器">
-      <ElCheckbox v-for="row in rows" :key="row.id" :value="row.id" :disabled="row.imported || row.available === false || busy">
+      <ElCheckbox v-for="row in rows" :key="row.id" :value="row.id" :disabled="row.imported || busy">
         <strong>{{ row.name }}</strong>
-        <span>{{ labels[row.kind] }} · {{ row.status }} · {{ row.source }}{{ row.version ? ` · ${row.version}` : '' }}{{ row.imported ? ' · 已导入' : '' }}</span>
+        <span>{{ row.kind === 'adb' ? 'ADB' : row.label }} · {{ row.status }} · {{ row.source }}{{ row.version ? ` · ${row.version}` : '' }}{{ row.imported ? ' · 已导入' : '' }}</span>
         <small>{{ row.command || row.address }}{{ row.instanceIndex === undefined ? '' : ` · 实例 ${row.instanceIndex}` }}</small>
-        <small v-if="row.available === false">请在插件市场安装并启用 emulator-{{ row.kind }}</small>
       </ElCheckbox>
     </ElCheckboxGroup>
     <details v-if="warnings.length" class="discovery-warnings">

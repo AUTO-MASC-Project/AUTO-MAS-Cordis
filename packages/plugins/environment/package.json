@@ -1,10 +1,10 @@
 {
-  "name": "@auto-mas/auto-mas-plugin-emulators",
+  "name": "@auto-mas/auto-mas-plugin-environment",
   "version": "0.4.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
-    "directory": "packages/plugins/emulators"
+    "directory": "packages/plugins/environment"
   },
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -22,25 +22,29 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "Generic ADB emulator support and manager registry for AUTO-MAS",
+  "description": "AUTO-MAS run environment: emulators, games, script programs and run preparation",
   "mas": {
     "hidden": false,
     "category": "game-management",
     "description": {
-      "zh": "通用模拟器，支持 ADB 连接和前台程序启动",
-      "en": "Generic emulator support with ADB connections and executable launch"
+      "zh": "管理模拟器、游戏和脚本程序，并在托管运行前准备它们",
+      "en": "Manage emulators, games and script programs and prepare them before managed runs"
     }
   },
   "autoMas": {
-    "id": "emulators",
+    "id": "environment",
     "abi": 1,
     "views": [
-      "emulators"
+      "emulators",
+      "games",
+      "installations"
     ],
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",
       "jsonc-parser": "~3.3.1",
-      "schemastery": "~3.18.0"
+      "schemastery": "~3.18.0",
+      "tar": "~7.5.23",
+      "unzipper": "~0.12.5"
     }
   },
   "peerDependencies": {

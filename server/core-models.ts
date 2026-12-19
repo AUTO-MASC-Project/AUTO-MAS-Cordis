@@ -2,7 +2,9 @@ import type { MasDatabase, ModelDefinition, Row } from './database.ts'
 import type { Account, Run, Script } from './execution.ts'
 import type { Plan } from './plans.ts'
 import type { Queue } from './queue-config.ts'
-import type { EmulatorProfile, GameProfile } from './targets.ts'
+import type { EmulatorProfile } from './environment/emulators.ts'
+import type { GameProfile } from './environment/games.ts'
+import type { Installation } from './environment/installations.ts'
 import type { Workflow, WorkflowRun, WorkflowStep } from './workflow-model.ts'
 // Modules that declare host tables. Importing them here lets every user of database.ts see all host tables.
 import type {} from './access.ts'
@@ -21,7 +23,7 @@ import type {} from './updates.ts'
 import type {} from './workflow-engine.ts'
 
 /** Hosted scripts keep the target they were bound to. */
-export type ManagedScript = Script & { emulatorId?: string; emulatorInstance?: unknown; gameId?: string; adapterConfig?: Record<string, unknown> }
+export type ManagedScript = Script & { emulatorId?: string; emulatorInstance?: unknown; gameId?: string; installationId?: string; adapterConfig?: Record<string, unknown> }
 
 declare module './database.ts' {
   interface MasTables {
@@ -32,6 +34,7 @@ declare module './database.ts' {
     runs: Run
     emulators: EmulatorProfile
     games: GameProfile
+    installations: Installation
     workflows: Workflow
     'workflow-runs': WorkflowRun
     'workflow-steps': WorkflowStep
@@ -49,6 +52,7 @@ export const coreModels: Record<string, ModelDefinition> = {
     { path: 'planId', target: 'plans' },
     { path: 'emulatorId', target: 'emulators', onDelete: 'detach', clear: ['emulatorInstance'] },
     { path: 'gameId', target: 'games', onDelete: 'detach' },
+    { path: 'installationId', target: 'installations', onDelete: 'detach' },
   ] },
   accounts: { label: '账号', references: [
     { path: 'scriptId', target: 'scripts', onDelete: 'cascade' },
@@ -65,6 +69,7 @@ export const coreModels: Record<string, ModelDefinition> = {
   plans: { label: '计划' },
   emulators: { label: '模拟器' },
   games: { label: '游戏' },
+  installations: { label: '程序' },
   workflows: { label: '工作流', references: [
     { path: 'program.**.scriptId', target: 'scripts' },
     { path: 'program.**.accountId', target: 'accounts' },

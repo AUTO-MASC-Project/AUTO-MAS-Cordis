@@ -11,6 +11,6 @@
   "include": ["server/**/*.ts", "e2e/**/*.ts", "playwright.config.ts"],
   "exclude": [
     "server/community/community.test.ts", "server/community/miyoushe.test.ts", "server/community/qr-login.test.ts", "server/community/skland.test.ts",
-    "server/game-plugins/*.test.ts", "server/maa/project.test.ts", "server/maa-updates.test.ts", "server/system-logs.test.ts"
+    "server/game-plugins/*.test.ts", "server/maa/project.test.ts", "server/system-logs.test.ts"
   ]
 }

@@ -20,7 +20,7 @@ export type QueueRunTrigger = 'manual' | 'startup' | 'daily' | 'interval'
 type DispatchContext = { now: Date; triggers: QueueRunTrigger[] }
 type TickContext = { now: Date; previous?: Date; today: string; yesterday: string; startup: boolean }
 
-export type QueueIssue = { kind: 'script' | 'adapter' | 'emulator' | 'game' | 'target'; message: string; targetId?: string }
+export type QueueIssue = { kind: 'script' | 'adapter' | 'emulator' | 'game' | 'target' | 'installation'; message: string; targetId?: string }
 type PlannedScript = { item: QueueItem; name: string; targets: Script[]; issue?: string; skipped?: string
   /** Targets the item weekdays or a plan keep from running today (docs/contracts/plans.md §2.7). */
   resting?: { target: Script; reason: string }[] }

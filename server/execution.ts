@@ -14,7 +14,8 @@ import { runUserScript } from './user-scripts.ts'
 import type { MasDatabase } from './database.ts'
 import type { Row, RunStorageQueries } from './storage.ts'
 import { runPhases, type PreparedTargets, type RunOptions, type RunResult, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
-import type { TargetPlan } from './targets.ts'
+import type { TargetPlan } from './environment/games.ts'
+import type { InstallationSnapshot } from './environment/installations.ts'
 import type { WorkflowContext } from './workflow-model.ts'
 import { parseNoticeKind } from './notifications/types.ts'
 
@@ -35,6 +36,10 @@ export type Script = Row & {
   targetClose?: TargetClose
   /** The resolved launch target, set by the run snapshot (ScriptManager.prepareRun). */
   target?: TargetPlan
+  /** Script program (`installations` row) this script runs. */
+  installationId?: string
+  /** Run snapshot: the script program, set by ScriptManager.prepareRun. Its version is refreshed after a pre-run update. */
+  installation?: InstallationSnapshot
   accountId?: string
   loginAccount?: string
   enabled?: boolean
@@ -219,6 +224,9 @@ function canonicalPath(path: string) {
   return process.platform === 'win32' ? result.toLowerCase() : result
 }
 
+/** `path:` keys compare by canonical path, so one directory is one key however it is written. */
+const resourceKey = (key: string) => key.startsWith('path:') ? `path:${canonicalPath(key.slice(5))}` : key
+
 export type RunPause = { queueId: string; runId: string; phase: 'pausing' | 'paused' | 'finishing' }
 
 export class Runner {
@@ -297,13 +305,21 @@ export class Runner {
   }
 
   claimInstallation(path: string): () => void {
+    return this.claim([`path:${canonicalPath(path)}`], '安装目录已被其他操作占用')
+  }
+
+  /**
+   * Holds resource keys (`path:`, `installation:`, `adb:`…) for maintenance outside a run, so no run uses them meanwhile.
+   * Returns the release function.
+   */
+  claim(keys: readonly string[], busyMessage = '资源已被其他任务占用'): () => void {
     if (!this.accepting || this.startsPaused) throw new Error('任务执行服务当前无法接纳维护操作')
-    const key = 'path:' + canonicalPath(path)
-    if (this.conflict(key)) throw new Error('安装目录已被其他操作占用')
-    this.claimed.add(key)
+    const normalized = [...new Set(keys.map(resourceKey))]
+    if (normalized.some(key => this.conflict(key))) throw new Error(busyMessage)
+    normalized.forEach(key => this.claimed.add(key))
     let held = true
     return () => {
-      if (held) this.claimed.delete(key)
+      if (held) normalized.forEach(key => this.claimed.delete(key))
       held = false
     }
   }
@@ -330,7 +346,7 @@ export class Runner {
     const keys = [`script:${script.id}`]
     if (typeof directory === 'string' && directory) keys.push(`path:${canonicalPath(directory)}`)
     if (typeof script.device === 'string' && script.device) keys.push(`device:${script.device}`)
-    keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []))
+    keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []).map(resourceKey).filter(key => !keys.includes(key)))
     if (keys.some(key => this.conflict(key))) throw new ResourceBusyError()
     const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, accountId: script.accountId, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
       workflow: script.workflow && Object.freeze(script.workflow), executionTarget: script.executionTarget, ...script.queueId ? { queueId: script.queueId } : {} }

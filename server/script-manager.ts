@@ -5,12 +5,14 @@ import type { Context } from 'cordis'
 import { AdapterCatalog, adapterTargets, optionalText, targetSupport, textList, type AdapterSpec, type AdapterTargets, type TargetClose, type TargetKind } from './adapters.ts'
 import type { DatabaseMirror, MasDatabase } from './database.ts'
 import type { ManagedScript } from './core-models.ts'
-import { managedEmulator } from './emulator-managers.ts'
 import { accountTarget, forAccount, targetsFor, type Account, type AccountNotify, type Script, type ScriptNotify } from './execution.ts'
 import type { Feature } from './features.ts'
-import { starwardSettings } from './starward.ts'
 import type { Row } from './storage.ts'
-import { mumuIndex, selectedMumuInstance, type CloudProvider, type EmulatorProfile, type GameProfile, type TargetPlan } from './targets.ts'
+import { managedEmulator, selectedInstance, type EmulatorProfile } from './environment/emulators.ts'
+import type { CloudProvider, GameProfile, TargetPlan } from './environment/games.ts'
+import type { Installation, InstallationSnapshot } from './environment/installations.ts'
+import { instanceIndex } from './environment/managed-instance.ts'
+import { starwardSettings } from './environment/starward.ts'
 import { FieldError, fieldIssue, parseFields, visibleFields } from './fields.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 import { clearedSecrets, isSealed, isSecretField, type FieldSecrets } from './field-secrets.ts'
@@ -20,15 +22,17 @@ import { parseNoticeKind } from './notifications/types.ts'
 
 type AssociationReader<T> = { get(id: string): (Partial<T> & { id: string; enabled?: boolean }) | undefined }
 type GameReader = AssociationReader<GameProfile> & { cloudProvider?(service: string | undefined): CloudProvider | undefined; cloudLabel?(service: string | undefined): string }
+/** Profiles that scripts link to. Absent while the environment plugin is disabled. */
+type InstallationReader = AssociationReader<Installation> & { snapshot(installation: Installation): InstallationSnapshot; label(kind: string | undefined): string }
+type EnvironmentReader = { emulators: AssociationReader<EmulatorProfile>; games: GameReader; installations?: InstallationReader }
 type Associations = {
-  emulators?: () => AssociationReader<EmulatorProfile> | undefined
-  games?: () => GameReader | undefined
+  environment?: () => EnvironmentReader | undefined
   /** The UI registry, for field editors' `parse` and `hosted` hooks and the option source checks before saving. */
   editors?: () => Pick<UiRegistry, 'editorFor' | 'checkSourcedValues'> | undefined
   /** The notification center, for the account's own recipients and the 托管's per-kind switches. */
   notifications?: () => Pick<NotificationService, 'accountFields'> | undefined
 }
-type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game' | 'target'; message: string; targetId?: string }
+type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game' | 'target' | 'installation'; message: string; targetId?: string }
 
 const targetLabels: Record<TargetKind, string> = { emulator: '模拟器', pc: '桌面游戏', cloud: '云游戏', other: '其它' }
 const closePolicies: readonly TargetClose[] = ['started', 'always', 'never']
@@ -65,7 +69,7 @@ function targetClose(value: unknown): TargetClose | undefined {
 }
 
 const protectedFields = new Set([
-  'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig', 'emulatorId', 'emulatorInstance', 'gameId',
+  'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig', 'emulatorId', 'emulatorInstance', 'gameId', 'installationId',
   'command', 'cwd', 'projectPath', 'installRoot', 'env', 'device',
 ])
 
@@ -227,6 +231,23 @@ export class ScriptManager {
     return value
   }
 
+  private emulators() { return this.associations.environment?.()?.emulators }
+  private games() { return this.associations.environment?.()?.games }
+  private installations() { return this.associations.environment?.()?.installations }
+
+  /** A copy of a stored script with `installation` filled in as a run snapshot has it, for adapter hooks outside runs. */
+  private withInstallation<T extends Script>(script: T): T {
+    const installation = script.installationId ? this.installation(script.installationId) : undefined
+    return installation ? { ...script, installation } : script
+  }
+
+  /** The enabled script program `id` as a run snapshot carries it, for option sources and adapters' account checks. */
+  installation(id: string): InstallationSnapshot | undefined {
+    const installations = this.installations()
+    const installation = installations?.get(id)
+    return installation && installation.enabled !== false ? installations!.snapshot(installation as Installation) : undefined
+  }
+
   private readonly editor = (name: string) => this.associations.editors?.()?.editorFor(name)
 
   /** New values of sourced fields must be in their option source (docs/contracts/options.md §2.8). Skipped without a UI registry. */
@@ -314,7 +335,7 @@ export class ScriptManager {
   private checkSelection(spec: AdapterSpec, emulatorId: string | undefined, gameId: string | undefined) {
     if (!emulatorId && !gameId) return
     // Without the managing plugin a stored link is kept as it is: an emulator is still an emulator, a game cannot be classified.
-    const emulators = this.associations.emulators?.(), games = this.associations.games?.()
+    const emulators = this.emulators(), games = this.games()
     const emulator = emulatorId ? emulators ? emulators.get(emulatorId) : {} : undefined
     if (emulatorId && !emulator) throw new Error('关联的模拟器不存在')
     if (gameId && !games) return
@@ -324,7 +345,7 @@ export class ScriptManager {
     if (!['emulator', 'pc', 'cloud', 'other'].includes(kind)) throw new Error(kind)
   }
 
-  private linkedId(input: Input, field: 'emulatorId' | 'gameId', current: string | undefined, find: AssociationReader<EmulatorProfile | GameProfile> | undefined, label: string) {
+  private linkedId(input: Input, field: 'emulatorId' | 'gameId' | 'installationId', current: string | undefined, find: { get(id: string): unknown } | undefined, label: string) {
     if (!Object.hasOwn(input, field)) return current
     const value = input[field]
     if (value == null) return undefined
@@ -348,29 +369,34 @@ export class ScriptManager {
     await this.checkSourced(spec.scriptFields, input, input, previousConfig)
     const values = await this.sealFields(spec.scriptFields, parseFields(spec.scriptFields, input, { context: input, editor: this.editor }),
       previousConfig, { kind: 'script', id }, input)
-    const adapterConfig = spec.prepare ? await spec.prepare(values, previousConfig) : values
+    const installationId = spec.installation ? this.linkedId(input, 'installationId', existing?.installationId, this.installations(), '脚本程序') : undefined
+    if (installationId && installationId !== existing?.installationId) {
+      const kind = this.installations()?.get(installationId)?.kind
+      if (!kind || !spec.installation!.kinds.includes(kind)) throw new Error('该专项不支持所选的脚本程序类型')
+    }
+    const adapterConfig = spec.prepare ? await spec.prepare(values, previousConfig, { installation: installationId ? this.installation(installationId) : undefined }) : values
     const timeoutSeconds = input.timeoutSeconds == null || input.timeoutSeconds === '' ? undefined : timeout(Number(input.timeoutSeconds))
     const runTimesLimit = optionalWhole(input.runTimesLimit, '运行次数上限', 1, 99)
     const runIdleMinutes = optionalWhole(input.runIdleMinutes, '日志超时', 0, 9999)
     const proxyTimesLimit = optionalWhole(input.proxyTimesLimit, '每日代理次数上限', 0, 9999)
     // Links the editor does not offer for this adapter are dropped, so a stale one can never block saving.
     const offered = offeredTargets(spec)
-    const emulatorId = offered.emulator ? this.linkedId(input, 'emulatorId', existing?.emulatorId, this.associations.emulators?.(), '模拟器') : undefined
-    const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
+    const emulatorId = offered.emulator ? this.linkedId(input, 'emulatorId', existing?.emulatorId, this.emulators(), '模拟器') : undefined
+    const emulator = emulatorId ? this.emulators()?.get(emulatorId) : undefined
     let emulatorInstance: string | undefined
     if (managedEmulator(emulator?.kind)) {
-      emulatorInstance = Object.hasOwn(input, 'emulatorInstance') ? mumuIndex(input.emulatorInstance)
-        : existing && existing.emulatorId === emulatorId ? selectedMumuInstance(existing, emulator) : undefined
-      if (emulatorInstance === undefined) emulatorInstance = mumuIndex(emulator?.instanceIndex)
+      emulatorInstance = Object.hasOwn(input, 'emulatorInstance') ? instanceIndex(input.emulatorInstance)
+        : existing && existing.emulatorId === emulatorId ? selectedInstance(existing, emulator) : undefined
+      if (emulatorInstance === undefined) emulatorInstance = instanceIndex(emulator?.instanceIndex)
       if (emulatorInstance === undefined) throw new Error('请选择模拟器实例')
     }
-    const gameId = offered.game ? this.linkedId(input, 'gameId', existing?.gameId, this.associations.games?.(), '游戏') : undefined
+    const gameId = offered.game ? this.linkedId(input, 'gameId', existing?.gameId, this.games(), '游戏') : undefined
     this.checkSelection(spec, emulatorId, gameId)
     const close = !offered.close ? undefined : Object.hasOwn(input, 'targetClose') ? targetClose(input.targetClose) : existing?.targetClose
     const planId = this.planId(input, adapter, existing?.adapter === adapter ? existing.planId : undefined)
     const notify = scriptNotify(input, existing?.notify)
     const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds, runTimesLimit, runIdleMinutes, proxyTimesLimit,
-      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId, targetClose: close, planId, notify }
+      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId, installationId, targetClose: close, planId, notify }
     // An imported AUTO-MAS record is converted once. After it is saved for a real adapter only the new configuration remains.
     if (adapter !== 'legacy') delete (script as { legacy?: unknown }).legacy
     return this.database.transaction(async tx => {
@@ -432,19 +458,19 @@ export class ScriptManager {
       { kind: 'account', id }, input)
     const perAccount = !!spec.targets && spec.targets.perAccount !== false
     const offered = offeredTargets(spec)
-    const emulatorId = perAccount && offered.emulator ? this.linkedId(input, 'emulatorId', account?.emulatorId, this.associations.emulators?.(), '模拟器') : undefined
-    const gameId = perAccount && offered.game ? this.linkedId(input, 'gameId', account?.gameId, this.associations.games?.(), '游戏') : undefined
+    const emulatorId = perAccount && offered.emulator ? this.linkedId(input, 'emulatorId', account?.emulatorId, this.emulators(), '模拟器') : undefined
+    const gameId = perAccount && offered.game ? this.linkedId(input, 'gameId', account?.gameId, this.games(), '游戏') : undefined
     // The account's choice replaces the script's, so the effective pair is what must be supported.
     if (emulatorId || gameId) {
-      const effective = accountTarget(script, { emulatorId, gameId }, id => this.associations.games?.()?.get(id)?.platform)
+      const effective = accountTarget(script, { emulatorId, gameId }, id => this.games()?.get(id)?.platform)
       this.checkSelection(spec, effective.emulatorId, effective.gameId)
     }
-    const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
+    const emulator = emulatorId ? this.emulators()?.get(emulatorId) : undefined
     let emulatorInstance: string | undefined
     if (managedEmulator(emulator?.kind)) {
-      emulatorInstance = mumuIndex(input.emulatorInstance)
-        ?? (account?.emulatorId === emulatorId ? mumuIndex(account?.emulatorInstance) : undefined)
-        ?? mumuIndex(emulator?.instanceIndex)
+      emulatorInstance = instanceIndex(input.emulatorInstance)
+        ?? (account?.emulatorId === emulatorId ? instanceIndex(account?.emulatorInstance) : undefined)
+        ?? instanceIndex(emulator?.instanceIndex)
       if (emulatorInstance === undefined) throw new Error('请选择账号使用的模拟器实例')
     }
     const save = (config: Input) => {
@@ -454,11 +480,12 @@ export class ScriptManager {
       return persist(row)
     }
     // `persist` checks inside its transaction that neither row changed while the adapter prepared or validated.
-    if (spec.prepareAccount) return spec.prepareAccount(script, accountConfig, record(account?.accountConfig) ? account.accountConfig : undefined).then(async config => {
-      await spec.validateAccount?.(script, config)
+    const hooked = this.withInstallation(script)
+    if (spec.prepareAccount) return spec.prepareAccount(hooked, accountConfig, record(account?.accountConfig) ? account.accountConfig : undefined).then(async config => {
+      await spec.validateAccount?.(hooked, config)
       return save(config)
     })
-    const validation = spec.validateAccount?.(script, accountConfig)
+    const validation = spec.validateAccount?.(hooked, accountConfig)
     return validation ? validation.then(() => save(accountConfig)) : save(accountConfig)
   }
 
@@ -522,8 +549,9 @@ export class ScriptManager {
       if (Object.hasOwn(parsed, key)) updated[key] = parsed[key]
       else delete updated[key]
     }
-    const config = spec.prepareAccount ? await spec.prepareAccount(script, updated, previous) : updated
-    await spec.validateAccount?.(script, config)
+    const hooked = this.withInstallation(script)
+    const config = spec.prepareAccount ? await spec.prepareAccount(hooked, updated, previous) : updated
+    await spec.validateAccount?.(hooked, config)
     await this.database.transaction(async tx => {
       authorize()
       if (JSON.stringify(await tx.get('scripts', scriptId)) !== JSON.stringify(script) || JSON.stringify(await tx.get('accounts', accountId)) !== JSON.stringify(account)) {
@@ -665,7 +693,7 @@ export class ScriptManager {
       // Visibility comes from the whole field list (defaults included); only the patched fields are checked.
       await this.checkSourced(spec.scriptFields, merged, merged, script.adapterConfig, Object.keys(patch))
       const values = parseFields(spec.scriptFields, merged, { context: merged, editor: this.editor })
-      const adapterConfig = spec.prepare ? await spec.prepare(values, script.adapterConfig) : values
+      const adapterConfig = spec.prepare ? await spec.prepare(values, script.adapterConfig, { installation: this.withInstallation(script).installation }) : values
       const runtime = Object.fromEntries(Object.entries(runtimeFields(script.adapter, adapterConfig))
         .filter(([key]) => !protectedFields.has(key)))
       script = { ...script, ...runtime, adapterConfig }
@@ -683,15 +711,24 @@ export class ScriptManager {
   prepareRun(script: Script, now = new Date()): Script {
     const snapshot = structuredClone(script)
     delete snapshot.target
+    delete snapshot.installation
     delete snapshot.day
     delete snapshot.plan
     this.plans.apply(snapshot, now)
-    const targets = adapterTargets(this.adapters.get(snapshot.adapter))
+    const spec = this.adapters.get(snapshot.adapter)
+    const targets = adapterTargets(spec)
+    const installationId = spec?.installation ? optionalText(snapshot.installationId) : ''
+    if (installationId) {
+      const installations = this.installations()
+      const installation = installations?.get(installationId)
+      if (!installations || !installation || installation.enabled === false) throw new Error('关联的脚本程序不可用')
+      snapshot.installation = installations.snapshot(installation as Installation)
+    } else if (spec?.installation?.required) throw new Error('请在托管配置中选择脚本程序')
     const emulatorId = optionalText(snapshot.emulatorId)
     const gameId = optionalText(snapshot.gameId)
-    const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
+    const emulator = emulatorId ? this.emulators()?.get(emulatorId) : undefined
     if (emulatorId && (!emulator || emulator.enabled === false)) throw new Error('关联的模拟器不可用')
-    const game = gameId ? this.associations.games?.()?.get(gameId) : undefined
+    const game = gameId ? this.games()?.get(gameId) : undefined
     if (gameId && (!game || game.enabled === false)) throw new Error('关联的游戏不可用')
     const kind = selectionKind(targets, emulator, game)
     if (!['emulator', 'pc', 'cloud', 'other'].includes(kind)) throw new Error(kind)
@@ -704,7 +741,7 @@ export class ScriptManager {
     if (emulator) {
       plan.emulator = structuredClone(emulator) as EmulatorProfile
       if (managedEmulator(emulator.kind)) {
-        const instance = selectedMumuInstance(snapshot, emulator)
+        const instance = selectedInstance(snapshot, emulator)
         snapshot.emulatorInstance = instance
         if (instance !== undefined) plan.instance = instance
       }
@@ -719,18 +756,23 @@ export class ScriptManager {
     const spec = this.adapters.get(script.adapter)
     const unavailable = spec?.supports?.()
     if (unavailable) issues.push({ kind: 'adapter', message: unavailable })
+    const installationId = spec?.installation ? optionalText(script.installationId) : ''
+    const installation = installationId ? this.installations()?.get(installationId) : undefined
+    if (installationId && (!installation || installation.enabled === false)) {
+      issues.push({ kind: 'installation', targetId: installationId, message: installation ? '关联的脚本程序已停用' : '关联的脚本程序不可用' })
+    } else if (!installationId && spec?.installation?.required) issues.push({ kind: 'installation', message: '请在托管配置中选择脚本程序' })
     const targets = adapterTargets(spec)
     const emulatorId = optionalText(script.emulatorId)
-    const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
+    const emulator = emulatorId ? this.emulators()?.get(emulatorId) : undefined
     if (emulatorId && (!emulator || emulator.enabled === false)) {
       issues.push({ kind: 'emulator', targetId: emulatorId, message: emulator ? '关联的模拟器配置已停用' : '关联的模拟器配置不可用' })
-    } else if (managedEmulator(emulator?.kind) && selectedMumuInstance(script, emulator) === undefined) {
+    } else if (managedEmulator(emulator?.kind) && selectedInstance(script, emulator) === undefined) {
       issues.push({ kind: 'emulator', message: '请在托管配置中选择模拟器实例' })
     } else if (emulator && !managedEmulator(emulator.kind) && !emulator.address) {
       issues.push({ kind: 'emulator', targetId: emulatorId, message: '模拟器缺少 ADB 地址' })
     }
     const gameId = optionalText(script.gameId)
-    const game = gameId ? this.associations.games?.()?.get(gameId) : undefined
+    const game = gameId ? this.games()?.get(gameId) : undefined
     if (gameId && (!game || game.enabled === false)) {
       issues.push({ kind: 'game', targetId: gameId, message: game ? '关联的游戏配置已停用' : '关联的游戏配置不可用' })
     } else if (game?.platform === 'pc' && game.launcher !== 'starward' && !game.command) {
@@ -751,8 +793,8 @@ export class ScriptManager {
     else if (kind === 'cloud' && game) {
       const support = targetSupport(targets, 'cloud')
       const launch = support && 'launch' in support ? support.launch ?? 'host' : 'host'
-      if (launch === 'host' && !this.associations.games?.()?.cloudProvider?.(game.service)) {
-        const label = this.associations.games?.()?.cloudLabel?.(game.service) ?? game.service ?? ''
+      if (launch === 'host' && !this.games()?.cloudProvider?.(game.service)) {
+        const label = this.games()?.cloudLabel?.(game.service) ?? game.service ?? ''
         issues.push({ kind: 'target', targetId: gameId, message: `云游戏「${label}」没有可用的启动插件` })
       }
     }
@@ -770,7 +812,7 @@ export class ScriptManager {
     if (game?.platform === 'pc' && game.launcher !== 'starward' && game.command && snapshot.target?.launch === 'host') {
       await checkExecutable(game.command, '游戏启动程序', game.cwd)
     }
-    const adbPath = emulator?.kind !== 'mumu' && (emulator?.adbPath || (game?.platform === 'android' ? game.adbPath : undefined))
+    const adbPath = !managedEmulator(emulator?.kind) && (emulator?.adbPath || (game?.platform === 'android' ? game.adbPath : undefined))
     if (adbPath) await checkExecutable(adbPath, 'ADB 程序')
     if (script.adapter === 'general') {
       if (snapshot.cwd) await checkFile(snapshot.cwd, '脚本工作目录', true)
@@ -782,12 +824,12 @@ export class ScriptManager {
 
   emulatorInstance(script: Script) {
     const id = optionalText(script.emulatorId)
-    return selectedMumuInstance(script, id ? this.associations.emulators?.()?.get(id) : undefined)
+    return selectedInstance(script, id ? this.emulators()?.get(id) : undefined)
   }
 }
 
-export function createScriptManagerFeature(): Feature {
-  return { id: 'script-manager', name: '脚本管理服务', description: '提供托管、账号和执行快照', required: true, component: {
+export function createHostingFeature(): Feature {
+  return { id: 'hosting', name: '托管服务', description: '提供托管、账号和执行快照', required: true, component: {
     inject: ['mas.database', 'mas.field-secrets'], provide: ['mas.scripts', 'mas.adapters', 'mas.plans'],
     async apply(ctx: Context) {
       const adapters = new AdapterCatalog()
@@ -797,8 +839,7 @@ export function createScriptManagerFeature(): Feature {
       let scripts: ScriptManager
       try {
         scripts = await ScriptManager.create(database, adapters, {
-          emulators: () => ctx.get('mas.emulators') as AssociationReader<EmulatorProfile> | undefined,
-          games: () => ctx.get('mas.games') as GameReader | undefined,
+          environment: () => ctx.get('mas.environment') as EnvironmentReader | undefined,
           editors,
           notifications: () => ctx.get('mas.notifications') as NotificationService | undefined,
         }, ctx.get('mas.field-secrets') as FieldSecrets, plans)
