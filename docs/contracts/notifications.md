@@ -239,7 +239,7 @@ export type InboxEntry = {
 }
 ```
 
-- **存储**：数据库集合 `notification-inbox`，通过 `mas.database`（`MasDatabase`）读写，用 `defineModel` 声明可查询字段：`time`、`level`、`kind`、`source`、`read`、`failed`、`scriptId`、`accountId`，其中 `context` 的 id 平铺到条目顶层，便于查询。附件文件放在 `<dataDir>/notifications/<条目目录>/<附件 id>`，条目目录是条目 id 的 SHA-256 前 32 位（id 含 `:` 等不能用作文件名的字符），数据库里只存 `AttachmentRef`。
+- **存储**：数据库集合 `notification-inbox`，通过 `mas.database`（`MasDatabase`）读写，用 `registerModel` 登记模型并以 schema 校验这些字段：`time`、`level`、`kind`、`source`、`read`、`failed`、`scriptId`、`accountId`，其中 `context` 的 id 平铺到条目顶层，便于查询。附件文件放在 `<dataDir>/notifications/<条目目录>/<附件 id>`，条目目录是条目 id 的 SHA-256 前 32 位（id 含 `:` 等不能用作文件名的字符），数据库里只存 `AttachmentRef`。
 - **确定的 id**：
   - 运行中通知：`<runId>:<kind>:<instance ?? ''>`
   - 运行结束：`<runId>:finished`

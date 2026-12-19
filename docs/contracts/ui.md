@@ -83,7 +83,7 @@
 | 账号级 | 托管下的一个账号 | `AdapterSpec.accountFields`、`accountSections` | `accounts` 集合的 `accountConfig`（`script-manager.ts:334`） | 账号编辑页 | 宿主 `parseFields` → 密封 → `prepareAccount` → `validateAccount` |
 | 共享托管视图 | 被授权的普通用户 | `hostedScriptFields`（只读展示）、`hostedAccountFields`（可编辑） | 账号级的投影，不另存 | hosted-access 页面 | 同账号级；编辑器字段经 `FieldEditorSpec.hosted` 合并 |
 | 运行级 | 一次运行 | 不另外声明：`scriptFields` 中除 `hostpath` 和受保护字段外都可临时覆盖；覆盖当前隐藏的字段会报错 | 不保存，只进本次运行快照 | 无界面：`scripts.run` 的 `overrides.config`、工作流（JSON 输入写入专项唯一的 `json` 字段） | 宿主 `parseFields`（与托管级同一套） |
-| 队列级 | 一个队列 | `mas.queue-extensions` 的 `register(fields)` | `queues` 集合的 `extensions`（`server/queue-config.ts:24`） | 队列编辑页的扩展设置 | `QueueExtensions.write` → `parseFields` |
+| 队列级 | 一个队列 | `mas.queue-extensions` 的 `register(pluginId, fields)` | `queues` 集合的 `extensions[pluginId]`（`server/queue-config.ts`） | 队列编辑页的扩展设置 | `QueueExtensions.write` → `parseFields` |
 | 工作流节点 | 一块积木 | `WorkflowNodeSpec.fields` / `variants`（Schemastery） | 工作流程序 | Blockly 积木 | Schemastery |
 | 计划 | 按天变化的槽位 | 现为宿主 `plans`，C7 改为 `plannable` 字段 | `plans` 集合 | 计划编辑页 | 归 C7，复用本分册的字段与校验 |
 
