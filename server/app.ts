@@ -1229,7 +1229,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
             if (switched) return { id, restartRequired: false }
           }
           const staged = { ...previous, pending: { name, source } }
-          database.put('external-plugins', staged)
+          await database.put('external-plugins', staged)
           external.set(id, staged)
           return { id, ...(live && tasksRunning() ? switchWhenIdle(id) : restartWhenIdle(id)) }
         } finally { adding.delete(id); publish() }
