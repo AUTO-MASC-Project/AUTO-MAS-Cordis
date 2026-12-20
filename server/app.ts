@@ -256,7 +256,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       firstCommunityStart = false
       return first
     },
-  }, { hot: hmrCapable, overrides, activeDriver: storage.activeDriver, preferSource: options.hmr === true && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' },
+  }, { hot: hmrCapable, overrides, activeDriver: storage.activeDriver },
   message => context.logger('loader').warn(message))
   context.effect(() => builtins.dispose)
   const catalog = new Map<string, Feature>()
@@ -885,7 +885,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const persisted = pluginStates.get(enableSetting(feature.id))?.enabled
     const defaultEnabled = feature.id === 'hmr' ? !!options.hmr : feature.id === 'desktop' ? !!options.desktopHost
       : feature.id.startsWith('storage-') ? false
-      : !feature.id.match(/^notification-(?!center$)/u) && builtins.bundledByDefault(feature.id)
+      : !feature.id.match(/^notification-(?!center$)/u) && builtins.isAvailable(feature.id)
         && (feature.id !== 'logger' || !options.headless)
     const enabled = authEntry ? authEnabled : feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
       (typeof persisted === 'boolean' ? persisted : defaultEnabled)

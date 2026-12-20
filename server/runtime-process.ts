@@ -24,7 +24,6 @@ if (pluginWorkspace && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES === undefined)
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
 }
 const developmentOverride = fromSource && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
-  && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' && process.env.MAS_IGNORE_PLUGIN_RELEASES !== '1'
 const dataDir = resolve(process.env.MAS_DATA_DIR || resolve(homedir(), developmentOverride ? '.cordis-mas-official-dev' : '.cordis-mas'))
 const startupAbort = new AbortController()
 let app: Awaited<ReturnType<typeof createApp>> | undefined

@@ -6,7 +6,7 @@ import type { Context } from 'cordis'
 import { Inject } from 'cordis'
 import { builtinPackageName, builtinSources, defaultPluginIds, officialPluginIds } from './builtin-sources.ts'
 import type { Feature, FeatureRuntime } from './features.ts'
-import { describeRelease, packagedRoots, type PackageRelease } from './plugin-releases.ts'
+import { describeRelease, createPluginResolver, type PackageRelease } from './plugin-releases.ts'
 import type { officialWorkspaceOverrides } from './plugin-workspace.ts'
 import type { createHmrFeature } from './plugin-hmr.ts'
 import type { UiRegistry } from './ui.ts'
@@ -49,20 +49,21 @@ export function officialFeature(factory: Factory, runtime: FeatureRuntime, id: s
   return packaged ? clientFeature(feature, packaged) : feature
 }
 
-export async function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boolean; preferSource: boolean;
+export async function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boolean;
   overrides: Awaited<ReturnType<typeof officialWorkspaceOverrides>>; activeDriver?: PackageRelease }, warn: (message: string) => void) {
   const key = options.hot ? randomUUID() : undefined
   const compiled = import.meta.url.endsWith('.js')
-  const usingSource = (id: string) => options.overrides.has(id) || !compiled && options.preferSource && (id === 'hmr' || Object.hasOwn(builtinSources, id))
+  const usingSource = (id: string) => options.overrides.has(id) || !compiled && (id === 'hmr' || Object.hasOwn(builtinSources, id))
   const vendorRoot = fileURLToPath(new URL('../packages/', import.meta.url))
-  const bundled = new Map<string, PackageRelease>()
+  const resolvePlugin = createPluginResolver()
+  const installed = new Map<string, PackageRelease>()
   for (const id of officialPluginIds) {
     if (options.activeDriver?.id === id && !options.overrides.has(id)) {
-      bundled.set(id, options.activeDriver)
+      installed.set(id, options.activeDriver)
     } else if (compiled || (id !== 'hmr' && !Object.hasOwn(builtinSources, id))) {
-      for (const root of packagedRoots(id, true)) {
-        try { bundled.set(id, describeRelease(root, id)); break }
-        catch (error) { warn(`随包插件 ${id} 不可用。${(error as Error).message}`) }
+      for (const root of resolvePlugin(id)) {
+        try { installed.set(id, describeRelease(root, id)); break }
+        catch (error) { warn(`已安装插件 ${id} 不可用。${(error as Error).message}`) }
       }
     }
   }
@@ -82,7 +83,7 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
       export default prepareBuiltinConfig(feature.component);`
     return [id, `data:text/javascript,${encodeURIComponent(source)}`]
   }))
-  function active(id: string) { return bundled.get(id) }
+  function active(id: string) { return installed.get(id) }
   function withStorageSupport(feature: Feature) {
     const { id, component } = feature
     const dependencies = Inject.resolve(component.inject)
@@ -133,7 +134,7 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
   return {
     usingSource,
     ids: officialPluginIds.filter(id => id !== 'hmr' && (entries.has(id) || active(id))),
-    bundledByDefault(id: string) { return entries.has(id) || bundled.has(id) },
+    isAvailable(id: string) { return entries.has(id) || installed.has(id) },
     packagedRoot(id: string) { return options.overrides.get(id)?.release.root ?? active(id)?.root },
     version(id: string) { return options.overrides.get(id)?.release.version ?? active(id)?.version ?? sourceVersion(id) },
     webRoot: () => {

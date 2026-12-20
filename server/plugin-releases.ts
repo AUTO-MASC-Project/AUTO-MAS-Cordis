@@ -3,7 +3,8 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkRuntimePeer } from './plugin-compatibility.ts'
-import { builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
+import { dependencyRoot, readProject, runtimeName } from './environment-install.ts'
+import { builtinPackageName, builtinPackageNames, builtinPluginId, defaultPluginIds } from './builtin-sources.ts'
 import semver from 'semver'
 
 export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[] }
@@ -26,17 +27,29 @@ export function describeRelease(root: string, id: string, entry = join(root, 'di
   return { id, name: metadata.name, version: metadata.version, root, entry, views }
 }
 
-// Only source checkouts have a development cache. Production uses npm resolution.
-export function packagedRoots(id: string, resolveInstalled: boolean) {
+// In a managed environment only declared plugins may be activated. An optional
+// package hoisted for some other consumer must never register itself as a plugin.
+export function createPluginResolver() {
   const compiled = import.meta.url.endsWith('.js')
+  const environment = compiled && process.env.MAS_ENVIRONMENT_ROOT
+  if (environment) {
+    const direct = readProject(environment).dependencies
+    const host = join(environment, 'node_modules', runtimeName)
+    return (id: string) => {
+      const name = builtinPackageName(id)
+      if (defaultPluginIds.has(id)) return [dependencyRoot(environment, host, name)]
+      if (!Object.hasOwn(direct, name)) return []
+      return [join(environment, 'node_modules', name)]
+    }
+  }
   const vendor = fileURLToPath(new URL('../dist/official-plugins/', import.meta.url))
-  const roots = new Set<string>(compiled ? [] : [join(vendor, id)])
-  if (resolveInstalled) {
-    const require = createRequire(import.meta.url)
+  const require = createRequire(import.meta.url)
+  return (id: string) => {
+    const roots = new Set<string>(compiled ? [] : [join(vendor, id)])
     for (const name of builtinPackageNames(id)) {
       try { roots.add(dirname(dirname(require.resolve(name)))) }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error }
     }
+    return [...roots].filter(root => existsSync(root))
   }
-  return [...roots].filter(root => existsSync(root))
 }
