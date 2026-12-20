@@ -20,7 +20,7 @@
 
 1. 在宿主仓根目录用 `corepack yarn plugin:new <名称>` 创建插件，或用 `corepack yarn workspace:new <工作区路径>` 管理一组插件。根仓脚手架默认在 `external/` 下创建独立 Git 仓库，宿主 Git 忽略此目录。独立工作区的插件源码位于 `.mas-data/plugins/dev/`。
 2. 运行开发实例，在「插件配置 → 加载插件」选择源码并确认信任。验证启用、功能、重新加载和停用。在源码与产物间保留可识别的开发和发行入口。
-3. 需要交付独立插件包时，在插件目录安装其开发依赖并运行 `npm pack`。检查归档包含可运行的 JavaScript、客户端资源、包元数据和随包发布的非可选运行依赖。包名支持 `auto-mas-plugin-<名称>` 或 `@scope/auto-mas-plugin-<名称>`。市场的本地上传当前仅支持发行版内置插件，第三方插件可先在隔离环境验证 npm 归档与源码加载。需要验证市场安装时使用能从 npm 注册表获取的确切版本。[开发工作区](../../../../docs/development.md#插件开发工作区) [市场元数据](../../../../docs/plugin-market-plan.md#插件发布元数据) [市场实现](../../../../server/market.ts)
+3. 在插件目录安装开发依赖并运行 `npm pack`。核对清单、可运行的 JavaScript、页面资源和标准 npm 依赖字段。插件名使用 `auto-mas-plugin-<名称>` 或 `@scope/auto-mas-plugin-<名称>`。将归档与 Runtime 一起安装到隔离的 npm 项目，验证插件解析和共享库实例。市场联测使用可信注册表提供的确切版本。[开发工作区](../../../../docs/development.md#插件开发工作区) [市场元数据](../../../../docs/plugin-market-plan.md#插件发布元数据) [环境预检](../../../../server/runtime-releases.ts)
 
 ## Ping 参考示例
 

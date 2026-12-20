@@ -11,7 +11,7 @@
 | Schemastery 3.18.0 | `server/schema.ts` 提供配置声明与校验，WebUI 根据插件导出的配置声明渲染表单。 |
 | Vue 3.5.46、Element Plus 2.14.8、Vite 8.3.8、`ws` 8.23.0 | `web/main.ts` 挂载 Vue 控制台，`web/App.vue` 管理页面和导航，`web/api.ts` 连接同源 API 与 WebSocket。复用现有组件及样式，对照 `web/main.ts` 确认全局注册范围。 |
 | SQLite、MySQL、PostgreSQL、MongoDB | 默认用 Node 内置 `node:sqlite` 保存 `mas.db`。可选驱动由 `storage-mysql`、`storage-postgres` 和 `storage-mongodb` 插件提供。业务插件通过 `mas.database` 访问数据。 |
-| `@auto-mas/runtime` | `packages/runtime` 是 npm 工作区，提供 `auto-masc`（兼容 `auto-mas`）命令和 `./desktop` 入口。主仓的 `packages/plugins/*` 维护 19 个宿主插件，其余 41 个插件按 ID 各自维护 Git 仓。主仓开发实例读取本机显式登记的仓根。 |
+| `@auto-mas/runtime` | `packages/runtime` 是 npm 工作区，提供 `auto-masc`（兼容 `auto-mas`）命令、`./desktop` 和 `./environment` 入口。主仓的 `packages/plugins/*` 维护 18 个宿主插件，其余 41 个插件按 ID 各自维护 Git 仓。主仓开发实例读取本机显式登记的仓根。 |
 | Node 内置测试运行器、Playwright 1.65.1 | `node --test` 运行仓库测试，`e2e/` 由 Playwright 验证浏览器交互。`playwright.config.ts` 支持用 `MAS_BROWSER_EXECUTABLE` 指定已有浏览器。 |
 
 主仓版本来源包括[根清单](../../../../package.json)、[Yarn 配置](../../../../.yarnrc.yml)、[锁文件](../../../../yarn.lock)和 [Runtime 清单](../../../../packages/runtime/package.json)。
@@ -32,8 +32,8 @@
 
 ## Desktop 宿主
 
-Desktop 在独立的 `AUTO-MAS-Cordis-Desktop` 仓库构建。桌面包在自己的 npm lock 中锁定 Electron、构建工具、Runtime 和桌面插件。验证具体安装产物时查它的 `package.json` 和 `package-lock.json`。[Desktop 仓库](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop)
+Desktop 在独立的 `AUTO-MAS-Cordis-Desktop` 仓库构建。桌面包提供 Electron、Node 和 npm。Runtime 和桌面插件由用户环境独立管理。核对版本时读取数据目录 `environment/state.json` 中的当前环境及其项目锁文件。[Desktop 仓库](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop)
 
-- Electron 主进程通过 `@auto-mas/runtime/desktop` 在子进程启动锁定版本的 Runtime。Runtime 提供业务和 WebUI，桌面壳负责窗口、托盘、文件对话框、系统通知和登录启动。
+- Electron 主进程通过 `@auto-mas/runtime/desktop` 在子进程启动当前环境的 Runtime。Runtime 提供业务和 WebUI，桌面壳负责窗口、托盘、文件对话框、系统通知和登录启动。
 - Runtime 与 Electron 主进程通过私有 IPC 协商启动并交换宿主能力。渲染进程用预加载脚本暴露的 `window.masDesktop` 访问有限能力，浏览器通过同源 Web API 正常工作。业务逻辑留在 Runtime 插件，原生功能在桌面桥接层提供并按平台探测。[Runtime IPC](../../../../server/desktop-host.ts) [WebUI 桥接](../../../../web/desktop.ts)
-- 桌面仓用 `npm ci`、`npm start` 启动，用 `npm run package:dir` 生成解包产物，用 `npm run package:desktop` 生成安装产物。也可用 `npm run install:local -- <npm 归档目录>` 安装与桌面锁文件匹配的本地包。涉及安装或升级时按桌面仓的 Windows 验收流程检查。[Desktop 开发文档](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop#启动与打包) [Windows 验收](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/blob/main/.github/workflows/windows-acceptance.yml)
+- 桌面仓用 `npm ci`、`npm start` 启动，用 `npm run package:dir` 生成解包产物，用 `npm run package:desktop` 生成安装产物。测试尚未发布的组合时使用隔离的本地 npm 源与独立数据目录。涉及安装或升级时按桌面仓的 Windows 验收流程检查。[Desktop 开发文档](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop#启动与打包) [Windows 验收](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/blob/main/.github/workflows/windows-acceptance.yml)

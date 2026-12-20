@@ -4,7 +4,7 @@ AUTO-MASC（Make All Script Cordis，简称 MASC）是独立于旧安装目录�
 
 ## 启动
 
-需要 Node.js 24。以下命令在仓库根目录运行。
+需要 Node.js 24。以下命令在仓库根目录运行。如果当前分支的插件尚未发布，先按「构建发行版和 npm 包」中的联合构建说明准备全部外仓，第二行使用 `corepack yarn prepare:plugins --from-workspaces`。
 
 ```sh
 corepack yarn install --immutable
@@ -32,9 +32,9 @@ corepack yarn build:packages
 corepack yarn pack:plugins
 ```
 
-Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。通用模拟器负责通过 ADB 连接设备和启动前台程序。MuMu、雷电、ModAVD 的多开支持由各自的插件注册，可从市场按需安装。旧版本升级后，装好并启用 `emulator-mumu` 即可继续使用已有 MuMu 托管。Windows 安装包和便携版由桌面项目生成。
+Runtime 通过 npm 依赖安装 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。通用模拟器负责通过 ADB 连接设备和启动前台程序。MuMu、雷电、ModAVD 的多开支持由各自的插件注册，可从市场按需安装。旧版本升级后，装好并启用 `emulator-mumu` 即可继续使用已有 MuMu 托管。Windows 安装包和便携版由桌面项目生成。
 
-主仓在 `packages/plugins/<ID>` 维护 19 个宿主插件及 `@auto-mas/plugin-sdk`。其余 41 个官方插件按插件 ID 独立维护。开发者可以将所需仓库检出到 `external/plugin-<ID>/`，直接用 IDE 打开该目录。每个目录都有自己的 Git 历史、依赖锁文件和构建命令。主仓忽略 `external/`。下表的功能仓链接用于追溯现有发行归档的源码。
+主仓在 `packages/plugins/<ID>` 维护 18 个宿主插件及 `@auto-mas/plugin-sdk`。其余 41 个官方插件按插件 ID 独立维护。开发者可以将所需仓库检出到 `external/plugin-<ID>/`，直接用 IDE 打开该目录。每个目录都有自己的 Git 历史、依赖锁文件和构建命令。主仓忽略 `external/`。下表的功能仓链接用于追溯现有发行归档的源码。
 
 | 归档来源 | 独立插件 ID |
 | --- | --- |
@@ -47,7 +47,16 @@ Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、�
 | [Community](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Community) | community |
 | [MCP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-MCP) | mcp |
 
-普通构建按 `scripts/external-plugin-lock.json` 获取已发布归档并校验 SHA-512。`pack:plugins` 将 60 个插件、SDK 和 Runtime 放到 `release/npm`。每个包的版本和摘要见该目录的 `index.json`。离线构建时把 `MAS_PLUGIN_ARCHIVES` 指向已下载的归档目录。联调候选版本时，把 `MAS_PLUGIN_CANDIDATES` 指向包含全部 41 个归档和候选 `index.json` 的目录，再运行同一组构建命令。
+普通构建按 `scripts/external-plugin-lock.json` 获取已发布归档并校验 SHA-512。`pack:plugins` 将 59 个插件、SDK 和 Runtime 放到 `release/npm`。每个包的版本和摘要见该目录的 `index.json`。离线构建时把 `MAS_PLUGIN_ARCHIVES` 指向已下载的归档目录。联调已有的候选归档时，把 `MAS_PLUGIN_CANDIDATES` 指向包含全部 41 个归档和候选 `index.json` 的目录，再运行同一组构建命令。
+
+**从独立仓联合构建** 适用于新宿主接口还没有配套的公开版本时。将全部 41 个独立仓放在 `external/plugin-<ID>/`，逐仓安装依赖并构建，再从主仓执行下列命令。构建读取各仓现有的 `dist`，请在插件修改后先重新构建该插件。
+
+```sh
+corepack yarn build:packages --from-workspaces
+corepack yarn pack:plugins
+```
+
+只准备源码调试缓存可用 `corepack yarn prepare:plugins --from-workspaces`。主仓 `dist/release/plugin-lock.json` 用于核对构建归档，用户安装的版本由各自的 `package-lock.json` 记录。独立仓构建用的本地 SDK 开发版本可以和发行 peer 不同，候选验收须使用实际目标 SDK 和 Runtime。先在隔离的 npm 项目中用 `--strict-peer-deps` 安装候选，核对共享库、入口导入和服务状态。请勿把本地构建的摘要直接当作正式发行锁。
 
 在插件仓根目录运行 `corepack yarn install --immutable` 和 `corepack yarn build`。宿主按清单的开发入口加载后端源码，包含前端的插件需要重新构建浏览器资源。在宿主检出目录的 `.mas-data/official-plugin-workspaces.json` 中登记要联调的插件 ID 和仓根绝对路径，例如：
 
@@ -59,9 +68,9 @@ Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、�
 
 在宿主运行 `corepack yarn dev`，打开「插件配置 → 加载插件」，搜索「本地源码」或插件名。源码沿用原插件 ID、配置表单和服务。首次使用 SMTP 时，在插件详情保存服务器、加密方式和邮箱，再从加载对话框启用。修改映射后重启宿主。源码覆盖默认使用 `~/.cordis-mas-official-dev` 作为数据目录，可以用 `MAS_DATA_DIR` 指定其他目录。
 
-`MAS_OFFICIAL_PLUGIN_WORKSPACES` 的 JSON 映射优先于本地文件，也支持旧功能仓根目录。普通第三方插件仍可直接放入 `external/`，经信任确认后加载。全新检出可按锁定的发行归档启动，无需检出附属仓。
+`MAS_OFFICIAL_PLUGIN_WORKSPACES` 的 JSON 映射优先于本地文件，也支持旧功能仓根目录。普通第三方插件仍可直接放入 `external/`，经信任确认后加载。与当前宿主兼容的外仓版本已发布并同步发行锁后，可直接使用已发布归档。
 
-独立发布时先发布 SDK，再发布变更的插件。保留候选目录并运行 `corepack yarn prepare:plugins --promote`，脚本会从公共 npm 复核已发布的归档。随后运行 `corepack yarn install` 更新锁并用 `corepack yarn install --immutable` 复验，最后发布锁定该组合的 Runtime 和 Desktop。
+独立发布时先发布 SDK，再发布变更的插件。保留候选目录并运行 `corepack yarn prepare:plugins --promote`，脚本会从公共 npm 复核已发布的归档。随后运行 `corepack yarn install` 更新锁并用 `corepack yarn install --immutable` 复验，最后发布 Runtime。Desktop 仅在桌面环境或启动协议发生变化时单独发版。
 
 ### npm 可信发布
 
@@ -79,13 +88,13 @@ corepack yarn trust:npm external/plugin-maa external/plugin-home
 
 发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime -- auto-masc`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `auto-masc`。已有脚本使用的 `auto-mas` 命令仍可启动程序。
 
-在侧栏的「插件市场」按完整包名和版本安装，也可上传官方插件的本地 `.tgz`。安装后重启后端并启用所需插件。更新沿用插件 ID、已保存配置和启停状态。过去以 `@auto-mas/<名称>` 或 `@auto-masc/<名称>` 安装的官方插件仍可加载和回退。可从市场撤销待更新版本，或回退到上一已暂存版本。若某个版本阻止后端启动，可设置 `MAS_IGNORE_PLUGIN_RELEASES=1` 启动，再选择回退。运行时通过 npm 更新，Electron 宿主或原生 ABI 更新时安装对应发行版。
+在受管环境中，管理员进入「插件市场 → 环境与依赖」，选择安装、更新或卸载。预检会显示 Runtime、插件、级联变更与冲突，确认后在新目录安装。托盘的预检操作不会应用变更。数据库继续按插件 ID 保存配置和启停状态。
 
 市场插件的 `search.endpoint` 默认从[官方插件中心目录](https://auto-mas-project.github.io/AUTO-MAS-Corids-Plugin-Center/index.json)读取名称、简介、关键词及版本历史。部署方可设置 `MASC_MARKET_DATA_CENTER_URL` 为数据中心文件的固定 `/download` 地址，宿主优先访问该地址，获取失败时回退到 Pages。可用 `MASC_MARKET_PAGES_URL` 指定演练目录。两个环境变量均接受 HTTPS 或本机回环 HTTP 地址。目录按来源缓存一分钟，网络不可用时可使用数据目录中最近成功的快照。
 
 在市场设置中填写自建 JSON 目录或 npm 搜索源，可将它设为唯一的搜索入口。旧格式目录只列出包名和版本时，宿主会从配置的 npm 下载源补齐隐藏标记、简介和分类。旧目录缺少历史版本或按包名查找目录未收录的包时，也会从该 npm 源查询版本。目录失效且没有快照时，普通插件卡片会提示读取失败，仍可输入精确版本。使用「按包名安装」可从 npm 查询可用版本。下载和安装始终使用精确版本，并按注册表的 SHA-512 摘要校验归档。
 
-已有全插件部署可先采用兼容发行。在同一构建环境设置 `MAS_COMPAT_PLUGIN_BUNDLE=1` 后执行构建及打包命令，保留随包插件。使用精简发行前，在兼容版的市场执行「为精简发行保留随包插件」，把可选包复制到现有数据目录。托管、插件启停及配置继续使用原 ID。
+升级旧部署前先备份数据目录与外部数据库，重新核对旧插件清单及所需的数据库驱动。旧版缓存目录中的归档不会覆盖新环境的 npm 依赖。
 
 ## 管理员注册与旧数据导入
 
@@ -531,11 +540,13 @@ export default {
 
 ## Runtime 在线更新
 
-桌面安装包和 `npm i -g @auto-mas/runtime` 都附带一份 Runtime。启动器（`dist/server/main.js`）每次启动或重启后端时，会读取 `MAS_DATA_DIR/runtime/state.json` 中选定的版本。该版本比附带版本新、通过兼容检查且没有失败记录时，启动器会启动 `runtime/versions/<版本>` 中的 Runtime，否则启动附带版本。新版本在报告启动完成前退出或初始化失败，会记入 `failed`，启动器随后改用附带版本，整个过程不需要用户操作。
+Desktop 初次启动引导用户从 npm 选择 Runtime 和可选专项。独立命令行部署可用发行版 `auto-masc --init-environment` 创建相同的受管项目，参数后可跟选装插件包名。普通源码调试实例不执行受管环境安装。
 
-在「应用更新」的 Runtime 区域可以检查和安装 npm 上的版本。Runtime 包从 npm 配置的注册表下载，先校验 SHA-512 并解压出完整的依赖树，之后选定该版本，在没有任务运行时自动重启后端完成切换。`@maaxyz/maa-node` 等按平台区分的可选依赖不随包发布：版本相同时从当前 Runtime 复制，否则按本机平台从 npm 下载。「恢复随附 Runtime」会清除选定版本。更新后的安装包如果附带了更新的 Runtime，会直接使用安装包里的版本。
+当前环境位于 `MAS_DATA_DIR/environment/releases/<ID>`，启动记录位于 `environment/state.json`。插件市场预检目标 Runtime 及选装插件的对等依赖，已锁定而不兼容的版本需要先处理。npm 在独立候选目录生成锁文件，确认后按锁文件安装，检查共享库并等待重启。应用更新页面只管理桌面发行版。
 
-`pack:plugins` 会在 Runtime 包里写入 `node_modules` 和 `bundleDependencies`。尚未发布的工作区包取自本次生成的归档。Runtime 清单中的 `autoMasRuntime.launcher` 是启动器协议版本，需要与 `server/runtime-releases.ts` 的 `launcherProtocol` 一致。改动启动器传给 `runtime-process` 的环境变量或 IPC 消息时，需要提升协议版本。旧启动器不会启动新协议的 Runtime，这时需要先发布新的安装包。设置 `MAS_IGNORE_RUNTIME_RELEASES=1` 可让启动器忽略已安装的版本。
+启动器在候选失败时保留旧环境。切回上一套程序不会撤销配置和数据库迁移。跨版本升级前备份数据目录及外部数据库，恢复时核对数据版本。
+
+Runtime 的 `autoMasRuntime.launcher` 与 `server/environment-install.ts` 的 `launcherProtocol` 声明启动协议。修改启动环境、入口或 IPC 契约时验证 Desktop 和命令行启动器，并在不兼容变更时提升协议版本。
 
 ## 验证
 

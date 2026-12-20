@@ -13,15 +13,15 @@ AUTO-MASC 遵循「一切即插件」。宿主负责启动和装配，功能由 
 | --- | --- |
 | 修改已有功能 | 按插件 ID 查[归属表](../../../docs/development.md#构建发行版和-npm-包)。独立插件在对应 Git 仓维护，通常检出到 `external/plugin-<ID>/`。未检出时先定位或获取该仓。归档、`dist/` 和 `node_modules/` 仅供核对发行内容。 |
 | 新增通知渠道、适配器、主题等插件 | 默认一插件一仓。从 MASC 根目录运行 `corepack yarn plugin:new <名称>`，在生成的 `external/` 子仓开发。已有插件能承担需求时优先扩展该插件。只有任务明确要求新增宿主核心组件时，才在 `packages/plugins/` 下建包。 |
-| 修改宿主或核心插件 | 主仓维护宿主装配、Runtime、公共 SDK 和现有 19 个核心插件。用 `git ls-tree --name-only HEAD:packages/plugins` 核对当前提交跟踪的核心包。只有需求涉及核心组件自身职责，或已有公共扩展点确实缺少所需能力时，才改主仓相应实现。 |
+| 修改宿主或核心插件 | 主仓维护宿主装配、Runtime、公共 SDK 和现有 18 个核心插件。用 `git ls-tree --name-only HEAD:packages/plugins` 核对当前提交跟踪的核心包。只有需求涉及核心组件自身职责，或已有公共扩展点确实缺少所需能力时，才改主仓相应实现。 |
 
 例如，修改 SMTP 认证或邮件正文应进入 `external/plugin-notification-smtp/`。调整所有通知渠道共用的事件分发时，才检查主仓的 `notification-center`。外部插件通过公共 SDK 和 Cordis 服务接入，插件专用依赖、锁文件及页面资源随插件仓维护。[插件接口与适配](references/plugin-interface.md)
 
 ### 插件的 Runtime 兼容范围
 
-- 新插件在 `package.json` 的 `peerDependencies["@auto-mas/runtime"]` 声明支持范围。`plugin:new` 默认取开发宿主的 Runtime 版本。使用新接口时，将下限设为首次提供该接口的版本。例如 `^0.11.1` 接受 `0.11.1` 及后续 `0.11.x` 正式版，跨到 `0.12` 前需验证接口。Runtime 由宿主提供，`peerDependenciesMeta` 中的 `optional: true` 供包管理器使用，MASC 仍会校验已声明的范围。
-- 官方插件通过 `autoMas.hostDependencies` 声明由宿主提供的库。默认一律写 `~最低版本`；预发布接口可写确切预发布版本，依赖特定原生 ABI 的包用 `=版本` 显式锁定。不带运算符的稳定版本（如 `0.1.0`）会被内置插件构建和独立仓库发版流程拒绝。改动清单后必须提升插件版本，否则 npm 上的旧清单不会更新。开发锁文件、发行清单及归档摘要继续指向确切版本。
-- 市场安装和启动导入均须校验插件自己的清单。改动这些入口时，验证兼容补丁、越界版本和省略 Runtime peer 的旧包；旧包应继续加载，已登记的插件也须在宿主升级后重新检查。
+- 新插件在 `peerDependencies["@auto-mas/runtime"]` 声明适配范围。脚手架默认使用开发宿主版本。使用新接口时下限取首次提供接口的版本。例如 `^0.13.0` 可以使用后续 0.13.x 正式版。Runtime peer 可标记 optional 以允许独立开发，实际安装环境中必须满足范围。
+- SDK、Cordis、Schemastery 等共享库按实际使用声明 `peerDependencies`，并为独立开发提供 `devDependencies`。例如 SDK 接口范围写作 `~0.3.0`。普通运行库写入 `dependencies`，可选原生模块写入 `optionalDependencies`。禁止依赖宿主偶然提升到顶层的包，不再使用 `autoMas.hostDependencies` 或封入 `node_modules`。
+- 更改清单后同步版本和锁文件。跨版本联调使用同一私有 npm 项目安装 Runtime 和选装插件，启用严格 peer 校验。检查生成的锁文件、共享库实例、入口导入和启用后的服务注册。开发候选版本从本地构建验证，禁止为绕开冲突启用 `--legacy-peer-deps`。
 
 ### Git 操作以仓根为准
 

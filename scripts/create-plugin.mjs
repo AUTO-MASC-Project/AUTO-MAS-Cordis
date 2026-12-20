@@ -269,7 +269,7 @@ export async function mount(element: HTMLElement, { query, act, signal }: ViewCo
 .masc-plugin-sample [role="alert"] { color: var(--mas-danger); }
 .masc-plugin-sample [role="alert"]:empty { display: none; }
 `,
-    'README.md': `# ${packageName}\n`,
+    'README.md': `# ${packageName}\n\n本插件支持 Runtime ^${runtimeVersion}。普通运行库放在 dependencies 中，宿主共享的 SDK 与 Cordis 等按使用情况声明 peerDependencies。请在独立 npm 项目中使用严格 peer 校验验证归档。\n`,
   }
 }
 

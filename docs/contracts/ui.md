@@ -452,7 +452,7 @@ act(id: string, input?: unknown): Promise<unknown>
 | desktop-session | 队列扩展字段的 `group` 改为 `section`，改用 SDK 的类型登记 |
 | theme-custom | 数字项补上 `min` / `max`，获得即时反馈（服务端接受小数，所以不声明 `step`） |
 | 全部专项 | 审一遍自己的数字、文本字段：`prepare` / `validateAccount` 已经强制的范围、长度、格式，同样写到字段的 `min` / `max` / `step` / `maxLength` / `pattern` 上。只声明服务端已经强制的约束；给原来常显的字段加更严的 `visibleWhen` 前，先确认隐藏时存默认值不会覆盖用户的设置（例如 src 的 `stageFuelReserve` 保持只随"关卡覆写"显示） |
-| 用到新 API 的插件 | `autoMas.hostDependencies` 与 `peerDependencies` 的 `@auto-mas/plugin-sdk` 升至 `~0.1.4`，`@auto-mas/runtime` 升至 `^0.11.5`，让版本检查拦住缺少新入口的宿主 |
+| 用到新 API 的插件 | 在 `peerDependencies` 声明 `@auto-mas/plugin-sdk` 的 `~0.3.0` 和 `@auto-mas/runtime` 的 `^0.13.0`，让版本检查拦住缺少新入口的宿主 |
 
 ## 4. 将来 / 待定
 
