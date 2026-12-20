@@ -85,17 +85,18 @@ AUTO-MASC 负责调度，实际的游戏操作由各上游脚本完成。请先�
 
 ### 方式一：Windows 桌面版（推荐）
 
-前往 [桌面版发布页](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) 下载安装包或便携版，运行即可。桌面版提供托盘图标、系统通知和开机自启。
+前往 [桌面版发布页](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) 下载对应平台的桌面端。Desktop 3 首次启动时，从选定的 npm 源选择 Runtime 和需要的专项。桌面强化提供托盘图标和开机自启，默认勾选。已安装的环境直接从本机启动，升级桌面端不会自动更换 Runtime。
 
 ### 方式二：通过 npm 运行（Windows / Linux / macOS）
 
-需要 [Node.js 24](https://nodejs.org/) 或更高版本。
+需要 [Node.js 24](https://nodejs.org/) 或更高版本及 npm。以下命令适用于 Runtime 0.13 及以上版本。首次创建受管环境时只运行一次第一条命令，可在其后附加需要的插件全名。以后直接运行第二条命令。
 
 ```sh
+npx --package=@auto-mas/runtime auto-masc --init-environment
 npx --package=@auto-mas/runtime auto-masc
 ```
 
-启动后在浏览器打开 <http://127.0.0.1:5141>。
+启动后在浏览器打开 <http://127.0.0.1:5141>。跳过第一条命令也能运行基础控制台，此时由部署者自行管理 npm 依赖。
 
 ### 方式三：从源码运行
 
@@ -108,6 +109,8 @@ corepack yarn build
 npm start
 ```
 
+未发布的开发分支需要先构建对应的独立插件仓库，再用 `corepack yarn prepare:plugins --from-workspaces` 代替上述插件准备命令。详见[本地构建说明](docs/development.md#构建发行版和-npm-包)。
+
 ## 首次使用
 
 第一次打开控制台时，先注册超级管理员并设置密码。如果页面要求主机注册码，请打开后端数据目录中的 `admin-registration.key` 并填入文件内容。注册后即可进入控制台。需要游戏专项、模拟器支持或主题时，在「插件市场」中选择并安装。旧版 AUTO-MAS 用户可在「数据管理」中预览并导入配置。
@@ -119,6 +122,14 @@ npm start
 
 > [!TIP]
 > 需要更多功能时，到侧栏「插件市场」安装。已安装插件的设置在「插件配置」中修改。
+
+## 升级与恢复
+
+在「插件市场 → 环境与依赖」选择 Runtime 或插件并预检。确认清单后，系统在独立目录安装依赖，等任务完成再切换。锁定版本与目标不兼容时，需先处理冲突。预检不会切换程序。
+
+- 升级前先退出旧程序，备份实际数据目录和外部数据库。首次从旧版迁移时，桌面端根据 SQLite 记录推荐原有插件。外部数据库仅能自动识别驱动，请自行核对其余选项。
+- 候选环境启动失败时，启动器尝试恢复上一次的程序。控制台可用时可在市场恢复，桌面端也可通过 `--repair-environment` 重新选择环境。**切换程序不会撤销数据库迁移。** 如旧版不能读取新数据，需配套恢复备份。
+- 受管项目位于数据目录下的 `environment/releases/<ID>`。保留其中的 `package.json` 和 `package-lock.json`，以便核对当前环境。源码实例不通过市场改写开发仓库。
 
 ## 远程访问与安全
 
