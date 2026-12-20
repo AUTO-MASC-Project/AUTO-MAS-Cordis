@@ -19,14 +19,14 @@ delete process.env.MAS_API_TOKEN
 delete process.env.ELECTRON_RUN_AS_NODE
 
 const hmr = !process.versions.electron && process.argv.includes('--hmr')
-const sourceSetup = import.meta.url.endsWith('.ts')
-const pluginWorkspace = sourceSetup && process.argv.includes('--plugin-workspace')
+const fromSource = import.meta.url.endsWith('.ts')
+const pluginWorkspace = fromSource && process.argv.includes('--plugin-workspace')
 if (pluginWorkspace && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES === undefined) {
   const mapping = new URL('../.mas-data/official-plugin-workspaces.json', import.meta.url)
   try { process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES = await readFile(mapping, 'utf8') }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
 }
-const developmentOverride = sourceSetup && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
+const developmentOverride = fromSource && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
   && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' && process.env.MAS_IGNORE_PLUGIN_RELEASES !== '1'
 const dataDir = resolve(process.env.MAS_DATA_DIR || resolve(homedir(), developmentOverride ? '.cordis-mas-official-dev' : '.cordis-mas'))
 const startupAbort = new AbortController()
@@ -84,7 +84,6 @@ async function start() {
       if (startupAbort.signal.aborted) closePending()
       else if (startup) announceListening(primaryServer)
     },
-    sourceSetup,
     workspaceRoot: pluginWorkspace
       ? fileURLToPath(new URL('../external/', import.meta.url)) : undefined,
     hmr,
