@@ -107,12 +107,16 @@ async function npm(root: string, registry: string, args: string[], signal?: Abor
     const { stdout } = await promisify(execFile)(process.execPath, [npmCli(), '--prefix', root, '--registry', registryUrl(registry),
       '--userconfig=' + join(root, '.user-npmrc'), '--globalconfig=' + join(root, '.global-npmrc'),
       '--strict-peer-deps', '--legacy-peer-deps=false', '--ignore-scripts', '--engine-strict', '--no-fund', '--no-audit',
-      '--no-progress', '--package-lock=true', '--force=false', '--workspaces=false', '--include=optional', ...args],
+      '--no-progress', '--loglevel=error', '--package-lock=true', '--force=false', '--workspaces=false', '--include=optional', ...args],
     { cwd: root, windowsHide: true, signal, timeout: 15 * 60_000, maxBuffer: 4 * 1024 * 1024, env })
     return stdout
   } catch (error) {
     const message = String((error as { stderr?: string }).stderr || (error as Error).message)
-    throw new Error('npm 依赖处理失败\n' + message.slice(0, 3000))
+    // Retain the conflict at the end of long peer reports. npm's suggestions
+    // to bypass strict checks and local log paths are not actionable in the UI.
+    const details = message.split(/^npm (?:error|ERR!) (?:Fix the upstream|A complete log|For a full report)/imu, 1)[0].trim()
+    const reason = details.length <= 3000 ? details : details.slice(0, 900) + '\n…\n' + details.slice(-2000)
+    throw new Error('npm 依赖处理失败\n' + reason)
   }
 }
 
