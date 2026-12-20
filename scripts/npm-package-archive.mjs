@@ -42,7 +42,7 @@ export async function sameArchiveContents(left, right) {
 }
 
 // Keep the same breadth-first order as tar on Linux. Windows may enumerate
-// index.js before LICENSE, which changes the digest in the setup profile.
+// index.js before LICENSE, which changes the digest in the build lock.
 async function pluginEntries(directory) {
   const entries = ['package.json', 'dist']
   const folders = ['dist']

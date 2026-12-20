@@ -1,16 +1,18 @@
+import { execFileSync } from 'node:child_process'
+import { npmPackageArchive } from './npm-package-archive.mjs'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { builtinPackageName, defaultPluginIds, externalPluginRepositories } from '../server/builtin-sources.ts'
-import { exactVersion, fetchPluginTarball, stagePluginArchive } from '../server/market.ts'
+import { builtinPackageName, externalPluginRepositories } from '../server/builtin-sources.ts'
+import { x as extract } from 'tar'
+import { exactVersion, fetchPluginTarball } from '../server/market.ts'
 import { describeRelease } from '../server/plugin-releases.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 export const cache = join(root, 'dist', 'official-plugins')
 export const lockPath = join(root, 'scripts', 'external-plugin-lock.json')
-export const runtimeManifest = join(root, 'packages', 'runtime', 'package.json')
 const ids = Object.keys(externalPluginRepositories).sort()
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
 const serialize = value => JSON.stringify(value, null, 2) + '\n'
@@ -81,8 +83,26 @@ export async function readBuiltArchive(pin) {
   return verified(await readFile(join(cache, 'archives', archiveFilename(pin))), pin)
 }
 
-export async function prepareExternalPlugins() {
-  const candidate = process.env.MAS_PLUGIN_CANDIDATES
+// Assemble unpublished packages for local integration. Do not promote these digests to registry pins.
+async function workspaceArchives() {
+  const directory = join(root, 'dist', 'workspace-archives')
+  await mkdir(directory, { recursive: true })
+  const rows = []
+  for (const id of ids) {
+    const cwd = join(root, 'external', 'plugin-' + id)
+    const { name, version, repository } = await json(join(cwd, 'package.json'))
+    if (name !== builtinPackageName(id)) throw new Error('Unexpected workspace package for ' + id)
+    const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
+    const { archive, integrity } = await npmPackageArchive(cwd)
+    await writeFile(join(directory, archiveFilename({ name, version })), archive)
+    rows.push({ id, name, version, file: archiveFilename({ name, version }), repository: repository.url.replace(/^git\+/u, '').replace(/\.git$/u, ''), commit, integrity })
+  }
+  await writeFile(join(directory, 'index.json'), serialize(rows))
+  return directory
+}
+
+export async function prepareExternalPlugins({ fromWorkspaces = false } = {}) {
+  const candidate = fromWorkspaces ? await workspaceArchives() : process.env.MAS_PLUGIN_CANDIDATES
   const archiveDir = candidate || process.env.MAS_PLUGIN_ARCHIVES
   const stable = validate(await json(lockPath), false)
   const pins = candidate ? validate(await json(join(candidate, 'index.json')), true) : stable
@@ -100,7 +120,6 @@ export async function prepareExternalPlugins() {
   const stage = await mkdtemp(join(parent, '.official-plugins-'))
   const previous = join(stage, '.previous')
   const packages = join(stage, 'packages')
-  const extracted = join(stage, 'extracted')
   await mkdir(join(packages, 'archives'), { recursive: true })
   try {
     for (const pin of pins) {
@@ -109,24 +128,27 @@ export async function prepareExternalPlugins() {
       if (candidate && !local) throw new Error('Missing candidate archive: ' + filename)
       const body = verified(local || await readIfPresent(join(cache, 'archives', filename)) ||
         await fetchPluginTarball(pin.name, pin.version, fetch, { integrity: pin.integrity }), pin)
-      await retryWindowsFileOperation(() => stagePluginArchive(extracted, pin.name, pin.version, body, async (directory, entry) => {
-        const release = describeRelease(directory, pin.id)
-        if (release.version !== pin.version || entry !== 'dist/index.js') {
-          throw new Error('Official plugin entry does not match: ' + pin.name)
+      // Unpack only SHA-512 verified official archives. npm resolves dependencies at installation.
+      const file = join(packages, 'archives', filename)
+      const directory = join(packages, pin.id)
+      await writeFile(file, body)
+      await mkdir(directory)
+      await extract({ file, cwd: directory, strip: 1, strict: true,
+        filter: (path, entry) => path.startsWith('package/') && ['File', 'Directory'].includes(entry.type) })
+      const release = describeRelease(directory, pin.id)
+      const manifest = await json(join(directory, 'package.json'))
+      if (release.version !== pin.version || release.name !== pin.name || manifest.main !== './dist/index.js') {
+        throw new Error('Official plugin entry does not match: ' + pin.name)
+      }
+      if (pin.repository) {
+        const repository = typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url
+        if (typeof repository !== 'string' || canonicalRepository(repository.replace(/^git\+/u, '').replace(/\.git$/u, '')) !== pin.repository ||
+            (manifest.gitHead !== undefined && manifest.gitHead !== pin.commit)) {
+          throw new Error('Archive source disagrees with the official release lock: ' + pin.name)
         }
-        if (pin.repository) {
-          const manifest = await json(join(directory, 'package.json'))
-          const repository = typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url
-          if (typeof repository !== 'string' || canonicalRepository(repository.replace(/^git\+/u, '').replace(/\.git$/u, '')) !== pin.repository ||
-              (manifest.gitHead !== undefined && manifest.gitHead !== pin.commit)) {
-            throw new Error('Archive source disagrees with the official release lock: ' + pin.name)
-          }
-        }
-        await retryWindowsFileOperation(() => rename(directory, join(packages, pin.id)))
-      }))
-      await writeFile(join(packages, 'archives', filename), body)
+      }
     }
-    await writeFile(join(packages, 'setup-lock.json'), serialize(pins))
+    await writeFile(join(packages, 'plugin-lock.json'), serialize(pins))
     let replaced = true
     try { await retryWindowsFileOperation(() => rename(cache, previous)) } catch (error) {
       if (error.code !== 'ENOENT') throw error
@@ -144,12 +166,9 @@ export async function prepareExternalPlugins() {
 
 export async function promoteExternalLock(plugins) {
   if (!process.env.MAS_PLUGIN_CANDIDATES) throw new Error('Promotion requires MAS_PLUGIN_CANDIDATES with all official archives')
-  const manifest = await json(runtimeManifest)
   const pins = plugins.map(({ directory, ...pin }) => pin)
   for (const pin of pins) {
     await fetchPluginTarball(pin.name, pin.version, fetch, { integrity: pin.integrity })
-    if (defaultPluginIds.has(pin.id)) manifest.dependencies[pin.name] = pin.version
   }
-  await writeFile(runtimeManifest, serialize(manifest))
   await writeFile(lockPath, serialize(pins))
 }

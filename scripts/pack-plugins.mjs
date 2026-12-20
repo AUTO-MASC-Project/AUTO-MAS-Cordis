@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -18,7 +17,7 @@ const readManifest = path => readJson(join(path, 'package.json'))
 const manifest = []
 const mismatches = []
 const runtimeRoot = join(root, 'packages', 'runtime')
-const setupLock = new Map((await readJson(join(runtimeRoot, 'dist', 'setup-lock.json'))).map(plugin => [plugin.id, plugin]))
+const buildLock = new Map((await readJson(join(root, 'dist', 'release', 'plugin-lock.json'))).map(plugin => [plugin.id, plugin]))
 
 async function writeArchive(pkg, archive, integrity) {
   const file = archiveFilename(pkg)
@@ -56,8 +55,8 @@ async function pack(path, pkg, expected, entries) {
 await mkdir(output, { recursive: true })
 const versions = new Map()
 for (const id of officialPluginIds) {
-  const expected = setupLock.get(id)
-  if (!expected) throw new Error(`Setup lock is missing ${id}; rebuild the packages`)
+  const expected = buildLock.get(id)
+  if (!expected) throw new Error(`Build lock is missing ${id}; rebuild the packages`)
   if (Object.hasOwn(externalPluginRepositories, id)) {
     await writeArchive(expected, await readBuiltArchive(expected), expected.integrity)
   } else {
@@ -73,10 +72,9 @@ const sdkDirectory = join(root, 'packages', 'plugin-sdk')
 const sdk = await readManifest(sdkDirectory)
 await pack(sdkDirectory, sdk, undefined, ['package.json', 'dist', 'LICENSE'])
 versions.set(sdk.name, sdk.version)
-const descriptor = await readJson(join(runtimeRoot, 'dist', 'package.json'))
 for (const id of officialPluginIds) {
-  const release = setupLock.get(id)
-  if (defaultPluginIds.has(id) || descriptor.compatibilityPlugins) runtime.dependencies[release.name] = release.version
+  const release = buildLock.get(id)
+  if (defaultPluginIds.has(id)) runtime.dependencies[release.name] = release.version
 }
 for (const [name, version] of Object.entries(runtime.dependencies)) {
   if (!version.startsWith('workspace:')) continue
@@ -89,17 +87,7 @@ if (dirname(stage) !== tempRoot) throw new Error(`Unexpected runtime staging dir
 try {
   await writeFile(join(stage, 'package.json'), `${JSON.stringify(runtime, null, 2)}\n`)
   await cp(join(runtimeRoot, 'dist'), join(stage, 'dist'), { recursive: true })
-  // The Runtime ships its dependency tree, so the launcher can install a release
-  // without npm. Packages built here are not on npm yet and come from their archives.
-  // Platform packages stay optional and are installed per machine.
-  const local = manifest.filter(entry => runtime.dependencies[entry.name] === entry.version).map(entry => join(output, entry.file))
-  execFileSync('npm', ['install', '--no-save', '--no-package-lock', '--omit=dev', '--omit=optional', '--omit=peer', '--legacy-peer-deps',
-    '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund', '--install-strategy=hoisted', ...local],
-  { cwd: stage, stdio: 'inherit', shell: process.platform === 'win32' })
-  await rm(join(stage, 'node_modules', '.package-lock.json'), { force: true })
-  const bundled = { ...runtime, bundleDependencies: Object.keys(runtime.dependencies) }
-  await writeFile(join(stage, 'package.json'), `${JSON.stringify(bundled, null, 2)}\n`)
-  await pack(stage, bundled, undefined, ['package.json', 'dist', 'node_modules'])
+  await pack(stage, runtime, undefined, ['package.json', 'dist'])
 } finally {
   await rm(stage, { recursive: true, force: true })
 }

@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import vue from '@vitejs/plugin-vue'
 import { build } from 'vite'
-import { builtinPackageName, builtinSources, defaultPluginIds, externalPluginRepositories, officialPluginIds } from '../server/builtin-sources.ts'
+import { builtinPackageName, builtinSources, officialPluginIds } from '../server/builtin-sources.ts'
 import { archiveFilename, prepareExternalPlugins } from './external-plugin-archives.mjs'
 import { npmPackageArchive } from './npm-package-archive.mjs'
-import { writeSetupRelease } from './setup-release.mjs'
+import published from './published-plugin-integrity.json' with { type: 'json' }
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const license = join(root, 'LICENSE')
@@ -16,7 +16,6 @@ const sourceRoot = join(root, 'server')
 const release = join(root, 'dist', 'release')
 const workspace = (id) => join(root, 'packages', 'plugins', id)
 const sources = { ...builtinSources, hmr: './plugin-hmr.ts' }
-const storageDrivers = new Set(['storage-mysql', 'storage-postgres', 'storage-mongodb'])
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
 const portable = path => path.replaceAll('\\', '/')
 const relativeTypescript = /(['"])(\.\.?\/[^'"\r\n]+?\.ts)\1/gu
@@ -116,10 +115,8 @@ async function buildPlugin(id, source) {
   if (metadata.name !== builtinPackageName(id) || metadata.autoMas?.id !== id || metadata.autoMas?.abi !== 1) {
     throw new Error(`Invalid workspace manifest for ${id}`)
   }
-  for (const [name, range] of Object.entries(metadata.autoMas.hostDependencies ?? {})) {
-    if (/^v?\d+\.\d+\.\d+$/u.test(String(range).trim())) {
-      throw new Error(`${id} 的宿主依赖 ${name} 写成了精确版本 ${range}：补丁兼容请改为 ~${range}，确需锁定请写 =${range}`)
-    }
+  if (!metadata.peerDependencies?.['@auto-mas/runtime'] || metadata.autoMas.hostDependencies) {
+    throw new Error('Declare standard npm dependencies and a Runtime peer for ' + id)
   }
   const dist = join(directory, 'dist')
   await clearOutput(dist)
@@ -173,39 +170,28 @@ if (process.argv.includes('--local-plugins-only')) {
   const releaseManifest = await readJson(join(root, 'package.json'))
   if (runtime.version !== releaseManifest.version) throw new Error('Runtime and distribution versions must match')
   await clearOutput(join(runtimeDir, 'dist'))
-  await copyGraph([join(sourceRoot, 'main.ts')], join(runtimeDir, 'dist', 'server'))
+  await copyGraph([join(sourceRoot, 'main.ts'), join(sourceRoot, 'environment-install.ts')], join(runtimeDir, 'dist', 'server'))
   await cp(license, join(runtimeDir, 'dist', 'LICENSE'))
-  const hostMetadata = `${JSON.stringify({ name: runtime.name, version: runtime.version, type: 'module',
-    compatibilityPlugins: process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1' })}\n`
+  const hostMetadata = `${JSON.stringify({ name: runtime.name, version: runtime.version, type: 'module' })}\n`
   await write(join(runtimeDir, 'dist', 'package.json'), hostMetadata)
   await write(join(release, 'package.json'), hostMetadata)
   await cp(license, join(release, 'LICENSE'))
   const serverEntry = join(runtimeDir, 'dist', 'server', 'main.js')
   await write(serverEntry, `#!/usr/bin/env node\n${await readFile(serverEntry, 'utf8')}`)
   await cp(join(runtimeDir, 'dist', 'server'), join(release, 'server'), { recursive: true })
-  const plugins = await prepareExternalPlugins()
+  const plugins = await prepareExternalPlugins({ fromWorkspaces: process.argv.includes('--from-workspaces') })
   for (const [id, source] of Object.entries(sources)) plugins.push(await buildPlugin(id, source))
   const byId = new Map(plugins.map(plugin => [plugin.id, plugin]))
   if (byId.size !== officialPluginIds.length || officialPluginIds.some(id => !byId.has(id))) {
     throw new Error('Official plugin archives and local workspaces do not cover the catalog')
   }
-  for (const { id, directory } of plugins) {
-    if (!defaultPluginIds.has(id) && id !== 'desktop' && !storageDrivers.has(id) && process.env.MAS_COMPAT_PLUGIN_BUNDLE !== '1') continue
-    const target = join(release, 'packages', id)
-    if (Object.hasOwn(externalPluginRepositories, id)) {
-      // An external tarball may ship its dependencies alongside dist/.
-      await cp(directory, target, { recursive: true })
-    } else {
-      await mkdir(target, { recursive: true })
-      await cp(join(directory, 'dist'), join(target, 'dist'), { recursive: true })
-      await cp(join(directory, 'package.json'), join(target, 'package.json'))
-    }
-    if (storageDrivers.has(id)) await cp(target, join(runtimeDir, 'dist', 'packages', id), {
-      recursive: true,
-      // The published driver archive stays intact. Its vendored test suites are not needed in the runtime.
-      filter: file => !/(?:^|\/)(?:tests?|__tests__)(?:\/|$)|\.(?:spec|test)\.[cm]?[jt]s(?:\.map)?$/u.test(portable(relative(target, file))),
-    })
-  }
-  await writeSetupRelease(root, officialPluginIds.map(id => byId.get(id)), [join(runtimeDir, 'dist'), release])
+  // This is a build artifact for comparing npm archives, never a runtime installation plan.
+  const immutable = new Map(published.map(item => [item.name + '@' + item.version, item.integrity]))
+  const lock = await Promise.all(officialPluginIds.map(async id => {
+    const { directory, ...pkg } = byId.get(id)
+    return { ...pkg, integrity: pkg.integrity ?? immutable.get(pkg.name + '@' + pkg.version)
+      ?? (await npmPackageArchive(directory)).integrity }
+  }))
+  await write(join(release, 'plugin-lock.json'), JSON.stringify(lock, null, 2) + '\n')
   console.log(`Built ${runtime.name} with ${workspaceIds.length} local plugins and ${plugins.length - workspaceIds.length} verified external releases`)
 }
