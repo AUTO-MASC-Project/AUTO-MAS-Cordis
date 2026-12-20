@@ -39,6 +39,8 @@ import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModul
 import { listWorkspacePlugins, officialWorkspaceOverrides, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
 import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, mirrorPluginDisplay, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences,
   savePluginProfiles, type ExternalPlugin, type ExternalPluginVersion } from './plugin-preferences.ts'
+import { runtimeName } from './environment-install.ts'
+import { activeProject, environmentManager } from './runtime-releases.ts'
 import { hostDependencyVersion } from './plugin-releases.ts'
 
 const api = '/api/ui/v1'
@@ -266,6 +268,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   type ExternalVersion = ExternalPluginVersion
   type External = ExternalPlugin
   const external = new Map<string, External>()
+  const npmProject = activeProject(options.dataDir)
+  const npmPlugins = Object.entries(npmProject?.dependencies ?? {}).filter(([name]) => name !== runtimeName && !builtinPluginId(name))
+    .map(([name, version]) => ({ id: 'npm:' + name, name: name + '@' + version, source: 'npm:' + name, enabled: false }))
   const localPackages = new Map<string, { name: string; version?: string }>()
   function rememberPackage(id: string, metadata?: Record<string, unknown>) {
     if (typeof metadata?.name === 'string') localPackages.set(id, { name: metadata.name,
@@ -291,6 +296,16 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     return secret && JSON.parse(await vault.reveal(id, secret))
   }
   async function pluginModule(source: string) {
+    if (npmProject && source.startsWith('npm:')) {
+      const name = source.slice(4)
+      if (!npmPlugins.some(plugin => plugin.source === source)) throw new Error('未安装此 npm 插件')
+      const root = await realpath(resolve(npmProject.root, 'node_modules', name))
+      const path = await realpath(fileURLToPath(import.meta.resolve(name)))
+      if (!pathInWorkspace(root, path) || !isPluginModuleEntry(path)) throw new Error('npm 插件入口无效')
+      const metadata = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
+      checkRuntimePeer(metadata)
+      return { metadata, url: pathToFileURL(path).href, workspace: undefined }
+    }
     const folder = workspaceFolder(source)
     const workspace = folder !== undefined && workspaceRoot ? await readWorkspacePlugin(workspaceRoot, folder) : undefined
     if (workspace?.officialFactory) throw new Error('请将官方插件仓登记到官方开发工作区后按原插件 ID 加载')
@@ -418,13 +433,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         shortName.startsWith('masc-plugin-theme-') || shortName.startsWith('cordis-mas-plugin-theme-') ? 'theme'
       : plugin ? 'external' : builtinPluginGroup(feature.id)
     const version = plugin ? marketplaceName(plugin) ? /@([^@]+)$/u.exec(plugin.name)?.[1] : localPackages.get(feature.id)?.version : builtins.version(feature.id)
-    const pendingVersion = plugin
-      ? plugin.pending?.name.match(/@([^@]+)$/u)?.[1]
-      : undefined
     const sourceManaged = plugin ? !marketplaceName(plugin) : builtins.usingSource(feature.id)
-    return { id: feature.id, name: feature.name, packageName, sourceManaged, version, pendingVersion,
-      pendingApply: pendingVersion ? pendingApply(feature.id) : undefined, ...displayPreferences(display, feature.id, group),
-      description: feature.description, enabled: !entry?.disabled, canUninstall: !!plugin, marketInstalled: !!(plugin && marketplaceName(plugin)),
+    return { id: feature.id, name: feature.name, packageName, sourceManaged, version,
+      ...displayPreferences(display, feature.id, group),
+      description: feature.description, enabled: !entry?.disabled, canUninstall: !!plugin && !marketplaceName(plugin), marketInstalled: !!(plugin && marketplaceName(plugin)),
       required: feature.required === true, status,
       canManageProfiles: schemas.has(feature.id) && feature.id !== 'auth' && !unreadableConfigs.has(feature.id),
       configurable: schemas.has(feature.id) || pluginSchemas.has(feature.id) }
@@ -438,9 +450,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const plugin = external.get(id)
     return catalog.get(id) ?? (plugin && externalFeature(plugin))
   }
-  const marketplaceName = (plugin: ExternalVersion) => plugin.source.replaceAll('\\', '/').startsWith('market/')
-    ? plugin.name.replace(/@[^@]+$/u, '') : undefined
-  const currentMarketPlugin = (name: string) => [...external.values()].find(plugin => marketplaceName(plugin) === name)
+  const marketplaceName = (plugin: ExternalVersion) => plugin.source.startsWith('npm:') ? plugin.source.slice(4) : undefined
   function preventBusyReconfiguration(id: string) {
     const execution = context.get('mas.runner') as Runner | undefined
     const scheduling = context.get('mas.scheduler') as Scheduler | undefined
@@ -484,128 +494,28 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
   }
 
-  function requiresRestart(metadata?: Record<string, unknown>) {
-    const mas = metadata?.mas
-    return !!mas && typeof mas === 'object' && 'restartRequired' in mas && mas.restartRequired === true
-  }
   function tasksRunning() {
     return (context.get('mas.runner') as Runner | undefined)?.busy() ||
       (context.get('mas.scheduler') as Scheduler | undefined)?.busy() ||
       (context.get('mas.workflow') as WorkflowEngine | undefined)?.busy()
   }
 
-  // Staged versions that could not switch at once. Live switches wait for running tasks
-  // (and for the market request that replaces the market itself); restart-only versions
-  // staged by this process restart the Runtime once it is idle. Versions found pending at
-  // startup already failed to load, so they never trigger an automatic restart.
-  const idleSwitches = new Set<string>()
-  const idleRestarts = new Set<string>()
-  const updateHolds = new Set<symbol>()
-  // A newly installed Runtime release, switched to by the next idle restart.
-  let runtimeRestart = false
   let switchTimer: ReturnType<typeof setTimeout> | undefined
-  function scheduleSwitches(delay = 2000) {
-    if (switchTimer || !publishing || !idleSwitches.size && !idleRestarts.size && !runtimeRestart) return
+  function scheduleSwitches() {
+    if (switchTimer || !publishing || !options.restartRuntime) return
     switchTimer = setTimeout(() => {
       switchTimer = undefined
-      void applyIdleSwitches().catch(error => context.logger('loader').warn(error))
-    }, delay)
+      if (!publishing || restartLease) return
+      if (!pluginsReady || hotReloading || adding.size || updates.busy() || tasksRunning()) return scheduleSwitches()
+      requestRuntimeRestart()
+    }, 2000)
     switchTimer.unref()
   }
-  function switchWhenIdle(id: string) {
-    idleRestarts.delete(id)
-    idleSwitches.add(id)
-    scheduleSwitches()
-    return { restartRequired: false, deferred: true }
-  }
-  function restartWhenIdle(id: string) {
-    idleSwitches.delete(id)
-    if (!options.restartRuntime) return { restartRequired: true }
-    idleRestarts.add(id)
-    scheduleSwitches()
-    return { restartRequired: false, autoRestart: true }
-  }
-  function pendingApply(id: string) {
-    return idleSwitches.has(id) ? 'idle-switch' as const : idleRestarts.has(id) ? 'auto-restart' as const : 'restart' as const
-  }
-  const hasPendingVersion = (id: string) => external.has(id) ? !!external.get(id)!.pending : false
-  const switchesBlocked = () => !pluginsReady || hotReloading || adding.size > 0 || updateHolds.size > 0 || !!restartLease || tasksRunning()
-  async function applyIdleSwitches() {
-    if (!publishing) return
-    for (const id of [...idleSwitches]) {
-      if (switchesBlocked()) return scheduleSwitches(5000)
-      idleSwitches.delete(id)
-      if (!hasPendingVersion(id)) continue
-      adding.add(id)
-      try {
-        const plugin = external.get(id)
-        if (plugin) await switchExternalPending(id, plugin)
-      } catch (error) {
-        context.logger('loader').warn(`插件 ${id} 切换到待应用版本失败，已保留当前版本，重启后会再次尝试。${(error as Error).message}`)
-      } finally {
-        adding.delete(id)
-        publish()
-      }
-    }
-    for (const id of idleRestarts) if (!hasPendingVersion(id)) idleRestarts.delete(id)
-    if (!idleRestarts.size && !runtimeRestart || idleSwitches.size) return scheduleSwitches(5000)
-    if (switchesBlocked()) return scheduleSwitches(5000)
-    context.logger('loader').info(`正在重启 Runtime 以应用 ${[...idleRestarts, ...runtimeRestart ? ['Runtime'] : []].join('、')} 的新版本`)
-    requestRuntimeRestart()
-  }
-  async function switchExternalPending(id: string, plugin: External) {
-    if (!plugin.pending) return
-    const next = { ...plugin, ...plugin.pending, pending: undefined, previous: { name: plugin.name, source: plugin.source } }
-    const switched = await replaceEntry(id, () => { external.set(id, next) }, () => external.set(id, plugin),
-      () => database.put('external-plugins', next))
-    if (!switched) {
-      if (tasksRunning()) switchWhenIdle(id); else restartWhenIdle(id)
-    }
-  }
-
-  // A new entry imports the selected module. Restarting the old fiber would reuse its component.
-  async function replaceEntry(id: string, activate: () => void | Promise<void>, restore: () => void, commit: () => unknown = () => {}) {
-    const old = ids.get(id)
-    const disabled = old ? loader.resolve(old).disabled : pluginStates.get(id)?.enabled !== true
-    const config = old ? loader.resolve(old).options.config : await readConfig(id)
-    async function remove() {
-      const current = ids.get(id)
-      if (!current) return
-      try { await loader.resolve(current).dispose() }
-      finally {
-        loader.remove(current)
-        ids.delete(id)
-        await loader.await()
-      }
-    }
-    async function create() {
-      const entry = await loader.create({ name: id, disabled, config })
-      ids.set(id, entry)
-      await loader.await()
-      if (pluginFailed(id, entry)) throw new Error('插件版本加载失败，请查看插件日志')
-    }
-    if (tasksRunning()) return false
-    const resume = (context.get('mas.runner') as Runner | undefined)?.pauseStarts()
-    let unloading = true
-    try {
-      await remove()
-      unloading = false
-      await activate()
-      await create()
-      await commit()
-      return true
-    } catch (error) {
-      await remove()
-      restore()
-      if (old) await create()
-      if (old && unloading) return false
-      throw error
-    } finally { resume?.() }
-  }
-
+  const updates = environmentManager(options.dataDir, runtimeVersion(), scheduleSwitches, storage.activeDriver?.id)
+  context.effect(() => () => updates.discard())
   function requestRuntimeRestart() {
     if (!options.restartRuntime) throw new Error('此宿主未提供 Runtime 重启入口')
-    if (adding.size || hotReloading || restartLease || tasksRunning()) throw new Error('仍有任务或插件操作进行中，请稍后重启')
+    if (adding.size || hotReloading || restartLease || updates.busy() || tasksRunning()) throw new Error('仍有任务或插件操作进行中，请稍后重启')
     const resume = (context.get('mas.runner') as Runner | undefined)?.pauseStarts()
     restartLease = setTimeout(options.restartRuntime, 200)
     context.effect(() => () => resume?.())
@@ -623,7 +533,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       /** Restarts once no task or plugin operation is running. False when this host cannot restart itself. */
       restartWhenIdle() {
         if (!options.restartRuntime) return false
-        runtimeRestart = true
         scheduleSwitches()
         return true
       },
@@ -638,18 +547,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     runtime() {
       return { version: runtimeVersion(), onlineUpdates: !!process.env.MAS_ENVIRONMENT_ROOT && !!options.restartRuntime }
     },
-    restartForUpdates() {
-      if (!this.list().some(p => p.pendingVersion)) throw new Error('没有等待重启的插件更新')
-      return requestRuntimeRestart()
-    },
-    /** Keeps pending versions from switching or restarting the Runtime while the caller works. */
-    holdUpdates() {
-      const hold = Symbol('update-hold')
-      updateHolds.add(hold)
-      return () => {
-        if (updateHolds.delete(hold)) scheduleSwitches()
-      }
-    },
+    environment: updates.environment,
+    previewEnvironment: updates.previewEnvironment,
+    applyEnvironment: updates.applyEnvironment,
+    pinEnvironment: updates.pinEnvironment,
+    rollbackEnvironment: updates.rollbackEnvironment,
     builtinId: builtinPluginId,
     list: () => [...catalog.values(), ...[...external.values()].map(externalFeature)].map(describe),
     groups: () => customPluginGroups(display),
@@ -710,7 +612,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
           config === undefined && wire.meta?.required !== true && ['object', 'intersect', 'dict'].includes(wire.type) ? {} : config) : undefined }
     },
     async inspect(id: string) {
-      if (!external.has(id)) throw new Error('请选择已登记的第三方插件')
+      if (!external.has(id) || id.startsWith('npm:')) throw new Error('请选择已登记的第三方插件')
       if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
       if (unreadableConfigs.has(id)) throw new Error(configUnavailable)
       adding.add(id)
@@ -904,32 +806,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         name = workspace.name
         source = workspaceSource(workspace.folder)
       }
-      const marketName = marketplaceName({ name, source })
-      const previous = marketName && currentMarketPlugin(marketName) || undefined
+      if (source.startsWith('npm:') || /^market[\\/]/u.test(source)) throw new Error('请通过插件市场管理 npm 依赖')
       const id = workspace && workspaceRoot ? workspacePluginId(workspaceRoot, workspace.folder)
-        : previous?.id ?? (marketName ? `npm:${marketName}` : `local:${source.replaceAll('\\', '/')}`)
-      if (hotReloading) throw new Error('插件正在热重载，请稍后安装')
-      if (adding.has(id)) throw new Error('插件正在更新')
-      if (previous) {
-        if (previous.source === source || previous.pending?.source === source) throw new Error('该插件版本已登记')
-        adding.add(id)
-        try {
-          const old = await pluginModule(previous.source).catch(() => undefined)
-          const activeEntry = ids.get(id)
-          const unknownActive = !old && activeEntry && loader.resolve(activeEntry).innerFiber?.state === 2
-          const live = !unknownActive && !unreadableConfigs.has(id) && !requiresRestart(old?.metadata) && !requiresRestart(metadata)
-          if (live && !tasksRunning()) {
-            const next = { ...previous, name, source, pending: undefined, previous: { name: previous.name, source: previous.source } }
-            const switched = await replaceEntry(id, () => { external.set(id, next) }, () => external.set(id, previous),
-              () => database.put('external-plugins', next))
-            if (switched) return { id, restartRequired: false }
-          }
-          const staged = { ...previous, pending: { name, source } }
-          await database.put('external-plugins', staged)
-          external.set(id, staged)
-          return { id, ...(live && tasksRunning() ? switchWhenIdle(id) : restartWhenIdle(id)) }
-        } finally { adding.delete(id); publish() }
-      }
+        : 'local:' + source.replaceAll('\\', '/')
+      if (hotReloading || adding.has(id)) throw new Error('插件正在更新')
       if (external.has(id)) throw new Error('插件已登记')
       adding.add(id)
       try {
@@ -947,7 +827,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       } finally { adding.delete(id) }
     },
     async uninstall(id: string) {
-      if (!external.has(id)) throw new Error('只能卸载额外登记的本地插件')
+      if (!external.has(id) || id.startsWith('npm:')) throw new Error('只能卸载额外登记的本地插件')
       if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
       adding.add(id)
       try {
@@ -1028,36 +908,36 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     await loader.await()
     ids.set(feature.id, entry)
   }
-  for (const plugin of await database.list('external-plugins')) {
+  const localPlugins = (await database.list('external-plugins')).filter(plugin =>
+    !plugin.id.startsWith('npm:') && !/^market[\\/]/u.test(plugin.source))
+  for (const plugin of [...localPlugins, ...npmPlugins]) {
     const folder = workspaceFolder(plugin.source)
     if (folder !== undefined && (!workspaceRoot || plugin.id !== workspacePluginId(workspaceRoot, folder))) continue
     if (!marketplaceName(plugin)) {
       const local = await pluginModule(plugin.source).catch(() => undefined)
       rememberPackage(plugin.id, local?.metadata)
     }
-    const pending = process.env.MAS_IGNORE_PLUGIN_RELEASES === '1' ? undefined : plugin.pending
-    let selected = pending ? { ...plugin, ...pending, pending: undefined, previous: { name: plugin.name, source: plugin.source } } : plugin
-    if (pending) try { await pluginModule(pending.source) }
-    catch (error) {
-      selected = { ...plugin, pending: undefined }
-      context.logger('loader').warn(`市场插件 ${plugin.id} 的待更新入口不可用，已保留上一版本。${(error as Error).message}`)
-    }
-    external.set(plugin.id, selected)
+    external.set(plugin.id, plugin)
     const config = await readConfig(plugin.id).catch(() => undefined)
     const disabled = unreadableConfigs.has(plugin.id) || pluginStates.get(plugin.id)?.enabled !== true
-    let entry = await loader.create({ name: plugin.id, disabled, config })
+    const entry = await loader.create({ name: plugin.id, disabled, config })
     await loader.await()
-    if (pending && (failedImports.has(plugin.id) || !disabled && pluginFailed(plugin.id, entry))) {
-      loader.remove(entry)
-      await loader.await()
-      selected = { ...plugin, pending: undefined }
-      external.set(plugin.id, selected)
-      entry = await loader.create({ name: plugin.id, disabled, config })
-      await loader.await()
-      context.logger('loader').warn(`市场插件 ${plugin.id} 更新后启动失败，已恢复上一版本。`)
-    }
     ids.set(plugin.id, entry)
-    if (pending) await database.put('external-plugins', selected)
+  }
+  if (process.env.MAS_RUNTIME_CANDIDATE === '1') {
+    await loader.await()
+    const errors: string[] = []
+    const adapters = context.get('mas.adapters') as { get(id: string): unknown } | undefined
+    for (const name of Object.keys(npmProject?.dependencies ?? {})) {
+      const id = builtinPluginId(name)
+      if (id && !catalog.has(id)) errors.push(name)
+    }
+    for (const [id, entryId] of ids) {
+      const entry = loader.resolve(entryId)
+      if (unreadableConfigs.has(id) || !entry.disabled && (pluginFailed(id, entryId) ||
+          catalog.get(id)?.adapter && !adapters?.get(id))) errors.push(id)
+    }
+    if (errors.length) throw new Error('候选环境未通过插件启动检查：' + errors.join('、'))
   }
   pluginsReady = true
   const root = options.webDir || builtins.webRoot() || fileURLToPath(new URL('../dist/web/', import.meta.url))

@@ -103,7 +103,7 @@ async function start() {
 function startFailed(error: unknown) {
   if (!startupAbort.signal.aborted) {
     const message = error instanceof Error ? error.message : 'Runtime 启动失败'
-    // The launcher falls back to the bundled Runtime when an installed release cannot start.
+    // The launcher restores the last healthy npm project on failed activation.
     if (process.env.MAS_RUNTIME_CANDIDATE === '1' && process.connected) {
       console.error(message)
       process.exit(1)
@@ -111,6 +111,7 @@ function startFailed(error: unknown) {
     if (startup && server?.listening) {
       console.error(message)
       startup.fail()
+      if (process.connected) process.send?.({ type: 'mas-start-error', message })
     } else {
       closePending()
       if (desktopHost && process.connected) {
