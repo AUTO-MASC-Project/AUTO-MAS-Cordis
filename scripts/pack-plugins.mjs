@@ -1,73 +1,51 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { officialPluginIds, externalPluginRepositories } from '../server/builtin-sources.ts'
-import { archiveFilename, readBuiltArchive } from './external-plugin-archives.mjs'
-import { npmPackageArchive, sameArchiveContents } from './npm-package-archive.mjs'
+import { builtinSources } from '../server/builtin-sources.ts'
+import { copyCandidates } from './external-plugin-archives.mjs'
+import { npmPack, sameArchiveContents } from './npm-package-archive.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = join(root, 'release', 'npm')
 const { values } = parseArgs({ options: { 'published-archives': { type: 'string' } } })
 const publishedArchives = values['published-archives']
-const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
-const readManifest = path => readJson(join(path, 'package.json'))
-const manifest = []
-const mismatches = []
-const runtimeRoot = join(root, 'packages', 'runtime')
-const buildLock = new Map((await readJson(join(root, 'dist', 'release', 'plugin-lock.json'))).map(plugin => [plugin.id, plugin]))
-
-async function writeArchive(pkg, archive, integrity) {
-  const file = archiveFilename(pkg)
-  await writeFile(join(output, file), archive)
-  manifest.push({ name: pkg.name, version: pkg.version, file, bytes: archive.length, integrity,
-    ...(pkg.commit && { repository: pkg.repository, commit: pkg.commit }) })
+const packages = join(root, 'packages')
+const directories = [
+  ...[...Object.keys(builtinSources), 'hmr'].map(id => join(packages, 'plugins', id)),
+  join(packages, 'plugin-sdk'), join(packages, 'runtime'),
+]
+for (const directory of directories) {
+  await access(join(directory, 'dist'))
 }
-
-async function pack(path, pkg, expected, entries) {
-  const filename = archiveFilename(pkg)
-  let { archive, integrity } = await npmPackageArchive(path, entries)
-  if (expected && expected.name === pkg.name && expected.version === pkg.version && expected.integrity !== integrity && publishedArchives) {
-    const published = await readFile(join(publishedArchives, filename)).catch(error => {
+const previous = await readFile(join(output, 'index.json'), 'utf8').then(JSON.parse, error => {
+  if (error.code === 'ENOENT') return []
+  throw error
+})
+const manifest = await npmPack(directories, output)
+if (publishedArchives) {
+  // Preserve already published versions only when the actual files match.
+  for (const entry of manifest) {
+    const published = await readFile(join(publishedArchives, entry.file)).catch(error => {
       if (error.code !== 'ENOENT') throw error
     })
-    if (published) {
-      const digest = `sha512-${createHash('sha512').update(published).digest('base64')}`
-      if (digest !== expected.integrity) throw new Error(`Published archive digest disagrees with the release lock: ${filename}`)
-      // The published archive only stands in for a build that ships the same files. Changed code needs a new version.
-      if (!await sameArchiveContents(archive, published)) {
-        mismatches.push(`${pkg.name}@${pkg.version}`)
-        return
-      }
-      archive = published
-      integrity = digest
+    if (!published) continue
+    const integrity = 'sha512-' + createHash('sha512').update(published).digest('base64')
+    if (integrity === entry.integrity) continue
+    const file = join(output, entry.file)
+    if (!await sameArchiveContents(await readFile(file), published)) {
+      throw new Error('Changed published package needs a new version: ' + entry.name + '@' + entry.version)
     }
-  }
-  if (expected && (expected.name !== pkg.name || expected.version !== pkg.version || expected.integrity !== integrity)) {
-    mismatches.push(`${pkg.name}@${pkg.version}`)
-    return
-  }
-  await writeArchive(pkg, archive, integrity)
-}
-
-await mkdir(output, { recursive: true })
-for (const id of officialPluginIds) {
-  const expected = buildLock.get(id)
-  if (!expected) throw new Error(`Build lock is missing ${id}; rebuild the packages`)
-  if (Object.hasOwn(externalPluginRepositories, id)) {
-    await writeArchive(expected, await readBuiltArchive(expected), expected.integrity)
-  } else {
-    const path = join(root, 'packages', 'plugins', id)
-    await pack(path, await readManifest(path), expected)
+    await writeFile(file, published)
+    Object.assign(entry, { integrity, bytes: published.length })
   }
 }
-if (mismatches.length) throw new Error(`Archive contents differ from the release lock. Bump changed published versions and rebuild:\n${mismatches.join('\n')}`)
-
-const runtime = await readManifest(runtimeRoot)
-const sdkDirectory = join(root, 'packages', 'plugin-sdk')
-const sdk = await readManifest(sdkDirectory)
-await pack(sdkDirectory, sdk, undefined, ['package.json', 'dist', 'LICENSE'])
-await pack(runtimeRoot, runtime, undefined, ['package.json', 'dist'])
-await writeFile(join(output, 'index.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-console.log(`Packed ${manifest.length} npm release archives in ${output}`)
+manifest.push(...await copyCandidates(join(root, 'dist', 'release', 'external'), output))
+// Do not leave optional archives from a previous joint build in a normal release.
+const files = new Set(manifest.map(entry => entry.file))
+for (const { file } of previous) {
+  if (/^auto-mas-[a-z0-9._+-]+\.tgz$/iu.test(file) && !files.has(file)) await rm(join(output, file), { force: true })
+}
+await writeFile(join(output, 'index.json'), JSON.stringify(manifest, null, 2) + '\n')
+console.log('Packed ' + manifest.length + ' npm release archives in ' + output)

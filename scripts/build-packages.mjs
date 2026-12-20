@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import vue from '@vitejs/plugin-vue'
 import { build } from 'vite'
-import { builtinPackageName, builtinSources, officialPluginIds } from '../server/builtin-sources.ts'
-import { archiveFilename, prepareExternalPlugins } from './external-plugin-archives.mjs'
-import { npmPackageArchive } from './npm-package-archive.mjs'
-import published from './published-plugin-integrity.json' with { type: 'json' }
+import { builtinPackageName, builtinSources, defaultPluginIds } from '../server/builtin-sources.ts'
+import { prepareExternalPlugins } from './external-plugin-archives.mjs'
+import { npmPack } from './npm-package-archive.mjs'
+import semver from 'semver'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const license = join(root, 'LICENSE')
@@ -148,20 +148,13 @@ if (Object.keys(sources).length !== workspaceIds.length || workspaceIds.some(id 
   throw new Error('Local plugin workspaces must match the retained source catalog')
 }
 
-// During a breaking upgrade the previous external pins may still require
-// the old host. Build only the local packages until the new pins are public.
+const plugins = []
+for (const [id, source] of Object.entries(sources)) plugins.push(await buildPlugin(id, source))
+
 if (process.argv.includes('--local-plugins-only')) {
   const directory = join(root, 'dist', 'local-plugin-archives')
   await clearOutput(directory)
-  const index = []
-  for (const [id, source] of Object.entries(sources)) {
-    const plugin = await buildPlugin(id, source)
-    const { archive, integrity, bytes } = await npmPackageArchive(plugin.directory)
-    const file = archiveFilename(plugin)
-    await write(join(directory, file), archive)
-    index.push({ name: plugin.name, version: plugin.version, file, integrity, bytes })
-    console.log(file, integrity)
-  }
+  const index = await npmPack(plugins.map(plugin => plugin.directory), directory)
   await write(join(directory, 'index.json'), JSON.stringify(index, null, 2) + '\n')
 } else {
   await clearOutput(release)
@@ -169,29 +162,28 @@ if (process.argv.includes('--local-plugins-only')) {
   const runtime = await readJson(join(runtimeDir, 'package.json'))
   const releaseManifest = await readJson(join(root, 'package.json'))
   if (runtime.version !== releaseManifest.version) throw new Error('Runtime and distribution versions must match')
+  // Optional joint builds include independent repositories as integration candidates.
+  // The standard Runtime build never fetches, repackages or pins their releases.
+  const fromWorkspaces = process.argv.includes('--from-workspaces')
+  if (fromWorkspaces || process.env.MAS_PLUGIN_CANDIDATES) {
+    plugins.push(...await prepareExternalPlugins({ fromWorkspaces, output: join(release, 'external') }))
+  }
+  for (const id of defaultPluginIds) {
+    const name = builtinPackageName(id)
+    const range = runtime.dependencies[name]
+    const plugin = plugins.find(plugin => plugin.id === id)
+    if (!range || !semver.validRange(range) || (plugin && !semver.satisfies(plugin.version, range))) {
+      throw new Error('Missing or incompatible Runtime dependency: ' + name)
+    }
+  }
+  const sdk = await readJson(join(root, 'packages', 'plugin-sdk', 'package.json'))
+  if (!semver.satisfies(sdk.version, runtime.dependencies[sdk.name])) throw new Error('Incompatible SDK dependency')
   await clearOutput(join(runtimeDir, 'dist'))
   await copyGraph([join(sourceRoot, 'main.ts'), join(sourceRoot, 'environment-install.ts')], join(runtimeDir, 'dist', 'server'))
   await cp(license, join(runtimeDir, 'dist', 'LICENSE'))
-  const hostMetadata = `${JSON.stringify({ name: runtime.name, version: runtime.version, type: 'module' })}\n`
+  const hostMetadata = JSON.stringify({ name: runtime.name, version: runtime.version, type: 'module' }) + '\n'
   await write(join(runtimeDir, 'dist', 'package.json'), hostMetadata)
-  await write(join(release, 'package.json'), hostMetadata)
-  await cp(license, join(release, 'LICENSE'))
   const serverEntry = join(runtimeDir, 'dist', 'server', 'main.js')
-  await write(serverEntry, `#!/usr/bin/env node\n${await readFile(serverEntry, 'utf8')}`)
-  await cp(join(runtimeDir, 'dist', 'server'), join(release, 'server'), { recursive: true })
-  const plugins = await prepareExternalPlugins({ fromWorkspaces: process.argv.includes('--from-workspaces') })
-  for (const [id, source] of Object.entries(sources)) plugins.push(await buildPlugin(id, source))
-  const byId = new Map(plugins.map(plugin => [plugin.id, plugin]))
-  if (byId.size !== officialPluginIds.length || officialPluginIds.some(id => !byId.has(id))) {
-    throw new Error('Official plugin archives and local workspaces do not cover the catalog')
-  }
-  // This is a build artifact for comparing npm archives, never a runtime installation plan.
-  const immutable = new Map(published.map(item => [item.name + '@' + item.version, item.integrity]))
-  const lock = await Promise.all(officialPluginIds.map(async id => {
-    const { directory, ...pkg } = byId.get(id)
-    return { ...pkg, integrity: pkg.integrity ?? immutable.get(pkg.name + '@' + pkg.version)
-      ?? (await npmPackageArchive(directory)).integrity }
-  }))
-  await write(join(release, 'plugin-lock.json'), JSON.stringify(lock, null, 2) + '\n')
-  console.log(`Built ${runtime.name} with ${workspaceIds.length} local plugins and ${plugins.length - workspaceIds.length} verified external releases`)
+  await write(serverEntry, '#!/usr/bin/env node\n' + await readFile(serverEntry, 'utf8'))
+  console.log('Built ' + runtime.name + ' with ' + plugins.length + ' plugin packages')
 }

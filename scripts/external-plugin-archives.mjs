@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { npmPackageArchive } from './npm-package-archive.mjs'
+import { npmPack } from './npm-package-archive.mjs'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -7,16 +7,15 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { builtinPackageName, externalPluginRepositories } from '../server/builtin-sources.ts'
 import { x as extract } from 'tar'
-import { exactVersion, fetchPluginTarball } from '../server/market.ts'
+import semver from 'semver'
 import { describeRelease } from '../server/plugin-releases.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-export const cache = join(root, 'dist', 'official-plugins')
-export const lockPath = join(root, 'scripts', 'external-plugin-lock.json')
+const cache = join(root, 'dist', 'official-plugins')
 const ids = Object.keys(externalPluginRepositories).sort()
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
 const serialize = value => JSON.stringify(value, null, 2) + '\n'
-export const archiveFilename = ({ name, version }) => name.slice(1).replace('/', '-') + '-' + version + '.tgz'
+const archiveFilename = ({ name, version }) => name.slice(1).replace('/', '-') + '-' + version + '.tgz'
 
 const adaptersRepo = 'AUTO-MAS-Cordis-Adapters'
 const adaptersUrl = 'https://github.com/AUTO-MASC-Project/' + adaptersRepo
@@ -34,7 +33,7 @@ function validate(rows, candidate) {
   for (const row of rows) {
     const id = names.get(row?.name)
     if (!id && candidate) continue // Combined indexes may also contain the SDK and host packages.
-    if (!id || ((!candidate || row.id !== undefined) && row.id !== id) || pins.has(id) || !exactVersion(row.version) ||
+    if (!id || (row.id !== undefined && row.id !== id) || pins.has(id) || typeof row.version !== 'string' || semver.valid(row.version) !== row.version ||
         typeof row.integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]{86}==$/u.test(row.integrity)) {
       throw new Error('Invalid or ambiguous official release: ' + row?.name)
     }
@@ -49,18 +48,12 @@ function validate(rows, candidate) {
       }
       Object.assign(pin, { repository: source === independent ? independent : url, commit: row.commit })
     }
-    if (candidate && row.file !== archiveFilename(pin)) throw new Error('Invalid archive filename for ' + row.name)
+    if (row.file !== archiveFilename(pin)) throw new Error('Invalid archive filename for ' + row.name)
     pins.set(id, pin)
   }
   const missing = ids.filter(id => !pins.has(id))
   if (missing.length) throw new Error('Missing official releases: ' + missing.join(', '))
   return ids.map(id => pins.get(id))
-}
-
-async function readIfPresent(file) {
-  try { return await readFile(file) } catch (error) {
-    if (error.code !== 'ENOENT') throw error
-  }
 }
 
 function verified(body, pin) {
@@ -79,59 +72,47 @@ async function retryWindowsFileOperation(work) {
   }
 }
 
-export async function readBuiltArchive(pin) {
-  return verified(await readFile(join(cache, 'archives', archiveFilename(pin))), pin)
-}
-
-// Assemble unpublished packages for local integration. Do not promote these digests to registry pins.
-async function workspaceArchives() {
-  const directory = join(root, 'dist', 'workspace-archives')
-  await mkdir(directory, { recursive: true })
-  const rows = []
-  for (const id of ids) {
-    const cwd = join(root, 'external', 'plugin-' + id)
-    const { name, version, repository } = await json(join(cwd, 'package.json'))
-    if (name !== builtinPackageName(id)) throw new Error('Unexpected workspace package for ' + id)
+// Independent repositories own their builds. Package their outputs using npm
+// so local candidates include the very same files as the public releases.
+async function workspaceArchives(directory) {
+  const workspaces = ids.map(id => join(root, 'external', 'plugin-' + id))
+  const packages = await npmPack(workspaces, directory)
+  return Promise.all(packages.map(async (pkg, index) => {
+    const cwd = workspaces[index]
+    const { name, repository } = await json(join(cwd, 'package.json'))
+    if (name !== pkg.name || name !== builtinPackageName(ids[index])) throw new Error('Unexpected workspace package for ' + cwd)
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
-    const { archive, integrity } = await npmPackageArchive(cwd)
-    await writeFile(join(directory, archiveFilename({ name, version })), archive)
-    rows.push({ id, name, version, file: archiveFilename({ name, version }), repository: repository.url.replace(/^git\+/u, '').replace(/\.git$/u, ''), commit, integrity })
-  }
-  await writeFile(join(directory, 'index.json'), serialize(rows))
-  return directory
+    return { ...pkg, repository: repository.url.replace(/^git\+/u, '').replace(/\.git$/u, ''), commit }
+  }))
 }
 
-export async function prepareExternalPlugins({ fromWorkspaces = false } = {}) {
-  const candidate = fromWorkspaces ? await workspaceArchives() : process.env.MAS_PLUGIN_CANDIDATES
-  const archiveDir = candidate || process.env.MAS_PLUGIN_ARCHIVES
-  const stable = validate(await json(lockPath), false)
-  const pins = candidate ? validate(await json(join(candidate, 'index.json')), true) : stable
-  const history = new Map((await json(join(root, 'scripts', 'published-plugin-integrity.json')))
-    .map(pin => [pin.name + '@' + pin.version, pin.integrity]))
-  for (const pin of stable) history.set(pin.name + '@' + pin.version, pin.integrity)
-  for (const pin of pins) {
-    const released = history.get(pin.name + '@' + pin.version)
-    if (released && released !== pin.integrity) throw new Error('Published package was repacked: ' + pin.name + '@' + pin.version)
-  }
-
-  // Build and validate the entire candidate before replacing the previous source-mode cache.
+// Only source mode uses the extracted cache. Released runtimes use npm directly.
+export async function prepareExternalPlugins({ fromWorkspaces = false, output } = {}) {
+  const candidate = !fromWorkspaces && process.env.MAS_PLUGIN_CANDIDATES
   const parent = dirname(cache)
   await mkdir(parent, { recursive: true })
   const stage = await mkdtemp(join(parent, '.official-plugins-'))
   const previous = join(stage, '.previous')
   const packages = join(stage, 'packages')
-  await mkdir(join(packages, 'archives'), { recursive: true })
+  const archives = candidate || join(stage, 'archives')
+  await mkdir(packages)
   try {
+    const runtime = await json(join(root, 'packages', 'runtime', 'package.json'))
+    const specs = ids.map(id => {
+      const name = builtinPackageName(id)
+      return name + '@' + (runtime.dependencies[name] ?? 'latest')
+    })
+    const rows = fromWorkspaces ? await workspaceArchives(archives)
+      : candidate ? await json(join(archives, 'index.json')) : await npmPack(specs, archives)
+    const pins = validate(rows, Boolean(fromWorkspaces || candidate))
+    const index = []
+    if (output) await mkdir(output, { recursive: true })
     for (const pin of pins) {
       const filename = archiveFilename(pin)
-      const local = archiveDir && await readIfPresent(join(archiveDir, filename))
-      if (candidate && !local) throw new Error('Missing candidate archive: ' + filename)
-      const body = verified(local || await readIfPresent(join(cache, 'archives', filename)) ||
-        await fetchPluginTarball(pin.name, pin.version, fetch, { integrity: pin.integrity }), pin)
-      // Unpack only SHA-512 verified official archives. npm resolves dependencies at installation.
-      const file = join(packages, 'archives', filename)
+      const file = join(archives, filename)
+      const body = verified(await readFile(file), pin)
+      // Only extract regular files from an integrity-checked npm archive.
       const directory = join(packages, pin.id)
-      await writeFile(file, body)
       await mkdir(directory)
       await extract({ file, cwd: directory, strip: 1, strict: true,
         filter: (path, entry) => path.startsWith('package/') && ['File', 'Directory'].includes(entry.type) })
@@ -144,11 +125,15 @@ export async function prepareExternalPlugins({ fromWorkspaces = false } = {}) {
         const repository = typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url
         if (typeof repository !== 'string' || canonicalRepository(repository.replace(/^git\+/u, '').replace(/\.git$/u, '')) !== pin.repository ||
             (manifest.gitHead !== undefined && manifest.gitHead !== pin.commit)) {
-          throw new Error('Archive source disagrees with the official release lock: ' + pin.name)
+          throw new Error('Archive source disagrees with the candidate index: ' + pin.name)
         }
       }
+      if (output) {
+        await writeFile(join(output, filename), body)
+        index.push({ ...pin, file: filename, bytes: body.length })
+      }
     }
-    await writeFile(join(packages, 'plugin-lock.json'), serialize(pins))
+    if (output) await writeFile(join(output, 'index.json'), serialize(index))
     let replaced = true
     try { await retryWindowsFileOperation(() => rename(cache, previous)) } catch (error) {
       if (error.code !== 'ENOENT') throw error
@@ -164,11 +149,18 @@ export async function prepareExternalPlugins({ fromWorkspaces = false } = {}) {
   }
 }
 
-export async function promoteExternalLock(plugins) {
-  if (!process.env.MAS_PLUGIN_CANDIDATES) throw new Error('Promotion requires MAS_PLUGIN_CANDIDATES with all official archives')
-  const pins = plugins.map(({ directory, ...pin }) => pin)
-  for (const pin of pins) {
-    await fetchPluginTarball(pin.name, pin.version, fetch, { integrity: pin.integrity })
+export async function copyCandidates(directory, output) {
+  let rows
+  try { rows = await json(join(directory, 'index.json')) } catch (error) {
+    if (error.code === 'ENOENT') return []
+    throw error
   }
-  await writeFile(lockPath, serialize(pins))
+  const index = []
+  for (const pin of validate(rows, true)) {
+    const file = archiveFilename(pin)
+    const body = verified(await readFile(join(directory, file)), pin)
+    await writeFile(join(output, file), body)
+    index.push({ ...pin, file, bytes: body.length })
+  }
+  return index
 }
