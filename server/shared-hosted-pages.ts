@@ -2,7 +2,6 @@ import type { Context } from 'cordis'
 import type { AccessPrincipal } from './access.ts'
 import { publishedNodeCollection } from './blockly.ts'
 import type { Account, Script } from './execution.ts'
-import type { MarketItem } from './market.ts'
 import type { MasDatabase } from './database.ts'
 import { pageGrantId, type Component, type UiRegistry } from './ui.ts'
 import { isWorkflow, walkStatements, type WorkflowStatement } from './workflow-model.ts'
@@ -100,7 +99,7 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, database
     'shared-access.blockly': async () => (await database.list(publishedNodeCollection))
       .map(({ id, name, version }) => ({ id, name, version })),
     'shared-access.market': async input => {
-      const result = await ui.queries.get('market.search')?.({ search: input.search }) as { items: MarketItem[] } | undefined
+      const result = await ui.queries.get('market.search')?.({ search: input.search }) as { items: Array<{ name: string; version: string; description?: string }> } | undefined
       return result?.items.map(({ name, version, description }) => ({ id: name, name, version, description })) ?? []
     },
     'shared-access.plugins': async () => {

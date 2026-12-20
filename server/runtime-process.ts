@@ -7,10 +7,7 @@ import { createApp } from './app.ts'
 import { processDesktopHost } from './desktop-host.ts'
 import { desktopStartup } from './desktop-startup.ts'
 import { isLoopback, listenRuntime, listenerOrigin, loadListenerSettings } from './runtime-listener.ts'
-import { pagesCatalog } from './market-catalog.ts'
 
-// Previously published market packages also consult this override before their built-in fallback.
-process.env.MASC_MARKET_PAGES_URL ??= pagesCatalog
 const desktopHost = processDesktopHost()
 const desktopToken = desktopHost ? process.env.MAS_TOKEN : undefined
 const token = desktopHost ? process.env.MAS_API_TOKEN : process.env.MAS_TOKEN
