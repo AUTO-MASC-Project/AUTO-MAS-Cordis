@@ -1,7 +1,6 @@
 import { defineAsyncComponent, type Component } from 'vue'
 
 export const pluginViews = new Map<string, Component>([
-  ['builtin:setup', defineAsyncComponent(() => import('./plugin-pages/SetupPage.vue'))],
   ['builtin:scheduler', defineAsyncComponent(() => import('./plugin-pages/SchedulerPage.vue'))],
   ['builtin:queue-editor', defineAsyncComponent(() => import('./plugin-pages/QueueEditorPage.vue'))],
   ['builtin:workflows', defineAsyncComponent(() => import('./plugin-pages/WorkflowPage.vue'))],

@@ -7,7 +7,7 @@ import { shortBuiltinPackageName } from '../server/builtin-sources'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, query, signOut } from './api'
 import type { AuthStatus, Page } from './api'
 import SettingsTabs from './SettingsTabs.vue'
-import SetupAdmin from './plugin-pages/SetupAdmin.vue'
+import AdminRegistration from './plugin-pages/AdminRegistration.vue'
 import ConsoleLanguage from './ConsoleLanguage.vue'
 import { consoleLocale, loadDesktopLocale, tr, trf } from './locale'
 import { desktop } from './desktop'
@@ -21,14 +21,12 @@ import { applyTheme, isAppearanceSnapshot, resolveTheme, themeAsset, wallpaperLa
 
 const PluginManager = defineAsyncComponent(() => import('./PluginManager.vue'))
 const PluginClientPage = defineAsyncComponent(() => import('./PluginClientPage.vue'))
-const SetupWizard = pluginViews.get('builtin:setup')
 const pages = ref<Page[]>([])
 const principal = shallowRef<AuthStatus['principal']>()
 const registration = ref<AuthStatus['registration']>()
 const guestAvailable = ref(false)
 const guest = computed(() => principal.value?.role === 'user' && !principal.value.userId)
 const delegated = computed(() => principal.value?.role === 'user')
-const setupPage = computed(() => delegated.value ? undefined : pages.value.find(page => page.id === 'setup' && page.view === 'builtin:setup'))
 const currentPage = ref<Page>()
 const pageView = computed(() => currentPage.value?.view ? pluginViews.get(currentPage.value.view) : undefined)
 const parentRoute = ref<Page>()
@@ -121,7 +119,7 @@ const systemColor = window.matchMedia('(prefers-color-scheme: dark)')
 const systemDark = ref(systemColor.matches)
 const appearanceScreen = computed(() => {
   if (needsLogin.value) return false
-  return !!setupPage.value || (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
+  return (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
     location.value.pathname === '/settings/appearance' ||
     (location.value.pathname === '/plugins' && shortBuiltinPackageName(selectedPlugin.value ?? '') === 'appearance')
 })
@@ -377,17 +375,6 @@ async function loadPages(navigation = false) {
     if (appearanceVersion === appearanceWriteVersion) updateAppearance(isAppearanceSnapshot(snapshot) ? snapshot : undefined)
     shellError.value = ''
     serviceAvailable.value = true
-    const wizard = setupPage.value
-    if (wizard) {
-      const path = pageHref(wizard)
-      if (`${location.value.pathname}${location.value.search}${location.value.hash}` !== path) replaceLocation(path)
-      currentPage.value = wizard
-      parentRoute.value = undefined
-      notFound.value = false
-      refreshVersion.value++
-      return
-    }
-    if (!delegated.value && location.value.pathname === '/setup') replaceLocation('/')
     const home = homePage.value && pageHref(homePage.value)
     const delegatedHome = delegated.value && home ? home : undefined
     const legacy = legacyPage(location.value, loaded)
@@ -442,12 +429,6 @@ async function loadPages(navigation = false) {
       if (navigation && currentPage.value) void nextTick(() => pageTitle.value?.focus({ preventScroll: true }))
     }
   }
-}
-
-function finishSetup() {
-  themePreview.value = undefined
-  replaceLocation('/')
-  void loadPages(true)
 }
 
 function refreshSoon() {
@@ -771,7 +752,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
 </script>
 
 <template>
-  <SetupAdmin v-if="registration" :registration="registration" @registered="registered" />
+  <AdminRegistration v-if="registration" :registration="registration" @registered="registered" />
   <div v-else-if="needsLogin" class="auth-shell">
     <div class="auth-panel">
       <div class="brand auth-brand">
@@ -813,9 +794,6 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
       <el-button type="primary" @click="initialize">重新连接</el-button>
     </div>
   </div>
-
-  <component :is="SetupWizard" v-else-if="setupPage" :refresh="refreshVersion" :appearance="appearance"
-    :rail-collapsed="railCollapsed" @theme-preview="previewTheme" @layout="setRailCollapsed" @finished="finishSetup" />
 
   <div v-else class="app-shell" :class="{ 'app-rail-collapsed': railCollapsed }" @click="followLink">
     <button v-if="mobileNav" class="nav-scrim" type="button" aria-label="关闭导航" @click="mobileNav = false" />
