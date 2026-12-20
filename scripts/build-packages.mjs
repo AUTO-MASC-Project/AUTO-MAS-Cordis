@@ -136,7 +136,9 @@ async function buildPlugin(id, source) {
   return { id, name: metadata.name, version: metadata.version, directory }
 }
 
-execFileSync(process.execPath, [join(root, 'packages', 'plugin-sdk', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+// Match the standalone SDK workflow. Vite includes cwd-relative source paths in chunk hashes.
+const sdkRoot = join(root, 'packages', 'plugin-sdk')
+execFileSync(process.execPath, ['build.mjs'], { cwd: sdkRoot, stdio: 'inherit' })
 await build({ root })
 const manifests = await readdir(join(root, 'packages', 'plugins'), { withFileTypes: true })
 const workspaceIds = []
@@ -176,7 +178,7 @@ if (process.argv.includes('--local-plugins-only')) {
       throw new Error('Missing or incompatible Runtime dependency: ' + name)
     }
   }
-  const sdk = await readJson(join(root, 'packages', 'plugin-sdk', 'package.json'))
+  const sdk = await readJson(join(sdkRoot, 'package.json'))
   if (!semver.satisfies(sdk.version, runtime.dependencies[sdk.name])) throw new Error('Incompatible SDK dependency')
   await clearOutput(join(runtimeDir, 'dist'))
   await copyGraph([join(sourceRoot, 'main.ts'), join(sourceRoot, 'environment-install.ts')], join(runtimeDir, 'dist', 'server'))
