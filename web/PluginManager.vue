@@ -742,8 +742,6 @@ onUnmounted(() => {
                 <span class="plugin-state" :data-tone="statusTone(detail)"><i aria-hidden="true" />{{ statusLabel(detail) }}</span>
                 <span v-if="detail.required" class="plugin-required">必需插件</span>
                 <span v-if="detail.version">v{{ detail.version }}</span>
-                <span v-if="detail.pendingVersion">{{ detail.pendingApply === 'idle-switch' ? '任务结束后切换到'
-                  : detail.pendingApply === 'auto-restart' ? '空闲时自动重启并切换到' : '重启后' }} v{{ detail.pendingVersion }}</span>
               </div>
             </div>
           </div>

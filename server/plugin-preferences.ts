@@ -11,7 +11,7 @@ export type StoredPluginProfile = { id: string; name: string; secret?: Encrypted
 export type StoredPluginProfiles = { id: string; active: string; items: StoredPluginProfile[] }
 export type ExternalPluginVersion = { name: string; source: string }
 /** A plugin registered from a local module, the workspace or the market. */
-export type ExternalPlugin = ExternalPluginVersion & { id: string; enabled: boolean; pending?: ExternalPluginVersion; previous?: ExternalPluginVersion }
+export type ExternalPlugin = ExternalPluginVersion & { id: string; enabled: boolean }
 
 declare module './database.ts' {
   interface MasTables {

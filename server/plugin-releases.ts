@@ -40,13 +40,3 @@ export function packagedRoots(id: string, resolveInstalled: boolean) {
   }
   return [...roots].filter(root => existsSync(root))
 }
-
-// Follow Node's lookup order, including both npm hoisting and nested dependencies.
-// Some packages forbid require('.../package.json') through their exports map.
-export function hostDependencyVersion(name: string): string | undefined {
-  if (!/^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/u.test(name)) return
-  for (const base of createRequire(import.meta.url).resolve.paths(name) ?? []) {
-    const file = join(base, name, 'package.json')
-    if (existsSync(file)) return json(file).version
-  }
-}

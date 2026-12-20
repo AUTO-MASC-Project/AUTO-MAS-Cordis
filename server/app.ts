@@ -12,7 +12,7 @@ import { Loader } from '@cordisjs/loader'
 import { WebSocket, WebSocketServer } from 'ws'
 import appRelease from '../package.json' with { type: 'json' }
 import { createBuiltinLoader } from './builtin-loader.ts'
-import { checkRuntimePeer, runtimeVersion, unmetRequirements } from './plugin-compatibility.ts'
+import { checkRuntimePeer, runtimeVersion } from './plugin-compatibility.ts'
 import { builtinPackageName, builtinPluginGroup, builtinPluginId, pluginPackagePrefix } from './builtin-sources.ts'
 import type { DesktopHost } from './desktop-host.ts'
 import type { Feature } from './features.ts'
@@ -41,7 +41,6 @@ import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPref
   savePluginProfiles, type ExternalPlugin, type ExternalPluginVersion } from './plugin-preferences.ts'
 import { runtimeName } from './environment-install.ts'
 import { activeProject, environmentManager } from './runtime-releases.ts'
-import { hostDependencyVersion } from './plugin-releases.ts'
 
 const api = '/api/ui/v1'
 const mime: Record<string, string> = {
@@ -530,23 +529,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         if (!canRestart(actor)) throw new Error('当前账号或宿主不允许重启 Runtime')
         return requestRuntimeRestart()
       },
-      /** Restarts once no task or plugin operation is running. False when this host cannot restart itself. */
-      restartWhenIdle() {
-        if (!options.restartRuntime) return false
-        scheduleSwitches()
-        return true
-      },
     })
   } })
   const pluginManager = {
-    /** What a package version still needs from this host, checked before downloading it. */
-    compatibility(manifest: unknown) {
-      return unmetRequirements(manifest && typeof manifest === 'object' ? manifest as Record<string, any> : {}, hostDependencyVersion)
-    },
-    /** The running Runtime, and whether it can update itself from npm. */
-    runtime() {
-      return { version: runtimeVersion(), onlineUpdates: !!process.env.MAS_ENVIRONMENT_ROOT && !!options.restartRuntime }
-    },
     environment: updates.environment,
     previewEnvironment: updates.previewEnvironment,
     applyEnvironment: updates.applyEnvironment,
