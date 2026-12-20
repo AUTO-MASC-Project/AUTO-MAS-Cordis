@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { officialPluginIds, externalPluginRepositories, defaultPluginIds } from '../server/builtin-sources.ts'
+import { officialPluginIds, externalPluginRepositories } from '../server/builtin-sources.ts'
 import { archiveFilename, readBuiltArchive } from './external-plugin-archives.mjs'
 import { npmPackageArchive, sameArchiveContents } from './npm-package-archive.mjs'
 
@@ -53,7 +52,6 @@ async function pack(path, pkg, expected, entries) {
 }
 
 await mkdir(output, { recursive: true })
-const versions = new Map()
 for (const id of officialPluginIds) {
   const expected = buildLock.get(id)
   if (!expected) throw new Error(`Build lock is missing ${id}; rebuild the packages`)
@@ -63,7 +61,6 @@ for (const id of officialPluginIds) {
     const path = join(root, 'packages', 'plugins', id)
     await pack(path, await readManifest(path), expected)
   }
-  versions.set(expected.name, expected.version)
 }
 if (mismatches.length) throw new Error(`Archive contents differ from the release lock. Bump changed published versions and rebuild:\n${mismatches.join('\n')}`)
 
@@ -71,25 +68,6 @@ const runtime = await readManifest(runtimeRoot)
 const sdkDirectory = join(root, 'packages', 'plugin-sdk')
 const sdk = await readManifest(sdkDirectory)
 await pack(sdkDirectory, sdk, undefined, ['package.json', 'dist', 'LICENSE'])
-versions.set(sdk.name, sdk.version)
-for (const id of officialPluginIds) {
-  const release = buildLock.get(id)
-  if (defaultPluginIds.has(id)) runtime.dependencies[release.name] = release.version
-}
-for (const [name, version] of Object.entries(runtime.dependencies)) {
-  if (!version.startsWith('workspace:')) continue
-  if (!versions.has(name)) throw new Error(`Runtime references an unbuilt workspace: ${name}`)
-  runtime.dependencies[name] = versions.get(name)
-}
-const tempRoot = await realpath(tmpdir())
-const stage = await realpath(await mkdtemp(join(tempRoot, 'masc-npm-runtime-')))
-if (dirname(stage) !== tempRoot) throw new Error(`Unexpected runtime staging directory: ${stage}`)
-try {
-  await writeFile(join(stage, 'package.json'), `${JSON.stringify(runtime, null, 2)}\n`)
-  await cp(join(runtimeRoot, 'dist'), join(stage, 'dist'), { recursive: true })
-  await pack(stage, runtime, undefined, ['package.json', 'dist'])
-} finally {
-  await rm(stage, { recursive: true, force: true })
-}
+await pack(runtimeRoot, runtime, undefined, ['package.json', 'dist'])
 await writeFile(join(output, 'index.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 console.log(`Packed ${manifest.length} npm release archives in ${output}`)

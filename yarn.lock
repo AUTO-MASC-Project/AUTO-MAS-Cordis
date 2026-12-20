@@ -5,7 +5,7 @@ __metadata:
   version: 9
   cacheKey: 10c0
 
-"@auto-mas/auto-mas-plugin-adapter-general@workspace:*, @auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general":
+"@auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general"
   peerDependencies:
@@ -18,7 +18,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-auth@workspace:*, @auto-mas/auto-mas-plugin-auth@workspace:packages/plugins/auth":
+"@auto-mas/auto-mas-plugin-auth@workspace:packages/plugins/auth":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-auth@workspace:packages/plugins/auth"
   dependencies:
@@ -33,7 +33,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-data-management@workspace:*, @auto-mas/auto-mas-plugin-data-management@workspace:packages/plugins/data-management":
+"@auto-mas/auto-mas-plugin-data-management@workspace:packages/plugins/data-management":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-data-management@workspace:packages/plugins/data-management"
   dependencies:
@@ -61,7 +61,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-environment@workspace:*, @auto-mas/auto-mas-plugin-environment@workspace:packages/plugins/environment":
+"@auto-mas/auto-mas-plugin-environment@workspace:packages/plugins/environment":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-environment@workspace:packages/plugins/environment"
   dependencies:
@@ -77,7 +77,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-execution@workspace:*, @auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution":
+"@auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution"
   peerDependencies:
@@ -90,7 +90,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-history@workspace:*, @auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history":
+"@auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history"
   peerDependencies:
@@ -103,7 +103,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-hmr@workspace:*, @auto-mas/auto-mas-plugin-hmr@workspace:packages/plugins/hmr":
+"@auto-mas/auto-mas-plugin-hmr@workspace:packages/plugins/hmr":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-hmr@workspace:packages/plugins/hmr"
   dependencies:
@@ -120,7 +120,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-hosting@workspace:*, @auto-mas/auto-mas-plugin-hosting@workspace:packages/plugins/hosting":
+"@auto-mas/auto-mas-plugin-hosting@workspace:packages/plugins/hosting":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-hosting@workspace:packages/plugins/hosting"
   peerDependencies:
@@ -133,7 +133,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-mirrorchyan@workspace:*, @auto-mas/auto-mas-plugin-mirrorchyan@workspace:packages/plugins/mirrorchyan":
+"@auto-mas/auto-mas-plugin-mirrorchyan@workspace:packages/plugins/mirrorchyan":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-mirrorchyan@workspace:packages/plugins/mirrorchyan"
   peerDependencies:
@@ -146,7 +146,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-notification-center@workspace:*, @auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center":
+"@auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center"
   peerDependencies:
@@ -159,7 +159,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-plans@workspace:*, @auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans":
+"@auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans"
   peerDependencies:
@@ -172,7 +172,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-plugins@workspace:*, @auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins":
+"@auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins"
   peerDependencies:
@@ -185,7 +185,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-scheduler@workspace:*, @auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler":
+"@auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler"
   peerDependencies:
@@ -198,7 +198,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-scripts@workspace:*, @auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts":
+"@auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts"
   peerDependencies:
@@ -211,7 +211,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-storage@workspace:*, @auto-mas/auto-mas-plugin-storage@workspace:packages/plugins/storage":
+"@auto-mas/auto-mas-plugin-storage@workspace:packages/plugins/storage":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-storage@workspace:packages/plugins/storage"
   peerDependencies:
@@ -224,7 +224,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-updates@workspace:*, @auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates":
+"@auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates"
   peerDependencies:
@@ -237,7 +237,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/auto-mas-plugin-webui@workspace:*, @auto-mas/auto-mas-plugin-webui@workspace:packages/plugins/webui":
+"@auto-mas/auto-mas-plugin-webui@workspace:packages/plugins/webui":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-webui@workspace:packages/plugins/webui"
   dependencies:
@@ -254,7 +254,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-mas/plugin-sdk@workspace:*, @auto-mas/plugin-sdk@workspace:packages/plugin-sdk":
+"@auto-mas/plugin-sdk@workspace:packages/plugin-sdk":
   version: 0.0.0-use.local
   resolution: "@auto-mas/plugin-sdk@workspace:packages/plugin-sdk"
   dependencies:
@@ -276,43 +276,6 @@ __metadata:
       optional: true
     vue:
       optional: true
-  languageName: unknown
-  linkType: soft
-
-"@auto-mas/runtime@workspace:packages/runtime":
-  version: 0.0.0-use.local
-  resolution: "@auto-mas/runtime@workspace:packages/runtime"
-  dependencies:
-    "@auto-mas/auto-mas-plugin-adapter-general": "workspace:*"
-    "@auto-mas/auto-mas-plugin-auth": "workspace:*"
-    "@auto-mas/auto-mas-plugin-data-management": "workspace:*"
-    "@auto-mas/auto-mas-plugin-environment": "workspace:*"
-    "@auto-mas/auto-mas-plugin-execution": "workspace:*"
-    "@auto-mas/auto-mas-plugin-history": "workspace:*"
-    "@auto-mas/auto-mas-plugin-hmr": "workspace:*"
-    "@auto-mas/auto-mas-plugin-hosting": "workspace:*"
-    "@auto-mas/auto-mas-plugin-mirrorchyan": "workspace:*"
-    "@auto-mas/auto-mas-plugin-notification-center": "workspace:*"
-    "@auto-mas/auto-mas-plugin-plans": "workspace:*"
-    "@auto-mas/auto-mas-plugin-plugins": "workspace:*"
-    "@auto-mas/auto-mas-plugin-scheduler": "workspace:*"
-    "@auto-mas/auto-mas-plugin-scripts": "workspace:*"
-    "@auto-mas/auto-mas-plugin-storage": "workspace:*"
-    "@auto-mas/auto-mas-plugin-updates": "workspace:*"
-    "@auto-mas/auto-mas-plugin-webui": "workspace:*"
-    "@auto-mas/plugin-sdk": "workspace:*"
-    "@cordisjs/hmr": "npm:2.0.0-rc.0"
-    "@cordisjs/loader": "npm:1.0.0-rc.10"
-    "@cordisjs/logger-console": "npm:1.0.1"
-    cordis: "npm:4.0.0-rc.13"
-    jsonc-parser: "npm:3.3.1"
-    schemastery: "npm:3.18.0"
-    semver: "npm:7.8.6"
-    ws: "npm:8.23.0"
-    yaml: "npm:2.8.2"
-  bin:
-    auto-mas: ./dist/server/main.js
-    auto-masc: ./dist/server/main.js
   languageName: unknown
   linkType: soft
 
