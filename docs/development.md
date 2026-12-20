@@ -542,6 +542,10 @@ export default {
 
 Desktop 初次启动引导用户从 npm 选择 Runtime 和可选专项。独立命令行部署可用发行版 `auto-masc --init-environment` 创建相同的受管项目，参数后可跟选装插件包名。普通源码调试实例不执行受管环境安装。
 
+也可从源码仓执行 `corepack yarn plugin:version maa latest` 预检。第一个参数支持官方插件 ID、完整 npm 包名或 `@auto-mas/runtime`。使用管理员令牌 `MAS_TOKEN` 和相同的 `--url <WebUI 地址>` 访问目标实例。核对变更与警告后运行 `corepack yarn plugin:version --apply <预检 ID>`。新的预检会使旧计划失效。
+
+`corepack yarn plugin:version --rollback --confirm` 请求切换到上一整套程序，数据库和用户配置不会回滚。该命令无法单独回退一个插件。需要特定版本时可用 `corepack yarn plugin:version maa 0.4.0` 重新预检。
+
 当前环境位于 `MAS_DATA_DIR/environment/releases/<ID>`，启动记录位于 `environment/state.json`。插件市场预检目标 Runtime 及选装插件的对等依赖，已锁定而不兼容的版本需要先处理。npm 在独立候选目录生成锁文件，确认后按锁文件安装，检查共享库并等待重启。应用更新页面只管理桌面发行版。
 
 启动器在候选失败时保留旧环境。切回上一套程序不会撤销配置和数据库迁移。跨版本升级前备份数据目录及外部数据库，恢复时核对数据版本。
