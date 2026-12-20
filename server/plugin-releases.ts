@@ -3,9 +3,10 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkRuntimePeer } from './plugin-compatibility.ts'
-import { builtinPackageName, builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
-import { exactVersion } from './market.ts'
-export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[]; key?: string; restartRequired?: boolean }
+import { builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
+import semver from 'semver'
+
+export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[] }
 
 function json(path: string): Record<string, any> { return JSON.parse(readFileSync(path, 'utf8')) }
 
@@ -14,7 +15,7 @@ export function describeRelease(root: string, id: string, entry = join(root, 'di
   checkRuntimePeer(metadata)
   const manifest = metadata.autoMas ?? metadata.autoMasc
   if (typeof metadata.name !== 'string' || builtinPluginId(metadata.name) !== id || manifest?.id !== id || manifest?.abi !== 1 ||
-      !exactVersion(metadata.version)) {
+      typeof metadata.version !== 'string' || semver.valid(metadata.version) !== metadata.version) {
     throw new Error('该插件包与当前运行时的 ABI 或插件名称不匹配')
   }
   if (!lstatSync(entry).isFile()) throw new Error('插件包缺少可执行入口')
@@ -22,7 +23,7 @@ export function describeRelease(root: string, id: string, entry = join(root, 'di
   if (!Array.isArray(views) || views.some(view => typeof view !== 'string' || !/^[\w-]+$/u.test(view))) throw new Error('插件包页面声明无效')
   if (views.length && !lstatSync(join(root, 'dist', 'client', 'index.js')).isFile()) throw new Error('插件包缺少页面入口')
   if (id === 'webui' && !lstatSync(join(root, 'dist', 'web', 'index.html')).isFile()) throw new Error('WebUI 包缺少浏览器资源')
-  return { id, name: metadata.name, version: metadata.version, root, entry, views, restartRequired: metadata.mas?.restartRequired === true }
+  return { id, name: metadata.name, version: metadata.version, root, entry, views }
 }
 
 // Only source checkouts have a development cache. Production uses npm resolution.
