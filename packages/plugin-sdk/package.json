@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/plugin-sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Public server contracts and WebUI components for AUTO-MASC plugins",
   "license": "AGPL-3.0-only",
   "type": "module",
