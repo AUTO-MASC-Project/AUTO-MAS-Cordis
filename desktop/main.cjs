@@ -21,8 +21,6 @@ let quitting = false
 let stoppingBackend = false
 const appName = 'AUTO-MASC'
 let dataDir
-const setupResultFlag = '--show-setup-result'
-let firstWindowPath = process.argv.includes(setupResultFlag) ? '/setup' : '/'
 const loginOptions = process.platform === 'win32' ? { path: process.execPath, args: [] } : {}
 const capabilities = createDesktopCapabilities({
   platform: process.platform, packaged: app.isPackaged,
@@ -201,8 +199,7 @@ function showWindow() {
     mainWindow.hide()
   })
   mainWindow.on('closed', () => { if (window === mainWindow) window = undefined })
-  const initialPage = new URL(firstWindowPath, origin).href
-  firstWindowPath = '/'
+  const initialPage = new URL('/', origin).href
   mainWindow.loadURL(initialPage).then(() => {
     if (!quitting && !mainWindow.isDestroyed()) mainWindow.show()
   }).catch(() => {
@@ -282,21 +279,6 @@ function registerNativeActions() {
     if (!tray || tray.isDestroyed()) return false
     owner.hide()
     return true
-  })
-  nativeAction('restart', async owner => {
-    if (!backend?.connected || !origin || !token || quitting) return false
-    try {
-      const [sessionCookie] = await owner.webContents.session.cookies.get({ url: origin, name: 'mas_session' })
-      const response = await fetch(new URL('/api/ui/v1/actions', origin), {
-        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-MAS-Desktop': '1', 'content-type': 'application/json',
-          ...(sessionCookie && { Cookie: `${sessionCookie.name}=${sessionCookie.value}` }) },
-        body: JSON.stringify({ id: 'setup.restart' }), redirect: 'error', signal: AbortSignal.timeout(4000),
-      })
-      if (!response.ok || (await response.json()).data !== true || quitting) return false
-      app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== setupResultFlag), setupResultFlag] })
-      setImmediate(() => app.quit())
-      return true
-    } catch { return false }
   })
 }
 

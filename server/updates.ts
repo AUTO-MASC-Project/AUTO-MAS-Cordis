@@ -107,10 +107,11 @@ export async function stageAsset(directory: string, asset: Asset, load = fetch, 
   } finally { await rm(staging, { recursive: true, force: true }) }
 }
 
-export function createUpdatesFeature(dataDir: string, installed: string): Feature {
-  return { id: 'updates', name: '应用更新', description: '检查 AUTO-MASC 发布清单并验证平台安装包', component: {
+export function createUpdatesFeature(dataDir: string, installed?: string): Feature {
+  return { id: 'updates', name: '桌面端更新', description: '检查 AUTO-MASC 发布清单并验证平台安装包', component: {
     inject: ['mas.ui', 'mas.database'],
     apply(ctx) {
+      if (!installed) return
       const ui = ctx.get('mas.ui') as UiRegistry
       const database = ctx.get('mas.database') as MasDatabase
       const lifetime = new AbortController()
