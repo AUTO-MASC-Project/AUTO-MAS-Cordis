@@ -47,8 +47,5 @@
     "@auto-mas/runtime": {
       "optional": true
     }
-  },
-  "dependencies": {
-    "jsonc-parser": "3.3.1"
   }
 }

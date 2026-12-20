@@ -8,8 +8,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-adapter-general@workspace:*, @auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -23,6 +21,8 @@ __metadata:
 "@auto-mas/auto-mas-plugin-auth@workspace:*, @auto-mas/auto-mas-plugin-auth@workspace:packages/plugins/auth":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-auth@workspace:packages/plugins/auth"
+  dependencies:
+    yaml: "npm:2.8.2"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -37,7 +37,6 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-data-management@workspace:packages/plugins/data-management"
   dependencies:
-    jsonc-parser: "npm:3.3.1"
     yaml: "npm:2.8.2"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
@@ -66,7 +65,6 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-environment@workspace:packages/plugins/environment"
   dependencies:
-    jsonc-parser: "npm:3.3.1"
     tar: "npm:7.5.23"
     unzipper: "npm:0.12.5"
   peerDependencies:
@@ -82,8 +80,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-execution@workspace:*, @auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -97,8 +93,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-history@workspace:*, @auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -114,7 +108,6 @@ __metadata:
   resolution: "@auto-mas/auto-mas-plugin-hmr@workspace:packages/plugins/hmr"
   dependencies:
     "@cordisjs/hmr": "npm:2.0.0-rc.0"
-    "@cordisjs/loader": "npm:1.0.0-rc.10"
     "@cordisjs/logger-console": "npm:1.0.1"
     cordis: "npm:4.0.0-rc.13"
   peerDependencies:
@@ -130,8 +123,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-hosting@workspace:*, @auto-mas/auto-mas-plugin-hosting@workspace:packages/plugins/hosting":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-hosting@workspace:packages/plugins/hosting"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -145,8 +136,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-mirrorchyan@workspace:*, @auto-mas/auto-mas-plugin-mirrorchyan@workspace:packages/plugins/mirrorchyan":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-mirrorchyan@workspace:packages/plugins/mirrorchyan"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -160,8 +149,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-notification-center@workspace:*, @auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -175,8 +162,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-plans@workspace:*, @auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -190,8 +175,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-plugins@workspace:*, @auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -205,8 +188,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-scheduler@workspace:*, @auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -220,8 +201,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-scripts@workspace:*, @auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -248,10 +227,6 @@ __metadata:
 "@auto-mas/auto-mas-plugin-updates@workspace:*, @auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates"
-  dependencies:
-    jsonc-parser: "npm:3.3.1"
-    semver: "npm:7.8.6"
-    tar: "npm:7.5.23"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
     cordis: 4.0.0-rc.13
@@ -268,7 +243,6 @@ __metadata:
   dependencies:
     "@cordisjs/logger-console": "npm:1.0.1"
     cordis: "npm:4.0.0-rc.13"
-    jsonc-parser: "npm:3.3.1"
     yaml: "npm:2.8.2"
   peerDependencies:
     "@auto-mas/runtime": ^0.13.0
@@ -285,6 +259,7 @@ __metadata:
   resolution: "@auto-mas/plugin-sdk@workspace:packages/plugin-sdk"
   dependencies:
     tar: "npm:7.5.23"
+    unzipper: "npm:0.12.5"
   peerDependencies:
     "@element-plus/icons-vue": ~2.3.2
     cordis: 4.0.0-rc.13
@@ -334,7 +309,6 @@ __metadata:
     schemastery: "npm:3.18.0"
     semver: "npm:7.8.6"
     tar: "npm:7.5.23"
-    unzipper: "npm:0.12.5"
     ws: "npm:8.23.0"
     yaml: "npm:2.8.2"
   bin:

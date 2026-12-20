@@ -44,5 +44,8 @@
     "@auto-mas/runtime": {
       "optional": true
     }
+  },
+  "dependencies": {
+    "yaml": "2.8.2"
   }
 }

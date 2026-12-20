@@ -27,8 +27,8 @@
     "hidden": false,
     "category": "core",
     "description": {
-      "zh": "检查 Cordis 运行时和桌面发行版的更新",
-      "en": "Check for Cordis runtime and desktop release updates"
+      "zh": "检查并下载桌面发行版的更新",
+      "en": "Check and download desktop releases"
     }
   },
   "autoMas": {
@@ -44,10 +44,5 @@
     "@auto-mas/runtime": {
       "optional": true
     }
-  },
-  "dependencies": {
-    "jsonc-parser": "3.3.1",
-    "semver": "7.8.6",
-    "tar": "7.5.23"
   }
 }

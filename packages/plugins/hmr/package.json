@@ -47,7 +47,6 @@
   },
   "dependencies": {
     "@cordisjs/hmr": "2.0.0-rc.0",
-    "@cordisjs/loader": "1.0.0-rc.10",
     "@cordisjs/logger-console": "1.0.1"
   },
   "devDependencies": {

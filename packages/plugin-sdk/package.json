@@ -161,7 +161,8 @@
     "access": "public"
   },
   "dependencies": {
-    "tar": "7.5.23"
+    "tar": "7.5.23",
+    "unzipper": "0.12.5"
   },
   "peerDependenciesMeta": {
     "@element-plus/icons-vue": {

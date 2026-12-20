@@ -47,7 +47,6 @@
   },
   "dependencies": {
     "@cordisjs/logger-console": "1.0.1",
-    "jsonc-parser": "3.3.1",
     "yaml": "2.8.2"
   },
   "devDependencies": {
