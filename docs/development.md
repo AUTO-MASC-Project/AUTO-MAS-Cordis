@@ -47,7 +47,7 @@ Runtime 通过 npm 依赖安装 Web 控制台、插件市场、托管与调度�
 | [Community](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Community) | community |
 | [MCP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-MCP) | mcp |
 
-普通构建按 `scripts/external-plugin-lock.json` 获取已发布归档并校验 SHA-512。`pack:plugins` 将 59 个插件、SDK 和 Runtime 放到 `release/npm`。每个包的版本和摘要见该目录的 `index.json`。离线构建时把 `MAS_PLUGIN_ARCHIVES` 指向已下载的归档目录。联调已有的候选归档时，把 `MAS_PLUGIN_CANDIDATES` 指向包含全部 41 个归档和候选 `index.json` 的目录，再运行同一组构建命令。
+普通构建只打包本仓 18 个插件、SDK 和 Runtime，共 20 个包。Runtime 的发行清单位于 `packages/runtime/package.json`，直接声明 npm 依赖和兼容范围。npm 在安装时解析依赖。本地构建产物和本次归档的摘要写入 `release/npm/` 与其中的 `index.json`。联调已有的外仓候选时，将 `MAS_PLUGIN_CANDIDATES` 指向包含全部 41 个归档与候选 `index.json` 的目录。
 
 **从独立仓联合构建** 适用于新宿主接口还没有配套的公开版本时。将全部 41 个独立仓放在 `external/plugin-<ID>/`，逐仓安装依赖并构建，再从主仓执行下列命令。构建读取各仓现有的 `dist`，请在插件修改后先重新构建该插件。
 
@@ -56,7 +56,7 @@ corepack yarn build:packages --from-workspaces
 corepack yarn pack:plugins
 ```
 
-只准备源码调试缓存可用 `corepack yarn prepare:plugins --from-workspaces`。主仓 `dist/release/plugin-lock.json` 用于核对构建归档，用户安装的版本由各自的 `package-lock.json` 记录。独立仓构建用的本地 SDK 开发版本可以和发行 peer 不同，候选验收须使用实际目标 SDK 和 Runtime。先在隔离的 npm 项目中用 `--strict-peer-deps` 安装候选，核对共享库、入口导入和服务状态。请勿把本地构建的摘要直接当作正式发行锁。
+只准备源码调试缓存可用 `corepack yarn prepare:plugins --from-workspaces`。联合构建额外打包 41 个独立插件，共 61 个包。用户的实际依赖树由各自的 `package-lock.json` 记录。独立仓构建用的本地 SDK 开发版本可以和发行 peer 不同，候选验收须使用实际目标 SDK 和 Runtime。先在隔离的 npm 项目中用 `--strict-peer-deps` 安装候选，核对共享库、入口导入和服务状态。本地归档摘要只用于核对该次构建的产物。
 
 在插件仓根目录运行 `corepack yarn install --immutable` 和 `corepack yarn build`。宿主按清单的开发入口加载后端源码，包含前端的插件需要重新构建浏览器资源。在宿主检出目录的 `.mas-data/official-plugin-workspaces.json` 中登记要联调的插件 ID 和仓根绝对路径，例如：
 
@@ -68,13 +68,13 @@ corepack yarn pack:plugins
 
 在宿主运行 `corepack yarn dev`，打开「插件配置 → 加载插件」，搜索「本地源码」或插件名。源码沿用原插件 ID、配置表单和服务。首次使用 SMTP 时，在插件详情保存服务器、加密方式和邮箱，再从加载对话框启用。修改映射后重启宿主。源码覆盖默认使用 `~/.cordis-mas-official-dev` 作为数据目录，可以用 `MAS_DATA_DIR` 指定其他目录。
 
-`MAS_OFFICIAL_PLUGIN_WORKSPACES` 的 JSON 映射优先于本地文件，也支持旧功能仓根目录。普通第三方插件仍可直接放入 `external/`，经信任确认后加载。与当前宿主兼容的外仓版本已发布并同步发行锁后，可直接使用已发布归档。
+`MAS_OFFICIAL_PLUGIN_WORKSPACES` 的 JSON 映射优先于本地文件，也支持旧功能仓根目录。普通第三方插件仍可直接放入 `external/`，经信任确认后加载。公开版本已兼容当前宿主时，`prepare:plugins` 可通过 npm pack 获取开发缓存所需的归档。
 
-独立发布时先发布 SDK，再发布变更的插件。保留候选目录并运行 `corepack yarn prepare:plugins --promote`，脚本会从公共 npm 复核已发布的归档。随后运行 `corepack yarn install` 更新锁并用 `corepack yarn install --immutable` 复验，最后发布 Runtime。Desktop 仅在桌面环境或启动协议发生变化时单独发版。
+独立发布时先发布 SDK，再发布变更的插件。Runtime 发布前须在隔离项目中使用 npm 严格验证正式依赖可解析，并复核版本和归档摘要。Desktop 仅在桌面环境或启动协议发生变化时单独发版。
 
 ### npm 可信发布
 
-所有包经 GitHub Actions 的可信发布（Trusted Publishing）上传，不需要 npm 令牌和 2FA 验证码，并自动附带来源证明。本仓的 `.github/workflows/publish.yml` 构建全部归档，依次发布 SDK、本仓插件和 Runtime，npm 上已有的版本会跳过。已发布版本沿用 npm 上的原归档，因此不会误报摘要不一致。在 GitHub 的 Actions 页手动运行该工作流，或推送 `v*` 标签触发。外仓插件和脚手架生成的插件使用 `scripts/templates/publish.yml`，推送与 `package.json` 版本一致的 `v<版本>` 标签即可发布。
+所有包经 GitHub Actions 的可信发布（Trusted Publishing）上传，不需要 npm 令牌和 2FA 验证码，并自动附带来源证明。本仓的 `.github/workflows/publish.yml` 构建本仓归档，依次发布 SDK、本仓插件和 Runtime，npm 上已有的版本会跳过。已发布版本沿用 npm 上的原归档，因此不会误报摘要不一致。在 GitHub 的 Actions 页手动运行该工作流，或推送 `v*` 标签触发。外仓插件和脚手架生成的插件使用 `scripts/templates/publish.yml`，推送与 `package.json` 版本一致的 `v<版本>` 标签即可发布。
 
 每个包需要在 npm 上登记一次可信发布者，即它所在的 GitHub 仓库和 `publish.yml`。仓库地址取自包清单的 `repository`，必须与执行发布的仓库一致，否则 npm 拒绝上传。登录 npm 官方源后运行：
 
@@ -90,9 +90,9 @@ corepack yarn trust:npm external/plugin-maa external/plugin-home
 
 在受管环境中，管理员进入「插件市场 → 环境与依赖」，选择安装、更新或卸载。预检会显示 Runtime、插件、级联变更与冲突，确认后在新目录安装。托盘的预检操作不会应用变更。数据库继续按插件 ID 保存配置和启停状态。
 
-市场插件的 `search.endpoint` 默认从[官方插件中心目录](https://auto-mas-project.github.io/AUTO-MAS-Corids-Plugin-Center/index.json)读取名称、简介、关键词及版本历史。部署方可设置 `MASC_MARKET_DATA_CENTER_URL` 为数据中心文件的固定 `/download` 地址，宿主优先访问该地址，获取失败时回退到 Pages。可用 `MASC_MARKET_PAGES_URL` 指定演练目录。两个环境变量均接受 HTTPS 或本机回环 HTTP 地址。目录按来源缓存一分钟，网络不可用时可使用数据目录中最近成功的快照。
+市场插件的 `search.endpoint` 默认从[官方插件中心目录](https://auto-mas-project.github.io/AUTO-MAS-Corids-Plugin-Center/index.json)读取名称、简介、关键词及版本历史。部署方可设置 `MASC_MARKET_DATA_CENTER_URL` 为数据中心文件的固定 `/download` 地址，市场插件优先访问该地址，获取失败时回退到 Pages。可用 `MASC_MARKET_PAGES_URL` 指定演练目录。两个环境变量均接受 HTTPS 或本机回环 HTTP 地址。目录按来源缓存一分钟，网络不可用时可使用数据目录中最近成功的快照。
 
-在市场设置中填写自建 JSON 目录或 npm 搜索源，可将它设为唯一的搜索入口。旧格式目录只列出包名和版本时，宿主会从配置的 npm 下载源补齐隐藏标记、简介和分类。旧目录缺少历史版本或按包名查找目录未收录的包时，也会从该 npm 源查询版本。目录失效且没有快照时，普通插件卡片会提示读取失败，仍可输入精确版本。使用「按包名安装」可从 npm 查询可用版本。下载和安装始终使用精确版本，并按注册表的 SHA-512 摘要校验归档。
+在市场设置中填写自建 JSON 目录或 npm 搜索源，可将它设为唯一的搜索入口。旧格式目录只列出包名和版本时，市场会从配置的 npm 下载源补齐隐藏标记、简介和分类。旧目录缺少历史版本或按包名查找目录未收录的包时，也会从该 npm 源查询版本。目录失效且没有快照时，普通插件卡片会提示读取失败，仍可输入精确版本。使用「按包名安装」可从 npm 查询可用版本。市场的推荐更新使用 npm 源的 latest 标签。目录缓存只用于展示和发现，安装使用预检后生成的锁文件。
 
 升级旧部署前先备份数据目录与外部数据库，重新核对旧插件清单及所需的数据库驱动。旧版缓存目录中的归档不会覆盖新环境的 npm 依赖。
 
@@ -542,11 +542,11 @@ export default {
 
 Desktop 初次启动引导用户从 npm 选择 Runtime 和可选专项。独立命令行部署可用发行版 `auto-masc --init-environment` 创建相同的受管项目，参数后可跟选装插件包名。普通源码调试实例不执行受管环境安装。
 
-也可从源码仓执行 `corepack yarn plugin:version maa latest` 预检。第一个参数支持官方插件 ID、完整 npm 包名或 `@auto-mas/runtime`。使用管理员令牌 `MAS_TOKEN` 和相同的 `--url <WebUI 地址>` 访问目标实例。核对变更与警告后运行 `corepack yarn plugin:version --apply <预检 ID>`。新的预检会使旧计划失效。
+也可从源码仓执行 `corepack yarn plugin:version maa latest` 预检。第一个参数支持官方插件 ID、完整 npm 包名或 `@auto-mas/runtime`。使用管理员令牌 `MAS_TOKEN` 和相同的 `--url <WebUI 地址>` 访问目标实例。核对变更与警告后运行 `corepack yarn plugin:version --apply <预检 ID>`。新的可应用预检会替换旧计划，托盘的只读预检不会替换计划。
 
 `corepack yarn plugin:version --rollback --confirm` 请求切换到上一整套程序，数据库和用户配置不会回滚。该命令无法单独回退一个插件。需要特定版本时可用 `corepack yarn plugin:version maa 0.4.0` 重新预检。
 
-当前环境位于 `MAS_DATA_DIR/environment/releases/<ID>`，启动记录位于 `environment/state.json`。插件市场预检目标 Runtime 及选装插件的对等依赖，已锁定而不兼容的版本需要先处理。npm 在独立候选目录生成锁文件，确认后按锁文件安装，检查共享库并等待重启。应用更新页面只管理桌面发行版。
+当前环境位于 `MAS_DATA_DIR/environment/releases/<ID>`，启动记录位于 `environment/state.json`。插件市场预检目标 Runtime 及选装插件的对等依赖，已锁定而不兼容的版本需要先处理。Runtime 通过 `npm view` 核对启动协议与插件元数据。需要联动的未锁定插件会加入同一次 `npm install --package-lock-only --save-exact --strict-peer-deps`。若最新版本仍有冲突，需手动指定兼容版本再预检。确认后执行 `npm ci`，检查共享库并等待重启。应用更新页面只管理桌面发行版。
 
 启动器在候选失败时保留旧环境。切回上一套程序不会撤销配置和数据库迁移。跨版本升级前备份数据目录及外部数据库，恢复时核对数据版本。
 

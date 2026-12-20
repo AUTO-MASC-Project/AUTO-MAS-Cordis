@@ -26,9 +26,9 @@
 | `corepack yarn build`、`corepack yarn start` | 构建 `dist/web`，再从源码以常规模式启动，默认访问 `http://127.0.0.1:5141`。宿主启动代码和原生扩展修改后重启进程。 |
 | `corepack yarn test`、`corepack yarn typecheck` | 运行 Node 测试并检查 `tsconfig.server.json` 所列的服务端和浏览器测试 TypeScript。Vue 变更还需核对 Vite 构建和受影响的浏览器交互。 |
 | `corepack yarn playwright install chromium`、`corepack yarn test:browser` | 准备 Chromium 并运行浏览器测试。可用 `MAS_BROWSER_EXECUTABLE` 选择已有浏览器。 |
-| `corepack yarn build:packages`、`corepack yarn pack:plugins` | 构建 Runtime 和官方插件，在 `release/npm` 生成归档及校验索引。交付涉及包入口或发行资源时验证相应的归档。 |
+| `corepack yarn build:packages`、`corepack yarn pack:plugins` | 构建本仓插件、SDK 和 Runtime。需要联合外仓时给构建命令增加 `--from-workspaces`，并在 `release/npm` 生成归档及校验索引。交付涉及包入口或发行资源时验证相应的归档。 |
 
-启动方式默认共用 `~/.cordis-mas`。同一数据目录由一个后端独占，临时验收用独立 `MAS_DATA_DIR` 和 `MAS_PORT`。HMR 优先使用当前源码检出的内置插件。需要验证已安装发行版时使用 `MAS_DEV_USE_PLUGIN_RELEASES=1` 或对应的打包运行时，并记录所用版本。[开发文档](../../../../docs/development.md#启动) [启动脚本](../../../../scripts/dev.mjs) [包构建脚本](../../../../scripts/build-packages.mjs)
+启动方式默认共用 `~/.cordis-mas`。同一数据目录由一个后端独占，临时验收用独立 `MAS_DATA_DIR` 和 `MAS_PORT`。HMR 优先使用当前源码检出的内置插件。需要验证已安装发行版时使用独立数据目录中的受管 npm 环境，并记录所用版本。[开发文档](../../../../docs/development.md#启动) [启动脚本](../../../../scripts/dev.mjs) [包构建脚本](../../../../scripts/build-packages.mjs)
 
 ## Desktop 宿主
 
