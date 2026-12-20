@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { create } from 'tar'
 import semver from 'semver'
-import { checkRuntimePeer, hostDependencyRange } from './plugin-compatibility.ts'
+import { checkRuntimePeer, hostDependencyRange, PluginCompatibilityError } from './plugin-compatibility.ts'
 import { builtinPackageName, builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
 import { exactVersion, fetchPluginTarball, stagePluginArchive } from './market.ts'
 import { retainStorageDriverArchive } from './storage-driver-loader.ts'
@@ -21,6 +21,13 @@ export type PackageRelease = { id: string; name: string; version: string; root: 
 
 function json(path: string): Record<string, any> { return JSON.parse(readFileSync(path, 'utf8')) }
 
+// Older fallback archives can predate Runtime peer declarations and lack isolation.mode.
+const isolationMinimum = new Map([
+  ['maa', '0.3.0'], ['maafw', '0.3.0'], ['baah', '0.3.0'], ['bettergi', '0.3.0'],
+  ['zenless', '0.3.0'], ['okww', '0.3.0'], ['oknte', '0.3.0'], ['whimbox', '0.3.0'],
+  ['m9a', '0.3.0'], ['mss', '0.3.0'], ['hsr', '0.3.0'], ['maaend', '0.2.0'], ['src', '0.2.0'],
+])
+
 export function describeRelease(root: string, id: string, entry = join(root, 'dist', 'index.js')): PackageRelease {
   const metadata = json(join(root, 'package.json'))
   checkRuntimePeer(metadata)
@@ -28,6 +35,10 @@ export function describeRelease(root: string, id: string, entry = join(root, 'di
   if (typeof metadata.name !== 'string' || builtinPluginId(metadata.name) !== id || manifest?.id !== id || manifest?.abi !== 1 ||
       !exactVersion(metadata.version)) {
     throw new Error('该插件包与当前运行时的 ABI 或插件名称不匹配')
+  }
+  const minimum = isolationMinimum.get(id)
+  if (minimum && semver.lt(metadata.version, minimum)) {
+    throw new PluginCompatibilityError(`插件 ${id}@${metadata.version} 不支持配置隔离，请升级到 ${minimum} 或更高版本`)
   }
   if (!lstatSync(entry).isFile()) throw new Error('插件包缺少可执行入口')
   const views: string[] = manifest.views ?? []
