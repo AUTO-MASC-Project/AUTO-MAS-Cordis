@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import semver from 'semver'
 import { readStorageState, prepareStorageProfile, defaultStorageProfile } from './storage-config.ts'
@@ -14,7 +14,7 @@ export const launcherProtocol = 2
 export type Versions = Record<string, string>
 export type Manifest = {
   name: string; version: string; engines?: { node?: string }; dependencies?: Versions
-  peerDependencies?: Versions; autoMasRuntime?: { launcher?: number }
+  peerDependencies?: Versions; autoMasRuntime?: { launcher?: number; adapters?: { name: string; title: string }[] }
   autoMas?: { id?: string; abi?: number }; keywords?: string[]
 }
 
@@ -67,35 +67,29 @@ export function checkRuntime(manifest: Manifest) {
 
 export function compatible(plugin: Manifest, runtime: Manifest) {
   const peers = plugin.peerDependencies ?? {}
+  const sdk = runtime.dependencies?.['@auto-mas/plugin-sdk']
   return (!peers[runtimeName] || semver.satisfies(runtime.version, peers[runtimeName])) &&
-    (!peers['@auto-mas/plugin-sdk'] || semver.satisfies(runtime.dependencies?.['@auto-mas/plugin-sdk'] ?? '', peers['@auto-mas/plugin-sdk'])) &&
+    (!peers['@auto-mas/plugin-sdk'] || !!sdk && !!semver.validRange(sdk) && !!semver.validRange(peers['@auto-mas/plugin-sdk']) &&
+      semver.intersects(sdk, peers['@auto-mas/plugin-sdk'])) &&
     (!plugin.engines?.node || semver.satisfies(process.versions.node, plugin.engines.node)) &&
     (!plugin.autoMas || plugin.autoMas.abi === 1)
 }
 
-export async function resolvePlugin(registry: string, name: string, version: string, runtime: Manifest) {
-  assertPackage(name, version)
-  if (name === runtimeName) throw new Error('请单独选择 Runtime 版本')
-  const result = await fetch(new URL(name.replace('/', '%2f'), registry), { signal: AbortSignal.timeout(30_000) })
-  if (!result.ok) throw new Error(name + ' 版本查询失败 HTTP ' + result.status)
-  const data = await result.json() as { versions: Record<string, Manifest>; 'dist-tags': { latest?: string } }
-  const preferred = version === 'latest' ? data['dist-tags']?.latest : version
-  const match = (v: string) => {
-    const p = data.versions?.[v]
-    return p && p.name === name && p.version === v && semver.valid(v) &&
-      (builtinPluginId(name) ? p.autoMas?.id === builtinPluginId(name) && !!p.peerDependencies?.[runtimeName]
-        : name.split('/').at(-1)?.startsWith('auto-mas-plugin-') || p.keywords?.includes('auto-mas-plugin') || p.keywords?.includes('cordis-mas-plugin')) &&
-      compatible(p, runtime)
-  }
-  if (preferred && match(preferred)) return data.versions[preferred]
-  if (version === 'latest') {
-    const candidate = semver.rsort(Object.keys(data.versions ?? {}).filter(v => match(v) && !semver.prerelease(v)))[0]
-    if (candidate) return data.versions[candidate]
-  }
-  throw new Error(name + '@' + version + ' 没有匹配 Runtime ' + runtime.version + ' 的插件版本')
+export function isCompatiblePlugin(plugin: Manifest, runtime: Manifest) {
+  const id = builtinPluginId(plugin.name)
+  const recognized = id ? plugin.autoMas?.id === id && !!plugin.peerDependencies?.[runtimeName]
+    : plugin.name.split('/').at(-1)?.startsWith('auto-mas-plugin-') ||
+      plugin.keywords?.includes('auto-mas-plugin') || plugin.keywords?.includes('cordis-mas-plugin')
+  return !!recognized && compatible(plugin, runtime)
 }
 
-function npmCli() {
+export function assertPlugin(plugin: Manifest, runtime: Manifest) {
+  if (!isCompatiblePlugin(plugin, runtime)) {
+    throw new Error(plugin.name + '@' + plugin.version + ' 未声明有效的插件身份或与目标 Runtime 不兼容')
+  }
+}
+
+export function npmCli() {
   const bin = dirname(process.execPath)
   const candidates = [process.env.MAS_NPM_CLI, process.env.npm_execpath,
     join(bin, 'node_modules/npm/bin/npm-cli.js'), join(bin, '../lib/node_modules/npm/bin/npm-cli.js'),
@@ -105,70 +99,113 @@ function npmCli() {
   return resolve(path)
 }
 
-export async function runNpm(root: string, registry: string, action: 'plan' | 'ci' | 'install') {
-  const args = action === 'plan' ? ['install', '--package-lock-only'] : [action]
+async function npm(root: string, registry: string, args: string[], signal?: AbortSignal) {
   const env = { ...process.env }
   for (const key of Object.keys(env)) if (/^(npm_config_|MAS_(TOKEN|API_TOKEN))/i.test(key)) delete env[key]
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'
   try {
-    await promisify(execFile)(process.execPath, [npmCli(), ...args, '--prefix', root, '--registry', registryUrl(registry),
+    const { stdout } = await promisify(execFile)(process.execPath, [npmCli(), '--prefix', root, '--registry', registryUrl(registry),
       '--userconfig=' + join(root, '.user-npmrc'), '--globalconfig=' + join(root, '.global-npmrc'),
       '--strict-peer-deps', '--legacy-peer-deps=false', '--ignore-scripts', '--engine-strict', '--no-fund', '--no-audit',
-      '--no-progress', '--package-lock=true', '--force=false', '--workspaces=false', '--include=optional'],
-    { cwd: root, windowsHide: true, timeout: 15 * 60_000, maxBuffer: 4 * 1024 * 1024, env })
+      '--no-progress', '--package-lock=true', '--force=false', '--workspaces=false', '--include=optional', ...args],
+    { cwd: root, windowsHide: true, signal, timeout: 15 * 60_000, maxBuffer: 4 * 1024 * 1024, env })
+    return stdout
   } catch (error) {
     const message = String((error as { stderr?: string }).stderr || (error as Error).message)
     throw new Error('npm 依赖处理失败\n' + message.slice(0, 3000))
   }
 }
 
+export async function runNpm(root: string, registry: string, action: 'plan' | 'ci' | 'install', requests: Versions = {}, signal?: AbortSignal) {
+  if (action === 'ci') return npm(root, registry, ['ci'])
+  const specs = Object.entries(requests).map(([name, version]) => {
+    if (!version) throw new Error('需要指定安装版本 ' + name)
+    assertPackage(name, version)
+    return name + '@' + version
+  })
+  return npm(root, registry, ['install', '--save-exact', ...(action === 'plan' ? ['--package-lock-only'] : []), ...specs], signal)
+}
+
+// npm resolves tags and exact versions. Only read the fields used for host protocol and plugin identity checks.
+export async function npmManifest(root: string, registry: string, name: string, version: string): Promise<Manifest> {
+  assertPackage(name, version)
+  const result = await npm(root, registry, ['view', name + '@' + version, '--json',
+    'name', 'version', 'engines', 'dependencies', 'peerDependencies', 'autoMasRuntime', 'autoMas', 'keywords'])
+  const manifest = JSON.parse(result) as Manifest
+  if (manifest.name !== name || !semver.valid(manifest.version) || version !== 'latest' && manifest.version !== version) {
+    throw new Error(name + ' 版本信息与请求不一致')
+  }
+  return manifest
+}
+
 export async function writeProject(root: string, dependencies: Versions) {
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'masc-environment', private: true, dependencies }, null, 2) + '\n')
 }
 
-// The host and its consumers must see the same instances even if npm installs nested dependencies.
+// Resolve shared services from their consumer, including nested npm layouts.
+// Do not accept packages leaking in from a parent workspace or NODE_PATH.
+export function dependencyRoot(root: string, consumer: string, name: string) {
+  const req = createRequire(join(consumer, 'package.json'))
+  for (const base of req.resolve.paths(name) ?? []) {
+    const dir = join(base, name)
+    const path = relative(root, dir)
+    if (isAbsolute(path) || path.startsWith('..')) continue
+    if (existsSync(join(dir, 'package.json'))) return dir
+  }
+  throw new Error(consumer + ' 无法解析依赖 ' + name)
+}
+
 export function verifyEnvironment(root: string, dependencies: Versions) {
   const runtime = installedManifest(root, runtimeName)
   checkRuntime(runtime)
-  for (const [name, version] of Object.entries(runtime.dependencies ?? {})) {
-    if (!name.startsWith('@auto-mas/')) continue
-    const { version: installed } = installedManifest(root, name)
-    if (!semver.satisfies(installed, version)) throw new Error(name + ' 核心版本不一致，请重新安装')
+  const host = join(root, 'node_modules', runtimeName)
+  const consumers = new Map<string, string>()
+  for (const name of Object.keys(runtime.dependencies ?? {})) {
+    if (builtinPluginId(name)) consumers.set(name, dependencyRoot(root, host, name))
   }
-  const reader = (name: string) => createRequire(join(root, 'node_modules', name, 'package.json'))
-  const host = reader(runtimeName)
   for (const [name, version] of Object.entries(dependencies)) {
     const manifest = installedManifest(root, name)
     if (manifest.version !== version) throw new Error(name + ' 实际版本与预检不一致')
-    if (name === runtimeName) continue
-    const id = builtinPluginId(name)
-    if (id && (manifest.autoMas?.id !== id || !manifest.peerDependencies?.[runtimeName])) throw new Error(name + ' 缺少有效的官方插件或 Runtime 声明')
-    if (!compatible(manifest, runtime)) throw new Error(name + ' 与目标环境不兼容')
-    const consumer = reader(name)
-    for (const shared of ['cordis', '@auto-mas/plugin-sdk', 'schemastery']) {
+    if (name !== runtimeName) consumers.set(name, join(root, 'node_modules', name))
+  }
+  for (const [name, consumer] of consumers) {
+    const manifest = JSON.parse(readFileSync(join(consumer, 'package.json'), 'utf8')) as Manifest
+    if (manifest.name !== name) throw new Error(name + ' 的安装清单不匹配')
+    assertPlugin(manifest, runtime)
+    for (const shared of [runtimeName, 'cordis', '@auto-mas/plugin-sdk', 'schemastery']) {
       if (!manifest.peerDependencies?.[shared]) continue
-      const locate = (req: NodeJS.Require) => req.resolve.paths(shared)?.map(base => join(base, shared, 'package.json')).find(existsSync)
-      const path = locate(consumer)
-      if (!path || path !== locate(host)) throw new Error(name + ' 未共享宿主的 ' + shared)
+      const expected = shared === runtimeName ? host : dependencyRoot(root, host, shared)
+      if (dependencyRoot(root, consumer, shared) !== expected) throw new Error(name + ' 未共享宿主的 ' + shared)
     }
   }
 }
 
+export async function installationOptions(root: string, options: { registry: string; dataDir: string }) {
+  return (await import('./environment-options.ts')).installationOptions(root, options)
+}
+
 // Invoked in a new, inactive npm project after Desktop has installed only the selected Runtime.
 export async function installEnvironment(root: string, options: {
-  registry: string; packages: Versions; dataDir?: string; onProgress?: (message: string) => void
+  registry: string; packages: Versions; dataDir: string; signal?: AbortSignal; onProgress?: (message: string) => void
 }) {
   const registry = registryUrl(options.registry)
   const runtime = installedManifest(root, runtimeName)
   checkRuntime(runtime)
-  const dependencies: Versions = { [runtimeName]: runtime.version }
-  for (const [name, version] of Object.entries(options.packages)) {
-    options.onProgress?.('正在检查 ' + name)
-    dependencies[name] = (await resolvePlugin(registry, name, version, runtime)).version
+  if (Object.hasOwn(options.packages, runtimeName)) throw new Error('请单独选择 Runtime 版本')
+  const { inspectInstallation } = await import('./environment-options.ts')
+  const { required } = await inspectInstallation(options.dataDir, runtime)
+  for (const [name, version] of Object.entries(required)) {
+    if (version !== 'latest' && options.packages[name] && options.packages[name] !== version) {
+      throw new Error(name + ' 已锁定为 ' + version)
+    }
   }
-  options.onProgress?.('正在安装并验证依赖')
-  await writeProject(root, dependencies)
-  await runNpm(root, registry, 'install')
+  const requests = { ...required, ...options.packages }
+  options.onProgress?.('正在用 npm 安装并验证依赖')
+  // A retry may have a different selection after an earlier failed validation.
+  await writeProject(root, { [runtimeName]: runtime.version })
+  await runNpm(root, registry, 'install', requests, options.signal)
+  const { dependencies } = readProject(root)
+  if (dependencies[runtimeName] !== runtime.version) throw new Error('安装过程中 Runtime 版本发生变化')
   verifyEnvironment(root, dependencies)
   return dependencies
 }
