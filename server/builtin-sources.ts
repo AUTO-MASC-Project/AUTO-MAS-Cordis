@@ -70,7 +70,7 @@ export function builtinPluginGroup(id: string) {
 export const defaultPluginIds = new Set([
   'storage', 'webui', 'logger', 'hosting', 'environment', 'mirrorchyan', 'execution', 'general', 'devices',
   'settings', 'appearance', 'home', 'scripts', 'plans', 'scheduler', 'history', 'plugins', 'market',
-  'data-management', 'auth', 'notification-center', 'hmr',
+  'data-management', 'auth', 'notification-center', 'hmr', 'updates',
 ])
 
 const officialScope = '@auto-mas/'

@@ -13,7 +13,6 @@ import { WebSocket, WebSocketServer } from 'ws'
 import appRelease from '../package.json' with { type: 'json' }
 import { createBuiltinLoader } from './builtin-loader.ts'
 import { checkRuntimePeer, runtimeVersion, unmetRequirements } from './plugin-compatibility.ts'
-import { launcherInfo } from './runtime-releases.ts'
 import { builtinPackageName, builtinPluginGroup, builtinPluginId, pluginPackagePrefix } from './builtin-sources.ts'
 import type { DesktopHost } from './desktop-host.ts'
 import type { Feature } from './features.ts'
@@ -40,7 +39,7 @@ import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModul
 import { listWorkspacePlugins, officialWorkspaceOverrides, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
 import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, mirrorPluginDisplay, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences,
   savePluginProfiles, type ExternalPlugin, type ExternalPluginVersion } from './plugin-preferences.ts'
-import { hostDependencyVersion, releaseCollection, selectedRelease, retainBundledRelease, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
+import { hostDependencyVersion } from './plugin-releases.ts'
 
 const api = '/api/ui/v1'
 const mime: Record<string, string> = {
@@ -119,7 +118,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   const pluginConfigs = await mirror('plugin-config')
   const pluginSchemas = await mirror('plugin-schema')
   const pluginServiceRows = await mirror('plugin-services')
-  const releases = await mirror(releaseCollection)
   const display = await mirrorPluginDisplay(database)
   context.effect(() => () => display.dispose())
   const previousBrowser = await database.get('webui', 'browser-access')
@@ -399,13 +397,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       scope.effect(() => watchWorkspacePluginModules(root, scope.hmr, reloadHooks, scope.logger('hmr')))
     })
   }
-  function pendingBuiltinVersion(id: string) {
-    if (builtins.usingSource(id)) return undefined
-    const selection = releases.get(id)
-    const active = builtins.release(id)
-    if (selection) return active?.key === selection.key ? undefined : selection.version
-    return active?.key ? builtins.bundledVersion(id) : undefined
-  }
   function pluginServices(id: string) {
     return catalog.has(id) ? declaredServices(catalog.get(id)?.component)
       : pluginServiceRows.get(id)
@@ -429,7 +420,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const version = plugin ? marketplaceName(plugin) ? /@([^@]+)$/u.exec(plugin.name)?.[1] : localPackages.get(feature.id)?.version : builtins.version(feature.id)
     const pendingVersion = plugin
       ? plugin.pending?.name.match(/@([^@]+)$/u)?.[1]
-      : pendingBuiltinVersion(feature.id)
+      : undefined
     const sourceManaged = plugin ? !marketplaceName(plugin) : builtins.usingSource(feature.id)
     return { id: feature.id, name: feature.name, packageName, sourceManaged, version, pendingVersion,
       pendingApply: pendingVersion ? pendingApply(feature.id) : undefined, ...displayPreferences(display, feature.id, group),
@@ -537,7 +528,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   function pendingApply(id: string) {
     return idleSwitches.has(id) ? 'idle-switch' as const : idleRestarts.has(id) ? 'auto-restart' as const : 'restart' as const
   }
-  const hasPendingVersion = (id: string) => external.has(id) ? !!external.get(id)!.pending : pendingBuiltinVersion(id) !== undefined
+  const hasPendingVersion = (id: string) => external.has(id) ? !!external.get(id)!.pending : false
   const switchesBlocked = () => !pluginsReady || hotReloading || adding.size > 0 || updateHolds.size > 0 || !!restartLease || tasksRunning()
   async function applyIdleSwitches() {
     if (!publishing) return
@@ -549,7 +540,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       try {
         const plugin = external.get(id)
         if (plugin) await switchExternalPending(id, plugin)
-        else await applyBuiltinSelection(id, releases.get(id), true)
       } catch (error) {
         context.logger('loader').warn(`插件 ${id} 切换到待应用版本失败，已保留当前版本，重启后会再次尝试。${(error as Error).message}`)
       } finally {
@@ -613,43 +603,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     } finally { resume?.() }
   }
 
-  function assertReleaseMode(id: string) {
-    if (hotReloading) throw new Error('插件正在热重载，请稍后重试')
-    if (builtins.usingSource(id) || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') throw new Error('当前正在联调源码或忽略发行版本，无法切换市场版本')
-  }
-
-  async function applyBuiltinSelection(id: string, prior: ReleaseSelection | undefined, idle = false) {
-    try {
-      const selection = releases.get(id)
-      const release = selection ? selectedRelease(options.dataDir, selection) : builtins.bundledRelease(id)
-      const version = release?.version ?? builtins.bundledVersion(id)
-      const old = catalog.get(id)
-      // Bootstrap services need a fresh host.
-      if (old?.required || ['auth', 'hmr'].includes(id) || storage.activeDriver?.id === id ||
-        builtins.release(id)?.restartRequired || release?.restartRequired || unreadableConfigs.has(id)) {
-        return { id, version, ...restartWhenIdle(id) }
-      }
-      // The market may be serving this very request, so it switches after the request settles.
-      if (tasksRunning() || id === 'market' && !idle) return { id, version, ...switchWhenIdle(id) }
-      const next = release && await builtins.releasedFeature(release)
-      let undo: (() => void) | undefined
-      const switched = await replaceEntry(id, async () => {
-        undo = builtins.selectLive(id, selection ? release : undefined)
-        const feature = next ?? await builtins.load(id)
-        if (!feature) throw new Error('插件版本不可用')
-        catalog.set(id, feature)
-      }, () => {
-        undo?.()
-        if (old) catalog.set(id, old); else catalog.delete(id)
-      })
-      if (switched) return { id, version, restartRequired: false }
-      return { id, version, ...(tasksRunning() ? switchWhenIdle(id) : restartWhenIdle(id)) }
-    } catch (error) {
-      if (prior) await database.put(releaseCollection, prior); else await database.remove(releaseCollection, id)
-      throw error
-    }
-  }
-
   function requestRuntimeRestart() {
     if (!options.restartRuntime) throw new Error('此宿主未提供 Runtime 重启入口')
     if (adding.size || hotReloading || restartLease || tasksRunning()) throw new Error('仍有任务或插件操作进行中，请稍后重启')
@@ -676,10 +629,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       },
     })
   } })
-  function applyMessage(result: { restartRequired: boolean; deferred?: boolean; autoRestart?: boolean }, switched: string) {
-    return result.deferred ? '已暂存，任务结束后自动切换到新版本' : result.autoRestart ? '已暂存，空闲时自动重启以应用新版本'
-      : result.restartRequired ? '已暂存，重启后应用新版本' : switched
-  }
   const pluginManager = {
     /** What a package version still needs from this host, checked before downloading it. */
     compatibility(manifest: unknown) {
@@ -687,7 +636,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     },
     /** The running Runtime, and whether it can update itself from npm. */
     runtime() {
-      return { version: runtimeVersion(), onlineUpdates: !!launcherInfo() && !!options.restartRuntime }
+      return { version: runtimeVersion(), onlineUpdates: !!process.env.MAS_ENVIRONMENT_ROOT && !!options.restartRuntime }
     },
     restartForUpdates() {
       if (!this.list().some(p => p.pendingVersion)) throw new Error('没有等待重启的插件更新')
@@ -702,97 +651,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       }
     },
     builtinId: builtinPluginId,
-    async retainOptionalBundle() {
-      preventRestartReconfiguration()
-      const retained: { name: string; version: string }[] = []
-      const failures: { name: string; error: string }[] = []
-      if (hotReloading) throw new Error('插件正在热重载')
-      for (const release of builtins.optionalBundled()) {
-        if (!catalog.has(release.id) || adding.has(release.id)) continue
-        const selection = releases.get(release.id)
-        const activeKey = builtins.release(release.id)?.key
-        if (activeKey && (selection?.key === activeKey || selection?.previous?.key === activeKey)) continue
-        adding.add(release.id)
-        try {
-          const entry = ids.get(release.id)
-          const enabled = !!entry && !loader.resolve(entry).disabled
-          await retainBundledRelease(database, options.dataDir, release, enabled, !!selection)
-          retained.push({ name: release.name, version: release.version })
-        } catch (error) {
-          failures.push({ name: release.name, error: error instanceof Error ? error.message : String(error) })
-        } finally { adding.delete(release.id) }
-      }
-      publish()
-      return { retained, failures }
-    },
-    async useVersion(id: string, version: string, archive?: string, name?: string) {
-      preventRestartReconfiguration()
-      if (builtinPluginId(builtinPackageName(id)) !== id) throw new Error('没有此官方插件')
-      if (adding.has(id)) throw new Error('该插件正在更新')
-      assertReleaseMode(id)
-      if (archive && (archive.length > 20 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(archive))) throw new Error('插件归档无效或过大')
-      adding.add(id)
-      try {
-        const prior = releases.get(id)
-        const active = builtins.release(id)
-        const staged = await stageBuiltinRelease(database, options.dataDir, id, version,
-          archive ? Buffer.from(archive, 'base64') : undefined, { name, activeKey: active?.key })
-        const applied = await applyBuiltinSelection(id, prior)
-        return { ...staged, ...applied, message: applyMessage(applied, '已切换版本') }
-      }
-      finally { adding.delete(id); publish() }
-    },
-    async resetVersion(id: string) {
-      preventRestartReconfiguration()
-      if (builtinPluginId(builtinPackageName(id)) !== id || adding.has(id)) throw new Error('插件不存在或正在更新')
-      assertReleaseMode(id)
-      const release = releases.get(id)
-      const active = builtins.release(id)
-      const activeKey = active?.key
-      if (!release && active && activeKey) {
-        await database.put(releaseCollection, { id, key: activeKey, version: active.version })
-        publish()
-        return { id, version: builtins.version(id), restartRequired: false }
-      }
-      if (release && release.key !== activeKey) {
-        if (release.previous && release.previous.key === activeKey) await database.put(releaseCollection, { id, ...release.previous })
-        else await database.remove(releaseCollection, id)
-        publish()
-        return { id, version: builtins.version(id), restartRequired: false }
-      }
-      if (release?.previous) {
-        const { key, version } = release
-        await database.put(releaseCollection, { id, ...release.previous, previous: { key, version } })
-      } else if (builtins.bundledVersion(id)) {
-        await database.remove(releaseCollection, id)
-      } else throw new Error('尚无可回退的插件版本')
-      adding.add(id)
-      try { return await applyBuiltinSelection(id, release) }
-      finally { adding.delete(id); publish() }
-    },
-    async resetMarketVersion(name: string) {
-      preventRestartReconfiguration()
-      const plugin = currentMarketPlugin(name)
-      if (!plugin) throw new Error('市场插件尚未安装')
-      if (adding.has(plugin.id) || hotReloading) throw new Error('插件正在更新')
-      if (!plugin.pending && !plugin.previous) throw new Error('尚无可回退的插件版本')
-      if (!plugin.pending && plugin.previous) {
-        const restored = await this.install(plugin.previous.name, plugin.previous.source)
-        return { ...restored, version: plugin.previous.name.match(/@([^@]+)$/u)?.[1] }
-      }
-      const next = { ...plugin, pending: undefined }
-      await database.put('external-plugins', next)
-      external.set(next.id, next)
-      publish()
-      return { id: next.id, version: next.name.match(/@([^@]+)$/u)?.[1], restartRequired: false }
-    },
-    list: () => [...[...catalog.values(), ...[...external.values()].map(externalFeature)].map(describe),
-      ...releases.list().filter(release => !catalog.has(release.id)).map(release => ({
-        id: release.id, name: builtinPackageName(release.id), packageName: builtinPackageName(release.id),
-        ...displayPreferences(display, release.id, builtinPluginGroup(release.id)),
-        status: '待重启或加载失败', enabled: false, pendingVersion: release.version, pendingApply: 'restart' as const,
-        description: '重启服务后加载已暂存的插件版本。若仍不可用，请检查系统日志。',
-      }))],
+    list: () => [...catalog.values(), ...[...external.values()].map(externalFeature)].map(describe),
     groups: () => customPluginGroups(display),
     async createGroup(name: string): Promise<void> {
       const group = displayName(name, 48)
@@ -811,7 +670,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       publish()
     },
     async rename(id: string, name: string): Promise<void> {
-      if (!installedFeature(id) && !releases.has(id)) throw new Error('插件不存在')
+      if (!installedFeature(id)) throw new Error('插件不存在')
       const label = displayName(name, 80) || undefined
       await database.transaction(tx => saveDisplayPreferences(tx, id, { label }))
       publish()
@@ -1165,19 +1024,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         && (feature.id !== 'logger' || !options.headless)
     const enabled = authEntry ? authEnabled : feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
       (typeof persisted === 'boolean' ? persisted : defaultEnabled)
-    let entry = await loader.create({ name: feature.id, disabled: !enabled, config })
+    const entry = await loader.create({ name: feature.id, disabled: !enabled, config })
     await loader.await()
-    while (enabled && loader.resolve(entry).innerFiber?.state === 3 && builtins.rejectStaged(feature.id)) {
-      const fallback = await builtins.load(feature.id)
-      if (!fallback) break
-      loader.remove(entry)
-      await loader.await()
-      catalog.set(feature.id, fallback)
-      if (isSchema(fallback.component.Config)) schemas.set(feature.id, fallback.component.Config)
-      else schemas.delete(feature.id)
-      entry = await loader.create({ name: fallback.id, disabled: false, config })
-      await loader.await()
-    }
     ids.set(feature.id, entry)
   }
   for (const plugin of await database.list('external-plugins')) {

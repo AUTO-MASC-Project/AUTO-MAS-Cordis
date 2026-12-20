@@ -16,7 +16,6 @@ type PluginManager = {
   installWorkspace?: (folder: string) => Promise<unknown>;
   loadOptions?: () => Promise<unknown>;
   load?: (kind: PluginLoadKind, id: string) => Promise<unknown>;
-  useVersion(id: string, version: string, archive?: string): Promise<unknown>; resetVersion(id: string): unknown;
 }
 
 export default function createFeature(): Feature {
@@ -53,12 +52,6 @@ export default function createFeature(): Feature {
       'plugins.profile-rename': input => manager.renameProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID'), text(input, 'name', '配置名称')),
       'plugins.profile-remove': input => manager.removeProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID')),
       'plugins.profile-switch': input => manager.switchProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID')),
-      'plugins.release-use': input => {
-        if (input.confirmed !== true) throw new Error('请确认更换插件版本')
-        return manager.useVersion(text(input, 'id', '插件 ID'), text(input, 'version', '版本号'),
-          input.archive === undefined ? undefined : text(input, 'archive', '插件归档'))
-      },
-      'plugins.release-reset': input => manager.resetVersion(text(input, 'id', '插件 ID')),
       'plugins.install': input => {
         if (input.trusted !== true) throw new Error('请确认信任此插件')
         return manager.install(text(input, 'name', '名称'), text(input, 'source', '模块路径'))
