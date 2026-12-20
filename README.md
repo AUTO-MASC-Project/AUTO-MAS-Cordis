@@ -85,7 +85,7 @@ AUTO-MASC 负责调度，实际的游戏操作由各上游脚本完成。请先�
 
 ### 方式一：Windows 桌面版（推荐）
 
-前往 [桌面版发布页](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) 下载对应平台的桌面端。Desktop 3 首次启动时，从选定的 npm 源选择 Runtime 和需要的专项。桌面强化提供托盘图标和开机自启，默认勾选。已安装的环境直接从本机启动，升级桌面端不会自动更换 Runtime。
+前往 [桌面版发布页](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) 下载对应平台的桌面端。Desktop 2.1.0 首次启动时，从选定的 npm 源选择 Runtime 和需要的专项。桌面强化提供托盘图标和开机自启，默认勾选。已安装的环境直接从本机启动，升级桌面端不会自动更换 Runtime。
 
 ### 方式二：通过 npm 运行（Windows / Linux / macOS）
 
