@@ -1,1 +1,1 @@
-export { fetchPluginTarball, installMarketPlugin } from '../../../../server/market.ts'
+export { fetchPluginTarball } from '../../../../server/market.ts'

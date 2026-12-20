@@ -1,17 +1,11 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { lstat, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, posix, resolve } from 'node:path'
-import { promisify } from 'node:util'
-import { gunzip } from 'node:zlib'
-import { Parser } from 'tar'
-import type { Context } from 'cordis'
+import { dirname, join, resolve } from 'node:path'
 import { pluginPackagePrefix } from './builtin-sources.ts'
 import { catalogByteLimit, createCatalogCache, marketCatalogSources } from './market-catalog.ts'
-import type { Feature, FeatureRuntime } from './features.ts'
 import { proxyFetch } from './proxy-fetch.ts'
 import { Schema } from './schema.ts'
-import type { UiRegistry } from './ui.ts'
 
 export const publicNpmRegistry = 'https://registry.npmjs.org/'
 const searchTerm = pluginPackagePrefix.slice(0, -1)
@@ -20,13 +14,10 @@ const searchLimit = 30
 const manifestConcurrency = 6
 const descriptionLimit = 350
 const compressedLimit = 16 * 1024 * 1024
-const expandedLimit = 64 * 1024 * 1024
 const defaultTimeout = 30_000
 const automaticEndpoint = 'auto'
-const inflate = promisify(gunzip)
 const packageName = /^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/
 const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
-const reservedPath = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)(?:\.|$)/i
 
 export const marketStatuses = new Map([
   ['stable', '正式版'], ['beta', '测试版'], ['testing-welcome', '欢迎测试'],
@@ -60,8 +51,6 @@ export const marketConfig = Schema.object({
 export type MarketConfig = ReturnType<typeof marketConfig>
 
 type JsonRecord = Record<string, unknown>
-type Archive = Map<string, Buffer | undefined>
-type Register = (name: string, source: string) => Promise<unknown>
 type Progress = (event: { phase: 'manifest' | 'download' | 'verify'; received?: number; total?: number }) => void
 type RequestOptions = { signal?: AbortSignal; timeout?: number; headers?: Record<string, string>; redirects?: number; sameOrigin?: boolean; progress?: (received: number, total?: number) => void }
 type SearchCandidate = { name: string; version: string; description: string; publisher: string; updated: string;
@@ -502,122 +491,6 @@ export async function packageVersions(name: string, request: typeof fetch = fetc
   return { name, latest: tags.latest ?? versions.find(item => !item.version.includes('-'))?.version ?? versions[0]?.version, tags, versions }
 }
 
-function archivePath(path: string, directory: boolean): string[] {
-  const value = directory ? path.replace(/\/$/, '') : path
-  const [root, ...parts] = value.split('/')
-  if (root !== 'package' || (!parts.length && !directory) || parts.length > 32 || value.length > 4096
-    || parts.some(part => !part || part === '.' || part === '..' || part.length > 255 || /[<>:"|?*\\\x00-\x1f]/.test(part)
-      || /[. ]$/.test(part) || reservedPath.test(part))) {
-    throw new Error('npm 插件归档包含不安全的路径')
-  }
-  return parts
-}
-
-async function archiveContents(compressed: Buffer): Promise<Archive> {
-  try {
-    const data = await inflate(compressed, { maxOutputLength: expandedLimit })
-    return await new Promise<Archive>((resolve, reject) => {
-      const result: Archive = new Map()
-      const spellings = new Map<string, string>()
-      let count = 0
-      let eof = false
-      const put = (path: string, contents?: Buffer) => {
-        const key = path.normalize('NFC').toLowerCase()
-        const previous = spellings.get(key)
-        if (previous !== undefined && (previous !== path || contents !== undefined || result.get(path) !== undefined)) {
-          throw new Error('归档路径冲突')
-        }
-        spellings.set(key, path)
-        result.set(path, contents)
-      }
-      const parser = new Parser({ strict: true, onReadEntry(entry) {
-        const isDir = entry.type === 'Directory'
-        if (++count > 4096 || (!isDir && entry.type !== 'File' && entry.type !== 'OldFile')) throw new Error('归档项目超量或类型不支持')
-        const parts = archivePath(entry.path, isDir)
-        for (let index = 1; index < parts.length; index++) put(parts.slice(0, index).join('/'))
-        if (isDir && parts.length) put(parts.join('/'))
-        if (!isDir) {
-          const chunks: Buffer[] = []
-          entry.on('data', chunk => chunks.push(chunk))
-          entry.on('end', () => put(parts.join('/'), Buffer.concat(chunks)))
-        }
-        entry.resume()
-      } })
-      parser.once('ignoredEntry', () => reject(new Error('归档含有不支持的项目')))
-      parser.once('error', reject)
-      parser.once('eof', () => { eof = true })
-      parser.once('end', () => eof ? resolve(result) : reject(new Error('归档不完整')))
-      parser.end(data)
-    })
-  } catch {
-    throw new Error('npm 插件归档无效、过大或包含不安全的项目')
-  }
-}
-
-function exportEntry(value: unknown, depth = 0): string | undefined {
-  if (typeof value === 'string') return value
-  if (depth > 8) return undefined
-  const conditions = object(value)
-  for (const name of ['.', 'node', 'import', 'default']) {
-    if (!Object.hasOwn(conditions, name)) continue
-    const entry = exportEntry(conditions[name], depth + 1)
-    if (entry) return entry
-  }
-  return undefined
-}
-
-function pluginEntry(contents: Archive, names: readonly string[], version: string) {
-  const source = contents.get('package.json')
-  if (!source || source.length > 512 * 1024) throw new Error('npm 插件归档缺少有效的 package.json')
-  let metadata: JsonRecord
-  try {
-    metadata = object(JSON.parse(source.toString('utf8')))
-  } catch {
-    throw new Error('npm 插件的 package.json 无效')
-  }
-  if (typeof metadata.name !== 'string' || !names.includes(metadata.name) || metadata.version !== version || !validMarketPackage(metadata)) {
-    throw new Error('npm 插件归档的名称、版本或命名规范不符')
-  }
-  const optional = object(metadata.optionalDependencies)
-  for (const dependency of Object.keys(object(metadata.dependencies))) {
-    if (!Object.hasOwn(optional, dependency) && !contents.get(`node_modules/${dependency}/package.json`)) {
-      throw new Error('npm 插件需要未随包发布的依赖，请选择已打包依赖的版本')
-    }
-  }
-  const entry = (exportEntry(metadata.exports) ?? (typeof metadata.main === 'string' ? metadata.main : 'index.js')).replace(/^\.\//, '')
-  archivePath(`package/${entry}`, false)
-  if (!['.js', '.mjs'].includes(posix.extname(entry)) || !contents.get(entry)) throw new Error('npm 插件归档缺少 .mjs 或 .js 入口文件')
-  return { name: metadata.name, entry }
-}
-
-async function info(path: string) {
-  return lstat(path).catch(error => {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw error
-  })
-}
-
-async function matchesStage(root: string, archive: Archive, signal?: AbortSignal) {
-  const seen = new Set<string>()
-  async function visit(dir: string, prefix: string): Promise<boolean> {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      signal?.throwIfAborted()
-      const path = join(dir, entry.name)
-      const key = `${prefix}${entry.name}`
-      const expected = archive.get(key)
-      if (!archive.has(key)) return false
-      seen.add(key)
-      if (entry.isDirectory() && expected === undefined) {
-        if (!await visit(path, `${key}/`)) return false
-      } else if (!entry.isFile() || expected === undefined || (await lstat(path)).size !== expected.length || !(await readFile(path)).equals(expected)) {
-        return false
-      }
-    }
-    return true
-  }
-  return await visit(root, '') && seen.size === archive.size
-}
-
 export async function fetchPluginTarball(name: string, version: string, request: typeof fetch = fetch,
   options: { registry?: string; integrity?: string; signal?: AbortSignal; timeout?: number; progress?: Progress } = {}) {
   if (!validName(name)) throw new Error('请输入有效的 npm 包名')
@@ -643,153 +516,4 @@ export async function fetchPluginTarball(name: string, version: string, request:
     throw new Error('npm 插件完整性校验失败')
   }
   return body
-}
-
-export async function stagePluginArchive(directory: string, expectedName: string | readonly string[], version: string, body: Buffer,
-  register: (directory: string, entry: string, key: string) => Promise<unknown>, signal?: AbortSignal) {
-  const names = typeof expectedName === 'string' ? [expectedName] : expectedName
-  if (!names.length || !names.every(validName) || !exactVersion(version)) throw new Error('插件名称或完整版本号无效')
-  if (body.byteLength > compressedLimit) throw new Error('npm 插件归档过大')
-  const archive = await archiveContents(body)
-  signal?.throwIfAborted()
-  const { entry, name } = pluginEntry(archive, names, version)
-
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  if (!(await lstat(directory)).isDirectory()) throw new Error('插件暂存目录无效')
-  const market = await realpath(directory)
-  const id = createHash('sha256').update(`${name}@${version}`).digest('hex')
-  const stage = join(market, id)
-  let created = false
-  const existing = await info(stage)
-  if (existing) {
-    if (!existing.isDirectory() || !await matchesStage(stage, archive, signal)) throw new Error('暂存插件已被更改，请先检查市场目录')
-  } else {
-    const temporary = await mkdtemp(join(market, '.stage-'))
-    try {
-      for (const [path, contents] of archive) {
-        signal?.throwIfAborted()
-        const target = join(temporary, ...path.split('/'))
-        if (contents === undefined) await mkdir(target, { mode: 0o700 })
-        else await writeFile(target, contents, { flag: 'wx', mode: 0o600 })
-      }
-      await rename(temporary, stage)
-      created = true
-    } finally {
-      await rm(temporary, { recursive: true, force: true })
-    }
-  }
-  try {
-    signal?.throwIfAborted()
-    await register(stage, entry, id)
-  } catch (error) {
-    if (created) await rm(stage, { recursive: true, force: true })
-    throw error
-  }
-  return { key: id, entry, name }
-}
-
-export async function installMarketPlugin(dataDir: string, name: string, version: string, register: Register, request: typeof fetch = fetch,
-  options: { registry?: string; timeout?: number; archive?: Buffer; progress?: Progress; signal?: AbortSignal } = {}) {
-  const body = options.archive ?? await fetchPluginTarball(name, version, request, options)
-  let restartRequired = false
-  const { key, entry } = await stagePluginArchive(join(dataDir, 'plugins', 'market'), name, version, body, async (_directory, entry, key) => {
-    const result = object(await register(`${name}@${version}`, `market/${key}/${entry}`))
-    restartRequired = result.restartRequired === true
-  }, options.signal)
-  if (restartRequired) return { name, version, source: `market/${key}/${entry}`, restartRequired, message: '已暂存，重启后应用新版本' }
-  return { name, version, source: `market/${key}/${entry}`, enabled: false, message: '已安装，请在插件中心审核后启用' }
-}
-
-/** Verified archives kept by the "download" action so a later install can run offline. */
-export class MarketDownloads {
-  private readonly root: string
-
-  constructor(root: string) {
-    this.root = root
-  }
-
-  private key(name: string, version: string) {
-    if (!validName(name) || !exactVersion(version)) throw new Error('插件名称或完整版本号无效')
-    return createHash('sha256').update(`${name}@${version}`).digest('hex')
-  }
-
-  async list() {
-    const files = await readdir(this.root).catch(() => [] as string[])
-    const rows = await Promise.all(files.filter(file => /^[0-9a-f]{64}\.json$/u.test(file)).map(async file => {
-      try {
-        const record = object(JSON.parse(await readFile(join(this.root, file), 'utf8')))
-        if (!validName(record.name) || !exactVersion(record.version) || this.key(record.name, record.version) !== file.slice(0, 64)) return []
-        return [{ name: record.name, version: record.version, size: Number(record.size) || 0,
-          downloaded: typeof record.downloaded === 'string' ? record.downloaded : '' }]
-      } catch { return [] }
-    }))
-    return rows.flat()
-  }
-
-  async save(name: string, version: string, body: Buffer) {
-    const key = this.key(name, version)
-    await mkdir(this.root, { recursive: true, mode: 0o700 })
-    const integrity = `sha512-${createHash('sha512').update(body).digest('base64')}`
-    const temporary = join(this.root, `.${key}.${randomUUID()}.tgz`)
-    await writeFile(temporary, body, { mode: 0o600 })
-    await rename(temporary, join(this.root, `${key}.tgz`))
-    await writeFile(join(this.root, `${key}.json`), JSON.stringify({ name, version, integrity, size: body.byteLength, downloaded: new Date().toISOString() }), { mode: 0o600 })
-  }
-
-  async read(name: string, version: string) {
-    const key = this.key(name, version)
-    const record = await readFile(join(this.root, `${key}.json`), 'utf8').then(text => object(JSON.parse(text)), () => undefined)
-    if (!record) return undefined
-    const body = await readFile(join(this.root, `${key}.tgz`)).catch(() => undefined)
-    const expected = typeof record.integrity === 'string' && validTarballIntegrity(record.integrity) ? Buffer.from(record.integrity.slice(7), 'base64') : undefined
-    if (!body || !expected || !timingSafeEqual(createHash('sha512').update(body).digest(), expected)) {
-      await this.remove(name, version)
-      return undefined
-    }
-    return body
-  }
-
-  async remove(name: string, version: string) {
-    const key = this.key(name, version)
-    await Promise.all(['tgz', 'json'].map(extension => rm(join(this.root, `${key}.${extension}`), { force: true })))
-  }
-}
-
-/** Removes every staged copy of one market package after it has been unregistered. */
-export async function removeStagedPackages(dataDir: string, name: string) {
-  const root = join(dataDir, 'plugins', 'market')
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
-  let removed = 0
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !/^[0-9a-f]{64}$/u.test(entry.name)) continue
-    const manifest = await readFile(join(root, entry.name, 'package.json'), 'utf8').then(text => object(JSON.parse(text)), () => ({} as JsonRecord))
-    if (manifest.name !== name) continue
-    await rm(join(root, entry.name), { recursive: true, force: true })
-    removed++
-  }
-  return removed
-}
-
-type PluginSummary = { id: string; name: string; label?: string; packageName: string; version?: string; pendingVersion?: string;
-  description: string; enabled: boolean; canUninstall?: boolean; marketInstalled?: boolean; required: boolean; status: string }
-type PluginManager = { install: Register; uninstall(id: string): Promise<void>; list(): PluginSummary[]; builtinId(name: string): string | undefined;
-  useVersion(id: string, version: string, archive?: string, packageName?: string): Promise<unknown>; resetVersion(id: string): unknown;
-  resetMarketVersion(name: string): unknown; retainOptionalBundle(): Promise<unknown> }
-type OperationKind = 'download' | 'install' | 'update' | 'uninstall' | 'rollback' | 'remove-download'
-type Operation = { id: string; name: string; kind: OperationKind; version?: string; state: 'running' | 'success' | 'error'
-  steps: { time: string; text: string }[]; progress?: number; message?: string; started: string; finished?: string }
-
-const operationLabels: Record<OperationKind, string> = {
-  download: '下载', install: '安装', update: '更新', uninstall: '卸载', rollback: '回退', 'remove-download': '删除下载',
-}
-
-export const marketUpgradesService = 'mas.market.upgrades'
-export type MarketUpgradeResult = {
-  updated: number
-  skipped: number
-  restartRequired: boolean
-  failures: { name: string; reason: string }[]
-}
-export interface MarketUpgrades {
-  upgradeAll(): Promise<MarketUpgradeResult>
 }
