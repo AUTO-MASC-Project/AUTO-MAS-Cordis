@@ -176,7 +176,7 @@ export type OptionContext = {
 export type OptionSourceSpec = {
   /** 所属专项：values.scriptId 必须是该专项的托管。写在 AdapterSpec.optionSources 里时由宿主填写。 */
   adapter?: string
-  /** 谁可以查询；缺省 `{ capability: 'workspace.manage' }`。函数形式拿到的是 OptionQuery.values。 */
+  /** 谁可以查询；缺省见 §2.9。函数形式拿到的是 OptionQuery.values。 */
   access?: UiGuard<Input>
   /** 'options'（缺省）给 select / multiselect；'schema' 给 json-object 子表单。 */
   output?: 'options' | 'schema'
@@ -339,16 +339,18 @@ export type CloudFetch = {
 - 字段的 `source` 没有登记（例如提供它的插件未启用）时拒绝：`{label}的选项源不可用：{source}（提供它的插件可能未启用）`。
 - 运行级覆盖只检查被覆盖的字段（`keys`），但可见性按完整的托管字段和合并后的配置计算（含依赖字段的 `default`）。
 - 错误抛 `FieldError`，前端标在对应字段下。
-- 共享托管页仍然不开放来源字段（script-manager.ts 的现有规则不变）。插件自己处理的表单动作需要同样的校验时，调用 `ui.checkSourcedValues`。
+- 用户修改来源字段时走同一套校验（`saveAccount` 是唯一入口）。插件自己处理的表单动作需要同样的校验时，调用 `ui.checkSourcedValues`。
 - 原生配置编辑（`registerNativeConfiguration` 的 `<专项>.native.edit`）：`edit` 可以写成 `{ fields, apply }`，宿主在 `apply` 之前用这些字段调用 `checkSourcedValues`（不带 `previous`：编辑表单不回填文件里的值，提交的来源值都是新选的）。src 的原生设置表单这样登记。
 
 ### 2.9 权限
 
-- 选项源的 `access` 缺省为 `{ capability: 'workspace.manage' }`，与原来 `fieldOption` 推断给专项字段的权限相同。函数形式的守卫拿到 `OptionQuery.values`。
-- 宿主会把 `values.scriptId` / `values.accountId` 对应的托管和账号交给选项源，所以守卫比 `workspace.manage` 宽、又没有写 `scriptId` 时，宿主在守卫结果上补上这两个 ID（缺省能力 `accounts.read`）：非管理员只能按自己有授权的托管和账号查询。守卫自己写了 `scriptId` 时按守卫的。
-- 宿主内置选项源沿用它们原来所在作用域的守卫（`history.options` 用 `access.listRule`，`access.*` 用访问管理的守卫，`queues.scripts` 用队列页的守卫，`<专项>.native.snapshots` 原来没有守卫，按宿主缺省规则为 `system.manage`）。
+等级与归属的通用规则见 [access.md](access.md)。
+
+- 选项源不写 `access` 时，取使用它的专项字段中最低的可见等级；没有专项字段使用时为 4。函数形式的守卫拿到 `OptionQuery.values`。
+- 宿主把 `values.scriptId` / `values.accountId` 追加为归属条件：2 级只能按已授权的托管和账号查询。守卫自己写了归属时按守卫的。
+- 专项选项源收到的 `values` 中，调用者无权修改的字段由宿主换成已保存的值，选项源不会收到伪造的宿主路径或设备名。
+- 宿主内置选项源沿用它们所在作用域的守卫（`history.options` 按可访问的账号过滤，`access.*` 用访问管理的守卫，`queues.scripts` 用队列页的守卫）。
 - 结果因人而异的选项源（`history.options` 只列出调用者能看的运行记录）必须是 `cache: false`，从 `context.actor` 取调用者。
-- 选项源可以列入 `ScopeAccess.delegatedRead.queries`，规则同普通查询。
 
 ### 2.10 可声明的例外
 
@@ -406,7 +408,6 @@ export type CloudFetch = {
 
 1. **运行前检查存量值**（`onMissing`）：现在存量值失效只在表单上提示，运行时由专项自己判断（如 src 的 `pick`）。将来可以让字段声明 `onMissing: 'warn' | 'block'`，由宿主在运行前对照选项源。
 2. **按天变化的选择**：M7A 的副本类型和副本名（`instance_names.json`）、BetterGI 每周秘境、MAA 备选关卡等"今天刷什么"，连同写入脚本的方式归 C7 计划表；届时它们的选项源按本契约登记。
-3. **共享托管页开放来源字段**：业务编辑者目前不能编辑带 `source` 的字段，需要先确定业务编辑者调用选项源的权限模型。
 4. **云端读取走代理**：宿主还没有全局代理设置，`context.fetch` 直连。
 5. **脚本自带的多语言标签**：现在统一用简体中文标签（如 SRC 的 `zh-CN.json`），控制台多语言以后再按界面语言选。
 6. **OK-WW 序号与 BetterGI 首领名**：两者在脚本里都没有可读的名称表（OK-WW 只认序号，BetterGI 首领名在 C# 代码里），上游提供数据文件后再接入。

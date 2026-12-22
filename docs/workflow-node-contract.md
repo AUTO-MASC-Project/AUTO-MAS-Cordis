@@ -136,7 +136,7 @@ type WorkflowTriggerSpec = {
 
 ```ts
 ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': clearHistory }, {
-  capability: 'workspace.manage',
+  level: 3,
   workflow: {
     'history.list': {
       name: '查询运行历史',             // 积木上的文字

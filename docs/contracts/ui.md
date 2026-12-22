@@ -81,7 +81,6 @@
 | 插件设置页 / 面板表单（用户级） | 插件自管 | `mas.settings.section`、`ui.panel` 里的 `form` 组件，字段是 `Field` | 插件自己的存储 | `WidgetSection` | 前端按本契约即时校验；服务端由插件动作调用 `parseFields` |
 | 托管级 | 一个托管 | `AdapterSpec.scriptFields`、`scriptSections` | `scripts` 集合的 `adapterConfig`（`script-manager.ts:238`） | 托管编辑页（`server/workspace.ts`） | 宿主 `parseFields` → 密封密码（C5）→ `spec.prepare` |
 | 账号级 | 托管下的一个账号 | `AdapterSpec.accountFields`、`accountSections` | `accounts` 集合的 `accountConfig`（`script-manager.ts:334`） | 账号编辑页 | 宿主 `parseFields` → 密封 → `prepareAccount` → `validateAccount` |
-| 共享托管视图 | 被授权的普通用户 | `hostedScriptFields`（只读展示）、`hostedAccountFields`（可编辑） | 账号级的投影，不另存 | hosted-access 页面 | 同账号级；编辑器字段经 `FieldEditorSpec.hosted` 合并 |
 | 运行级 | 一次运行 | 不另外声明：`scriptFields` 中除 `hostpath` 和受保护字段外都可临时覆盖；覆盖当前隐藏的字段会报错 | 不保存，只进本次运行快照 | 无界面：`scripts.run` 的 `overrides.config`、工作流（JSON 输入写入专项唯一的 `json` 字段） | 宿主 `parseFields`（与托管级同一套） |
 | 队列级 | 一个队列 | `mas.queue-extensions` 的 `register(pluginId, fields)` | `queues` 集合的 `extensions[pluginId]`（`server/queue-config.ts`） | 队列编辑页的扩展设置 | `QueueExtensions.write` → `parseFields` |
 | 工作流节点 | 一块积木 | `WorkflowNodeSpec.fields` / `variants`（Schemastery） | 工作流程序 | Blockly 积木 | Schemastery |
@@ -274,12 +273,12 @@ export function parseFields(fields: readonly Field[], input: Readonly<Record<str
 }): Record<string, unknown>
 ```
 
-- 宿主在自己管存储的地方自动调用 `parseFields`：托管、账号保存，运行级覆盖，共享托管页的业务参数，队列扩展。
+- 宿主在自己管存储的地方自动调用 `parseFields`：托管、账号保存，运行级覆盖，队列扩展。
 - 运行级覆盖：覆盖值先过 `fieldIssue`，再把「已保存配置 + 覆盖」整体交给 `parseFields`；覆盖了按合并结果隐藏的字段时抛 `FieldError`（`临时覆盖配置项当前不适用：{key}`），不会被默默换成默认值。
-- 共享托管页：提交的键必须在可编辑字段里；编辑器字段的提交值先过 `kind` 的基础校验，再经 `hosted.merge` 合并；合并后的值和其余可编辑字段一起过 `parseFields`（含 `maxLength`、`parse`、必填与可见性），只取提交的键写回；提交了当前隐藏的字段时报 `{label}当前不适用`。空值只检查 `required`，非必填的下拉可以清空。`hosted-access.save-account` 原样转出 `FieldError`，其他错误仍统一为"无法保存业务参数，请核对设置后重试"。
+- 按等级保存：宿主先用 `mergeFields` 把提交值与存储值合并，越级字段报 `FieldError`，未提交的隐藏字段保留原值；实现了 `level` 的编辑器字段再经 `level.merge` 合并；合并后的完整值一起进入上面的流程。管理员与用户走同一个入口（见 [access.md](access.md) §2.3）。
 - 已保存的值会在下次保存时再次经过 `parse`（表单把存储值原样带回提交），所以 `parse` 必须幂等：对自己的输出再调用一次，结果不变。
 - 插件自己处理的表单动作（设置页、面板、详情页表单）应在动作里调用 `parseFields(fields, input)`，用和声明同一份 `Field[]`。
-- API 层（`server/app.ts:1600`）遇到 `FieldError` 时在响应里附带 `field`。前端 `ApiError` 带上 `field`，`WidgetSection` 把错误显示在对应字段下，不再只显示在表单底部。
+- API 层（`server/app.ts:1600`）遇到 `FieldError` 时在响应里附带 `field`。前端 `ApiError` 带上 `field`，`WidgetSection` 把错误显示在对应字段下，不再只显示在表单底部。遇到 `StaleFormError`（打开表单后内容被别人改过）时返回 409，控制台随即刷新页面数据并保留本人改动的项。
 
 #### 前端即时反馈
 
@@ -330,7 +329,7 @@ export function archiveNativeConfiguration(adapter: string, config: Input, input
 
 #### 档案选项
 
-档案选项已并入选项源契约，见 [options.md](options.md) §2.3：`profileOption`、`profilesIn` 签名不变，`scopedProfileOptions` 删除，改用 `profileSource` 登记选项源，按托管取配置、核对归属由宿主的 `OptionContext` 完成；权限由选项源的 `access`（缺省 `workspace.manage`）决定。
+档案选项已并入选项源契约，见 [options.md](options.md) §2.3：`profileOption`、`profilesIn` 签名不变，`scopedProfileOptions` 删除，改用 `profileSource` 登记选项源，按托管取配置、核对归属由宿主的 `OptionContext` 完成；权限由选项源的 `access` 决定，缺省值见 [options.md](options.md) §2.9。
 
 #### 任务队列控件
 
@@ -352,22 +351,23 @@ export type FieldEditorSpec = {
   /** 浏览器模块所在目录和入口，模块导出 mount(element, context)，见 web/PluginFieldEditor.vue。 */
   root: string
   entry: string
-  access?: AccessRequirement
+  /** 谁能加载这个编辑器，缺省 2 级；字段本身的等级另行判断。 */
+  access?: UiRule
   /** 服务端在基础校验之后调用：不合法时抛中文错误，否则返回要保存的值。 */
   parse?(value: unknown, field: Field): unknown
-  /** 实现后，此编辑器的字段可以列入 hostedAccountFields，让共享托管页的账号编辑者修改。 */
-  hosted?: {
-    /** 把存储值转成给业务编辑者看的值；不能展示时抛错，宿主跳过该字段。 */
-    read(stored: unknown): unknown
-    /** 把业务编辑者提交的值与存储值合并；不合法时抛错。 */
-    merge(submitted: unknown, stored: unknown): unknown
+  /** 值里混有不同等级的内容时实现，例如 JSON 文本里夹着设备设置。不实现时整个值按字段的 level 处理。 */
+  level?: {
+    /** 把存储值转成 `level` 级调用者看到的值；不能展示时抛错，宿主不下发该字段。 */
+    read(stored: unknown, level: AccessLevel): unknown
+    /** 把 `level` 级调用者提交的值与存储值合并；不合法时抛错。 */
+    merge(submitted: unknown, stored: unknown, level: AccessLevel): unknown
   }
 }
 
 class UiRegistry {
   /** 登记编辑器 `name`：浏览器模块以 `builtin:field.<name>` 发布，名字重复时抛错，作用域释放时注销。 */
   fieldEditor(ctx: Context, name: string, spec: FieldEditorSpec): void
-  /** 已登记的编辑器（服务端钩子），供 ScriptManager、hosted-access 使用。 */
+  /** 已登记的编辑器（服务端钩子），供 ScriptManager 使用。 */
   editorFor(name: string): FieldEditorSpec | undefined
 }
 ```
@@ -378,12 +378,12 @@ class UiRegistry {
 2. 字段写 `kind`（值的形状）加 `editor`（编辑器名），例如 `{ key: 'taskSettings', kind: 'textarea', editor: 'maa-task-settings' }`。编辑器与表单之间交换的是文本，所以 `kind` 只能是 `text`、`textarea`、`select`、`json`、`json-object`（`checkFields` 检查）。宿主在 `describePage` 里按 `editor` 填 `editorModule`，有 `editorModule` 时编辑器优先于任何种类的默认控件；编辑器没有登记或当前用户无权加载时，按 `kind` 渲染默认控件。
 3. 编辑器的值必须符合 `kind`，宿主照常做基础校验，再调用 `parse`。`parse` 必须幂等（见 §2.4）。
 4. 专项的 `scriptFields` / `accountFields` 里用了 `editor` 的字段，必须在 `AdapterSpec.exceptions` 里有一条 `ui.editor`，且 `scope` 含该字段键，否则 `AdapterCatalog.register` 拒绝登记。详情页表单里的编辑器字段不经过登记检查，但同样要声明。
-5. 共享托管页可编辑的字段是：`hostedAccountFields` 中的 `boolean`、`select`，以及编辑器实现了 `hosted` 的字段，校验流程见 §2.4。`hosted-access` 的指标里不展示 `password`、`textarea`、`json-object`、`json` 和编辑器字段。
+5. 字段等级决定编辑器是否出现、能否修改（见 [access.md](access.md) §2.4）。只读时宿主忽略 `onChange`，编辑器应按 `context.readonly` 把控件禁用。
 6. 宿主里不再出现任何专项的编辑器名、插件 id 或专项值格式：删除 `builtin-loader.ts` 的 MAA 分支、`web/plugin-pages/MaaTaskOverrides.vue`、`server/game-plugins/maa-managed-tasks.ts`、`server/game-plugins/okww-settings.ts` 和迁移里的 OK-WW / OK-NTE 账号分支（改由插件的 `fromLegacy` 转换）。托管编辑页的附加链接由 `AdapterSpec.links` 声明（maafw、m9a、mss 用它链到 maafw-projects 的项目预览），宿主不再按专项 id 写死。
 
 #### 编辑器上下文
 
-`mount(element, context)` 的 `context`（`web/PluginFieldEditor.vue:17`）在现有 `scriptId`、`accountId`、`businessOnly`、`modelValue`、`inputs`、`onChange`、`render` 之外新增：
+`mount(element, context)` 的 `context`（`web/PluginFieldEditor.vue:17`）在现有 `scriptId`、`accountId`、`level`（调用者等级）、`readonly`、`modelValue`、`inputs`、`onChange`、`render` 之外新增：
 
 ```ts
 query(id: string, input?: unknown, signal?: AbortSignal): Promise<unknown>  // 同 web/api.ts 的 query，带登录失效处理
@@ -396,7 +396,7 @@ act(id: string, input?: unknown): Promise<unknown>
 
 | kind | 含义 | 要求 |
 |---|---|---|
-| `ui.editor` | 字段由插件自带的浏览器模块编辑 | 只用于声明式字段确实表达不了的界面；`scope` 列出字段键；值仍须符合字段的 `kind` 并经宿主基础校验；要在共享托管页编辑时实现 `hosted` |
+| `ui.editor` | 字段由插件自带的浏览器模块编辑 | 只用于声明式字段确实表达不了的界面；`scope` 列出字段键；值仍须符合字段的 `kind` 并经宿主基础校验；值里混有不同等级的内容时实现 `level` |
 
 当前用例：
 
@@ -452,7 +452,7 @@ act(id: string, input?: unknown): Promise<unknown>
 | desktop-session | 队列扩展字段的 `group` 改为 `section`，改用 SDK 的类型登记 |
 | theme-custom | 数字项补上 `min` / `max`，获得即时反馈（服务端接受小数，所以不声明 `step`） |
 | 全部专项 | 审一遍自己的数字、文本字段：`prepare` / `validateAccount` 已经强制的范围、长度、格式，同样写到字段的 `min` / `max` / `step` / `maxLength` / `pattern` 上。只声明服务端已经强制的约束；给原来常显的字段加更严的 `visibleWhen` 前，先确认隐藏时存默认值不会覆盖用户的设置（例如 src 的 `stageFuelReserve` 保持只随"关卡覆写"显示） |
-| 用到新 API 的插件 | 在 `peerDependencies` 声明 `@auto-mas/plugin-sdk` 的 `~0.3.0` 和 `@auto-mas/runtime` 的 `^0.13.0`，让版本检查拦住缺少新入口的宿主 |
+| 用到新 API 的插件 | 在 `peerDependencies` 声明 `@auto-mas/plugin-sdk` 的 `~0.4.0` 和 `@auto-mas/runtime` 的 `^0.14.0`，让版本检查拦住缺少新入口的宿主 |
 
 ## 4. 将来 / 待定
 

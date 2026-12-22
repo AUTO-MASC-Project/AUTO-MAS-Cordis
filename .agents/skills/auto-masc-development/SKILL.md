@@ -19,8 +19,8 @@ AUTO-MASC 遵循「一切即插件」。宿主负责启动和装配，功能由 
 
 ### 插件的 Runtime 兼容范围
 
-- 新插件在 `peerDependencies["@auto-mas/runtime"]` 声明适配范围。脚手架默认使用开发宿主版本。使用新接口时下限取首次提供接口的版本。例如 `^0.13.0` 可以使用后续 0.13.x 正式版。Runtime peer 可标记 optional 以允许独立开发，实际安装环境中必须满足范围。
-- SDK、Cordis、Schemastery 等共享库按实际使用声明 `peerDependencies`，并为独立开发提供 `devDependencies`。例如 SDK 接口范围写作 `~0.3.0`。普通运行库写入 `dependencies`，可选原生模块写入 `optionalDependencies`。禁止依赖宿主偶然提升到顶层的包，不再使用 `autoMas.hostDependencies` 或封入 `node_modules`。
+- 新插件在 `peerDependencies["@auto-mas/runtime"]` 声明适配范围。脚手架默认使用开发宿主版本。使用新接口时下限取首次提供接口的版本。例如 `^0.14.0` 可以使用后续 0.14.x 正式版。Runtime peer 可标记 optional 以允许独立开发，实际安装环境中必须满足范围。
+- SDK、Cordis、Schemastery 等共享库按实际使用声明 `peerDependencies`，并为独立开发提供 `devDependencies`。例如 SDK 接口范围写作 `~0.4.0`。普通运行库写入 `dependencies`，可选原生模块写入 `optionalDependencies`。禁止依赖宿主偶然提升到顶层的包，不再使用 `autoMas.hostDependencies` 或封入 `node_modules`。
 - 更改清单后同步版本和锁文件。跨版本联调使用同一私有 npm 项目安装 Runtime 和选装插件，启用严格 peer 校验。检查生成的锁文件、共享库实例、入口导入和启用后的服务注册。开发候选版本从本地构建验证，禁止为绕开冲突启用 `--legacy-peer-deps`。
 
 ### Git 操作以仓根为准
