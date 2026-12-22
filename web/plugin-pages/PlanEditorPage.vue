@@ -29,7 +29,13 @@ type Plan = { id: string; name: string; description?: string; adapter: string; c
 type Link = { id: string; name: string; href: string }
 type Importer = { id: string; label: string; description?: string; fields: Field[] }
 type Detail = {
-  plan: Plan; adapter: { id: string; title: string; icon?: string }; fields: { script: Field[]; account: Field[] }; clock: string; today: GameDay
+  plan: Plan
+  /** The caller only manages their own account: shared plans, scripts and queues stay out of sight. */
+  own: boolean
+  /** The account this plan belongs to. Shared plans have none. */
+  owner?: { id: string; scriptId: string; name: string }
+  editable: boolean
+  adapter: { id: string; title: string; icon?: string }; fields: { script: Field[]; account: Field[] }; clock: string; today: GameDay
   referenceScriptId: string | null; scripts: { id: string; name: string }[]; accounts: { id: string; scriptId: string; name: string; bound: boolean }[]
   bindings: { accounts: Link[]; scripts: Link[]; queues: Link[] }; importers: Importer[]
 }
@@ -487,14 +493,17 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
 <template>
   <section class="plan-editor" :class="{ 'with-sidebar': sidebar }" :aria-busy="!draft && !loadError">
     <header class="plan-toolbar">
-      <a class="plan-back" href="/plans">{{ tr('计划') }}</a>
+      <a v-if="detail?.own && detail.owner" class="plan-back" :href="`/my-hosted/${detail.owner.id}`">{{ detail.owner.name }}</a>
+      <a v-else class="plan-back" href="/plans">{{ tr('计划') }}</a>
       <span aria-hidden="true">/</span>
       <h1>{{ draft?.name ?? tr('计划') }}</h1>
       <small v-if="detail">{{ detail.adapter.title }} · {{ detail.clock }} 换日 · 今天是游戏日 {{ detail.today.date }} {{ weekdayName(String(detail.today.weekday)) }}</small>
+      <el-tag v-if="detail?.owner && !detail.own" size="small">{{ trf('专属于 {name}', { name: detail.owner.name }) }}</el-tag>
+      <el-tag v-if="detail && !detail.editable" size="small" type="info">{{ tr('只读') }}</el-tag>
       <span v-if="dirty" class="plan-dirty" role="status">{{ tr('有未保存的修改') }}</span>
       <div class="plan-toolbar-actions">
-        <el-button type="primary" :loading="saving" :disabled="!dirty" @click="save">{{ tr('保存') }}</el-button>
-        <el-button :disabled="!dirty || saving" @click="discard">{{ tr('放弃修改') }}</el-button>
+        <el-button v-if="detail?.editable !== false" type="primary" :loading="saving" :disabled="!dirty" @click="save">{{ tr('保存') }}</el-button>
+        <el-button v-if="detail?.editable !== false" :disabled="!dirty || saving" @click="discard">{{ tr('放弃修改') }}</el-button>
         <el-button :icon="sidebar ? Expand : Fold" :aria-pressed="sidebar" @click="sidebar = !sidebar">{{ tr(sidebar ? '收起侧栏' : '计划设置') }}</el-button>
       </div>
     </header>
@@ -570,7 +579,7 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
           </template>
           <p class="plan-hint">按{{ detail.clock }}换日。账号所在服务器不同时，按各自的游戏日取当天的列。</p>
         </details>
-        <details :open="sections.reference" @toggle="sections.reference = ($event.target as HTMLDetailsElement).open">
+        <details v-if="!detail.own" :open="sections.reference" @toggle="sections.reference = ($event.target as HTMLDetailsElement).open">
           <summary>{{ tr('选项参照托管') }}</summary>
           <p class="plan-hint">{{ tr('选项（如关卡、配置）按这个托管已保存的设置读取。') }}</p>
           <el-select :model-value="draft.referenceScriptId ?? ''" clearable value-on-clear="" :placeholder="referencePlaceholder"
@@ -578,7 +587,7 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
             <el-option v-for="script in detail.scripts" :key="script.id" :value="script.id" :label="script.name" />
           </el-select>
         </details>
-        <details :open="sections.bindings" @toggle="sections.bindings = ($event.target as HTMLDetailsElement).open">
+        <details v-if="!detail.own" :open="sections.bindings" @toggle="sections.bindings = ($event.target as HTMLDetailsElement).open">
           <summary>{{ tr('绑定情况') }}</summary>
           <template v-for="[title, links] in ([['账号', detail.bindings.accounts], ['托管', detail.bindings.scripts], ['队列', detail.bindings.queues]] as const)" :key="title">
             <p class="plan-field"><span>{{ title }}</span>
@@ -590,8 +599,8 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
         </details>
         <details :open="sections.preview" @toggle="sections.preview = ($event.target as HTMLDetailsElement).open; if (sections.preview) loadPreview()">
           <summary>{{ tr('预览') }}</summary>
-          <p class="plan-hint">{{ tr('按已保存的计划列出未来 7 个游戏日的有效值。选择账号时合并它的全部计划。') }}</p>
-          <el-select v-model="previewTarget" clearable value-on-clear="" :placeholder="tr('只看本计划')">
+          <p class="plan-hint">{{ tr(detail.owner ? '按已保存的计划列出未来 7 个游戏日的有效值。' : '按已保存的计划列出未来 7 个游戏日的有效值。选择账号时合并它的全部计划。') }}</p>
+          <el-select v-if="!detail.owner" v-model="previewTarget" clearable value-on-clear="" :placeholder="tr('只看本计划')">
             <el-option v-for="account in detail.accounts" :key="account.id" :value="account.id" :label="account.name + (account.bound ? '（已绑定）' : '')" />
           </el-select>
           <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
@@ -606,9 +615,8 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
             </li>
           </ol>
         </details>
-        <details :open="sections.imports" @toggle="sections.imports = ($event.target as HTMLDetailsElement).open">
+        <details v-if="detail.importers.length" :open="sections.imports" @toggle="sections.imports = ($event.target as HTMLDetailsElement).open">
           <summary>{{ tr('导入') }}</summary>
-          <p v-if="!detail.importers.length" class="plan-hint">{{ tr('该专项没有提供导入方式。') }}</p>
           <div v-for="item in detail.importers" :key="item.id" class="plan-importer">
             <strong>{{ item.label }}</strong>
             <p v-if="item.description" class="plan-hint">{{ item.description }}</p>
@@ -637,8 +645,8 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
         </template>
         <p v-if="editing.error" class="plan-error" role="alert">{{ editing.error }}</p>
         <div class="plan-popover-actions">
-          <el-button size="small" type="primary" @click="applyEdit">{{ tr('确定') }}</el-button>
-          <el-button size="small" @click="clearEdit">{{ tr('清除覆盖') }}</el-button>
+          <el-button v-if="detail?.editable !== false" size="small" type="primary" @click="applyEdit">{{ tr('确定') }}</el-button>
+          <el-button v-if="detail?.editable !== false" size="small" @click="clearEdit">{{ tr('清除覆盖') }}</el-button>
           <el-button size="small" @click="closeEditor">{{ tr('取消') }}</el-button>
         </div>
       </div>

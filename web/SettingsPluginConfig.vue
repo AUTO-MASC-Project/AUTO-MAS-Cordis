@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { act, errorMessage, query, type PluginDetail } from './api'
 import { tr } from './locale'
 import SchemaEditor from './SchemaEditor.vue'
+import { session } from './session'
 
 const props = defineProps<{ id: string; refresh: number }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -59,7 +60,7 @@ onBeforeUnmount(() => { disposed = true; request?.abort() })
     <SchemaEditor v-if="detail?.schema" :key="profile?.id" :schema="detail.schema" :model-value="draft"
       :disabled="saving || detail.editable === false" @validity="valid = $event" @update:model-value="draft = $event; dirty = true" />
     <div class="settings-plugin-actions">
-      <el-button tag="a" :href="`/plugins?plugin=${encodeURIComponent(id)}`">{{ tr('插件详情') }}</el-button>
+      <el-button v-if="session.level >= 4" tag="a" :href="`/plugins?plugin=${encodeURIComponent(id)}`">{{ tr('插件详情') }}</el-button>
       <span v-if="detail?.profiles && detail.profiles.items.length > 1">{{ profile?.name }}</span>
       <el-button v-if="dirty" native-type="button" :disabled="saving" @click="load(true)">{{ tr('重新读取配置') }}</el-button>
       <el-button v-if="detail?.editable" type="primary" native-type="submit" :loading="saving" :disabled="!dirty || !valid">{{ tr('保存配置') }}</el-button>

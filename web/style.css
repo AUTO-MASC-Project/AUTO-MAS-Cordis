@@ -331,6 +331,7 @@ h1, h2, p { margin: 0; }
 .page-back:hover { border-color: var(--mas-accent-border); color: var(--mas-primary); background: var(--mas-hover); }
 .page-back:focus-visible { outline: 2px solid var(--mas-focus); outline-offset: 1px; }
 .topbar-actions { flex: none; }
+.preview-state { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 12px; border: 1px solid var(--el-color-warning-light-5); border-radius: 8px; color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); }
 /* The page header lives in the top bar: a back button on sub-pages, then icon and title; the description fills what is left. */
 .page-icon { display: grid; place-items: center; width: 25px; height: 25px; flex: none; color: var(--mas-primary); background: var(--mas-selected); border: 1px solid var(--mas-accent-border); border-radius: 7px; font-size: 14px; }
 .page-icon svg { color: inherit; font-size: inherit; }
@@ -482,6 +483,7 @@ h1, h2, p { margin: 0; }
 }
 .form-fields .form-field-wide, .form-fields .el-form-item:only-child { grid-column: 1 / -1; }
 .form-fields .el-select, .form-fields .el-input-number { width: 100%; }
+.form-text { margin: 0 0 14px; color: var(--mas-secondary-text); font-size: 13px; line-height: 1.6; }
 .field-hint { flex-basis: 100%; margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .field-option-hint { color: var(--el-color-warning); }
 .field-option-popper .el-select-dropdown__item.field-option-described { height: auto; padding-top: 6px; padding-bottom: 6px; line-height: 1.4; }

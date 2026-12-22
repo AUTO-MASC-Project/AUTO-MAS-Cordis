@@ -6,6 +6,7 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import { shortBuiltinPackageName } from '../server/builtin-sources'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, query, signOut } from './api'
 import type { AuthStatus, Page } from './api'
+import { endPreview, session } from './session'
 import SettingsTabs from './SettingsTabs.vue'
 import AdminRegistration from './plugin-pages/AdminRegistration.vue'
 import ConsoleLanguage from './ConsoleLanguage.vue'
@@ -34,9 +35,9 @@ const location = ref(new URL(window.location.href))
 const selectedPlugin = computed(() => location.value.searchParams.get('plugin') ?? undefined)
 const navigationPages = computed(() => pages.value.filter(page =>
   // Older settings packages registered the same root as a hidden page.
-  (page.nav !== false || page.id === 'settings') && (page.id !== 'my-hosted' || delegated.value)))
+  (page.nav !== false || page.id === 'settings') && (page.id !== 'my-hosted' || session.level < 3)))
 const dashboard = computed(() => currentPage.value?.id === 'dashboard')
-const homePage = computed(() => navigationPages.value.find(page => page.id === (delegated.value ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
+const homePage = computed(() => navigationPages.value.find(page => page.id === (session.level < 3 ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
 const legacyPluginForms = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
 const pageWidgets = computed(() => currentPage.value?.components.filter(widget =>
   currentPage.value?.id !== 'plugins' || !widget.action || !legacyPluginForms.has(widget.action)) ?? [])
@@ -328,6 +329,8 @@ function navigate(href: string) {
 function followLink(event: MouseEvent) {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   const anchor = (event.target as Element | null)?.closest('a[href]') as HTMLAnchorElement | null
+  // A preview starts with a page load, so nothing of the administrator's own view stays behind.
+  if (anchor && internalUrl(anchor.href)?.searchParams.has('preview')) return
   if (!anchor || anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self') || !internalUrl(anchor.href)) return
   event.preventDefault()
   navigate(anchor.href)
@@ -567,6 +570,7 @@ function lockConsole() {
   }
   stopUpdates()
   clearPageState()
+  endPreview()
   principal.value = undefined
   needsLogin.value = true
   mobileNav.value = false
@@ -582,13 +586,16 @@ function applyAuth(status: AuthStatus) {
     lockConsole()
     return false
   }
+  if (session.preview && !status.preview) endPreview()
+  const next = status.preview ?? status.principal
   const previous = principal.value
-  const changed = previous?.role !== status.principal?.role || previous?.userId !== status.principal?.userId || previous?.level !== status.principal?.level
+  const changed = previous?.role !== next?.role || previous?.userId !== next?.userId || previous?.level !== next?.level
   if (changed) {
     stopUpdates()
     clearPageState()
   }
-  principal.value = status.principal
+  principal.value = next
+  session.level = next?.level ?? 5
   needsLogin.value = false
   leaveLogin()
   return changed
@@ -659,6 +666,7 @@ async function handleSignOut() {
   if (signingOut.value) return
   signingOut.value = true
   authVersion++
+  endPreview()
   try {
     applyAuth(await signOut())
     if (!needsLogin.value) { await loadPages(true); connectUpdates() }
@@ -667,6 +675,11 @@ async function handleSignOut() {
   } finally {
     signingOut.value = false
   }
+}
+
+function leavePreview() {
+  endPreview()
+  window.location.assign('/access')
 }
 
 async function registered(status: AuthStatus) {
@@ -854,6 +867,10 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
           </template>
         </div>
         <div class="topbar-actions">
+          <div v-if="session.preview" class="preview-state" role="status">
+            <span>{{ trf('以 {name} 预览（只读）', { name: principal?.username ?? '' }) }}</span>
+            <el-button size="small" @click="leavePreview">{{ tr('退出预览') }}</el-button>
+          </div>
           <div v-if="!dashboard && pageLinks.length" class="page-links">
             <el-button v-for="link in pageLinks" :key="link.href" tag="a" :href="link.href" :type="link.primary ? 'primary' : undefined"
               :icon="link.external ? TopRight : link.primary ? ArrowRight : undefined"
@@ -866,7 +883,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
           </el-badge>
           <span class="status-dot" role="status" :class="{ online }" :aria-label="connectionText" :title="connectionText" />
           <el-button v-if="guest" class="logout-button" :icon="Lock" @click="lockConsole">{{ tr('登录') }}</el-button>
-          <el-button v-else-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"
+          <el-button v-else-if="authRequired && !session.preview" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"
             @click="handleSignOut"><span>{{ tr('登出') }}</span></el-button>
         </div>
       </header>

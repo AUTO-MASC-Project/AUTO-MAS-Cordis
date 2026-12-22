@@ -11,6 +11,7 @@ import { internalHref } from './navigation'
 import PathPicker from './PathPicker.vue'
 import SchemaEditor from './SchemaEditor.vue'
 import PluginContextMenu from './PluginContextMenu.vue'
+import PluginLevels from './PluginLevels.vue'
 import WidgetSection from './WidgetSection.vue'
 import type { AppearanceSnapshot, ThemePreference, ThemePreview } from './theme'
 
@@ -793,6 +794,7 @@ onUnmounted(() => {
           </section>
           <p v-else-if="detail.canInspect" class="plugin-no-config">读取声明后可查看配置项。此操作会载入插件模块。</p>
           <p v-else-if="!detail.configError && !detail.panels?.length" class="plugin-no-config">此插件没有可配置项。</p>
+          <PluginLevels v-if="detail.levels?.length" :key="`levels:${detail.id}`" :levels="detail.levels" />
           <section v-if="detail.panels?.length" :key="detail.id" class="plugin-panel-list widget-list" aria-label="插件工具">
             <WidgetSection v-for="(widget, index) in detail.panels" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`"
               :widget="widget" :refresh="refresh" :compact-tables="compactTables"
