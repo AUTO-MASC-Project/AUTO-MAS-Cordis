@@ -138,7 +138,7 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
           const output = (await executor.getAsync(id))?.output
           return output === undefined ? [] : JSON.stringify(output, null, 2).split('\n')
         },
-      }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { capability: 'workspace.manage',
+      }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { level: 3,
         queries: { 'runs.logs': byRun, 'runs.timeline': byRun, 'runs.output': byRun, 'runs.result': byRun, 'runs.read': byRun },
         workflow: {
           'runs.read': { name: '读取一次运行', category: '宿主数据', description: '读出一次运行的状态、输出、专项上报的结果和最后 200 行日志，不存在时得到空值。',

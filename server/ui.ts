@@ -6,8 +6,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { stripTypeScriptTypes } from 'node:module'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
-import type { AccessPrincipal, AccessRequirement } from './access.ts'
-import type { Field, FieldCondition, OptionQuery, OptionResult } from './fields.ts'
+import type { AccessLevel, AccessPrincipal, AccessRequirement } from './access.ts'
+import { adminLevel, defaultLevel } from './access-policy.ts'
+import { fieldsForLevel, type Field, type FieldCondition, type OptionQuery, type OptionResult } from './fields.ts'
 import type { ContractException } from './managed-files.ts'
 import { checkOptionSource, optionQuery, OptionSources, type OptionSourceSpec } from './option-sources.ts'
 import type { ScriptManager } from './script-manager.ts'
@@ -15,9 +16,17 @@ import type { ScriptManager } from './script-manager.ts'
 export type Input = Record<string, unknown>
 export type Handler = (input: Input, actor?: AccessPrincipal, isCurrent?: () => boolean) => unknown | Promise<unknown>
 type Registration = [Map<string, unknown>, string, unknown]
-export type UiGuard<T> = AccessRequirement | ((input: T, actor?: AccessPrincipal) => AccessRequirement | undefined)
-export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRequirement) => boolean }
-export type DelegatedRoute = { id: string; path: string; title: string }
+/** A level, or a requirement that also names what the operation works on (docs/contracts/access.md). */
+export type UiRule = AccessLevel | AccessRequirement
+/**
+ * Who may use a query, action, route, download or option source. Without one only level 4 may. A function sees the input
+ * and returns undefined to refuse. The host adds the scriptId and accountId of the input to what the guard returns.
+ */
+export type UiGuard<T> = UiRule | ((input: T, actor?: AccessPrincipal) => UiRule | undefined)
+/** `preview` shows what another account sees: everything that changes something is refused. */
+export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRequirement) => boolean; preview?: boolean }
+/** `level` sees the route by itself. `openable` routes can also be opened to single accounts below that level. */
+export type DelegatedRoute = { id: string; path: string; title: string; level?: AccessLevel; openable?: boolean }
 const pageGrantPrefix = 'page:'
 export const pageGrantId = (pageId: string) => pageGrantPrefix + pageId
 
@@ -33,15 +42,14 @@ export type WorkflowMethod = { name: string; category?: string; description?: st
 type ScopeAccess = {
   /** Queries and actions of this scope that workflows may call, keyed by their ID. */
   workflow?: Record<string, WorkflowMethod>
-  /** Reuse the native view and explicitly listed read queries for signed-in page grantees. */
-  delegatedRead?: { capability?: AccessRequirement['capability']; queries?: readonly string[] }
-  capability?: AccessRequirement['capability']
-  page?: AccessRequirement
+  /** Level of the page and of every query and action without an entry of its own below. 4 when left out. */
+  level?: AccessLevel
+  page?: UiRule
   queries?: Record<string, UiGuard<Input>>
   actions?: Record<string, UiGuard<Input>>
 }
 type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
-type ResolverAccess = { match: (path: string, actor?: AccessPrincipal) => AccessRequirement | undefined; routes?: DelegatedRoute[] }
+type ResolverAccess = { match: (path: string, actor?: AccessPrincipal) => UiRule | undefined; routes?: DelegatedRoute[] }
 export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar, OptionQuery, OptionResult } from './fields.ts'
 /**
  * A browser editor for fields that name it in `Field.editor` (docs/contracts/ui.md §2.6). Its module is published as
@@ -50,32 +58,47 @@ export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar, Option
 export type FieldEditorSpec = {
   root: string
   entry: string
-  access?: AccessRequirement
+  /** Who may load the editor; the fields using it decide who can change them. Level 2 by default: the module holds no data. */
+  access?: UiRule
   /** Called by the server after the kind's base checks: throws a Chinese message when invalid, otherwise returns the value to store. */
   parse?(value: unknown, field: Field): unknown
-  /** Lets fields using this editor be listed in hostedAccountFields, so shared hosted page editors can change them. */
-  hosted?: {
-    /** Turns the stored value into what a business editor sees. Throws when it cannot be shown; the host skips the field. */
-    read(stored: unknown): unknown
-    /** Merges the value a business editor submitted with the stored value. Throws when invalid. */
-    merge(submitted: unknown, stored: unknown): unknown
+  /** For editors whose value holds parts that only some levels may see or change, e.g. a JSON text with a device setting. */
+  level?: {
+    /** Turns the stored value into what a caller of `level` sees. Throws when it cannot be shown; the host leaves the field out. */
+    read(stored: unknown, level: AccessLevel): unknown
+    /** Merges the value a caller of `level` submitted with the stored value. Throws when invalid. */
+    merge(submitted: unknown, stored: unknown, level: AccessLevel): unknown
   }
 }
-/** Optional title order, descriptions and initial collapse state for the sections a form's fields name. */
-export type FormSection = { title: string; description?: string; collapsed?: boolean }
+/** Optional title order, descriptions, initial collapse state and level for the sections a form's fields name. */
+export type FormSection = { title: string; description?: string; collapsed?: boolean; level?: AccessLevel }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
 export type TableColumn = { key: string; label: string; toggle?: string }
 export type Component = {
   type: 'metrics' | 'table' | 'form' | 'logs' | 'text' | 'choices' | 'plugin-manager' | 'schema-form' | 'plugin-config'; title: string
+  /** Lowest level that gets this component. It also disappears for callers its query or action refuses. */
+  level?: AccessLevel
+  /** Shows a form without letting the caller submit it. */
+  readonly?: boolean
   query?: string; action?: string; text?: string; fields?: Field[]; download?: string; downloadAvailableQuery?: string; binaryDownload?: boolean; result?: boolean
   queryInput?: Input; initial?: Input; fixed?: Input; submitLabel?: string; successHref?: string; sections?: FormSection[]
   preview?: 'theme'
   schema?: SchemaNode; initialValue?: unknown
-  items?: { label: string; href: string; description?: string; tag?: string; access?: AccessRequirement }[]
+  items?: { label: string; href: string; description?: string; tag?: string; access?: UiRule }[]
   columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; confirm?: string; visibleWhen?: FieldCondition }[]
 }
 export type PageTab = { id: string; label: string; href: string }
-export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; parentNavFallback?: true; view?: string; layout?: 'full'; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[] }
+/** `level` is the lowest level that sees the page, 4 when left out (docs/contracts/access.md). */
+export type Page = { id: string; title: string; level?: AccessLevel; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; parentNavFallback?: true; view?: string; layout?: 'full'; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[]
+  /** Path to show instead for this caller, for example the only entry of a list. Ignored when they may not open it. */
+  open?: (actor: AccessPrincipal) => string | undefined }
+
+/**
+ * One thing a plugin opened, for the overview in its details. `level` may change it, `readLevel` sees it.
+ * Without `level` a guard decides for each object.
+ */
+export type LevelEntry = { kind: 'page' | 'config' | 'field' | 'operation'; label: string; detail?: string; level?: AccessLevel; readLevel?: AccessLevel }
+type Declared = { ctx: Context; entries: () => LevelEntry[] }
 
 export const viewAssetPrefix = '/api/ui/v1/views/'
 const typeScriptModules = new Set(['.ts', '.mts'])
@@ -89,7 +112,7 @@ const assets = new Map(Object.entries({
 }))
 const assetSegment = /^[\w-][\w.-]*$/
 const viewId = /^(?:builtin:)?[\w-][\w.-]*$/u
-type ClientView = { ownerPage?: string; root: string; entry: string; revision: string; access?: AccessRequirement }
+type ClientView = { ownerPage?: string; root: string; entry: string; revision: string; access?: UiRule }
 
 export { DownloadFile } from './download.ts'
 
@@ -97,9 +120,12 @@ function record(value: unknown): value is Input {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** The requirement a rule stands for. */
+function requirementOf(rule: UiRule | undefined): AccessRequirement {
+  return typeof rule === 'number' ? { level: rule } : rule ?? {}
+}
+
 export class UiRegistry {
-  readonly supportsDelegatedAccess = true
-  readonly supportsAccountScopes = true
   pages = new Map<string, Page>()
   queries = new Map<string, Handler>()
   actions = new Map<string, Handler>()
@@ -107,17 +133,14 @@ export class UiRegistry {
   panels = new Map<string, Component[]>()
   routes = new Map<string, (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal) => Promise<void>>()
   private resolvers = new Map<PageResolver, ResolverAccess | undefined>()
-  private readonly pageAccess = new Map<string, AccessRequirement>()
-  private readonly pageManagement = new Map<string, AccessRequirement>()
-  private readonly observations = new Map<string, { guard: AccessRequirement; components: Component[] }>()
+  private readonly pageAccess = new Map<string, UiRule>()
+  /** Components shown instead of a page to callers the page itself refuses, in registration order. */
+  private readonly standIns = new Map<string, { requirement: AccessRequirement; components: Component[] }[]>()
   private readonly queryAccess = new Map<string, UiGuard<Input>>()
   private readonly actionAccess = new Map<string, UiGuard<Input>>()
   private readonly downloadAccess = new Map<string, UiGuard<URLSearchParams>>()
   private readonly routeAccess = new Map<string, UiGuard<Input>>()
   private readonly delegated = new Map<string, DelegatedRoute>()
-  private readonly nativeReads = new Map<string, AccessRequirement>()
-  private readonly nativeQueries = new Map<string, string>()
-  private readonly shared = new Map<string, Component[]>()
   /** Operations that plugins opened to workflows, see WorkflowMethod. */
   readonly workflowMethods = new Map<string, WorkflowMethod>()
   private readonly methodWatchers = new Set<() => void>()
@@ -125,11 +148,15 @@ export class UiRegistry {
   private images = new Map<string, ClientView>()
   private readonly editors = new Map<string, FieldEditorSpec>()
   private readonly changed: () => void
+  private readonly scripts?: () => ScriptManager | undefined
   private readonly optionSources: OptionSources
+  /** Who registered what, for `levelsOf`. */
+  private readonly declared = new Set<Declared>()
 
   /** `cacheDir` holds the option cache; `scripts` resolves the scriptId / accountId option queries name. */
   constructor(changed: () => void = () => {}, options: { cacheDir?: string; scripts?: () => ScriptManager | undefined } = {}) {
     this.changed = changed
+    this.scripts = options.scripts
     this.optionSources = new OptionSources({
       cacheDir: options.cacheDir,
       script: id => options.scripts?.()?.get(id),
@@ -144,25 +171,28 @@ export class UiRegistry {
    */
   optionSource(ctx: Context, name: string, spec: OptionSourceSpec, exceptions?: readonly ContractException[]) {
     checkOptionSource(name, spec, exceptions)
-    const access = spec.access ?? { capability: 'workspace.manage' }
+    // The host hands the named script and account to the source, so the caller must be allowed to use them.
     const guard: UiGuard<Input> = (input, actor) => {
       const values = record(input?.values) ? input.values : {}
-      const requirement = typeof access === 'function' ? access(values, actor) : access
-      // The host hands the named script and account to the source, so a guard narrower than workspace.manage must also
-      // cover them; workspace managers already manage every script.
-      if (!requirement || requirement.scriptId || requirement.capability === 'workspace.manage') return requirement
-      const scriptId = typeof values.scriptId === 'string' && values.scriptId ? values.scriptId : undefined
-      const accountId = typeof values.accountId === 'string' && values.accountId ? values.accountId : undefined
-      if (!scriptId && !accountId) return requirement
-      return { ...requirement, capability: requirement.capability ?? 'accounts.read', scriptId: scriptId ?? '', ...accountId ? { accountId } : {} }
+      const access = spec.access
+      return this.withOwner(typeof access === 'function' ? access(values, actor) : requirementOf(access), values)
     }
-    const handler: Handler = (input, actor) => this.optionSources.resolve(name, optionQuery(input), actor)
+    const handler: Handler = (input, actor) => {
+      const query = optionQuery(input)
+      // Values the caller cannot change come from the stored configuration, not from the request.
+      const values = spec.adapter && actor && actor.level < adminLevel
+        ? this.scripts?.()?.queryValues(spec.adapter, name, query.values ?? {}, actor.level) : undefined
+      return this.optionSources.resolve(name, values ? { ...query, values } : query, actor)
+    }
     ctx.effect(() => {
       if (this.queries.has(name)) throw new Error(`重复注册页面或操作: ${name}`)
       const remove = this.optionSources.add(name, spec)
       this.queries.set(name, handler)
       this.queryAccess.set(name, guard)
+      const declared: Declared = { ctx, entries: () => [this.operationLevel(name, spec.access)] }
+      this.declared.add(declared)
       return () => {
+        this.declared.delete(declared)
         this.queries.delete(name)
         this.queryAccess.delete(name)
         remove()
@@ -186,8 +216,8 @@ export class UiRegistry {
     return this.optionSources.checkSourcedValues(fields, input, options)
   }
 
-  /** Register the browser bundle for a page's view id for this Cordis scope. */
-  client(ctx: Context, id: string, options: { root: string; entry: string; access?: AccessRequirement; ownerPage?: string }) {
+  /** Register the browser bundle for a page's view id for this Cordis scope. Without `access` it follows `ownerPage`, or needs level 4. */
+  client(ctx: Context, id: string, options: { root: string; entry: string; access?: UiRule; ownerPage?: string }) {
     if (!viewId.test(id) || !isAbsolute(options.root) || !options.entry.split('/').every(part => assetSegment.test(part))
       || !clientModules.has(extname(options.entry)) || /\.d\.m?ts$/u.test(options.entry)) throw new Error('页面客户端注册无效')
     ctx.effect(() => {
@@ -229,16 +259,16 @@ export class UiRegistry {
       this.editors.set(name, spec)
       return () => { this.editors.delete(name) }
     })
-    this.client(ctx, `builtin:field.${name}`, { root: spec.root, entry: spec.entry, access: spec.access })
+    this.client(ctx, `builtin:field.${name}`, { root: spec.root, entry: spec.entry, access: spec.access ?? 2 })
   }
 
-  /** The registered editor `name`, for server-side hooks such as parse and hosted. */
+  /** The registered editor `name`, for server-side hooks such as parse and level. */
   editorFor(name: string): FieldEditorSpec | undefined {
     return this.editors.get(name)
   }
 
   /** Publish one image owned by a plugin for the lifetime of its scope. */
-  image(ctx: Context, id: string, file: string, access?: AccessRequirement) {
+  image(ctx: Context, id: string, file: string, access: UiRule = 2) {
     const entry = basename(file)
     if (!viewId.test(id) || !isAbsolute(file) || !assetSegment.test(entry) || !assets.get(extname(entry))?.startsWith('image/')) {
       throw new Error('插件图标声明无效')
@@ -252,39 +282,86 @@ export class UiRegistry {
     return `${viewAssetPrefix}${id}/${revision}/${entry}`
   }
 
-  private canReadNative(access: UiAccess | undefined, pageId?: string) {
-    const rule = pageId && this.nativeReads.get(pageId)
-    return !!rule && !!access?.actor.userId && access.actor.level !== 1 && this.allows(access, rule)
-  }
-
   private allowsClient(client: ClientView, access?: UiAccess) {
-    return this.allows(access, client.access) || this.canReadNative(access, client.ownerPage)
+    if (!access) return true
+    return access.allows(client.access === undefined && client.ownerPage ? this.pageRequirement(client.ownerPage) : requirementOf(client.access))
   }
 
+  /** Whether a link inside the console leads somewhere for the caller. Links that depend on a row are kept. */
+  private reachable(href: string, access: UiAccess) {
+    if (!href.startsWith('/') || href.startsWith('//') || href.startsWith('/api/') || href.includes('{')) return true
+    const path = href.replace(/[?#].*$/u, '').replace(/(?<=.)\/$/u, '')
+    for (const page of this.pages.values()) {
+      if ((page.path ?? `/${page.id}`) === path || `/${page.id}` === path) {
+        return access.allows(this.pageRequirement(page.id)) || this.standInsFor(page.id, access).length > 0
+      }
+    }
+    return [...this.resolvers.values()].some(rules => {
+      const rule = rules ? rules.match(path, access.actor) : {}
+      return rule !== undefined && access.allows(requirementOf(rule))
+    }) || access.actor.level >= adminLevel
+  }
+
+  /** A component as the caller gets it, or undefined when its level, query, action or fields leave nothing for them. */
+  private componentFor(component: Component, access: UiAccess): Component | undefined {
+    if (component.level !== undefined && access.actor.level < component.level) return
+    if (component.type === 'plugin-config' && !this.allowsHandler(access, false, 'plugins.detail', component.fixed ?? {})) return
+    if (component.query && !this.allowsHandler(access, false, component.query, component.queryInput ?? {})) return
+    if (component.action && !this.offersAction(access, component.action, { ...component.initial, ...component.fixed })) return
+    const result = { ...component }
+    if (component.items) {
+      result.items = component.items.flatMap(({ access: rule, ...item }) =>
+        (rule === undefined || access.allows(requirementOf(rule))) && this.reachable(item.href, access) ? [item] : [])
+      if (component.items.length && !result.items.length) return
+    }
+    if (component.rowActions) result.rowActions = component.rowActions.filter(action => !action.id || this.offersAction(access, action.id, component.queryInput ?? {}))
+    if (component.columns) result.columns = component.columns.map(column => {
+      if (!column.toggle || this.offersAction(access, column.toggle, component.queryInput ?? {})) return column
+      const { toggle: _toggle, ...plain } = column
+      return plain
+    })
+    if (component.fields) {
+      const values = { ...component.initial, ...component.fixed }
+      result.fields = fieldsForLevel(component.fields, access.actor.level, {
+        values, sections: component.sections, fallback: 1, readonly: component.readonly,
+      })
+      if (component.fields.length && !result.fields.length) return
+      const kept = new Set(result.fields.map(field => field.key))
+      const removed = new Set(component.fields.filter(field => !kept.has(field.key)).map(field => field.key))
+      if (removed.size && component.initial) result.initial = Object.fromEntries(Object.entries(component.initial).filter(([key]) => !removed.has(key)))
+      if (component.sections) result.sections = component.sections.filter(section => result.fields!.some(field => field.section === section.title))
+    }
+    return result
+  }
+
+  /** A page with only what the caller may use, or undefined when nothing of it is left. */
+  private clip(page: Page, access: UiAccess | undefined): Page | undefined {
+    if (!access) return page
+    const components = page.components.flatMap(component => this.componentFor(component, access) ?? [])
+    const client = page.view ? this.clients.get(page.view) : undefined
+    const viewed = !!page.view && (!client || this.allowsClient(client, access))
+    if (page.components.length && !components.length && !viewed) return
+    if (client && !viewed && !page.components.length) return
+    return { ...page, components,
+      ...page.links && { links: page.links.filter(link => link.external || this.reachable(link.href, access)) },
+      ...page.tabs && { tabs: page.tabs.filter(tab => tab.id === page.activeTab || this.reachable(tab.href, access)) } }
+  }
+
+  /** What the browser gets of a page returned by `resolve` or `visiblePages`. */
   describePage(page: Page, access?: UiAccess) {
     const moduleFor = (id: string | undefined) => {
       if (!id) return
       const client = this.clients.get(id)
       if (client && this.allowsClient(client, access)) return `${viewAssetPrefix}${id}/${client.revision}/${client.entry}`
     }
-    const { parentNavFallback, ...layout } = page
+    const { parentNavFallback, open: _open, ...layout } = page
     if (parentNavFallback && page.parent && !this.resolve(page.parent, access)) {
       delete layout.parent
       delete layout.nav
     }
-    const components = page.components.flatMap(component => {
-      if (component.items?.some(item => item.access)) {
-        const items = component.items.flatMap(({ access: requirement, ...item }) =>
-          !requirement || this.allows(access, requirement) ? [item] : [])
-        if (!items.length) return []
-        component = { ...component, items }
-      }
-      if (!component.fields) return [component]
-      const fields = component.fields.map(field => ({
-        ...field, editorModule: field.editor ? moduleFor(`builtin:field.${field.editor}`) : undefined,
-      }))
-      return [{ ...component, fields }]
-    })
+    const components = page.components.map(component => component.fields ? { ...component, fields: component.fields.map(field => ({
+      ...field, editorModule: field.editor ? moduleFor(`builtin:field.${field.editor}`) : undefined,
+    })) } : component)
     return { ...layout, components, viewModule: moduleFor(page.view) }
   }
 
@@ -325,90 +402,136 @@ export class UiRegistry {
       if (allowed) visible.set(allowed.id, allowed)
     }
     for (const route of this.delegated.values()) {
-      if (!this.allows(access, { routeId: route.id })) continue
+      if (!access.allows({ level: route.level, routeId: route.id })) continue
       const page = this.resolve(route.path, access)
       if (page && !visible.has(page.id)) visible.set(page.id, page)
     }
     return [...visible.values()]
   }
 
-  delegatedRoutes() {
-    return [...this.pages.values()].flatMap(page => this.pageGrant(page) ?? [])
-      .concat([...this.delegated.values()].map(route => ({ ...route })))
+  /** Routes whose visibility can be set per login account: hidden from who sees them, or opened to who does not. */
+  delegatedRoutes(): DelegatedRoute[] {
+    const opened = new Set<string>()
+    for (const guards of [this.queryAccess, this.actionAccess, this.downloadAccess, this.routeAccess]) {
+      for (const guard of guards.values()) if (typeof guard === 'object' && guard.routeId) opened.add(guard.routeId)
+    }
+    return [...[...this.pages.values()].flatMap(page => {
+      const { level = defaultLevel, routeId } = this.pageRequirement(page.id)
+      if (routeId !== pageGrantId(page.id)) return []
+      const standIns = this.standIns.get(page.id) ?? []
+      return [{ id: routeId, title: page.title, path: !page.path || page.path === '/' ? `/${page.id}` : page.path,
+        level: standIns.reduce((lowest, item) => (item.requirement.level ?? defaultLevel) < lowest ? item.requirement.level! : lowest, level),
+        openable: opened.has(routeId) || standIns.length > 0 }]
+    }), ...[...this.delegated.values()].map(route => ({ level: defaultLevel, openable: true, ...route }))]
   }
 
-  sharedPage(ctx: Context, pageId: string, components: Component[]) {
-    this.register(ctx, [[this.shared, pageId, components]], {}, {})
+  /**
+   * Shows `components` instead of the page `pageId` to callers the page itself refuses. By default an administrator opens
+   * the page to them one by one; with `level` everybody from that level on gets it.
+   */
+  standIn(ctx: Context, pageId: string, components: Component[], level?: AccessLevel) {
+    const item = { requirement: { level, routeId: pageGrantId(pageId) }, components }
+    ctx.effect(() => {
+      this.standIns.set(pageId, [...this.standIns.get(pageId) ?? [], item])
+      const declared: Declared = { ctx, entries: () => [{ kind: 'page', label: this.pages.get(pageId)?.title ?? pageId, detail: '替代内容', level: level ?? defaultLevel }] }
+      this.declared.add(declared)
+      return () => {
+        this.declared.delete(declared)
+        const rest = (this.standIns.get(pageId) ?? []).filter(other => other !== item)
+        if (rest.length) this.standIns.set(pageId, rest)
+        else this.standIns.delete(pageId)
+      }
+    })
   }
 
-  observationPage(ctx: Context, pageId: string, guard: AccessRequirement, components: Component[]) {
-    this.register(ctx, [[this.observations, pageId, { guard, components }]], {}, {})
+  private standInsFor(pageId: string, access: UiAccess) {
+    return (this.standIns.get(pageId) ?? []).filter(item => access.allows(item.requirement))
   }
 
-  private pageGrant(page: Page): DelegatedRoute | undefined {
-    const id = pageGrantId(page.id)
-    if (this.pageAccess.has(page.id)) return
-    return { id, title: page.title, path: !page.path || page.path === '/' ? `/${page.id}` : page.path }
+  /** What opening a page asks for. Pages are routes of their own, so they can be hidden or opened per account. */
+  private pageRequirement(pageId: string): AccessRequirement {
+    return { routeId: pageGrantId(pageId), ...requirementOf(this.pageAccess.get(pageId) ?? this.pages.get(pageId)?.level) }
   }
 
   private pageFor(page: Page, access?: UiAccess): Page | undefined {
-    if (this.allows(access, this.pageAccess.get(page.id) ?? this.pageManagement.get(page.id)) || this.canReadNative(access, page.id)) return page
-    const grant = this.pageGrant(page)
-    if (!grant || !access?.allows({ routeId: grant.id })) return
+    if (!access) return page
+    if (access.allows(this.pageRequirement(page.id))) {
+      const own = this.clip(page, access)
+      if (own) return own
+    }
+    const components = this.standInsFor(page.id, access).flatMap(item => item.components)
+    if (!components.length) return
     const { id, title, icon, themeIcon, description } = page
-    const observed = this.observations.get(id)
-    const components = observed && access.allows(observed.guard) ? observed.components : []
-    const shared = access.actor.userId ? (this.shared.get(id) ?? []).filter(component =>
-      component.query ? this.allowsHandler(access, false, component.query, component.queryInput ?? {}) : access.allows({ capability: 'accounts.read' })) : []
-    return { id, title, icon, themeIcon, description, path: grant.path, nav: true, components: [...components, ...shared] }
+    return this.clip({ id, title, icon, themeIcon, description, path: !page.path || page.path === '/' ? `/${id}` : page.path, nav: true, components }, access)
+  }
+
+  /** The requirement of a guard for one input, or undefined when it refuses. */
+  private evaluate<T>(guard: UiGuard<T> | undefined, input: T, actor: AccessPrincipal): AccessRequirement | undefined {
+    const rule = typeof guard === 'function' ? guard(input, actor) : guard ?? {}
+    return rule === undefined ? undefined : requirementOf(rule)
+  }
+
+  /** Adds the script and account an input names to a requirement, so a guard that forgot them still protects them. */
+  private withOwner(rule: UiRule | undefined, input: Readonly<Input>): AccessRequirement | undefined {
+    if (rule === undefined) return
+    const requirement = { ...requirementOf(rule) }
+    for (const key of ['scriptId', 'accountId'] as const) {
+      const value = input[key]
+      if (key in requirement || value === undefined || value === null || value === '') continue
+      requirement[key] = typeof value === 'string' ? value : ''
+    }
+    return requirement
   }
 
   allowsHandler(access: UiAccess, mutation: boolean, id: string, input: Input) {
-    if (!access.actor.userId && access.actor.role === 'user' && mutation) return false
-    if (!mutation && this.canReadNative(access, this.nativeQueries.get(id))) return true
-    const guard = (mutation ? this.actionAccess : this.queryAccess).get(id)
-    if (!guard) return this.allows(access, undefined)
-    const requirement = typeof guard === 'function' ? guard(input, access.actor) : guard
-    if (!requirement) return false
-    if (mutation && !requirement.capability && !requirement.scriptId) return access.allows({ capability: 'system.manage' })
-    // A script-wide handler can read sibling accounts even if the caller adds an accountId.
-    if (requirement.scriptId && !requirement.capability && !access.allows({ capability: 'workspace.manage' })) {
-      return false
-    }
-    if (requirement.routeId && !requirement.capability && !access.allows({ capability: 'accounts.read' })) return false
-    return this.allows(access, requirement)
+    // Guests only read, and a preview never changes anything.
+    if (mutation && (access.actor.level === 1 || access.preview)) return false
+    const requirement = this.withOwner(this.evaluate((mutation ? this.actionAccess : this.queryAccess).get(id), input, access.actor), input)
+    return !!requirement && access.allows(requirement)
+  }
+
+  /**
+   * Whether to offer an action whose input is only known in part. What the guard needs from the missing part is checked
+   * when the action runs, so only refusals that cannot change count here.
+   */
+  private offersAction(access: UiAccess, id: string, known: Input) {
+    if (access.actor.level === 1) return false
+    const guard = this.actionAccess.get(id)
+    let requirement: AccessRequirement | undefined
+    try { requirement = this.withOwner(this.evaluate(guard, known, access.actor), known) } catch { return true }
+    if (!requirement) return typeof guard === 'function'
+    const { scriptId, accountId, permit, ...rest } = requirement
+    return access.allows(scriptId || accountId ? { ...rest, permit, ...scriptId ? { scriptId } : {}, ...accountId ? { accountId } : {} } : rest)
   }
 
   allowsDownload(access: UiAccess, id: string, params: URLSearchParams) {
-    if (access.actor.role === 'user' && !access.actor.userId) return false
-    return this.allows(access, this.downloadAccess.get(id), params)
+    if (access.actor.level === 1) return false
+    const requirement = this.withOwner(this.evaluate(this.downloadAccess.get(id), params, access.actor), Object.fromEntries(params))
+    return !!requirement && access.allows(requirement)
   }
 
   allowsRoute(access: UiAccess, path: string, input: Input) {
-    if (access.actor.role === 'user' && !access.actor.userId) return false
-    return this.allows(access, this.routeAccess.get(path), input)
-  }
-
-  private allows<T>(access: UiAccess | undefined, guard: UiGuard<T> | undefined, input?: T) {
-    if (!access || access.actor.role === 'admin') return true
-    const requirement = typeof guard === 'function' ? guard(input as T, access.actor) : guard
-    if (!requirement) return guard === undefined && access.allows({ capability: 'system.manage' })
-    const id = requirement.routeId
-    const page = id?.startsWith(pageGrantPrefix) ? this.pages.get(id.slice(pageGrantPrefix.length)) : undefined
-    return (!id || this.delegated.has(id) || !!page && this.pageGrant(page)?.id === id) && access.allows(requirement)
+    if (access.actor.level === 1 || access.preview) return false
+    const requirement = this.withOwner(this.evaluate(this.routeAccess.get(path), input, access.actor), input)
+    return !!requirement && access.allows(requirement)
   }
 
   resolve(path: string, access?: UiAccess): Page | undefined {
     for (const page of this.pages.values()) {
       const canonical = page.path ?? `/${page.id}`
-      if (canonical === path || ((access?.actor.role !== 'user' || canonical === '/') && `/${page.id}` === path)) {
-        return this.pageFor(page, access)
+      if (canonical === path || `/${page.id}` === path) {
+        const target = access && page.open?.(access.actor)
+        return (target && target !== path ? this.resolve(target, access) : undefined) ?? this.pageFor(page, access)
       }
     }
     for (const [resolve, rules] of this.resolvers) {
-      if (access?.actor.role === 'user' && (rules ? !this.allows(access, rules.match, path) : !this.allows(access, undefined))) continue
+      if (access) {
+        const rule = rules ? rules.match(path, access.actor) : {}
+        // Paths a resolver does not name in `match` are for administrators.
+        if (!access.allows(requirementOf(rule))) continue
+      }
       const page = resolve(path, access?.actor)
-      if (page) return page
+      if (page) return this.clip(page, access)
     }
   }
 
@@ -423,7 +546,12 @@ export class UiRegistry {
       }
       this.resolvers.set(resolve, access)
       for (const route of routes) this.delegated.set(route.id, route)
+      const declared: Declared = { ctx, entries: () => routes.length
+        ? routes.map(route => ({ kind: 'page', label: route.title, detail: route.path, level: route.level ?? defaultLevel }))
+        : [{ kind: 'page', label: '动态页面', level: access ? undefined : defaultLevel }] }
+      this.declared.add(declared)
       return () => {
+        this.declared.delete(declared)
         this.resolvers.delete(resolve)
         for (const route of routes) this.delegated.delete(route.id)
       }
@@ -433,13 +561,13 @@ export class UiRegistry {
   route(ctx: Context, path: string, handler: (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal) => Promise<void>,
     access?: UiGuard<Input>) {
     const entries: Registration[] = [[this.routes, path, handler]]
-    if (access) entries.push([this.routeAccess, path, access])
+    if (access !== undefined) entries.push([this.routeAccess, path, access])
     this.register(ctx, entries, {}, {})
   }
 
   download(ctx: Context, id: string, handler: (params: URLSearchParams, actor?: AccessPrincipal) => unknown, access?: UiGuard<URLSearchParams>) {
     const entries: Registration[] = [[this.downloads, id, handler]]
-    if (access) entries.push([this.downloadAccess, id, access])
+    if (access !== undefined) entries.push([this.downloadAccess, id, access])
     this.register(ctx, entries, {}, {})
   }
 
@@ -450,25 +578,18 @@ export class UiRegistry {
 
   scope(ctx: Context, page: Page | undefined, queries: Record<string, Handler> = {}, actions: Record<string, Handler> = {}, access?: ScopeAccess) {
     const entries: Registration[] = page ? [[this.pages, page.id, page]] : []
-    if (page && access?.delegatedRead) {
-      entries.push([this.nativeReads, page.id, { routeId: pageGrantId(page.id), capability: access.delegatedRead.capability }])
-      for (const id of access.delegatedRead.queries ?? []) {
-        if (!(Object.hasOwn(queries, id) || this.optionSources.has(id)) || Object.hasOwn(access.queries ?? {}, id)) throw new Error(`页面只读查询声明无效: ${id}`)
-        entries.push([this.nativeQueries, id, page.id])
-      }
+    if (access?.level !== undefined) {
+      const { level } = access
+      if (page && access.page === undefined && page.level === undefined) entries.push([this.pageAccess, page.id, level])
+      for (const id of Object.keys(queries)) if (!Object.hasOwn(access.queries ?? {}, id)) entries.push([this.queryAccess, id, level])
+      for (const id of Object.keys(actions)) if (!Object.hasOwn(access.actions ?? {}, id)) entries.push([this.actionAccess, id, level])
     }
-    if (access?.capability) {
-      const guard = { capability: access.capability }
-      if (page) entries.push([this.pageManagement, page.id, guard])
-      for (const id of Object.keys(queries)) if (!Object.hasOwn(access.queries ?? {}, id)) entries.push([this.queryAccess, id, guard])
-      for (const id of Object.keys(actions)) if (!Object.hasOwn(access.actions ?? {}, id)) entries.push([this.actionAccess, id, guard])
-    }
-    if (page && access?.page) {
+    if (page && access?.page !== undefined) {
       entries.push([this.pageAccess, page.id, access.page])
-      const routeId = access.page.routeId
-      if (routeId) {
+      const { routeId, level } = requirementOf(access.page)
+      if (routeId && routeId !== pageGrantId(page.id)) {
         assertDeclaredRouteId(routeId)
-        entries.push([this.delegated, routeId, { id: routeId, path: page.path ?? `/${page.id}`, title: page.title }])
+        entries.push([this.delegated, routeId, { id: routeId, path: page.path ?? `/${page.id}`, title: page.title, level }])
       }
     }
     for (const [id, guard] of Object.entries(access?.queries ?? {})) {
@@ -485,6 +606,34 @@ export class UiRegistry {
     this.register(ctx, entries, queries, actions)
   }
 
+  private operationLevel<T>(id: string, guard: UiGuard<T> | undefined): LevelEntry {
+    return { kind: 'operation', label: id, level: typeof guard === 'function' ? undefined : requirementOf(guard).level ?? defaultLevel }
+  }
+
+  /** Adds entries the registry cannot see itself, such as adapter fields, to the overview of the plugin behind `ctx`. */
+  declareLevels(ctx: Context, entries: () => LevelEntry[]) {
+    ctx.effect(() => {
+      const declared: Declared = { ctx, entries }
+      this.declared.add(declared)
+      return () => { this.declared.delete(declared) }
+    })
+  }
+
+  /** Everything opened by the plugin running in `fiber`, including the scopes it started. */
+  levelsOf(fiber: Context['fiber']): LevelEntry[] {
+    const inside = (ctx: Context) => {
+      for (let current: Context['fiber'] | undefined = ctx.fiber; current; ) {
+        // Contexts hand out fibers behind proxies, so only the uid tells them apart.
+        if (current.uid === fiber.uid) return true
+        const next: Context['fiber'] | undefined = current.parent?.fiber
+        if (next?.uid === current.uid) return false
+        current = next
+      }
+      return false
+    }
+    return [...this.declared].filter(item => inside(item.ctx)).flatMap(item => item.entries())
+  }
+
   /** Runs the listener whenever the set of operations opened to workflows changes. Returns a function that stops it. */
   watchWorkflowMethods(listener: () => void) {
     this.methodWatchers.add(listener)
@@ -498,10 +647,23 @@ export class UiRegistry {
       for (const [id, value] of Object.entries(actions)) pending.push([this.actions, id, value])
       for (const [map, id] of pending) if (map.has(id)) throw new Error(`重复注册页面或操作: ${id}`)
       for (const [map, id, value] of pending) map.set(id, value)
+      const declared: Declared = { ctx, entries: () => pending.flatMap(([map, id]): LevelEntry[] => {
+        if (map === this.pages) {
+          const page = this.pages.get(id)!
+          return [{ kind: 'page', label: page.title, detail: page.path ?? `/${id}`, level: this.pageRequirement(id).level ?? defaultLevel }]
+        }
+        if (map === this.queries) return [this.operationLevel(id, this.queryAccess.get(id))]
+        if (map === this.actions) return [this.operationLevel(id, this.actionAccess.get(id))]
+        if (map === this.downloads) return [this.operationLevel(id, this.downloadAccess.get(id))]
+        if (map === this.routes) return [this.operationLevel(id, this.routeAccess.get(id))]
+        return []
+      }) }
+      this.declared.add(declared)
       const opened = pending.some(([map]) => map === this.workflowMethods)
       const announce = () => { if (opened) for (const listener of [...this.methodWatchers]) listener() }
       announce()
       return () => {
+        this.declared.delete(declared)
         for (const [map, id] of pending) map.delete(id)
         announce()
       }

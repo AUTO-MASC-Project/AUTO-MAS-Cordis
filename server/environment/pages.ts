@@ -227,7 +227,12 @@ export function gameSection(games: GameRegistry): Section {
 
 export type ProfilePanel = { components: Component[]; queries: Record<string, Handler>; actions: Record<string, Handler> }
 
-export const profileAccess = { capability: 'workspace.manage' } as const
+/**
+ * Stewards see the environment page and switch entries on and off. Saving an entry names a program, command or address on
+ * this host, so the editors and the actions behind them need level 4.
+ */
+export const profileAccess = 3
+export const editorAccess = 4
 
 /**
  * Registers the page and editor routes of one profile section and returns its plugin panel, which the plugin
@@ -242,7 +247,6 @@ export function profileSection(ctx: Context, database: MasDatabase, section: Sec
     if (!current) throw new Error(`${name}配置不存在`)
     return current
   }
-  const access = profileAccess
   const write = (tx: Pick<MasDatabase, 'put'>, row: TargetProfile) => tx.put(id, row as EmulatorProfile & GameProfile)
   const components: Component[] = [
     { type: 'table', title: `${name}配置列表`, query: `${id}.list`, columns: [
@@ -252,7 +256,7 @@ export function profileSection(ctx: Context, database: MasDatabase, section: Sec
       makeField('id', '配置 ID', { required: true }), makeField('confirmed', '确认删除', { kind: 'boolean' }),
     ] },
   ]
-  ui.optionSource(ctx, `${id}.options`, { cache: false, access, resolve(context) {
+  ui.optionSource(ctx, `${id}.options`, { cache: false, access: profileAccess, resolve(context) {
     // `platforms` is a list or a comma separated string.
     const raw = section.optionFilter ? context.values.platforms : undefined
     const accepted = raw === undefined || raw === '' ? undefined : new Set(Array.isArray(raw) ? raw.map(String) : String(raw).split(','))
@@ -289,7 +293,7 @@ export function profileSection(ctx: Context, database: MasDatabase, section: Sec
       components: [{ type: 'form', title, action: `${id}.save`, fields, initial: section.initial(current, fields), fixed: { id: current.id },
         submitLabel: '保存配置', successHref: listHref }],
     }
-  }, { match: () => access })
+  }, { match: path => path === `/environment/${id}/new` || editorPath.test(path) ? editorAccess : undefined })
   return { components, queries: {
     [`${id}.list`]: () => Promise.all(section.profiles.list().map(async item => ({ id: item.id, name: item.name, enabled: item.enabled !== false, ...await section.row(item) }))),
   }, actions: {

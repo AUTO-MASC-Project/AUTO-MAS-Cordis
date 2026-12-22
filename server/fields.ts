@@ -2,6 +2,7 @@
  * Declarative fields (docs/contracts/ui.md): the field model, kind rules, visibility conditions and validation.
  * Shared by the server (`./fields.ts`) and the browser (`../server/fields`), so this module must not import node:*.
  */
+import { adminLevel, defaultLevel, isLevel, operatorLevel, type AccessLevel } from './access-policy.ts'
 import type { SchemaNode } from './schema.ts'
 
 export type FieldScalar = string | number | boolean
@@ -48,6 +49,9 @@ export type OptionResult = {
   /** When the data was read (ISO). */
   resolvedAt?: string
 }
+
+/** What a caller may do with a field, see `fieldAccess`. */
+export type FieldAccess = 'hidden' | 'readonly' | 'edit'
 
 export type FieldCondition =
   | { key: string; equals: FieldScalar }
@@ -97,7 +101,19 @@ export type Field = {
   saved?: boolean
   /** Can be overridden per day in a plan (docs/contracts/plans.md). */
   plannable?: boolean
+  /**
+   * Lowest level that may change the field (docs/contracts/access.md). Falls back to the level of its section, then to 4
+   * for adapter fields and to the level of the form's action for page forms.
+   */
+  level?: AccessLevel
+  /** Lowest level that may see the field without changing it. Defaults to `level`: who cannot change it does not see it. */
+  readLevel?: AccessLevel
+  /** Set by the host when the caller may only look at the field; do not declare. */
+  readonly?: boolean
 }
+
+/** What the rules below need to know about a form section. */
+type SectionLevel = { title: string; level?: AccessLevel }
 
 export type FieldIssue = { key: string; message: string }
 
@@ -319,6 +335,96 @@ export function evaluateCondition(condition: FieldCondition, lookup: (key: strin
   return Array.isArray(value) ? value.includes(condition.equals) : value === condition.equals
 }
 
+/**
+ * What a caller of `level` may do with a field. `fallback` applies when neither the field nor its section names a level.
+ * Host paths decide what runs on the host, so a section or fallback never opens them below level 4.
+ */
+export function fieldAccess(field: Pick<Field, 'level' | 'readLevel' | 'section' | 'kind'>, level: AccessLevel,
+  sections: readonly SectionLevel[] = [], fallback: AccessLevel = defaultLevel): FieldAccess {
+  const declared = field.level ?? sections.find(section => section.title === field.section)?.level ?? fallback
+  const edit = field.kind === 'hostpath' && declared < defaultLevel ? defaultLevel : declared
+  if (level >= edit) return 'edit'
+  return level >= (field.readLevel ?? edit) ? 'readonly' : 'hidden'
+}
+
+/** Adapter fields with their level written out, so that a form never falls back to the level of its action. */
+export function levelled(fields: readonly Field[], sections: readonly SectionLevel[] = []): Field[] {
+  return fields.map(field => {
+    const declared = field.level ?? sections.find(section => section.title === field.section)?.level ?? defaultLevel
+    const level = field.kind === 'hostpath' && declared < defaultLevel ? defaultLevel : declared
+    return { ...field, level, readLevel: field.readLevel ?? level }
+  })
+}
+
+/** Replaces what a condition says about hidden fields with its outcome, so the browser never learns those fields. */
+function settle(condition: FieldCondition, hidden: ReadonlySet<string>, lookup: (key: string) => unknown): FieldCondition {
+  if ('and' in condition) return { and: condition.and.map(item => settle(item, hidden, lookup)) }
+  if ('or' in condition) return { or: condition.or.map(item => settle(item, hidden, lookup)) }
+  if ('not' in condition) return { not: settle(condition.not, hidden, lookup) }
+  if (!hidden.has(condition.key)) return condition
+  return evaluateCondition(condition, lookup) ? { and: [] } : { or: [] }
+}
+
+/**
+ * The fields of a form as a caller of `level` gets them: hidden fields are left out and fields the caller may only look at
+ * are marked `readonly`. Conditions and `sourceBy` that depend on hidden fields are answered here from `values`.
+ */
+export function fieldsForLevel(fields: readonly Field[], level: AccessLevel, options: {
+  values?: Readonly<Record<string, unknown>>; sections?: readonly SectionLevel[]; fallback?: AccessLevel; readonly?: boolean
+} = {}): Field[] {
+  const { values = {}, sections, fallback } = options
+  const access = new Map(fields.map(field => [field.key, fieldAccess(field, level, sections, fallback)]))
+  const hidden = new Set(fields.filter(field => access.get(field.key) === 'hidden').map(field => field.key))
+  const shown = new Set(hidden.size ? visibleFields(fields, values, values) : [])
+  const byKey = new Map(fields.map(field => [field.key, field]))
+  const lookup = (key: string) => {
+    const field = byKey.get(key)
+    if (!field || !shown.has(field)) return field ? undefined : values[key]
+    return isEmpty(values[key]) ? field.default ?? (field.kind === 'boolean' ? false : undefined) : values[key]
+  }
+  return fields.flatMap(field => {
+    if (hidden.has(field.key)) return []
+    const result = { ...field }
+    if (access.get(field.key) === 'readonly' || options.readonly) result.readonly = true
+    if (!hidden.size) return [result]
+    if (field.visibleWhen) result.visibleWhen = settle(field.visibleWhen, hidden, lookup)
+    if (field.sourceBy && hidden.has(field.sourceBy)) {
+      if (isEmpty(lookup(field.sourceBy))) return []
+      delete result.sourceBy
+    }
+    if (field.sourceInputs?.some(key => hidden.has(key))) result.sourceInputs = field.sourceInputs.filter(key => !hidden.has(key))
+    return [result]
+  })
+}
+
+/** Whether a submitted value and a stored one are the same setting; empty values and the default are equal to nothing stored. */
+function sameValue(field: Field, submitted: unknown, stored: unknown) {
+  const plain = (value: unknown) => {
+    const effective = isEmpty(value) ? field.default : value
+    return isEmpty(effective) || field.kind === 'boolean' && effective === false ? null
+      : JSON.stringify(ruleFor(field)?.normalize?.(effective) ?? effective)
+  }
+  return plain(submitted) === plain(stored)
+}
+
+/**
+ * Merges what a caller of `level` submitted with what is stored: fields the caller may not change keep their stored value.
+ * Submitting another value for one of them throws FieldError, so a crafted request never half succeeds.
+ */
+export function mergeFields(fields: readonly Field[], submitted: Readonly<Record<string, unknown>>,
+  stored: Readonly<Record<string, unknown>>, level: AccessLevel, sections?: readonly SectionLevel[], fallback?: AccessLevel): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...submitted }
+  for (const field of fields) {
+    if (fieldAccess(field, level, sections, fallback) === 'edit') continue
+    if (Object.hasOwn(submitted, field.key) && submitted[field.key] !== undefined && !sameValue(field, submitted[field.key], stored[field.key])) {
+      throw new FieldError(field.key, `没有权限修改${field.label}`)
+    }
+    if (Object.hasOwn(stored, field.key)) merged[field.key] = stored[field.key]
+    else delete merged[field.key]
+  }
+  return merged
+}
+
 /** Fields that are currently visible, in declaration order (docs/contracts/ui.md §2.3). */
 export function visibleFields(fields: readonly Field[], values: Readonly<Record<string, unknown>>,
   context: Readonly<Record<string, unknown>> = {}): Field[] {
@@ -375,6 +481,14 @@ export class FieldError extends Error {
     super(message)
     this.name = 'FieldError'
     this.field = field
+  }
+}
+
+/** Thrown when what a form edits changed after the form was opened. The console then loads the current values. */
+export class StaleFormError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'StaleFormError'
   }
 }
 
@@ -459,6 +573,13 @@ export function checkFields(fields: readonly Field[]): void {
     if (field.editor !== undefined && !editorKinds.has(kind)) misplaced('editor')
     if (field.plannable !== undefined && typeof field.plannable !== 'boolean') throw new Error(`字段 ${name} 的 plannable 必须是布尔值`)
     if (field.plannable && unplannableKinds.has(kind)) misplaced('plannable')
+    for (const property of ['level', 'readLevel'] as const) {
+      if (field[property] !== undefined && !isLevel(field[property])) throw new Error(`字段 ${name} 的 ${property} 必须是 1 到 5`)
+    }
+    if (field.readLevel !== undefined && field.readLevel > (field.level ?? defaultLevel)) throw new Error(`字段 ${name} 的 readLevel 不能高于 level`)
+    // Host paths decide what runs on the host, so no declaration can hand them to an operator or an account owner.
+    if (kind === 'hostpath' && (field.level ?? defaultLevel) < adminLevel) throw new Error(`字段 ${name} 是宿主路径，level 不能低于 ${adminLevel}`)
+    if (kind === 'hostpath' && (field.readLevel ?? adminLevel) < operatorLevel) throw new Error(`字段 ${name} 是宿主路径，readLevel 不能低于 ${operatorLevel}`)
     for (const constraint of ['min', 'max', 'step', 'maxLength', 'maxBytes'] as const) {
       const value = field[constraint]
       if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) throw new Error(`字段 ${name} 的 ${constraint} 必须是数字`)

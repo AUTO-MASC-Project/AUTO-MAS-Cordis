@@ -13,7 +13,9 @@ import type { CloudProvider, GameProfile, TargetPlan } from './environment/games
 import type { Installation, InstallationSnapshot } from './environment/installations.ts'
 import { instanceIndex } from './environment/managed-instance.ts'
 import { starwardSettings } from './environment/starward.ts'
-import { FieldError, fieldIssue, parseFields, visibleFields } from './fields.ts'
+import { FieldError, StaleFormError, fieldAccess, fieldIssue, levelled, parseFields, visibleFields } from './fields.ts'
+import { accountRules, accountValues, changedFields, formRevision, legacyValues, mergeForLevel, revisionKey } from './account-form.ts'
+import { adminLevel, type AccessLevel } from './access-policy.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 import { clearedSecrets, isSealed, isSecretField, type FieldSecrets } from './field-secrets.ts'
 import { PlanService } from './plans.ts'
@@ -27,11 +29,18 @@ type InstallationReader = AssociationReader<Installation> & { snapshot(installat
 type EnvironmentReader = { emulators: AssociationReader<EmulatorProfile>; games: GameReader; installations?: InstallationReader }
 type Associations = {
   environment?: () => EnvironmentReader | undefined
-  /** The UI registry, for field editors' `parse` and `hosted` hooks and the option source checks before saving. */
+  /** The UI registry, for field editors' `parse` and `level` hooks and the option source checks before saving. */
   editors?: () => Pick<UiRegistry, 'editorFor' | 'checkSourcedValues'> | undefined
   /** The notification center, for the account's own recipients and the 托管's per-kind switches. */
   notifications?: () => Pick<NotificationService, 'accountFields'> | undefined
 }
+/**
+ * On whose behalf a configuration is saved. Without a level everything may change, which is what the host's own callers need.
+ * `authorize` throws when the caller lost access; it runs again right before the row is written.
+ */
+export type SaveCaller = { level?: AccessLevel; actor?: string; authorize?: () => void }
+/** How many entries the change record of an account keeps. */
+const editLimit = 20
 type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game' | 'target' | 'installation'; message: string; targetId?: string }
 
 const targetLabels: Record<TargetKind, string> = { emulator: '模拟器', pc: '桌面游戏', cloud: '云游戏', other: '其它' }
@@ -220,14 +229,15 @@ export class ScriptManager {
     this.ownedPlans?.dispose()
   }
 
-  /** The plan a script or account binds: empty is none, otherwise it must exist and belong to the adapter. */
-  private planId(input: Input, adapter: string, current: string | undefined) {
+  /** The plan a script or account binds: empty is none, otherwise it must exist, belong to the adapter and not to another account. */
+  private planId(input: Input, adapter: string, current: string | undefined, accountId?: string) {
     if (!Object.hasOwn(input, 'planId')) return current
     const value = input.planId
     if (value == null || value === '') return undefined
     if (typeof value !== 'string') throw new FieldError('planId', '计划不存在或不属于该专项')
     const plan = this.plans.get(value)
     if (!plan || plan.adapter !== adapter) throw new FieldError('planId', '计划不存在或不属于该专项')
+    if (plan.accountId && plan.accountId !== accountId) throw new FieldError('planId', '这是其他账号的专属计划')
     return value
   }
 
@@ -356,16 +366,20 @@ export class ScriptManager {
     return id
   }
 
-  async save(input: Input): Promise<ManagedScript> {
+  async save(submitted: Input, caller: SaveCaller = {}): Promise<ManagedScript> {
+    let input = submitted
     const requested = input.id ? required(input.id, '托管') : undefined
     const existing = requested ? await this.database.get('scripts', requested) : undefined
     if (requested && !existing) throw new Error('托管不存在')
     const adapter = optionalText(input.adapter) || existing?.adapter || 'general'
     if (existing && existing.adapter !== 'legacy' && existing.adapter !== adapter) throw new Error('已配置托管的专项类型不可更改')
+    if (existing && existing.adapter !== adapter && (caller.level ?? 5) < adminLevel) throw new Error('只有管理员可以为托管选择专项')
     const spec = this.requireAdapter(adapter)
     const name = required(input.name, '托管名称')
     const id = existing?.id ?? randomUUID()
     const previousConfig = existing?.adapter === adapter ? existing.adapterConfig : undefined
+    input = mergeForLevel(levelled(spec.scriptFields, spec.scriptSections), input,
+      { ...existing ? legacyValues(spec, existing, 'script') : {}, ...previousConfig }, caller.level ?? 5, this.editor)
     await this.checkSourced(spec.scriptFields, input, input, previousConfig)
     const values = await this.sealFields(spec.scriptFields, parseFields(spec.scriptFields, input, { context: input, editor: this.editor }),
       previousConfig, { kind: 'script', id }, input)
@@ -413,12 +427,32 @@ export class ScriptManager {
     return this.setEnabled('scripts', id, enabled)
   }
 
-  async saveAccount(input: Input) {
-    const scriptId = required(input.scriptId, '所属托管')
+  private accountRules(script: Script) {
+    return accountRules(this.adapters.get(script.adapter), this.associations.notifications?.()?.accountFields(script.adapter))
+  }
+
+  /** What the account form of a caller of `level` sends back, see `formRevision`. */
+  accountRevision(account: Account, level: AccessLevel): string {
+    const script = this.requireScript(account.scriptId)
+    return formRevision(this.accountRules(script), accountValues(this.adapters.get(script.adapter), account), level, this.editor)
+  }
+
+  /** Saves an account. The form of the administrator and the one of its user both end here (docs/contracts/access.md). */
+  async saveAccount(submitted: Input, caller: SaveCaller = {}) {
+    caller.authorize?.()
+    const scriptId = required(submitted.scriptId, '所属托管')
     const script = this.requireScript(scriptId)
-    const id = optionalText(input.id) || randomUUID()
+    const id = optionalText(submitted.id) || randomUUID()
     const account = this.getAccount(id)
-    if (input.id && (!account || account.scriptId !== scriptId)) throw new Error('账号不属于该托管')
+    if (submitted.id && (!account || account.scriptId !== scriptId)) throw new Error('账号不属于该托管')
+    const spec = this.adapters.get(script.adapter)
+    const rules = this.accountRules(script)
+    const revision = submitted[revisionKey]
+    if (account && revision !== undefined && revision !== this.accountRevision(account, caller.level ?? 5)) {
+      throw new StaleFormError('这个账号的设置刚被修改过。已载入最新内容并保留你改动的项，请核对后再次保存')
+    }
+    const before = account ? accountValues(spec, account) : {}
+    const input = mergeForLevel(rules, submitted, before, caller.level ?? 5, this.editor)
     const name = required(input.name, '账号备注')
     if (input.loginAccount !== undefined && typeof input.loginAccount !== 'string') throw new Error('登录账号必须是文本')
     const loginAccount = input.loginAccount === undefined ? account?.loginAccount : optionalText(input.loginAccount) || undefined
@@ -437,14 +471,16 @@ export class ScriptManager {
     const parsed = this.accountNotify(input, account, id, script.adapter)
     const notify = parsed instanceof Promise ? await parsed : parsed
     const shared = { ...account, id, scriptId, name, loginAccount, enabled, note, remainingDays, scriptBefore, scriptAfter, notify }
-    const spec = this.adapters.get(script.adapter)
-    const planId = this.planId(input, script.adapter, account?.planId)
+    const planId = this.planId(input, script.adapter, account?.planId, id)
     const persist = (row: Account) => this.database.transaction(async tx => {
+      caller.authorize?.()
       if (JSON.stringify(await tx.get('scripts', scriptId)) !== JSON.stringify(script) ||
           JSON.stringify(await tx.get('accounts', id)) !== JSON.stringify(account)) {
-        throw new Error('托管或账号已变化，请重新加载后保存')
+        throw new StaleFormError('托管或账号刚被修改过。已载入最新内容并保留你改动的项，请核对后再次保存')
       }
-      return tx.put('accounts', row)
+      const fields = account && caller.actor ? changedFields(rules, before, accountValues(spec, row)) : []
+      return tx.put('accounts', !fields.length ? row
+        : { ...row, edits: [{ at: new Date().toISOString(), by: caller.actor!, fields }, ...account?.edits ?? []].slice(0, editLimit) })
     })
     if (!spec) return persist({ ...shared, planId })
     const accountFields = spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? []
@@ -477,18 +513,12 @@ export class ScriptManager {
     }
     // `persist` checks inside its transaction that neither row changed while the adapter prepared or validated.
     const hooked = this.withInstallation(script)
-    if (spec.prepareAccount) return spec.prepareAccount(hooked, accountConfig, record(account?.accountConfig) ? account.accountConfig : undefined).then(async config => {
+    if (spec.prepareAccount) return spec.prepareAccount(hooked, accountConfig, record(account?.accountConfig) ? account.accountConfig : undefined, account?.id).then(async config => {
       await spec.validateAccount?.(hooked, config)
       return save(config)
     })
     const validation = spec.validateAccount?.(hooked, accountConfig)
     return validation ? validation.then(() => save(accountConfig)) : save(accountConfig)
-  }
-
-  hostedAccountFields(script: Script): Field[] {
-    const spec = this.adapters.get(script.adapter)
-    return (spec?.accountFields ?? []).filter(field => spec?.hostedAccountFields?.includes(field.key) && !field.source && !protectedFields.has(field.key)
-      && (field.editor ? !!this.editor(field.editor)?.hosted : field.kind === 'boolean' || field.kind === 'select'))
   }
 
   /** Key of the script field that takes a workflow's JSON input: the adapter's only overridable `json` field. */
@@ -497,64 +527,34 @@ export class ScriptManager {
     return fields.length === 1 ? fields[0].key : undefined
   }
 
-  hostedAccountValues(fields: Field[], account: Account): Input {
-    const config = record(account.accountConfig) ? account.accountConfig : {}
-    const initial: Input = {}
-    for (const field of fields) {
-      const value = config[field.key]
-      const hosted = field.editor ? this.editor(field.editor)?.hosted : undefined
-      if (hosted) {
-        if (value === undefined) continue
-        try { initial[field.key] = hosted.read(value) }
-        catch { continue }
-      } else if (field.kind === 'boolean' && typeof value === 'boolean') initial[field.key] = value
-      else if (field.kind === 'select' && field.options?.some(option => option.value === value)) initial[field.key] = value
-    }
-    return initial
-  }
-
-  async saveHostedAccount(scriptId: string, accountId: string, values: Input, authorize: () => void) {
-    authorize()
-    const script = this.requireScript(scriptId)
-    const account = this.getAccount(accountId)
-    if (!account || account.scriptId !== script.id) throw new Error('账号不属于该托管')
-    const spec = this.requireAdapter(script.adapter)
-    const fields = this.hostedAccountFields(script)
-    for (const key of Object.keys(values)) {
-      if (!fields.some(item => item.key === key)) throw new Error('包含不可编辑的业务参数')
-    }
-    if (!Object.keys(values).length) return
-    const previous = record(account.accountConfig) ? account.accountConfig : {}
-    const updated = { ...previous }
-    for (const field of fields) {
-      if (!Object.hasOwn(values, field.key)) continue
-      const value = values[field.key]
-      const hosted = field.editor ? this.editor(field.editor)?.hosted : undefined
-      if (!hosted) { updated[field.key] = value; continue }
-      // The submitted business value gets the kind's base check before the editor merges it with the stored value.
-      const issue = fieldIssue(field, value)
-      if (issue) throw new FieldError(field.key, issue)
-      try { updated[field.key] = hosted.merge(value === '' ? undefined : value, previous[field.key]) }
-      catch (error) { throw new FieldError(field.key, error instanceof Error ? error.message : String(error)) }
-    }
-    // The merged values go through the same checks as the account form; only the submitted keys are taken from the result.
-    const parsed = parseFields(fields, updated, { context: { ...updated, scriptId }, editor: this.editor })
-    const shown = new Set(visibleFields(fields, updated, { ...updated, scriptId }).map(field => field.key))
-    for (const key of Object.keys(values)) {
-      if (!shown.has(key)) throw new FieldError(key, `${fields.find(field => field.key === key)!.label}当前不适用`)
-      if (Object.hasOwn(parsed, key)) updated[key] = parsed[key]
-      else delete updated[key]
-    }
-    const hooked = this.withInstallation(script)
-    const config = spec.prepareAccount ? await spec.prepareAccount(hooked, updated, previous) : updated
-    await spec.validateAccount?.(hooked, config)
-    await this.database.transaction(async tx => {
-      authorize()
-      if (JSON.stringify(await tx.get('scripts', scriptId)) !== JSON.stringify(script) || JSON.stringify(await tx.get('accounts', accountId)) !== JSON.stringify(account)) {
-        throw new Error('托管或账号已变化，请重新加载后保存')
+  /**
+   * The inputs an adapter's option source gets from a caller below level 4: values the caller may change are taken from the
+   * request, the others from the stored account and script, so that no other host path or login can be tried out.
+   */
+  queryValues(adapter: string, source: string, submitted: Readonly<Input>, level: AccessLevel): Input {
+    const spec = this.adapters.get(adapter)
+    const owner = typeof submitted.scriptId === 'string' ? this.get(submitted.scriptId) : undefined
+    const script = owner?.adapter === adapter ? owner : undefined
+    const found = script && typeof submitted.accountId === 'string' ? this.getAccount(submitted.accountId) : undefined
+    const account = found && found.scriptId === script?.id ? found : undefined
+    const result: Input = { ...script ? { scriptId: script.id } : {}, ...account ? { accountId: account.id } : {} }
+    if (!spec) return result
+    const forms = [accountRules(spec), levelled(spec.scriptFields, spec.scriptSections)]
+    const stored: Input = { ...script?.adapterConfig as Input | undefined }
+    for (const [key, value] of Object.entries(account ? accountValues(spec, account) : {})) if (value !== undefined && value !== '') stored[key] = value
+    for (const fields of forms) for (const { source: name, sourceBy, sourceInputs = [] } of fields) {
+      if (name !== source) continue
+      for (const key of sourceBy ? [sourceBy, ...sourceInputs] : sourceInputs) {
+        const open = forms.some(form => form.some(field => field.key === key && fieldAccess(field, level) === 'edit'))
+        let value = open && submitted[key] !== undefined ? submitted[key] : stored[key]
+        // The browser only holds the caller's part of a value an editor splits by level.
+        const editor = value === submitted[key] ? forms.flat().find(field => field.key === key)?.editor : undefined
+        const hooks = editor ? this.editor(editor)?.level : undefined
+        if (hooks) try { value = hooks.merge(value, stored[key], level) } catch { value = stored[key] }
+        if (value !== undefined && !isSealed(value)) result[key] = value
       }
-      await tx.put('accounts', { ...account, accountConfig: config })
-    })
+    }
+    return result
   }
 
   private async requireIdle(scriptId: string, what: string) {
@@ -610,8 +610,10 @@ export class ScriptManager {
   }
 
   private async freshAccount(account: Account, scriptId: string): Promise<Account> {
-    const { proxyDay, proxyCount, lastStatus, lastRunAt, ...rest } = structuredClone(account)
-    void [proxyDay, proxyCount, lastStatus, lastRunAt]
+    const { proxyDay, proxyCount, lastStatus, lastRunAt, edits, ...rest } = structuredClone(account)
+    void [proxyDay, proxyCount, lastStatus, lastRunAt, edits]
+    // A plan of its own stays with the original account.
+    if (rest.planId && this.plans.get(rest.planId)?.accountId) delete rest.planId
     const id = randomUUID()
     const from = { kind: 'account' as const, id: account.id }, to = { kind: 'account' as const, id }
     const accountConfig = await this.rebind(account.accountConfig, from, to)

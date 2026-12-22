@@ -9,6 +9,8 @@ import type { QueueExtensions } from './queue-extensions.ts'
 import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queue } from './queue-config.ts'
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
 import { accountSelectionId, schedulerTargetId } from './scheduler-target.ts'
+import { adminLevel, type AccessLevel } from './access-policy.ts'
+import { fieldAccess, levelled, mergeFields } from './fields.ts'
 import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
 
 import { Schema } from './schema.ts'
@@ -112,16 +114,25 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       startAt: optionalText(input.startAt), scriptIds, accounts } }
   }
 
+  /** The extension fields of the queue editor by plugin, for callers who may not change all of them (docs/contracts/access.md). */
+  function extensionValues(input: unknown, stored: Queue['extensions'], level: AccessLevel): unknown {
+    const registry = extensions()
+    if (!registry || level >= adminLevel || !input || typeof input !== 'object') return input
+    const values = registry.read(stored)
+    return Object.fromEntries(Object.entries(input).map(([plugin, submitted]) => [plugin, submitted && typeof submitted === 'object'
+      ? mergeFields(levelled(registry.fields().filter(field => field.plugin === plugin)), submitted as Record<string, unknown>, values[plugin] ?? {}, level) : submitted]))
+  }
+
   /** What the queue editor needs to offer one plan per adapter: script adapters, adapter titles and plans. */
   async function planChoices() {
-    const [scripts, plans] = await Promise.all([database.list('scripts', { fields: ['adapter'] }), database.list('plans', { fields: ['name', 'adapter'] })])
+    const [scripts, plans] = await Promise.all([database.list('scripts', { fields: ['adapter'] }), database.list('plans', { fields: ['name', 'adapter', 'accountId'] })])
     const adapters = ctx.get('mas.adapters') as AdapterCatalog | undefined
     return { scriptAdapters: Object.fromEntries(scripts.map(script => [script.id, script.adapter])),
       planAdapters: [...new Set(scripts.map(script => script.adapter))].flatMap(id => {
         const spec = adapters?.get(id)
         return spec && [...spec.scriptFields, ...spec.accountFields ?? []].some(field => field.plannable) ? [{ id, title: spec.title }] : []
       }),
-      plans: plans.filter(plan => typeof plan.adapter === 'string').map(plan => ({ id: plan.id, name: String(plan.name ?? plan.id), adapter: plan.adapter })) }
+      plans: plans.filter(plan => typeof plan.adapter === 'string' && !plan.accountId).map(plan => ({ id: plan.id, name: String(plan.name ?? plan.id), adapter: plan.adapter })) }
   }
 
   /** A queue's plans: at most one per adapter, each for an adapter of a script in the queue. */
@@ -136,6 +147,7 @@ export async function runPages(ctx: Context, engine: Scheduler) {
     for (const planId of ids) {
       const plan = await tx.get('plans', planId)
       if (!plan || typeof plan.adapter !== 'string' || !adapters.has(plan.adapter)) throw new Error('队列计划不存在或不属于队列中的专项')
+      if (plan.accountId) throw new Error('账号的专属计划不能用于队列')
       if (used.has(plan.adapter)) throw new Error('每个专项只能选择一个队列计划')
       used.add(plan.adapter)
     }
@@ -143,8 +155,8 @@ export async function runPages(ctx: Context, engine: Scheduler) {
   }
 
   const columns = [{ key: 'name', label: '托管' }, { key: 'status', label: '状态' }, { key: 'started', label: '开始时间' }, { key: 'error', label: '结果详情' }]
-  const observation = { capability: 'queue.observe', routeId: 'page:queues' } as const
-  ui.observationPage?.(ctx, 'queues', observation, [{ type: 'metrics', title: '当前调度', query: 'scheduler.observation' }])
+  const observation = { level: 1, routeId: 'page:queues' } as const
+  ui.standIn(ctx, 'queues', [{ type: 'metrics', title: '当前调度', query: 'scheduler.observation' }], 1)
   ui.scope(ctx, undefined, { 'scheduler.observation': () => {
     const active = engine.activeIds()
     const progress = active.map((id, index) => {
@@ -168,14 +180,20 @@ export async function runPages(ctx: Context, engine: Scheduler) {
         time: daily.enabled ? daily.slots.filter(slot => slot.enabled).map(slot => slot.time).join('，') : undefined,
         nextInterval: await engine.nextInterval(queue), running: engine.running(queue.id) }
     })),
-    'queues.config': async input => {
+    'queues.config': async (input, actor) => {
+      const level = actor?.level ?? 5
+      // Commands that run on the host are left out below level 4, so the editor does not offer them.
+      const trusted = level >= adminLevel
+      const extensionFields = (extensions()?.fields() ?? []).filter(field => trusted || fieldAccess(field, level) === 'edit')
+      const shown = new Set(extensionFields.map(field => `${field.plugin}\n${field.key}`))
       const id = optionalText(input.id)
       const queue = id ? await database.get('queues', id) : undefined
       if (id && !queue) throw new Error('队列不存在')
       return { id, name: queue?.name ?? '', enabled: queue?.enabled !== false, items: queue ? queueItems(queue) : [],
         executionTarget: queue?.executionTarget ?? null, desktopEnabled: process.platform === 'win32' && !!desktop(),
-        scriptBefore: queue?.scriptBefore ?? '', scriptAfter: queue?.scriptAfter ?? '',
-        extensionFields: extensions()?.fields() ?? [], extensions: extensions()?.read(queue?.extensions) ?? {},
+        ...trusted ? { scriptBefore: queue?.scriptBefore ?? '', scriptAfter: queue?.scriptAfter ?? '' } : {},
+        extensionFields, extensions: Object.fromEntries(Object.entries(extensions()?.read(queue?.extensions) ?? {}).map(([plugin, values]) =>
+          [plugin, Object.fromEntries(Object.entries(values).filter(([key]) => shown.has(`${plugin}\n${key}`)))])),
         triggers: queueTriggers(queue ?? { id: '', name: '' }), running: queue ? engine.running(id) : false,
         nextInterval: queue ? await engine.nextInterval(queue) : undefined, planIds: queue?.planIds ?? [], ...await planChoices() }
     },
@@ -251,7 +269,8 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       if (!queue) throw new Error('队列不存在')
       await engine.resetInterval(queue)
     },
-    'queues.save': input => database.transaction(async tx => {
+    'queues.save': (input, actor) => database.transaction(async tx => {
+      const level = actor?.level ?? 5
       const id = optionalText(input.id) || randomUUID()
       const existing = input.id ? await tx.get('queues', id) : undefined
       if (input.id && !existing) throw new Error('队列不存在')
@@ -266,12 +285,14 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       const script = (value: unknown, label: string, prior: string | undefined) => {
         if (value === undefined) return prior
         if (typeof value !== 'string' || value.length > 1000) throw new Error(`${label}必须是不超过 1000 字的路径`)
-        return value.trim() || undefined
+        const next = value.trim() || undefined
+        if (level < adminLevel && next !== prior) throw new Error(`没有权限修改${label}`)
+        return next
       }
       const scriptBefore = script(input.scriptBefore, '任务前脚本', existing?.scriptBefore)
       const scriptAfter = script(input.scriptAfter, '任务后脚本', existing?.scriptAfter)
       const registry = extensions()
-      const ext = registry ? registry.write(input.extensions, existing?.extensions) : existing?.extensions
+      const ext = registry ? registry.write(extensionValues(input.extensions, existing?.extensions, level), existing?.extensions) : existing?.extensions
       if (input.items !== undefined || input.triggers !== undefined) {
         const items = readQueueItems(input.items)
         const prior = new Map(existing ? queueItems(existing).map(item => [item.id, item.scriptId]) : [])
@@ -302,7 +323,7 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       const { queue, scope } = await runSelection(input)
       return startManualRun(ctx, engine, queue, scope)
     },
-  }, { capability: 'workspace.manage', workflow: {
+  }, { level: 3, workflow: {
     'queues.list': { name: '列出队列', category: '宿主数据', description: '列出调度队列和它们当前的状态。', output: '队列列表' },
     'queues.run': { name: '启动队列', category: '宿主数据', description: '立即启动一个调度队列，不等它结束。',
       params: Schema.object({ id: Schema.string().default('').description('队列 ID') }), output: '启动结果' },
@@ -310,7 +331,7 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       params: Schema.object({ id: Schema.string().default('').description('队列 ID') }), output: '停止结果' },
   } })
 
-  ui.optionSource(ctx, 'queues.scripts', { cache: false, access: { capability: 'workspace.manage' },
+  ui.optionSource(ctx, 'queues.scripts', { cache: false, access: 3,
     resolve: async () => (await database.list('scripts', { fields: ['name'] })).map(script => ({ label: script.name, value: script.id })) })
 
   ui.pageRoutes(ctx, path => {
@@ -403,5 +424,5 @@ export async function runPages(ctx: Context, engine: Scheduler) {
     return { id: 'run-scope', path, nav: false, parent: '/queues/new-run', title: '确认执行范围', description: queue?.name ?? script?.name,
       links: queue && !items.length ? [{ label: '编辑队列', href: `/queues/${id}/edit` }] : undefined, components,
     } satisfies Page
-  }, { match: () => ({ capability: 'workspace.manage' }) })
+  }, { match: () => 3 })
 }

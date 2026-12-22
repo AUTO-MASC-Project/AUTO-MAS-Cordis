@@ -1,12 +1,29 @@
 import { primaryAccountId, type AuthIdentity, type WebAuth } from './auth.ts'
-import { accessLevels, capabilities, defaultPreset, guestQueueRoute, readCapabilities, readLevel,
-  type AccessCapability, type AccessLevel, type AccessPreset } from './access-policy.ts'
+import { accessLevels, adminLevel, defaultLevel, defaultPreset, guestQueueRoute, readLevel, type AccessLevel, type AccessPreset } from './access-policy.ts'
 import type { DatabaseMirror, DatabaseTransaction, MasDatabase } from './database.ts'
 
-export type { AccessCapability, AccessLevel, AccessPreset }
-export type AccessPrincipal = { role: 'admin' | 'user'; userId?: string; username?: string; level?: AccessLevel }
-export type AccessRequirement = { capability?: AccessCapability; routeId?: string; scriptId?: string; accountId?: string }
-export type HostedGrant = { scriptId: string; accountId: string; runNow: boolean }
+export type { AccessLevel, AccessPreset }
+/** `role` is 'admin' from level 4 on. */
+export type AccessPrincipal = { role: 'admin' | 'user'; userId?: string; username?: string; level: AccessLevel }
+/**
+ * What an operation asks of the caller (docs/contracts/access.md). Level and ownership are independent and both must hold.
+ */
+export type AccessRequirement = {
+  /** The lowest level allowed. Defaults to 4. */
+  level?: AccessLevel
+  /**
+   * The hosted script and game account the operation works on; level 2 must be granted that account. Naming one of them
+   * without a value refuses everybody who cannot access all accounts. The host adds both from the input when left out.
+   */
+  scriptId?: string
+  accountId?: string
+  /** What the operation does with the account: 'edit' excludes read-only grants, 'run' needs「立即运行」. */
+  permit?: 'edit' | 'run'
+  /** A route an administrator can open to single accounts below `level`, or hide from accounts at `level`. */
+  routeId?: string
+}
+/** `readOnly` grants show the account without letting its owner change it. */
+export type HostedGrant = { scriptId: string; accountId: string; runNow: boolean; readOnly?: boolean }
 
 type Grants = { id: string; hosted: HostedGrant[]; routes: string[]; excludedRoutes?: string[]; level?: AccessLevel }
 type GuestSettings = { enabled: boolean; routes: string[] }
@@ -63,7 +80,10 @@ export class AccessService {
   }
 
   preset(level: AccessLevel): AccessPreset {
-    return this.mirrors.policies.get(String(readLevel(level))) as AccessPreset | undefined ?? defaultPreset(level)
+    const preset = defaultPreset(readLevel(level))
+    const saved = this.mirrors.policies.get(String(level)) as AccessPreset | undefined
+    // Guests own nothing and operators run every account, so only level 2 has a choice.
+    return { level, name: saved?.name ?? preset.name, allAccounts: level === 2 ? saved?.allAccounts ?? false : preset.allAccounts }
   }
 
   presets() { return accessLevels.map(level => this.preset(level)) }
@@ -73,8 +93,7 @@ export class AccessService {
     const name = typeof input.name === 'string' && input.name.trim()
     if (!name || name.length > 64) throw new Error('请输入最多 64 个字符的等级名称')
     if (typeof input.allAccounts !== 'boolean') throw new Error('请选择托管账号范围')
-    const selected = readCapabilities(input.capabilities)
-    await this.database.put(policies, { id: String(level), level, name, capabilities: selected, allAccounts: input.allAccounts })
+    await this.database.put(policies, { id: String(level), level, name, allAccounts: input.allAccounts })
     this.changed()
   }
 
@@ -112,83 +131,75 @@ export class AccessService {
     if (this.disposed || !identity) return
     if (identity.kind === 'trusted') return { role: 'admin', level: 5 }
     if (!this.activeAccount(identity.userId, identity.username)) return
-    const level = this.accountLevel(identity.userId)
-    const preset = this.preset(level)
-    const admin = this.fullAccess(preset, identity.userId)
-    return { role: admin ? 'admin' : 'user', userId: identity.userId, username: identity.username, level }
+    return this.principalOf(identity.userId, identity.username)
   }
 
-  allows(principal: AccessPrincipal | undefined, requirement?: AccessRequirement): boolean {
-    if (this.disposed || !principal) return false
+  /** The principal a login account acts as, whether or not it can sign in right now. */
+  principalOf(userId: string, username?: string): AccessPrincipal {
+    const level = this.accountLevel(userId)
+    return { role: level >= adminLevel ? 'admin' : 'user', userId, username, level }
+  }
+
+  /**
+   * Whether `actor` may manage a login account of `level` or grant that level: only levels below its own, and
+   * administrators are appointed by level 5.
+   */
+  manages(actor: AccessPrincipal | undefined, level: AccessLevel) {
+    const own = this.levelOf(actor)
+    return own !== undefined && own >= adminLevel && level < own
+  }
+
+  /** The caller's level right now, or undefined when its login account can no longer be used. */
+  private levelOf(principal: AccessPrincipal | undefined): AccessLevel | undefined {
+    if (this.disposed || !principal) return
     const { userId, username } = principal
-    if (userId === undefined) {
-      if (principal.role === 'admin') return true
-      if (!this.guest() || principal.level !== 1 || !requirement?.routeId || requirement.scriptId || requirement.accountId) return false
-      const { routeId, capability } = requirement
-      return this.guestSettings().routes.includes(routeId) && (capability === undefined ||
-        (capability === 'queue.observe' && this.preset(1).capabilities.includes(capability)))
-    }
-    if (!this.activeAccount(userId, username)) return false
-    const preset = this.preset(this.accountLevel(userId))
-    if (this.fullAccess(preset, userId)) return true
-    if (!requirement) return false
-    const { capability, routeId, scriptId, accountId } = requirement
-    if (routeId !== undefined && !this.listRouteGrants(userId).includes(routeId)) return false
-    if (capability && !this.hasCapability(preset, userId, capability)) return false
-    if (!scriptId && !accountId) {
-      return !!capability || !!routeId || preset.capabilities.includes('accounts.read')
-    }
-    if (!scriptId || !this.mirrors.scripts.has(scriptId)) return false
-    if (accountId !== undefined && this.mirrors.accounts.get(accountId)?.scriptId !== scriptId) return false
-    if (!capability && !preset.capabilities.includes('accounts.read')) return false
-    if (preset.allAccounts) return true
-    return this.listHostedGrants(userId).some(grant => grant.scriptId === scriptId &&
-      (accountId === undefined ? this.mirrors.accounts.get(grant.accountId)?.scriptId === scriptId : grant.accountId === accountId) &&
-      (capability !== 'accounts.run' || grant.runNow))
+    if (userId === undefined) return principal.role === 'admin' ? 5 : this.guest()?.level
+    return this.activeAccount(userId, username) ? this.accountLevel(userId) : undefined
   }
 
-  private hasCapability(preset: AccessPreset, userId: string, capability: AccessCapability) {
-    return preset.capabilities.includes(capability) || (userId === primaryAccountId && capability === 'access.manage')
+  allows(principal: AccessPrincipal | undefined, requirement: AccessRequirement = {}): boolean {
+    const own = this.levelOf(principal)
+    return own !== undefined && this.permits(own, principal!.userId, requirement)
   }
 
-  private fullAccess(preset: AccessPreset, userId: string) {
-    return preset.allAccounts && capabilities.every(capability => this.hasCapability(preset, userId, capability))
+  /** The check behind `allows`, for a login account that need not be active, e.g. while previewing it. */
+  permits(own: AccessLevel, userId: string | undefined, requirement: AccessRequirement): boolean {
+    const { level = defaultLevel, scriptId, accountId, permit, routeId } = requirement
+    const owned = 'scriptId' in requirement || 'accountId' in requirement || permit !== undefined
+    if (own >= adminLevel) return own >= level
+    if (own === 1) {
+      return !owned && (routeId === undefined ? level === 1 : this.guestSettings().routes.includes(routeId))
+    }
+    const grants = userId === undefined ? undefined : this.mirrors.grants.get(userId)
+    const opened = routeId !== undefined && !!grants?.routes.includes(routeId)
+    if (own < level && !opened) return false
+    if (routeId !== undefined && !opened && grants?.excludedRoutes?.includes(routeId)) return false
+    if (!owned || this.preset(own).allAccounts) return true
+    return !!(scriptId || accountId) && !!grants?.hosted.some(grant => (!accountId || grant.accountId === accountId) && (!scriptId || grant.scriptId === scriptId)
+      && this.mirrors.accounts.get(grant.accountId)?.scriptId === grant.scriptId
+      && (permit !== 'run' || grant.runNow) && (permit !== 'edit' || !grant.readOnly))
   }
 
   canRun(userId: string, scriptId: string, accountId: string): boolean {
     if (!scriptId || !accountId || this.mirrors.accounts.get(accountId)?.scriptId !== scriptId) return false
-    return this.allows({ role: 'user', userId }, { capability: 'accounts.run', scriptId, accountId })
+    return this.allows({ role: 'user', userId, level: this.accountLevel(userId) }, { level: 2, permit: 'run', scriptId, accountId })
   }
 
   listHostedGrants(userId: string): HostedGrant[] {
     return this.disposed ? [] : this.mirrors.grants.get(userId)?.hosted ?? []
   }
 
-  listRouteGrants(userId: string): string[] {
-    if (this.disposed) return []
-    return this.routes(userId, this.mirrors.grants.get(userId))
+  /** Routes opened to one account although its level is too low, and routes hidden from it although its level is enough. */
+  routeGrants(userId: string): { opened: string[]; hidden: string[] } {
+    const grants = this.disposed ? undefined : this.mirrors.grants.get(userId)
+    return { opened: grants?.routes ?? [], hidden: grants?.excludedRoutes ?? [] }
   }
 
-  private routes(userId: string, data: Grants | undefined) {
-    const level = userId === primaryAccountId ? 5 : data?.level ?? 2
-    if (level === 1) return this.guestSettings().routes
-    const inherited = this.defaultRoutes(level).filter(id => !data?.excludedRoutes?.includes(id))
-    return [...new Set([...inherited, ...data?.routes ?? []])]
-  }
-
-  private defaultRoutes(level: AccessLevel) {
-    const { capabilities } = this.preset(level)
-    return [
-      ...(capabilities.includes('accounts.read') ? ['page:scripts'] : []),
-      ...(capabilities.includes('history.read') ? ['page:history'] : []),
-      ...(capabilities.includes('queue.observe') ? [guestQueueRoute] : []),
-    ]
-  }
-
-  async setHostedGrant(userId: string, scriptId: string, accountId: string, grant: { runNow: boolean } | null): Promise<void> {
+  async setHostedGrant(userId: string, scriptId: string, accountId: string, grant: { runNow: boolean; readOnly?: boolean } | null): Promise<void> {
     checkId(scriptId)
     checkId(accountId)
     if (grant !== null && typeof grant?.runNow !== 'boolean') throw new Error('立即运行权限必须是布尔值')
+    if (grant?.readOnly !== undefined && typeof grant.readOnly !== 'boolean') throw new Error('只读权限必须是布尔值')
     await this.changeGrants(userId, async (data, tx) => {
       if (grant !== null && (!await tx.get('scripts', scriptId) || (await tx.get('accounts', accountId))?.scriptId !== scriptId)) {
         throw new Error('游戏账号不存在或不属于此托管')
@@ -197,27 +208,27 @@ export class AccessService {
       if (grant === null) {
         if (i === -1) return false
         data.hosted.splice(i, 1)
-      } else if (i === -1) {
-        data.hosted.push({ scriptId, accountId, runNow: grant.runNow })
-      } else {
-        if (data.hosted[i].runNow === grant.runNow) return false
-        data.hosted[i].runNow = grant.runNow
+        return true
       }
+      const next: HostedGrant = { scriptId, accountId, runNow: grant.runNow, ...grant.readOnly ? { readOnly: true } : {} }
+      if (i === -1) data.hosted.push(next)
+      else if (data.hosted[i].runNow === next.runNow && !!data.hosted[i].readOnly === !!next.readOnly) return false
+      else data.hosted[i] = next
       return true
     })
   }
 
-  async setRouteGrant(userId: string, routeId: string, allowed: boolean): Promise<void> {
+  /** Opens a route to an account, hides it, or with `undefined` returns to what the account's level allows. */
+  async setRouteGrant(userId: string, routeId: string, access: 'opened' | 'hidden' | undefined): Promise<void> {
     checkId(routeId)
-    if (typeof allowed !== 'boolean') throw new Error('页面访问权限必须是布尔值')
     await this.changeGrants(userId, async data => {
       if (data.level === 1) throw new Error('请在游客访问设置中管理 1 级账号的可见页面')
-      if (allowed === this.routes(userId, data).includes(routeId)) return false
+      const before = data.routes.includes(routeId) ? 'opened' : data.excludedRoutes?.includes(routeId) ? 'hidden' : undefined
+      if (before === access) return false
       data.routes = data.routes.filter(id => id !== routeId)
       data.excludedRoutes = (data.excludedRoutes ?? []).filter(id => id !== routeId)
-      const inherited = this.defaultRoutes(data.level ?? 2).includes(routeId)
-      if (allowed && !inherited) data.routes.push(routeId)
-      if (!allowed && inherited) data.excludedRoutes.push(routeId)
+      if (access === 'opened') data.routes.push(routeId)
+      if (access === 'hidden') data.excludedRoutes.push(routeId)
       return true
     })
   }

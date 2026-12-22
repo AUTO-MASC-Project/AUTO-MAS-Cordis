@@ -1,5 +1,17 @@
 import { isDeepStrictEqual } from 'node:util'
 import Schemastery from 'schemastery'
+import { adminLevel, defaultLevel, isLevel, operatorLevel, type AccessLevel } from './access-policy.ts'
+
+declare global {
+  interface Schemastery<S = any, T = S> {
+    /**
+     * Lowest level that may change this part of a plugin's configuration (docs/contracts/access.md), 4 when not declared.
+     * `read` is the lowest level that may see it, by default the same. A plugin's configuration affects every account, so
+     * neither goes below 3.
+     */
+    level(level: AccessLevel, options?: { read?: AccessLevel }): Schemastery<S, T>
+  }
+}
 
 type PathOptions = { filters?: string[]; allowCreate?: boolean }
 
@@ -12,6 +24,15 @@ if (Reflect.get(Schemastery.prototype.default, declaredDefault) !== true) {
     return schema
   }
   Reflect.set(Schemastery.prototype.default, declaredDefault, true)
+}
+
+Schemastery.prototype.level = function (level: AccessLevel, { read = level }: { read?: AccessLevel } = {}) {
+  if (!isLevel(level) || !isLevel(read) || level < operatorLevel || read < operatorLevel || read > level) {
+    throw new TypeError(`配置项的 level 必须是 ${operatorLevel} 到 5，且 read 不能高于 level`)
+  }
+  const schema = new Schemastery(this)
+  schema.meta = { ...this.meta, level, readLevel: read } as typeof this.meta
+  return schema
 }
 
 export const Schema = Object.assign(Schemastery, {
@@ -300,6 +321,118 @@ function expose(input: SchemaNode[], value: unknown, refs: References): unknown 
     const visible = expose(rules, item, refs)
     return visible === undefined ? [] : [[key, visible]]
   }))
+}
+
+type SchemaAccess = { edit: AccessLevel; read: AccessLevel }
+
+/**
+ * A schema as a caller of `level` may use it (docs/contracts/access.md). `keep` leaves out-of-reach parts in the graph as
+ * hidden, so mergeConfig keeps their stored values; otherwise they are removed and the browser never learns about them.
+ * Levels are read along object and intersect nodes, also inside a transform. Lists, dictionaries and unions are one unit with the strictest level
+ * found inside them. Returns undefined when nothing is left.
+ */
+export function schemaForLevel(root: SchemaNode, level: AccessLevel, keep = false): SchemaNode | undefined {
+  const refs = indexNodes(root)
+  if (level >= adminLevel && ![...refs.values()].some(node => Number(node.meta?.level) > level)) return root
+  const target = (node: SchemaNode) => node.type === 'ref' && node.ref !== undefined ? refs.get(node.ref) ?? node : node
+  const branches = (node: SchemaNode): SchemaNode[] | undefined => {
+    if (node.type === 'object') return Object.values(node.dict ?? {})
+    if (node.type === 'intersect') return node.list ?? []
+    // A transform around an object only adjusts the result; its settings keep levels of their own.
+    return node.type === 'transform' && node.inner && branches(target(node.inner)) ? [node.inner] : undefined
+  }
+  const own = (node: SchemaNode, inherited: SchemaAccess): SchemaAccess => {
+    const edit = (node.meta?.level as AccessLevel | undefined) ?? inherited.edit
+    const read = (node.meta?.readLevel as AccessLevel | undefined) ?? inherited.read
+    // Host paths decide what runs on the host.
+    return node.meta?.role === 'path' ? { edit: edit < adminLevel ? adminLevel : edit, read } : { edit, read }
+  }
+  const strictest = (node: SchemaNode, inherited: SchemaAccess, seen = new Set<SchemaNode>()): SchemaAccess => {
+    node = target(node)
+    if (seen.has(node)) return inherited
+    seen.add(node)
+    const access = own(node, inherited)
+    for (const child of [node.inner, node.key, ...node.list ?? [], ...Object.values(node.dict ?? {})]) {
+      if (!child) continue
+      const nested = strictest(child, access, seen)
+      if (nested.edit > access.edit) access.edit = nested.edit
+      if (nested.read > access.read) access.read = nested.read
+    }
+    return access
+  }
+  const visible = (node: SchemaNode, inherited: SchemaAccess, path: ReadonlySet<SchemaNode> = new Set()): boolean => {
+    node = target(node)
+    const children = branches(node)
+    if (!children) return level >= strictest(node, inherited).read
+    if (path.has(node)) return false
+    const access = own(node, inherited)
+    return children.length ? children.some(child => visible(child, access, new Set([...path, node]))) : level >= access.read
+  }
+  const emitted = new Map<string, SchemaId>()
+  const build = (input: SchemaNode, inherited: SchemaAccess, locked = false): SchemaNode => {
+    const node = target(input)
+    const children = branches(node)
+    const access = children ? own(node, inherited) : strictest(node, inherited)
+    const hidden = locked || !visible(node, inherited)
+    const key = `${String(node.id)}:${access.edit}:${access.read}:${hidden}`
+    const known = emitted.get(key)
+    if (known !== undefined) return { type: 'ref', ref: known }
+    const id = emitted.size
+    emitted.set(key, id)
+    const result: SchemaNode = { ...node, id }
+    const { level: _level, readLevel: _readLevel, ...meta } = node.meta ?? {}
+    if (hidden) meta.hidden = true
+    else if (!children && level < access.edit) meta.readonly = true
+    if (Object.keys(meta).length) result.meta = meta
+    else delete result.meta
+    const next = (child: SchemaNode) => build(child, access, hidden)
+    const wanted = (child: SchemaNode) => keep || hidden || !children || visible(child, access)
+    if (node.inner) result.inner = next(node.inner)
+    if (node.key) result.key = next(node.key)
+    if (node.list) result.list = node.list.filter(wanted).map(next)
+    if (node.dict) result.dict = Object.fromEntries(Object.entries(node.dict).filter(([, child]) => wanted(child)).map(([name, child]) => [name, next(child)]))
+    return result
+  }
+  const base: SchemaAccess = { edit: defaultLevel, read: defaultLevel }
+  if (!visible(root, base)) return
+  const result = build(root, base)
+  // Defaults of objects and lists may name parts that were removed.
+  if (!keep) {
+    const kept = indexNodes(result)
+    for (const node of kept.values()) if (plain(node.meta?.default)) node.meta.default = expose([node], node.meta.default, kept)
+  }
+  return result
+}
+
+/** The levels that may see and change each setting at the top of a schema. */
+export function schemaLevels(root: SchemaNode): { key: string; level: AccessLevel; readLevel: AccessLevel }[] {
+  const found = new Map<string, { key: string; level?: AccessLevel; readLevel: AccessLevel }>()
+  for (const level of [operatorLevel, adminLevel, 5] as AccessLevel[]) {
+    const wire = schemaForLevel(root, level)
+    if (!wire) continue
+    const refs = indexNodes(wire)
+    const seen = new Set<SchemaNode>()
+    const walk = (input: SchemaNode) => {
+      const node = input.type === 'ref' && input.ref !== undefined ? refs.get(input.ref) ?? input : input
+      if (seen.has(node)) return
+      seen.add(node)
+      for (const item of node.type === 'intersect' ? node.list ?? [] : node.type === 'transform' && node.inner ? [node.inner] : []) walk(item)
+      for (const [key, child] of Object.entries(node.type === 'object' ? node.dict ?? {} : {})) {
+        const value = child.type === 'ref' && child.ref !== undefined ? refs.get(child.ref) ?? child : child
+        if (value.meta?.hidden === true) continue
+        const item = found.get(key) ?? { key, readLevel: level }
+        if (item.level === undefined && value.meta?.readonly !== true) item.level = level
+        found.set(key, item)
+      }
+    }
+    walk(wire)
+  }
+  return [...found.values()].map(item => ({ ...item, level: item.level ?? 5 }))
+}
+
+/** The lowest level that sees anything of a schema, or undefined for plugins without settings. */
+export function schemaLevel(root: SchemaNode): AccessLevel | undefined {
+  return ([operatorLevel, adminLevel, 5] as AccessLevel[]).find(level => schemaForLevel(root, level) !== undefined)
 }
 
 export function publicConfig(node: SchemaNode, value: unknown): unknown {

@@ -25,7 +25,7 @@ const hostKinds: NoticeSpec[] = [
   { key: 'workflow', title: '工作流通知', level: 'info', description: '工作流「发送通知」积木发出的通知' },
 ]
 
-const admin = { capability: 'system.manage' } as const
+const admin = { level: 4 } as const
 const tabs = [{ id: 'inbox', label: '收件箱', href: '/notification-center' }, { id: 'rules', label: '推送规则', href: '/notification-center/rules' }]
 const rulesPath = '/notification-center/rules'
 
@@ -232,7 +232,7 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
               if (!channel) throw new Error('请选择通知渠道')
               return service.test(channel, optionalText(input, 'recipient', 300))
             },
-          }, { page: admin, capability: admin.capability })
+          }, admin)
           registry.pageRoutes(scope, path => path !== rulesPath ? undefined : {
             id: 'notification-rules', path, view: 'builtin:notification-rules', layout: 'full', nav: false, title: '通知中心', icon: 'notifications',
             description: '选择每种通知推送到哪些渠道。', tabs, activeTab: 'rules', components: [],

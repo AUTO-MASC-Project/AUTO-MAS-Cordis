@@ -23,15 +23,16 @@ import type { TableName } from './database.ts'
 import { startStorage } from './storage-runtime.ts'
 import { writeStorageFile } from './storage-config.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
-import { viewAssetPrefix, type UiAccess, type UiRegistry, type Input } from './ui.ts'
+import { viewAssetPrefix, type LevelEntry, type UiAccess, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
 import { FieldError } from './fields.ts'
 import type { SettingsService } from './settings.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
-import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, type SchemaNode, type Schema } from './schema.ts'
+import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, schemaForLevel, schemaLevel, schemaLevels, type SchemaNode, type Schema } from './schema.ts'
 import { WebAuth, type AuthIdentity } from './auth.ts'
 import type { AccessPrincipal, AccessService } from './access.ts'
+import { adminLevel, type AccessLevel } from './access-policy.ts'
 import { registerAccess } from './access-plugin.ts'
 import { httpsOrigins, isLoopback, loadListenerSettings, registerListenerSettings, type ListenerSettings } from './runtime-listener.ts'
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
@@ -169,20 +170,29 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   function principalFor(identity: AuthIdentity | undefined): AccessPrincipal | undefined {
     if (identity?.kind === 'trusted') return { role: 'admin', level: 5 }
     const access = getAccess()
-    const actor = identity ? access?.principal(identity) : access?.guest()
-    if (actor?.role === 'admin' || getUI()?.supportsAccountScopes) return actor
+    return identity ? access?.principal(identity) : access?.guest()
   }
   function requestAccess(request: IncomingMessage): UiAccess | undefined {
     if (registrationFor(request)) return
     const access = getAccess()
     const actor = principalFor(auth.identity(request, viaHttpsProxy(request)))
-    if (actor) return { actor, allows: requirement => access?.allows(actor, requirement) ?? actor.role === 'admin' }
+    if (!actor) return
+    // Administrators may look at the console the way an account below their level sees it. Nothing can be changed then.
+    const previewed = request.headers['x-mas-preview']
+    if (previewed !== undefined) {
+      if (typeof previewed !== 'string' || !access?.manages(actor, access.accountLevel(previewed))) return
+      const principal = access.principalOf(previewed)
+      return { actor: principal, allows: requirement => access.permits(principal.level, previewed, requirement ?? {}), preview: true }
+    }
+    return { actor, allows: requirement => access?.allows(actor, requirement) ?? actor.role === 'admin' }
   }
   function authStatus(request: IncomingMessage, identity = auth.identity(request, viaHttpsProxy(request))) {
     const registration = registrationFor(request)
     const principal = !registration ? principalFor(identity) : undefined
+    const viewed = request.headers['x-mas-preview'] === undefined ? undefined : requestAccess(request)
+    const preview = viewed?.preview ? { ...viewed.actor, username: auth.listAccounts().find(account => account.id === viewed.actor.userId)?.username } : undefined
     return { ...auth.status(request, viaHttpsProxy(request)), authenticated: !!identity && !!principal,
-      ...(registration && { registration }), ...(principal && { principal }) }
+      ...(registration && { registration }), ...(principal && { principal }), ...(preview && { preview }) }
   }
   let eventTimer: ReturnType<typeof setTimeout> | undefined
   let logEventTimer: ReturnType<typeof setTimeout> | undefined
@@ -521,7 +531,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     return { message: '正在重启 Runtime' }
   }
 
-  const canRestart = (actor?: AccessPrincipal) => !!options.restartRuntime && (actor?.role === 'admin' || !!getAccess()?.allows(actor, { capability: 'system.manage' }))
+  const canRestart = (actor?: AccessPrincipal) => !!options.restartRuntime && (getAccess()?.allows(actor, { level: 4 }) ?? actor?.role === 'admin')
   await context.use({ name: 'mas-runtime-control', apply(ctx) {
     ctx.provide('mas.runtime-control', {
       canRestart,
@@ -562,11 +572,19 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       await database.transaction(tx => saveDisplayPreferences(tx, id, { label }))
       publish()
     },
-    async detail(id: string) {
+    /** The lowest level that sees anything of a plugin's settings. Those of `auth` and `setup` decide who owns the host. */
+    configLevel(id: string): AccessLevel {
+      if (id === 'auth' || id === 'setup') return 5
+      const schema = schemas.get(id)
+      const level = schema && schemaLevel(describeSchema(schema))
+      return level === undefined || level > adminLevel ? adminLevel : level
+    },
+    async detail(id: string, level: AccessLevel = 5) {
       const feature = installedFeature(id)
       if (!feature) throw new Error('插件不存在')
       const schema = schemas.get(id)
-      const wire: SchemaNode | undefined = schema ? describeSchema(schema) : pluginSchemas.get(id)?.schema
+      const declared: SchemaNode | undefined = schema ? describeSchema(schema) : pluginSchemas.get(id)?.schema
+      const wire = declared && schemaForLevel(declared, level)
       const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', hosting: '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
         market: '/market', settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', environment: '/environment', blockly: '/blockly' }
       const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
@@ -582,19 +600,25 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         try { parseConfig(schema, config) }
         catch (error) { configValidationError = (error as Error).message }
       }
+      const settings = { schema: wire, editable: !!schema && !configError, configError, configValidationError,
+        config: wire ? publicConfig(wire,
+          config === undefined && wire.meta?.required !== true && ['object', 'intersect', 'dict'].includes(wire.type) ? {} : config) : undefined }
+      // Below level 4 only the settings opened to that level are shown, not the plugin's state on this host.
+      if (level < adminLevel) return { id, name: summary.name, label: summary.label, status: summary.status, ...settings }
       const entryId = ids.get(id)
       const fiber = entryId ? loader.resolve(entryId).innerFiber : undefined
       const staticServices = pluginServices(id)
       const provides = [...new Set([...(staticServices?.provides ?? []), ...Array.from(fiber?.provisions ?? [], service => service.name)])].sort()
       const dependsOn = [...new Set([...(staticServices?.dependsOn ?? []), ...Object.keys(fiber?.inject ?? {})])].sort()
       const optionalServices = [...new Set(catalog.get(id)?.optionalServices ?? [])].filter(name => !dependsOn.includes(name)).sort()
-      return { ...summary, href, provides, dependsOn, optionalServices, panels: placement ? [] : getUI().panels.get(id) ?? [],
+      const levels: LevelEntry[] = [
+        ...fiber ? getUI().levelsOf(fiber) : [],
+        ...declared ? schemaLevels(declared).map(({ key, ...item }): LevelEntry => ({ kind: 'config', label: key, ...item })) : [],
+      ]
+      return { ...summary, href, provides, dependsOn, optionalServices, levels, panels: placement ? [] : getUI().panels.get(id) ?? [],
         profiles: configError ? undefined : profiles,
-        credentialConfigured: credential?.configured, schema: wire, editable: !!schema && !configError,
-        configError, configValidationError,
-        canInspect: external.has(id) && !inspected.has(id) && !configError,
-        config: wire ? publicConfig(wire,
-          config === undefined && wire.meta?.required !== true && ['object', 'intersect', 'dict'].includes(wire.type) ? {} : config) : undefined }
+        credentialConfigured: credential?.configured, ...settings,
+        canInspect: external.has(id) && !inspected.has(id) && !configError }
     },
     async inspect(id: string) {
       if (!external.has(id) || id.startsWith('npm:')) throw new Error('请选择已登记的第三方插件')
@@ -610,7 +634,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         publish()
       }
     },
-    async save(id: string, draft: unknown, profileId?: string) {
+    async save(id: string, draft: unknown, profileId?: string, level: AccessLevel = 5) {
       preventRestartReconfiguration()
       const schema = schemas.get(id)
       const entryId = ids.get(id)
@@ -626,11 +650,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         }
         const wire = describeSchema(schema)
         const current = await readConfig(id)
-        const next = mergeConfig(wire, current, draft)
+        const editable = schemaForLevel(wire, level, true)
+        const shown = schemaForLevel(wire, level)
+        if (!editable || !shown) throw new Error('没有权限修改此插件的配置')
+        const next = mergeConfig(editable, current, draft)
         parseConfig(schema, next)
         const secret = await vault.seal(id, JSON.stringify(next ?? null))
         await applyPluginConfig(id, entryId, current, next, () => database.put('plugin-config', { id, secret }))
-        return publicConfig(wire, next)
+        return publicConfig(shown, next)
       } finally { adding.delete(id); publish() }
     },
     async reload(id: string) {
@@ -1029,7 +1056,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (!accepting()) return unavailable()
       const current = requestAccess(request)
       if (!current) return json(response, 401, { error: '请先登录' })
-      if (current.actor.role !== 'admin' && !registry.allowsRoute(current, url.pathname, input)) {
+      if (!registry.allowsRoute(current, url.pathname, input)) {
         return json(response, 403, { error: '无权访问此接口' })
       }
       await extension(request, response, input, current.actor)
@@ -1039,11 +1066,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     if (url.pathname.startsWith('/api/')) {
       const access = requestAccess(request)
       if (!access) return json(response, 401, { error: '请先登录' })
-      const admin = access.actor.role === 'admin'
+      const admin = access.actor.role === 'admin' && !access.preview
       const ui = registry
       if (method === 'GET' && url.pathname === `${api}/pages`) {
-        const pages = admin ? [...ui.pages.values()] : ui.visiblePages(access)
-        return json(response, 200, { pages: pages.map(page => ui.describePage(page, access)), revision: admin ? revision : 0,
+        return json(response, 200, { pages: ui.visiblePages(access).map(page => ui.describePage(page, access)), revision: admin ? revision : 0,
           appearance: admin ? getThemes()?.snapshot() : undefined })
       }
       if (method === 'GET' && url.pathname === `${api}/page`) {
@@ -1089,7 +1115,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const mayDownload = () => {
           const current = requestAccess(request)
           return current && current.actor.userId === access.actor.userId && current.actor.role === access.actor.role
-            && (current.actor.role === 'admin' || ui.allowsDownload(current, id, url.searchParams))
+            && ui.allowsDownload(current, id, url.searchParams)
         }
         if (!download || !mayDownload()) return json(response, 404, { error: '下载不存在' })
         const data = await download(url.searchParams, access.actor)
@@ -1125,15 +1151,15 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const action = (mutation ? ui.actions : ui.queries).get(id)
         const current = requestAccess(request)
         if (!current) return json(response, 401, { error: '请先登录' })
-        if (current.actor.role !== 'admin' && (!action || !ui.allowsHandler(current, mutation, id, input as Input))) {
-          return json(response, 403, { error: '无权执行此操作' })
+        if (!action && current.actor.role === 'admin') return json(response, 404, { error: '当前插件未注册此操作' })
+        if (!action || !ui.allowsHandler(current, mutation, id, input as Input)) {
+          return json(response, 403, { error: current.preview && mutation ? '预览时不能执行操作' : '无权执行此操作' })
         }
-        if (!action) return json(response, 404, { error: '当前插件未注册此操作' })
         const isCurrent = () => {
           if (!accepting()) return false
           const active = requestAccess(request)
           return !!active && active.actor.role === current.actor.role && active.actor.userId === current.actor.userId
-            && (active.actor.role === 'admin' || ui.allowsHandler(active, mutation, id, input as Input))
+            && ui.allowsHandler(active, mutation, id, input as Input)
         }
         const data = await action(input as Input, current.actor, isCurrent)
         if (!mutation && !isCurrent()) return json(response, 403, { error: '访问权限已变更' })
@@ -1190,7 +1216,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   options.primaryServer?.removeAllListeners('request')
   server.on('request', (request, response) => {
     void handle(request, response).catch(error => {
-      if (!response.headersSent && !response.destroyed) json(response, 400, { error: error instanceof Error ? error.message : String(error),
+      const status = error instanceof Error && error.name === 'StaleFormError' ? 409 : 400
+      if (!response.headersSent && !response.destroyed) json(response, status, { error: error instanceof Error ? error.message : String(error),
         ...fieldOf(error) })
       else response.destroy()
     })

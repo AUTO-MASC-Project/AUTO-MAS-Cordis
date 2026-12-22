@@ -289,7 +289,7 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
         return await action(source)
       } finally { release() }
     }
-    ui(scope).optionSource(scope, `${adapter}.native.snapshots`, { adapter, cache: false, access: { capability: 'system.manage' },
+    ui(scope).optionSource(scope, `${adapter}.native.snapshots`, { adapter, cache: false, access: 4,
       async resolve(context) {
         if (!context.script) throw new Error('未找到对应专项托管')
         const owner = await ownerFor(await resolve(context.script.adapterConfig as Input ?? {}, { ...context.values }, context.installation))

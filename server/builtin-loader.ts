@@ -36,9 +36,9 @@ function clientFeature(feature: Feature, packaged: PackageRelease): Feature {
     await component.apply(ctx, config)
     await ctx.inject(['mas.ui'], scope => {
       const ui = scope.get('mas.ui') as UiRegistry
-      const workspace = ['scheduler', 'scripts', 'environment', 'plans', 'history'].includes(feature.id)
-      for (const view of packaged.views) ui.client(scope, `builtin:${view}`, { root, entry: 'index.js', ownerPage: feature.id,
-        ...(workspace && { access: { capability: 'workspace.manage' } as const }) })
+      // Runs and plans are also shown to the owners of single accounts; the queries behind the views decide what they get.
+      const shared = ['plans', 'history'].includes(feature.id)
+      for (const view of packaged.views) ui.client(scope, `builtin:${view}`, { root, entry: 'index.js', ownerPage: feature.id, ...shared && { access: 2 } })
     })
   } } }
 }

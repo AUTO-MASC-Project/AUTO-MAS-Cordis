@@ -27,12 +27,12 @@ export function workflowPages(ctx: Context, engine: WorkflowEngine) {
     'workflows.stop': input => engine.stop(text(input, 'id', '运行 ID')),
     'workflows.retry': input => engine.retry(text(input, 'id', '运行 ID')),
     'workflows.confirm': input => engine.confirm(text(input, 'id', '运行 ID')),
-  }, { capability: 'workspace.manage' })
+  })
   registry.pageRoutes(ctx, route => {
     const match = /^\/scheduler\/workflows\/runs\/([\w-]+)$/u.exec(route)
     if (!match) return undefined
     return { ...page, id: 'workflow-run', path: route, parent: path, title: '工作流运行详情' }
-  }, { match: () => ({ capability: 'workspace.manage' }) })
+  })
 
   // HTTP start blocks. The host authenticates the caller before a handler runs, and only administrators pass.
   type Handler = (request: IncomingMessage, response: ServerResponse, data?: Input) => Promise<void>
