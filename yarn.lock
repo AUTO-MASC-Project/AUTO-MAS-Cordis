@@ -9,7 +9,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-adapter-general@workspace:packages/plugins/general"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -24,7 +24,7 @@ __metadata:
   dependencies:
     yaml: "npm:2.8.2"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -39,7 +39,7 @@ __metadata:
   dependencies:
     yaml: "npm:2.8.2"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -52,7 +52,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-desktop@workspace:packages/plugins/desktop"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -68,7 +68,7 @@ __metadata:
     tar: "npm:7.5.23"
     unzipper: "npm:0.12.5"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -81,7 +81,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-execution@workspace:packages/plugins/execution"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -94,7 +94,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-history@workspace:packages/plugins/history"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -111,7 +111,7 @@ __metadata:
     "@cordisjs/logger-console": "npm:1.0.1"
     cordis: "npm:4.0.0-rc.13"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -124,7 +124,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-hosting@workspace:packages/plugins/hosting"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -137,7 +137,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-mirrorchyan@workspace:packages/plugins/mirrorchyan"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -150,7 +150,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -163,7 +163,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plans@workspace:packages/plugins/plans"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -176,7 +176,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-plugins@workspace:packages/plugins/plugins"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -189,7 +189,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scheduler@workspace:packages/plugins/scheduler"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -202,7 +202,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-scripts@workspace:packages/plugins/scripts"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -215,7 +215,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-storage@workspace:packages/plugins/storage"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -228,7 +228,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-updates@workspace:packages/plugins/updates"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:
@@ -245,7 +245,7 @@ __metadata:
     cordis: "npm:4.0.0-rc.13"
     yaml: "npm:2.8.2"
   peerDependencies:
-    "@auto-mas/runtime": ^0.13.0
+    "@auto-mas/runtime": ^0.14.0
     cordis: 4.0.0-rc.13
     schemastery: ~3.18.0
   peerDependenciesMeta:

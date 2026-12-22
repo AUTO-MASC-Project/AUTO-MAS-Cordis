@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-mirrorchyan",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
@@ -36,7 +36,7 @@
     "abi": 1
   },
   "peerDependencies": {
-    "@auto-mas/runtime": "^0.13.0",
+    "@auto-mas/runtime": "^0.14.0",
     "cordis": "4.0.0-rc.13",
     "schemastery": "~3.18.0"
   },
