@@ -6,7 +6,7 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, react
 import { act, ApiError, errorMessage, query } from './api'
 import FieldInput from './FieldInput.vue'
 import type { Field, FieldValue, RowAction, TableColumn, Widget } from './api'
-import { fieldIssue, fieldKinds, formIssues, visibleFields as shownFields } from '../server/fields'
+import { emptyValue, fieldIssue, fieldKinds, formIssues, visibleFields as shownFields } from '../server/fields'
 import { currentValues as selectedScalars, useOptionSources, type FormValue } from './field-options'
 import { desktop } from './desktop'
 import { tr } from './locale'
@@ -101,7 +101,7 @@ function sectionOpen(group: FieldGroup) {
 function sectionFilled(group: FieldGroup) {
   return group.fields.filter(field => {
     const value = fieldValue(field)
-    return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '' && value !== false
+    return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '' && (value !== false || field.inherit !== undefined)
   }).length
 }
 /** A form whose fields are all read-only has nothing to submit. */
@@ -199,7 +199,7 @@ function fieldValue(field: Field): FormValue {
   const value = isRecord(data.value) ? data.value[field.key] : undefined
   if (isFieldValue(value) || (Array.isArray(value) && value.every(isFieldValue))) return value
   return (Object.hasOwn(props.widget.initial ?? {}, field.key) ? props.widget.initial?.[field.key] : undefined)
-    ?? field.default as FormValue ?? (field.kind === 'boolean' ? false : undefined)
+    ?? emptyValue(field) as FormValue
 }
 
 /** The saved value of a field (what the form was opened with), which the save check keeps even when no longer offered. */

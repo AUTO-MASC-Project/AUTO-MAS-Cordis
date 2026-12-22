@@ -125,6 +125,8 @@ export type Field = {
   editor?: string
   required?: boolean
   default?: unknown
+  /** 覆盖字段：留空沿用脚本中的设置，值是留空时的占位文字；不能与 default、required 同用，见 isolation.md §7.2。 */
+  inherit?: string
   hint?: string
   section?: string
   visibleWhen?: FieldCondition
@@ -205,7 +207,7 @@ export const fieldKinds: Readonly<Record<FieldKind, KindRule>>
 **有效值**（服务端和前端必须完全一致）：
 
 1. 键是本表单的字段：
-   - 字段**可见**：取提交值或编辑中的值；为空时取 `default`；`boolean` 再为空时取 `false`。
+   - 字段**可见**：取提交值或编辑中的值；为空时取 `default`；`boolean` 再为空时取 `false`，带 `inherit` 的 `boolean` 除外（视为没有值）。
    - 字段**隐藏**：视为没有值（`undefined`）。这样"总开关关闭 → 子开关隐藏 → 孙字段也隐藏"自然成立，maaend 的问题随之消失。
 2. 键不是本表单的字段：取上下文。前端的上下文是 `{ ...initial, ...fixed }`；服务端的上下文是提交的整份输入（前端提交时已经并入 `fixed`）。因此**条件只能引用本表单的字段或 `fixed` 里的键**，不要引用只出现在 `initial` 里的键。
 3. 字段声明了 `sourceBy`，而 `sourceBy` 指向的值为空时，字段隐藏（沿用 `WidgetSection.vue:69` 的现有行为，服务端补上同样的判断）。

@@ -69,6 +69,13 @@ export type Field = {
   editor?: string
   required?: boolean
   default?: unknown
+  /**
+   * Override field (docs/contracts/isolation.md §7.2): left empty it keeps the script's own setting. The text is shown
+   * while empty, e.g. '沿用 MAA'. Cannot be combined with `default` or `required`. A boolean becomes a three-way choice
+   * (this text / 开启 / 关闭) where the first stores nothing; text, number, select and multiselect show it as a placeholder
+   * and can be cleared.
+   */
+  inherit?: string
   hint?: string
   /** Groups the field under a titled section of its form. Fields without a section stay at the top of the form. */
   section?: string
@@ -150,6 +157,11 @@ function sealed(value: unknown) {
 
 function isEmpty(value: unknown) {
   return value === undefined || value === null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length)
+}
+
+/** What an empty field stands for: its default, or off for a switch. An override switch left empty has no value of its own. */
+export function emptyValue(field: Pick<Field, 'kind' | 'default' | 'inherit'>): unknown {
+  return field.default ?? (field.kind === 'boolean' && field.inherit === undefined ? false : undefined)
 }
 
 function isScalar(value: unknown): value is FieldScalar {
@@ -380,7 +392,7 @@ export function fieldsForLevel(fields: readonly Field[], level: AccessLevel, opt
   const lookup = (key: string) => {
     const field = byKey.get(key)
     if (!field || !shown.has(field)) return field ? undefined : values[key]
-    return isEmpty(values[key]) ? field.default ?? (field.kind === 'boolean' ? false : undefined) : values[key]
+    return isEmpty(values[key]) ? emptyValue(field) : values[key]
   }
   return fields.flatMap(field => {
     if (hidden.has(field.key)) return []
@@ -401,7 +413,8 @@ export function fieldsForLevel(fields: readonly Field[], level: AccessLevel, opt
 function sameValue(field: Field, submitted: unknown, stored: unknown) {
   const plain = (value: unknown) => {
     const effective = isEmpty(value) ? field.default : value
-    return isEmpty(effective) || field.kind === 'boolean' && effective === false ? null
+    // An override switch left empty keeps the script's setting, so only there is false different from nothing stored.
+    return isEmpty(effective) || field.kind === 'boolean' && field.inherit === undefined && effective === false ? null
       : JSON.stringify(ruleFor(field)?.normalize?.(effective) ?? effective)
   }
   return plain(submitted) === plain(stored)
@@ -435,8 +448,7 @@ export function visibleFields(fields: readonly Field[], values: Readonly<Record<
     if (!field) return context[key]
     if (!visible(field)) return undefined
     const value = values[key]
-    if (!isEmpty(value)) return value
-    return field.default ?? (field.kind === 'boolean' ? false : undefined)
+    return isEmpty(value) ? emptyValue(field) : value
   }
   // A field taking part in a cycle of conditions stays hidden.
   const visible = (field: Field): boolean => {
@@ -571,6 +583,10 @@ export function checkFields(fields: readonly Field[]): void {
     if (kind === 'upload' && !field.upload) throw new Error(`字段 ${name} 是上传字段，但没有声明 upload 动作`)
     if (field.editor !== undefined && (typeof field.editor !== 'string' || !field.editor)) throw new Error(`字段 ${name} 的编辑器名无效`)
     if (field.editor !== undefined && !editorKinds.has(kind)) misplaced('editor')
+    if (field.inherit !== undefined) {
+      if (typeof field.inherit !== 'string' || !field.inherit.trim()) throw new Error(`字段 ${name} 的 inherit 必须是非空文本`)
+      if (field.default !== undefined || field.required !== undefined) throw new Error(`字段 ${name} 是覆盖字段，不能设置 default / required`)
+    }
     if (field.plannable !== undefined && typeof field.plannable !== 'boolean') throw new Error(`字段 ${name} 的 plannable 必须是布尔值`)
     if (field.plannable && unplannableKinds.has(kind)) misplaced('plannable')
     for (const property of ['level', 'readLevel'] as const) {

@@ -8,6 +8,8 @@ const props = defineProps<{
   field: OptionField; modelValue: unknown; result?: OptionResult; loading?: boolean; clearable?: boolean; disabled?: boolean
   /** The saved value, kept on save even when it is no longer offered. */
   stored?: unknown
+  /** Shown while nothing is chosen; defaults to 请选择. */
+  placeholder?: string
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: FieldScalar | FieldScalar[] | undefined] }>()
 const multiple = computed(() => props.field.kind === 'multiselect')
@@ -24,7 +26,7 @@ const locked = (option: FieldOption) => option.disabled === true && !(multiple.v
 </script>
 
 <template>
-  <el-select :model-value="value" :multiple="multiple" :placeholder="tr('请选择')" :clearable="clearable" :disabled="disabled"
+  <el-select :model-value="value" :multiple="multiple" :placeholder="tr(placeholder ?? '请选择')" :clearable="clearable" :disabled="disabled"
     :value-on-clear="multiple ? undefined : ''" :loading="loading" :filterable="searchable(field, options)"
     :allow-create="field.allowCustom === true" :default-first-option="field.allowCustom === true" popper-class="field-option-popper"
     @update:model-value="emit('update:modelValue', $event)">

@@ -222,7 +222,7 @@ function cellLabel(name: string, column: Column, text: string | undefined) {
 
 /** What the control shows for a stored value: objects as JSON text, like the forms. */
 function editorValue(field: Field | undefined, value: unknown): FormValue {
-  if (value === undefined || value === null) return field?.kind === 'boolean' ? false : undefined
+  if (value === undefined || value === null) return field?.kind === 'boolean' && field.inherit === undefined ? false : undefined
   if (typeof value === 'object' && !Array.isArray(value)) return JSON.stringify(value, null, 2)
   return value as FormValue
 }

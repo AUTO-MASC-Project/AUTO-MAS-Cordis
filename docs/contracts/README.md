@@ -67,6 +67,7 @@ export type AdapterSpec = {
   - `isolation.persistent`：永久改写（OK-WW `app.json`）。
   - `isolation.plaintext`：运行期间把明文凭据写进脚本目录（zenless）。
   - `isolation.tool-state`：触碰脚本的自有状态（maaend 清日志）。
+  - `isolation.partial-override`：某模式下脚本不读取对应配置，MASC 覆盖无处落地（见 [isolation.md §7.4](isolation.md)）。
 
 ### C2 声明式界面
 

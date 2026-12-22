@@ -55,6 +55,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** The account may see the value but not change it (docs/contracts/access.md). */
 const readonly = computed(() => props.field.readonly === true)
+/** Override fields (docs/contracts/isolation.md §7.2) show what an empty value means and can always be emptied. */
+const inherit = computed(() => props.field.inherit)
+const canClear = computed(() => props.clearable || inherit.value !== undefined)
 const text = computed(() => props.modelValue?.toString() ?? '')
 const numberValue = computed(() => typeof props.modelValue === 'number' ? props.modelValue : null)
 const selectValue = computed(() => props.field.kind === 'multiselect' ? ordered.value : isFieldValue(props.modelValue) ? props.modelValue : undefined)
@@ -170,7 +173,7 @@ function schemaValidity(valid: boolean) {
     :script-id="scriptId" :account-id="accountId" :readonly="readonly" :model-value="text" :inputs="inputs ?? {}"
     @change="set($event)" />
   <template v-else-if="field.kind === 'select' || field.kind === 'multiselect'">
-    <FieldOptionSelect :field="field" :model-value="selectValue" :stored="stored" :result="result" :clearable="clearable" :disabled="readonly"
+    <FieldOptionSelect :field="field" :model-value="selectValue" :stored="stored" :result="result" :clearable="canClear" :placeholder="inherit" :disabled="readonly"
       :loading="Boolean(field.source && loading)" @update:model-value="set($event)" />
     <ol v-if="field.kind === 'multiselect' && field.ordered !== false && ordered.length" class="ordered-selection">
       <li v-for="(value, index) in ordered" :key="`${typeof value}:${value}`">
@@ -188,8 +191,14 @@ function schemaValidity(valid: boolean) {
     <p v-for="hint in optionHints(field, result, undefined)" :key="hint" class="field-hint field-option-hint" role="status">{{ hint }}</p>
   </template>
   <el-input-number v-else-if="field.kind === 'number'" :model-value="numberValue" :min="field.min" :max="field.max" :step="field.step" :disabled="readonly"
-    controls-position="right" @update:model-value="set($event)" />
+    :placeholder="inherit" :value-on-clear="null" controls-position="right" @update:model-value="set($event ?? undefined)" />
   <el-input v-else-if="field.kind === 'json'" type="textarea" :rows="4" :model-value="text" :disabled="readonly" @update:model-value="set($event)" />
+  <el-radio-group v-else-if="field.kind === 'boolean' && inherit !== undefined" :model-value="typeof modelValue === 'boolean' ? modelValue : ''"
+    :disabled="readonly" :aria-label="field.label" @update:model-value="set($event === '' ? undefined : $event === true)">
+    <el-radio value="">{{ tr(inherit) }}</el-radio>
+    <el-radio :value="true">{{ tr('开启') }}</el-radio>
+    <el-radio :value="false">{{ tr('关闭') }}</el-radio>
+  </el-radio-group>
   <el-switch v-else-if="field.kind === 'boolean'" :model-value="modelValue === true" :disabled="readonly" @update:model-value="set($event)" />
   <input v-else-if="field.kind === 'file' || field.kind === 'archive'" type="file" class="file-input" :aria-label="field.label" :disabled="readonly"
     :accept="field.kind === 'archive' ? '.tgz,application/gzip' : '.json,application/json'" @change="readFile" />
@@ -212,5 +221,5 @@ function schemaValidity(valid: boolean) {
   </div>
   <el-input v-else :model-value="text" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
     :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" :maxlength="field.maxLength"
-    :disabled="readonly" @update:model-value="set($event)" />
+    :placeholder="inherit" :clearable="inherit !== undefined && field.kind !== 'textarea'" :disabled="readonly" @update:model-value="set($event)" />
 </template>
