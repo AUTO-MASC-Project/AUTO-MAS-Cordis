@@ -170,13 +170,16 @@ type CounterPage = {
   title: string
   icon: string
   view: string
+  /** 可见的最低等级：2 用户、3 管家、4 管理员。不写时为 4。 */
+  level?: 1 | 2 | 3 | 4 | 5
   components: []
 }
 
 type PluginContext = {
   get(service: 'mas.ui'): {
-    client(ctx: PluginContext, id: string, options: { root: string; entry: string }): void
-    scope(ctx: PluginContext, page: CounterPage, queries: Record<string, CounterHandler>, actions: Record<string, CounterHandler>): void
+    client(ctx: PluginContext, id: string, options: { root: string; entry: string; ownerPage?: string }): void
+    scope(ctx: PluginContext, page: CounterPage, queries: Record<string, CounterHandler>, actions: Record<string, CounterHandler>,
+      access?: { level?: 1 | 2 | 3 | 4 | 5 }): void
   }
   logger(name: string): { info(message: string): void }
 }
@@ -188,6 +191,7 @@ export default {
     const ui = ctx.get('mas.ui')
     let count = 0
     ui.client(ctx, ${json(id)}, {
+      ownerPage: ${json(id)}, // 浏览器模块跟随所属页面的等级
       root: fileURLToPath(new URL('./client/', import.meta.url)),
       entry: new URL(import.meta.url).pathname.endsWith('.ts') ? 'index.ts' : 'index.js',
     })
@@ -202,7 +206,7 @@ export default {
       [${json(id + '.count')}]: () => ({ count }),
     }, {
       [${json(id + '.increment')}]: () => ({ count: ++count }),
-    })
+    }, { level: 4 }) // 页面、查询和动作的最低等级。改为 2 后，拥有游戏账号授权的用户也能看到和操作。
     ctx.logger(${json(id)}).info('插件已加载')
   },
 }
@@ -269,7 +273,7 @@ export async function mount(element: HTMLElement, { query, act, signal }: ViewCo
 .masc-plugin-sample [role="alert"] { color: var(--mas-danger); }
 .masc-plugin-sample [role="alert"]:empty { display: none; }
 `,
-    'README.md': `# ${packageName}\n\n本插件支持 Runtime ^${runtimeVersion}。普通运行库放在 dependencies 中，宿主共享的 SDK 与 Cordis 等按使用情况声明 peerDependencies。请在独立 npm 项目中使用严格 peer 校验验证归档。\n`,
+    'README.md': `# ${packageName}\n\n本插件支持 Runtime ^${runtimeVersion}。普通运行库放在 dependencies 中，宿主共享的 SDK 与 Cordis 等按使用情况声明 peerDependencies。请在独立 npm 项目中使用严格 peer 校验验证归档。\n\n页面和操作默认只有管理员（4 级）可用，在 index.ts 的 ui.scope 最后一个参数修改等级。规则见 AUTO-MASC 仓库的 docs/contracts/access.md。\n`,
   }
 }
 
