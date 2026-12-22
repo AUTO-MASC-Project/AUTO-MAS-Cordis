@@ -11,7 +11,7 @@ import { tr } from '../locale'
 import { usePageList } from './usePageList'
 import './management.css'
 
-type PlanCard = { id: string; name: string; description?: string; cycle: string; today: string; accounts: number; scripts: number; queues: number }
+type PlanCard = { id: string; name: string; description?: string; owner?: string; cycle: string; today: string; accounts: number; scripts: number; queues: number }
 type Group = { adapter: string; title: string; icon?: string; clock?: string; plans: PlanCard[] }
 type AdapterChoice = { id: string; title: string; icon?: string; description: string; clock: string }
 
@@ -104,7 +104,8 @@ const bindings = (plan: PlanCard) => [plan.accounts && `${plan.accounts} 个账�
             <dl>
               <div><dt>{{ tr('周期') }}</dt><dd>{{ plan.cycle }}</dd></div>
               <div><dt>{{ tr('今天') }}</dt><dd>{{ plan.today }}</dd></div>
-              <div><dt>{{ tr('绑定') }}</dt><dd>{{ bindings(plan) }}</dd></div>
+              <div v-if="plan.owner"><dt>{{ tr('专属') }}</dt><dd>{{ plan.owner }}</dd></div>
+              <div v-else><dt>{{ tr('绑定') }}</dt><dd>{{ bindings(plan) }}</dd></div>
             </dl>
           </a>
           <div class="plan-card-actions">

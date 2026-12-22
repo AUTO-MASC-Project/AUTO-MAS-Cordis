@@ -3,8 +3,8 @@ import type { AccessPrincipal, AccessRequirement, AccessService } from './access
 import type { MasDatabase } from './database.ts'
 import type { Runner } from './execution.ts'
 
-const workspace = { capability: 'workspace.manage' } as const
-const history = { routeId: 'page:history', capability: 'history.read' } as const
+const workspace = { level: 3 } as const
+const history = { level: 2, routeId: 'page:history' } as const
 
 /**
  * Access to run history for users without workspace access. Guards are synchronous and stored runs are not,
@@ -13,7 +13,7 @@ const history = { routeId: 'page:history', capability: 'history.read' } as const
 export function historyAccess(ctx: Context, executor: Runner) {
   const service = () => ctx.get('mas.access') as AccessService | undefined
   const database = () => ctx.get('mas.database') as MasDatabase
-  const unrestricted = (actor?: AccessPrincipal) => !actor || actor.role === 'admin' || !!service()?.allows(actor, workspace)
+  const unrestricted = (actor?: AccessPrincipal) => !actor || !!service()?.allows(actor, workspace)
   const owned = (run: { scriptId?: unknown; accountId?: unknown }): AccessRequirement | undefined =>
     typeof run.accountId === 'string' && typeof run.scriptId === 'string' ? { ...history, scriptId: run.scriptId, accountId: run.accountId } : undefined
 

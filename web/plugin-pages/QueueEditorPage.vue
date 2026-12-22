@@ -14,8 +14,9 @@ type QueueConfig = {
   name: string
   enabled: boolean
   executionTarget: 'desktop-session' | null
-  scriptBefore: string
-  scriptAfter: string
+  /** Only sent to accounts that may start programs on the host. */
+  scriptBefore?: string
+  scriptAfter?: string
   extensionFields: ExtensionField[]
   /** Values by plugin and then field key; every plugin of `extensionFields` has an entry. */
   extensions: Record<string, Record<string, string | number | boolean>>
@@ -172,6 +173,8 @@ function toggleDay(row: QueueItem | Slot, day: number, event: Event) {
   row.weekdays = (event.currentTarget as HTMLInputElement).checked ? [...options, day] : options.filter(value => value !== day)
 }
 
+const hasScripts = computed(() => draft.value?.scriptBefore !== undefined && draft.value.scriptAfter !== undefined)
+
 async function saveQueue() {
   const config = draft.value
   if (!config || pending.value || !extensionsValid.value) return
@@ -182,7 +185,7 @@ async function saveQueue() {
     const planIds = config.planIds.filter(id => present.has(config.plans.find(plan => plan.id === id)?.adapter ?? ''))
     await act('queues.save', { id: config.id || undefined, name: config.name, enabled: config.enabled, planIds,
       items: config.items, triggers: config.triggers, executionTarget: config.executionTarget,
-      scriptBefore: config.scriptBefore, scriptAfter: config.scriptAfter, extensions: config.extensions })
+      ...hasScripts.value ? { scriptBefore: config.scriptBefore, scriptAfter: config.scriptAfter } : {}, extensions: config.extensions })
     emit('changed')
     emit('navigate', '/queues/manage')
   } catch (error) {
@@ -339,7 +342,7 @@ async function deleteQueue() {
           <el-option label="Windows 桌面分身" value="desktop-session" :disabled="!saved?.desktopEnabled" />
         </el-select>
       </label>
-      <fieldset class="queue-fieldset">
+      <fieldset v-if="hasScripts" class="queue-fieldset">
         <legend>队列脚本</legend>
         <label class="queue-field">
           <span>任务前脚本</span>

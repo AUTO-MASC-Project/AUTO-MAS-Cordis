@@ -13,18 +13,19 @@
 
 - `apply(ctx, config)` 在组件自己的作用域运行。用作用域注册服务、事件、界面、路由与定时器，确保停用和热重载时释放监听、子进程等资源。保留已有插件配置和数据可读性。客户端使用 `query`、`act` 和取消信号，卸载时清理监听与视图。
 - 用 `.required()` 声明启动所需的字段，用 `.default(value)` 声明省略时使用的值。两者同时声明时先填默认值，再校验。空白文本视为未填写，布尔值 `false` 和数字 `0` 保持原值。配置未通过校验时宿主不会调用 `apply`。
-- `ui.scope` 登记页面、查询与动作。业务状态推进放在可复用的服务中，由各入口校验参数后调用。授权普通用户时使用稳定的 `routeId` 并声明每个查询、动作、下载、资源和扩展接口的权限。涉及托管时，在服务端校验该用户授权的 `scriptId`。
+- `ui.scope` 登记页面、查询与动作。业务状态推进放在可复用的服务中，由各入口校验参数后调用。
+- 权限用一个数字声明：页面、查询、动作、下载、路由、组件、字段分组和字段写 `level`，插件配置项写 `Schema.xxx().level(n)`，`Schema` 从 `@auto-mas/plugin-sdk/server/schema` 导入，不直接导入 `schemastery`。1 游客、2 用户（只限自己的账号）、3 管家、4 管理员、5 超级管理员。不写就只有 4 级及以上可见。用户账号的业务内容（凭证、关卡、任务、通知）写 2，设备和环境档案写 3，路径、命令和前后脚本保持 4。涉及托管账号的操作还需通过归属校验：输入带 `scriptId` / `accountId` 时宿主自动追加，用其他标识时由守卫返回归属，列表查询在服务端按 `actor` 过滤。用户和管理员编辑同一份数据：不要为用户另建表单、副本或审批状态，保存后直接用于运行。插件不要自己比较 `actor.role` 或等级来决定显示内容。[权限等级契约](../../../../docs/contracts/access.md)
 - 需要直接供 HTTP 客户端调用时，用同一作用域的 `ui.route` 注册有版本的插件路径。当前 Runtime 先校验会话、HTTP 方法和路由权限，再把已解析请求体和访问主体交给处理器。沿用宿主鉴权与输入校验，通过 `MAS_TOKEN` 验证 Bearer 客户端时使用隔离实例。插件现有 MCP 入口也沿用同一注册方式。[路由注册](../../../../server/ui.ts) [请求分派](../../../../server/app.ts) [MCP 示例](../../../../server/mcp.ts)
 
 ## 第三方插件开发与封包
 
 1. 在宿主仓根目录用 `corepack yarn plugin:new <名称>` 创建插件，或用 `corepack yarn workspace:new <工作区路径>` 管理一组插件。根仓脚手架默认在 `external/` 下创建独立 Git 仓库，宿主 Git 忽略此目录。独立工作区的插件源码位于 `.mas-data/plugins/dev/`。
 2. 运行开发实例，在「插件配置 → 加载插件」选择源码并确认信任。验证启用、功能、重新加载和停用。在源码与产物间保留可识别的开发和发行入口。
-3. 需要交付独立插件包时，在插件目录安装其开发依赖并运行 `npm pack`。检查归档包含可运行的 JavaScript、客户端资源、包元数据和随包发布的非可选运行依赖。包名支持 `auto-mas-plugin-<名称>` 或 `@scope/auto-mas-plugin-<名称>`。市场的本地上传当前仅支持发行版内置插件，第三方插件可先在隔离环境验证 npm 归档与源码加载。需要验证市场安装时使用能从 npm 注册表获取的确切版本。[开发工作区](../../../../docs/development.md#插件开发工作区) [市场元数据](../../../../docs/plugin-market-plan.md#插件发布元数据) [市场实现](../../../../server/market.ts)
+3. 在插件目录安装开发依赖并运行 `npm pack`。核对清单、可运行的 JavaScript、页面资源和标准 npm 依赖字段。插件名使用 `auto-mas-plugin-<名称>` 或 `@scope/auto-mas-plugin-<名称>`。将归档与 Runtime 一起安装到隔离的 npm 项目，验证插件解析和共享库实例。市场联测使用可信注册表提供的确切版本。[开发工作区](../../../../docs/development.md#插件开发工作区) [市场元数据](../../../../docs/plugin-market-plan.md#插件发布元数据) [环境预检](../../../../server/runtime-releases.ts)
 
 ## Ping 参考示例
 
-`auto-mas-plugin-ping` 演示 Cordis 配置、服务、生命周期、WebUI 和自定义 HTTP 路由。页面是 `/plugin-ping`，查询为 `ping.status`，动作为 `ping.run`，管理员 HTTP 入口是 `POST /api/plugins/ping/v1/run`。WebUI 和 HTTP 共用同一个探测服务。
+`auto-mas-plugin-ping` 演示 Cordis 配置、服务、生命周期、WebUI 和自定义 HTTP 路由。页面是 `/plugin-ping`，查询为 `ping.status`，动作为 `ping.run`，HTTP 入口是 `POST /api/plugins/ping/v1/run`。示例还演示分级声明：3 级可查看状态和手动检测，HTTP 入口和检测目标保持 4 级。WebUI 和 HTTP 共用同一个探测服务。
 
 本机优先读 `external/plugin-ping` 的源码与 README。其他检出可在 MASC 插件市场按完整包名安装已发布的版本，或用 `npm pack auto-mas-plugin-ping@<版本> --registry=https://registry.npmjs.org` 取得带源码、页面资源和使用说明的归档。[npm 包](https://www.npmjs.com/package/auto-mas-plugin-ping)
 

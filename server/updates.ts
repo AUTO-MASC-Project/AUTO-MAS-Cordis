@@ -2,8 +2,6 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Feature } from './features.ts'
-import { npmConfigRegistry } from './market.ts'
-import { installRuntime, latestRuntime, launcherInfo, readRuntimeState, selectRuntime } from './runtime-releases.ts'
 import type { MasDatabase } from './database.ts'
 import { DownloadFile, UiRegistry } from './ui.ts'
 
@@ -109,10 +107,11 @@ export async function stageAsset(directory: string, asset: Asset, load = fetch, 
   } finally { await rm(staging, { recursive: true, force: true }) }
 }
 
-export function createUpdatesFeature(dataDir: string, installed: string): Feature {
-  return { id: 'updates', name: '应用更新', description: '检查 AUTO-MASC 发布清单并验证平台安装包', component: {
+export function createUpdatesFeature(dataDir: string, installed?: string): Feature {
+  return { id: 'updates', name: '桌面端更新', description: '检查 AUTO-MASC 发布清单并验证平台安装包', component: {
     inject: ['mas.ui', 'mas.database'],
     apply(ctx) {
+      if (!installed) return
       const ui = ctx.get('mas.ui') as UiRegistry
       const database = ctx.get('mas.database') as MasDatabase
       const lifetime = new AbortController()
@@ -131,25 +130,6 @@ export function createUpdatesFeature(dataDir: string, installed: string): Featur
         return fetchRelease(address, installed, process.platform, process.arch, fetch, AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]))
       }
       ctx.effect(() => async () => { lifetime.abort(); await pending?.catch(() => {}) })
-      // Runtime releases switch in place under launchers that support them; others need the installer.
-      const launcher = launcherInfo()
-      const runtimeSignal = (timeout: number) => AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeout)])
-      const requireLauncher = () => {
-        if (!launcher) throw new Error('当前宿主不支持在线更新 Runtime，请下载新版安装包')
-        return launcher
-      }
-      const restartLater = () => (ctx.get('mas.runtime-control') as { restartWhenIdle?(): boolean } | undefined)?.restartWhenIdle?.()
-        ? '空闲时自动重启以切换' : '重启后端后生效'
-      const runtimeStatus = () => {
-        if (!launcher) return [{ label: 'Runtime', value: `${installed}（不支持在线更新）` }]
-        const state = readRuntimeState(dataDir)
-        return [
-          { label: 'Runtime', value: installed },
-          { label: '随附 Runtime', value: launcher.bundled },
-          { label: '已选择 Runtime', value: state.selected ?? '随附版本' },
-          ...state.failed.length ? [{ label: '启动失败的版本', value: state.failed.join('、') }] : [],
-        ]
-      }
       ui.panel(ctx, 'updates', [
         { type: 'metrics', title: '版本状态', query: 'updates.status' },
         { type: 'form', title: '发布源', action: 'updates.source', query: 'updates.source', submitLabel: '保存发布源', fields: [
@@ -158,14 +138,8 @@ export function createUpdatesFeature(dataDir: string, installed: string): Featur
         { type: 'form', title: '检查新版', action: 'updates.check', result: true, submitLabel: '检查更新' },
         { type: 'form', title: '下载安装包到主机', action: 'updates.stage', result: true, submitLabel: '下载并校验' },
         { type: 'text', title: '安装', text: '校验通过后可在浏览器下载。关闭应用，再运行对应平台的安装包。', download: '/api/ui/v1/download/installer', downloadAvailableQuery: 'updates.hasStaged', binaryDownload: true },
-        { type: 'metrics', title: 'Runtime', query: 'updates.runtime' },
-        { type: 'form', title: '检查 Runtime 更新', action: 'updates.runtime-check', result: true, submitLabel: '检查 Runtime' },
-        { type: 'form', title: '更新 Runtime', action: 'updates.runtime-install', result: true, submitLabel: '下载并切换', fields: [
-          { key: 'version', label: '版本', hint: '留空时安装 npm 上的最新版本。下载校验后在空闲时重启切换，启动失败会自动回到随附版本。' },
-        ] },
-        { type: 'form', title: '恢复随附 Runtime', action: 'updates.runtime-reset', result: true, submitLabel: '恢复随附版本' },
+        { type: 'text', title: 'Runtime 与插件', text: '请在插件市场预检并更新整个 npm 环境。' },
       ], {
-        'updates.runtime': runtimeStatus,
         'updates.source': async () => ({ url: (await readSettings())?.url ?? '' }),
         'updates.hasStaged': async () => !!(await readStaged())?.path,
         'updates.status': async () => [{ label: '当前版本', value: installed }, { label: '运行平台', value: `${process.platform} ${process.arch}` },
@@ -179,32 +153,6 @@ export function createUpdatesFeature(dataDir: string, installed: string): Featur
             await tx.remove('updates', 'staged')
           })
           return { url }
-        },
-        'updates.runtime-check': async () => {
-          requireLauncher()
-          const { registry } = await npmConfigRegistry()
-          const latest = await latestRuntime({ registry, signal: runtimeSignal(15000) })
-          return { 当前版本: installed, 最新版本: latest.version, 可更新: !latest.problem && latest.version !== installed, ...latest.problem && { 说明: latest.problem } }
-        },
-        'updates.runtime-install': input => {
-          const { root } = requireLauncher()
-          if (pending) throw new Error('更新下载正在进行')
-          pending = (async () => {
-            const { registry } = await npmConfigRegistry()
-            const signal = runtimeSignal(1800000)
-            const requested = String(input.version ?? '').trim()
-            const version = requested || (await latestRuntime({ registry, signal })).version
-            if (version === installed) throw new Error(`Runtime ${version} 已在运行`)
-            await installRuntime(dataDir, version, { registry, signal, current: root, running: installed })
-            return { 版本: version, 状态: `已下载校验，${restartLater()}` }
-          })().finally(() => { pending = undefined })
-          return pending
-        },
-        'updates.runtime-reset': () => {
-          const { bundled } = requireLauncher()
-          if (pending) throw new Error('更新下载正在进行')
-          selectRuntime(dataDir, undefined)
-          return { 版本: bundled, 状态: installed === bundled ? '已在使用随附版本' : `已恢复，${restartLater()}` }
         },
         'updates.check': async () => {
           const version = await check()

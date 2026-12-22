@@ -2,10 +2,13 @@ import { text, ui } from '../features.ts'
 import type { PluginLoadKind } from '../plugin-workspace.ts'
 import type { Row } from '../database.ts'
 import type { Feature } from '../features.ts'
+import type { AccessLevel } from '../access-policy.ts'
 
 type PluginManager = {
   list(): Row[]; toggle(id: string, enabled?: boolean): Promise<unknown>;
-  detail(id: string): Promise<unknown>; save(id: string, config: unknown, profileId?: string): Promise<unknown>;
+  /** The lowest level that sees anything of a plugin's settings. */
+  configLevel(id: string): AccessLevel;
+  detail(id: string, level?: AccessLevel): Promise<unknown>; save(id: string, config: unknown, profileId?: string, level?: AccessLevel): Promise<unknown>;
   inspect(id: string): Promise<unknown>;
   groups(): string[]; createGroup(name: string): Promise<void>; moveGroup(id: string, group?: string | null): Promise<void>;
   rename(id: string, name: string): Promise<void>; reload(id: string): Promise<void>;
@@ -16,7 +19,6 @@ type PluginManager = {
   installWorkspace?: (folder: string) => Promise<unknown>;
   loadOptions?: () => Promise<unknown>;
   load?: (kind: PluginLoadKind, id: string) => Promise<unknown>;
-  useVersion(id: string, version: string, archive?: string): Promise<unknown>; resetVersion(id: string): unknown;
 }
 
 export default function createFeature(): Feature {
@@ -26,7 +28,7 @@ export default function createFeature(): Feature {
       { type: 'plugin-manager', title: '插件配置' },
     ] }, {
       'plugins.list': () => manager.list(),
-      'plugins.detail': input => manager.detail(text(input, 'id', '插件 ID')),
+      'plugins.detail': (input, actor) => manager.detail(text(input, 'id', '插件 ID'), actor?.level),
       ...(manager.loadOptions && { 'plugins.load-options': () => manager.loadOptions!() }),
       ...(manager.workspaceOptions && { 'plugins.workspace-options': manager.workspaceOptions }),
       'plugins.groups': () => manager.groups(),
@@ -34,8 +36,8 @@ export default function createFeature(): Feature {
         .map(plugin => ({ value: plugin.id, label: `${plugin.packageName} · ${plugin.label ?? plugin.name}` })),
     }, {
       'plugins.toggle': input => manager.toggle(text(input, 'id', '插件 ID'), typeof input.enabled === 'boolean' ? input.enabled : undefined),
-      'plugins.save': input => manager.save(text(input, 'id', '插件 ID'), input.config,
-        input.profileId === undefined ? undefined : text(input, 'profileId', '配置 ID')),
+      'plugins.save': (input, actor) => manager.save(text(input, 'id', '插件 ID'), input.config,
+        input.profileId === undefined ? undefined : text(input, 'profileId', '配置 ID'), actor?.level),
       'plugins.inspect': input => manager.inspect(text(input, 'id', '插件 ID')),
       'plugins.load': input => {
         const kind = input.kind
@@ -53,12 +55,6 @@ export default function createFeature(): Feature {
       'plugins.profile-rename': input => manager.renameProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID'), text(input, 'name', '配置名称')),
       'plugins.profile-remove': input => manager.removeProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID')),
       'plugins.profile-switch': input => manager.switchProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID')),
-      'plugins.release-use': input => {
-        if (input.confirmed !== true) throw new Error('请确认更换插件版本')
-        return manager.useVersion(text(input, 'id', '插件 ID'), text(input, 'version', '版本号'),
-          input.archive === undefined ? undefined : text(input, 'archive', '插件归档'))
-      },
-      'plugins.release-reset': input => manager.resetVersion(text(input, 'id', '插件 ID')),
       'plugins.install': input => {
         if (input.trusted !== true) throw new Error('请确认信任此插件')
         return manager.install(text(input, 'name', '名称'), text(input, 'source', '模块路径'))
@@ -69,6 +65,10 @@ export default function createFeature(): Feature {
         return manager.installWorkspace(text(input, 'folder', '插件目录'))
       },
       'plugins.uninstall': input => manager.uninstall(text(input, 'id', '插件 ID')),
+    }, {
+      // Pages of a plugin can show its settings to level 3 when it opened some of them (Schema.level).
+      queries: { 'plugins.detail': input => typeof input.id === 'string' ? Math.min(manager.configLevel(input.id), 4) as AccessLevel : undefined },
+      actions: { 'plugins.save': input => typeof input.id === 'string' ? manager.configLevel(input.id) : undefined },
     })
   } } }
 }

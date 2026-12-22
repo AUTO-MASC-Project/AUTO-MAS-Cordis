@@ -80,8 +80,7 @@ export async function listWorkspacePlugins(root: string) {
 export async function officialWorkspaceOverrides() {
   const overrides = new Map<string, { repository: string; release: PackageRelease }>()
   const configured = process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
-  if (!import.meta.url.endsWith('.ts') || !configured || process.env.MAS_DEV_USE_PLUGIN_RELEASES === '1'
-    || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') return overrides
+  if (!import.meta.url.endsWith('.ts') || !configured) return overrides
   const selected: unknown = JSON.parse(configured.trim())
   if (!selected || typeof selected !== 'object' || Array.isArray(selected)) throw new Error('MAS_OFFICIAL_PLUGIN_WORKSPACES 需要插件 ID 与仓库绝对路径的 JSON 对象')
   for (const [id, location] of Object.entries(selected)) {

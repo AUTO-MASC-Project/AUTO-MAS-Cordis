@@ -49,7 +49,7 @@ const clearingSecrets = reactive(new Set<string>())
 const fieldErrors = reactive<Record<string, string>>({})
 const readingFiles = reactive<Record<string, true>>({})
 // Only shown fields count: a field hidden while it reads a file can no longer report that it finished.
-const canSubmit = computed(() => !visibleFields.value.some(field => readingFiles[field.key]) && dependentSourcesReady.value && visibleFields.value.every(field =>
+const canSubmit = computed(() => !visibleFields.value.some(field => readingFiles[field.key]) && dependentSourcesReady.value && editableFields.value.every(field =>
   field.kind !== 'json-object' || objectValid[field.key] !== false))
 const schemaDraft = ref(props.widget.initialValue)
 const schemaEdited = ref(false)
@@ -72,6 +72,8 @@ const formContext = computed(() => ({ ...props.widget.initial, ...props.widget.f
 const currentValues = computed(() => Object.fromEntries((props.widget.fields ?? []).map(field => [field.key, fieldValue(field)])))
 const applicableFields = computed(() => shownFields(props.widget.fields ?? [], currentValues.value, formContext.value))
 const visibleFields = computed(() => applicableFields.value.filter(field => sources.results[field.key]?.applicable !== false))
+/** Read-only fields are shown and never sent: the host keeps their saved values. */
+const editableFields = computed(() => props.widget.readonly ? [] : visibleFields.value.filter(field => !field.readonly))
 watch(visibleFields, fields => {
   const shown = new Set(fields.map(field => field.key))
   for (const key of Object.keys(readingFiles)) if (!shown.has(key)) delete readingFiles[key]
@@ -102,9 +104,12 @@ function sectionFilled(group: FieldGroup) {
     return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '' && value !== false
   }).length
 }
+/** A form whose fields are all read-only has nothing to submit. */
+const submittable = computed(() => Boolean(props.widget.action || props.widget.query) && !props.widget.readonly &&
+  (!props.widget.action || !visibleFields.value.length || editableFields.value.length > 0))
 const fieldSources = computed(() => applicableFields.value.filter(field => field.source))
 const dependentSourcesReady = computed(() => fieldSources.value.every(field =>
-  !field.sourceBy || sources.results[field.key] !== undefined || Boolean(fieldValue(field))))
+  field.readonly || !field.sourceBy || sources.results[field.key] !== undefined || Boolean(fieldValue(field))))
 const choices = computed(() => (props.widget.items ?? []).flatMap(item => {
   const href = internalHref(item.href)
   return href ? [{ ...item, href }] : []
@@ -206,7 +211,7 @@ function storedValue(field: Field): unknown {
 function setField(field: Field, value: FormValue) {
   if (value !== fieldValue(field)) {
     for (const dependent of props.widget.fields ?? []) {
-      if (dependent.sourceBy !== field.key) continue
+      if (dependent.sourceBy !== field.key || dependent.readonly) continue
       values[dependent.key] = ''
       sources.forget(dependent.key)
       delete objectValid[dependent.key]
@@ -285,7 +290,7 @@ function setClearing(field: Field, clearing: boolean) {
 
 /** What a sourced field submits to its option source: its inputs and the form's script and account. */
 function optionValues(field: Field) {
-  const scriptId = sourceText('scriptId')
+  const scriptId = sourceText('scriptId') ?? (props.widget.action === 'scripts.create' ? sourceText('id') : undefined)
   const accountId = sourceText('accountId') ?? (props.widget.action === 'accounts.create' ? sourceText('id') : undefined)
   return { ...editorInputs(field), ...scriptId ? { scriptId } : {}, ...accountId ? { accountId } : {} }
 }
@@ -394,6 +399,8 @@ async function invokeAction(id: string, input: Row, showResult?: boolean, succes
       fieldErrors[cause.field] = cause.message
       void revealFieldErrors()
     } else actionError.value = errorMessage(cause)
+    // Someone else saved meanwhile: load the current values. What was edited here stays, everything else follows the page.
+    if (cause instanceof ApiError && cause.status === 409) emit('changed')
     return false
   }
 }
@@ -412,18 +419,18 @@ async function revealFieldErrors() {
 }
 
 async function submitForm() {
-  if (submitting.value || !canSubmit.value) return
-  const shown = new Set(visibleFields.value.map(field => field.key))
+  if (submitting.value || !canSubmit.value || props.widget.readonly) return
+  const shown = new Set(editableFields.value.map(field => field.key))
   const issues = formIssues(props.widget.fields ?? [], currentValues.value, formContext.value,
     { kept: field => Boolean(field.saved) && !clearingSecrets.has(field.key) })
   for (const issue of issues) if (shown.has(issue.key) && !fieldErrors[issue.key]) fieldErrors[issue.key] = issue.message
-  const input = Object.fromEntries(visibleFields.value.flatMap(field => {
+  const input = Object.fromEntries(editableFields.value.flatMap(field => {
     const value = fieldValue(field)
     return value == null ? [] : [[field.key, value]]
   }))
-  const cleared = visibleFields.value.filter(field => field.saved && clearingSecrets.has(field.key)).map(field => field.key)
+  const cleared = editableFields.value.filter(field => field.saved && clearingSecrets.has(field.key)).map(field => field.key)
   if (cleared.length) input.$clearSecrets = cleared
-  if (visibleFields.value.some(field => fieldErrors[field.key])) {
+  if (editableFields.value.some(field => fieldErrors[field.key])) {
     void revealFieldErrors()
     return
   }
@@ -529,6 +536,7 @@ onUnmounted(() => {
     </form>
     <el-form v-else-if="widget.type === 'form' || (widget.query && widget.fields?.length)" label-position="top" class="schema-form"
       :class="{ 'query-form': widget.type !== 'form' }" @submit.prevent="submitForm">
+      <p v-if="widget.type === 'form' && widget.text" class="form-text">{{ tr(widget.text) }}</p>
       <div v-for="group in fieldGroups" :key="group.id" :class="group.title ? 'form-section' : 'form-section-plain'" :data-mas-surface="group.title ? 'card' : undefined">
         <button v-if="group.title" type="button" class="form-section-header" :aria-expanded="sectionOpen(group)"
           @click="collapsedSections[group.id] = sectionOpen(group)">
@@ -539,19 +547,19 @@ onUnmounted(() => {
       <div v-show="sectionOpen(group)" class="form-fields">
         <el-form-item v-for="field in group.fields" :key="field.key" :label="tr(field.label)" :required="field.required" :error="fieldErrors[field.key]"
           :class="{ 'form-field-wide': field.editorModule || fieldKinds[field.kind ?? 'text']?.wide }">
-          <FieldInput :field="field" :model-value="fieldValue(field)" :stored="storedValue(field)" :result="sources.results[field.key]"
+          <FieldInput :field="widget.readonly && !field.readonly ? { ...field, readonly: true } : field" :model-value="fieldValue(field)" :stored="storedValue(field)" :result="sources.results[field.key]"
             :loading="Boolean(sources.loading[field.key])" :clearable="!field.required"
             :script-id="sourceText('scriptId') ?? (widget.action === 'scripts.create' ? sourceText('id') : undefined)"
             :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
-            :business-only="widget.action === 'hosted-access.save-account'" :inputs="editorInputs(field)" :clearing="clearingSecrets.has(field.key)"
+            :inputs="editorInputs(field)" :clearing="clearingSecrets.has(field.key)"
             @update:model-value="setField(field, $event)" @error="setFieldError(field, $event)" @busy="setBusy(field, $event)"
             @validity="objectValid[field.key] = $event" @clearing="setClearing(field, $event)" />
           <p v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</p>
         </el-form-item>
       </div>
       </div>
-      <div v-if="widget.action || widget.query || fieldSources.length" class="form-actions">
-        <el-button v-if="widget.action || widget.query" type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ tr(widget.submitLabel ?? (widget.action ? '提交' : '查询')) }}</el-button>
+      <div v-if="submittable || fieldSources.length" class="form-actions">
+        <el-button v-if="submittable" type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ tr(widget.submitLabel ?? (widget.action ? '提交' : '查询')) }}</el-button>
         <el-button v-if="fieldSources.length" native-type="button" :icon="Refresh" :loading="refreshingOptions" @click="refreshOptions">{{ tr(refreshingOptions ? '正在刷新选项…' : '刷新选项') }}</el-button>
         <template v-if="themeForm">
           <el-button native-type="button" :aria-pressed="previewingTheme" :disabled="submitting" @click="previewThemeDraft">{{ tr('预览') }}</el-button>

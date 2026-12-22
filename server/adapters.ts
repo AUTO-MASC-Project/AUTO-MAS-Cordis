@@ -11,11 +11,12 @@ import type { RunOptions, TargetRunOptions } from './run-lifecycle.ts'
 import type { TargetPlan } from './environment/games.ts'
 import type { InstallationSnapshot } from './environment/installations.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
-import { checkFields } from './fields.ts'
+import { checkFields, fieldAccess, levelled } from './fields.ts'
+import { adminLevel, defaultLevel, type AccessLevel } from './access-policy.ts'
 import type { OptionSourceSpec } from './option-sources.ts'
 import { generalExtras, withGeneralExtras } from './general-extras.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
-import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
+import type { Component, Field, FormSection, Input, LevelEntry, UiRegistry } from './ui.ts'
 import { checkGameClock, clockFromDayReset, dayResetField, type GameClock } from './game-clock.ts'
 import { scopeLabels, weekdayLabel, type PlanBody, type PlanImporter } from './plans.ts'
 import { checkNoticeSpecs, type NoticeSpec, type RunNotice } from './notifications/types.ts'
@@ -96,8 +97,6 @@ export type AdapterSpec = {
    * Fields without a section are shown under the host's「专项配置」section.
    */
   scriptSections?: FormSection[]; accountSections?: FormSection[]
-  hostedScriptFields?: readonly string[]
-  hostedAccountFields?: readonly string[]
   /** Public display labels for the account list. Omit credentials and private configuration. */
   accountTags?: (config: Input, account: Input) => AccountTag[] | Promise<AccountTag[]>
   parseTaskLog?: TaskLogParser
@@ -113,7 +112,7 @@ export type AdapterSpec = {
   observeLog?: (script: Readonly<Script>) => LogObserver
   /** Validates and normalizes the script form. `context.installation` is the selected script program when the adapter declares `installation`. */
   prepare?: (input: Input, previous?: Input, context?: { installation?: InstallationSnapshot }) => Input | Promise<Input>
-  prepareAccount?: (script: Script, input: Input, previous?: Input) => Promise<Input>
+  prepareAccount?: (script: Script, input: Input, previous?: Input, accountId?: string) => Promise<Input>
   validateAccount?: (script: Script, config: Input) => void | Promise<void>
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
   detailComponents?: (script: Script) => Component[]
@@ -158,6 +157,9 @@ export type AdapterSpec = {
 const unplannableKeys = new Set(['command', 'args', 'cwd', 'env', 'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig',
   'emulatorId', 'emulatorInstance', 'gameId', 'installationId', 'installation', 'projectPath', 'installRoot', 'device', 'planId', 'queueId', 'runOverrides', 'day', 'plan', 'target'])
 
+/** Keys that decide which program runs on the host: only administrators may change them. */
+const hostKeys = new Set(['command', 'args', 'cwd', 'env'])
+
 export function optionalText(value: unknown) { return typeof value === 'string' ? value.trim() : '' }
 
 export function textList(value: unknown): string[] {
@@ -179,10 +181,14 @@ export class AdapterCatalog {
   register(spec: AdapterSpec) {
     if (this.entries.has(spec.id)) throw new Error(`专项已登记: ${spec.id}`)
     if (!['arguments', 'copy', 'managed'].includes(spec.isolation?.mode)) throw new Error(`专项 ${spec.id} 未声明配置隔离方式（isolation.mode），见 docs/contracts/isolation.md`)
-    for (const fields of [spec.scriptFields, spec.accountFields ?? []]) {
+    for (const [fields, sections] of [[spec.scriptFields, spec.scriptSections], [spec.accountFields ?? [], spec.accountSections]] as const) {
       try { checkFields(fields) }
       catch (error) { throw new Error(`专项 ${spec.id}：${(error as Error).message}`) }
       for (const field of fields) {
+        const level = field.level ?? sections?.find(section => section.title === field.section)?.level ?? defaultLevel
+        if (hostKeys.has(field.key) && level < adminLevel) {
+          throw new Error(`专项 ${spec.id} 的字段 ${field.key} 决定宿主上运行的程序，level 不能低于 ${adminLevel}`)
+        }
         if (field.editor && !spec.exceptions?.some(exception => exception.kind === 'ui.editor' && exception.scope?.includes(field.key))) {
           throw new Error(`专项 ${spec.id} 的字段 ${field.key} 使用自定义编辑器，但没有声明 ui.editor 例外`)
         }
@@ -229,6 +235,13 @@ export class AdapterCatalog {
     this.entries.set(spec.id, spec)
     return () => this.entries.delete(spec.id)
   }
+}
+
+/** The lowest level that sees a field reading its options from `source`; 4 when no field names it. */
+function sourceLevel(spec: AdapterSpec, source: string): AccessLevel {
+  const uses = ([[spec.scriptFields, spec.scriptSections], [spec.accountFields ?? [], spec.accountSections]] as const).flatMap(([fields, sections]) =>
+    fields.filter(field => field.source === source).map(field => ({ field, sections })))
+  return ([2, 3] as const).find(level => uses.some(({ field, sections }) => fieldAccess(field, level, sections) !== 'hidden')) ?? defaultLevel
 }
 
 export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[]; provide?: string[]; apply?(ctx: Context): void; icon?: URL }): Feature {
@@ -280,10 +293,16 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
         const notifications = scope.get('mas.notifications') as NotificationService
         notifications.catalog(scope, spec.id, spec.notices!, { label: spec.title })
       })
+      ctx.inject(['mas.ui'], scope => {
+        const entries = (detail: string, fields: readonly Field[] = [], sections?: FormSection[]): LevelEntry[] =>
+          levelled(fields, sections).map(({ label, level, readLevel }) => ({ kind: 'field', label, detail, level, readLevel }))
+        ;(scope.get('mas.ui') as UiRegistry).declareLevels?.(scope, () => [
+          ...entries('托管', spec.scriptFields, spec.scriptSections), ...entries('账号', spec.accountFields, spec.accountSections)])
+      })
       const sources = Object.entries(spec.optionSources ?? {})
       if (sources.length) ctx.inject(['mas.ui'], scope => {
         const ui = scope.get('mas.ui') as UiRegistry
-        for (const [name, source] of sources) ui.optionSource(scope, name, { ...source, adapter: spec.id }, spec.exceptions)
+        for (const [name, source] of sources) ui.optionSource(scope, name, { access: sourceLevel(spec, name), ...source, adapter: spec.id }, spec.exceptions)
       })
       if (file) ctx.inject(['mas.ui'], scope => {
         const ui = scope.get('mas.ui') as UiRegistry
@@ -382,7 +401,6 @@ const matchOptions = [{ label: '固定文本', value: 'text' }, { label: '关键
 const general: AdapterSpec = {
   id: 'general', title: '通用脚本', isolation: { mode: 'managed' }, description: '运行本机程序或命令行脚本，可为每个账号补充参数。', group: '通用',
   targets: { supports: [{ kind: 'emulator' }, { kind: 'pc' }, { kind: 'cloud' }, { kind: 'other' }], desktopSession: true },
-  hostedScriptFields: ['command', 'cwd', 'startupTimeout'],
   scriptFields: [
     { key: 'command', label: '可执行文件', kind: 'hostpath', required: true },
     { key: 'args', label: '启动参数（JSON 数组）', kind: 'textarea', hint: '每个参数是独立项。带空格的路径请使用 JSON 字符串。' },

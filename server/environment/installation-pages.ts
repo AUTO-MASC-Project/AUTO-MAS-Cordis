@@ -8,9 +8,8 @@ import type { MasDatabase } from '../database.ts'
 import type { Component, Field, FieldOption, Input, UiRegistry } from '../ui.ts'
 import { autoOptions, channelOptions, sourceLabel, updateFields, updateSourceOptions, type AutoUpdate, type Installation, type InstallationRegistry, type UpdateSource } from './installations.ts'
 import type { MirrorChyan } from '../mirrorchyan.ts'
-import { profileAccess } from './pages.ts'
+import { editorAccess, profileAccess } from './pages.ts'
 
-const access = profileAccess
 const sources = new Set<UpdateSource>(['none', 'mirrorchyan', 'github'])
 const channels = new Set<MirrorChannel>(['stable', 'beta', 'alpha'])
 const autos = new Set<AutoUpdate>(['off', 'check', 'install'])
@@ -106,8 +105,9 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     },
     'installations.verify-cdk': () => registry.verifyGlobalCdk(),
     'installations.dismiss': input => registry.dismissInstall(optionalText(input.id)),
-  }, access)
-  ui.optionSource(ctx, 'installations.options', { cache: false, access, resolve(context) {
+  }, { level: profileAccess, actions: { 'installations.discover': editorAccess, 'installations.action': editorAccess, 'installations.preview': editorAccess,
+    'installations.verify-cdk': editorAccess, 'installations.dismiss': editorAccess } })
+  ui.optionSource(ctx, 'installations.options', { cache: false, access: profileAccess, resolve(context) {
     // `kinds` is a list or a comma separated string of the kinds an adapter accepts.
     const raw = context.values.kinds
     const accepted = raw === undefined || raw === '' ? undefined : new Set(Array.isArray(raw) ? raw.map(String) : String(raw).split(','))
@@ -148,7 +148,7 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     return { id: 'installations-edit', path, parent: '/environment', nav: false, title: '编辑脚本程序', icon: 'environment', description: current.name,
       components: [{ type: 'form', title: '编辑脚本程序', action: 'installations.save', fields: fields(registry, current), initial: initial(registry, current),
         fixed: { id: current.id }, submitLabel: '保存', successHref: installationsHref }] }
-  }, { match: () => access })
+  }, { match: path => path.startsWith('/environment/installations/') ? editorAccess : undefined })
 
   async function save(input: Input) {
     const current = optionalText(input.id) ? chosen(input) : undefined

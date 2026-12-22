@@ -25,7 +25,6 @@ const props = defineProps<{
   clearable?: boolean
   scriptId?: string
   accountId?: string
-  businessOnly?: boolean
   /** Values of the field's sourceBy / sourceInputs, handed to a plugin field editor. */
   inputs?: Record<string, unknown>
   /** A saved password the user asked to clear on the next save. */
@@ -54,6 +53,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** The account may see the value but not change it (docs/contracts/access.md). */
+const readonly = computed(() => props.field.readonly === true)
 const text = computed(() => props.modelValue?.toString() ?? '')
 const numberValue = computed(() => typeof props.modelValue === 'number' ? props.modelValue : null)
 const selectValue = computed(() => props.field.kind === 'multiselect' ? ordered.value : isFieldValue(props.modelValue) ? props.modelValue : undefined)
@@ -73,7 +74,7 @@ const hasSchema = computed(() => Object.keys(schema.value?.dict ?? {}).length > 
 const useSchema = computed(() => !jsonMode.value && hasSchema.value ? schema.value : undefined)
 watch(useSchema, value => { if (!value) emit('validity', true) })
 
-function set(value: FormValue) { emit('update:modelValue', value) }
+function set(value: FormValue) { if (!readonly.value) emit('update:modelValue', value) }
 
 function move(index: number, direction: number) {
   const selected = [...ordered.value]
@@ -166,42 +167,43 @@ function schemaValidity(valid: boolean) {
 
 <template>
   <PluginFieldEditor v-if="field.editorModule" :key="field.editorModule" :entry="field.editorModule"
-    :script-id="scriptId" :account-id="accountId" :business-only="businessOnly" :model-value="text" :inputs="inputs ?? {}"
+    :script-id="scriptId" :account-id="accountId" :readonly="readonly" :model-value="text" :inputs="inputs ?? {}"
     @change="set($event)" />
   <template v-else-if="field.kind === 'select' || field.kind === 'multiselect'">
-    <FieldOptionSelect :field="field" :model-value="selectValue" :stored="stored" :result="result" :clearable="clearable"
+    <FieldOptionSelect :field="field" :model-value="selectValue" :stored="stored" :result="result" :clearable="clearable" :disabled="readonly"
       :loading="Boolean(field.source && loading)" @update:model-value="set($event)" />
     <ol v-if="field.kind === 'multiselect' && field.ordered !== false && ordered.length" class="ordered-selection">
       <li v-for="(value, index) in ordered" :key="`${typeof value}:${value}`">
         <span>{{ options.find(option => option.value === value)?.label ?? value }}</span>
-        <el-button :icon="ArrowUp" size="small" :disabled="index === 0" :aria-label="`上移第 ${index + 1} 项`" @click="move(index, -1)" />
-        <el-button :icon="ArrowDown" size="small" :disabled="index === ordered.length - 1" :aria-label="`下移第 ${index + 1} 项`" @click="move(index, 1)" />
+        <el-button :icon="ArrowUp" size="small" :disabled="readonly || index === 0" :aria-label="`上移第 ${index + 1} 项`" @click="move(index, -1)" />
+        <el-button :icon="ArrowDown" size="small" :disabled="readonly || index === ordered.length - 1" :aria-label="`下移第 ${index + 1} 项`" @click="move(index, 1)" />
       </li>
     </ol>
   </template>
   <template v-else-if="field.kind === 'json-object'">
-    <SchemaEditor v-if="useSchema" :schema="useSchema" :model-value="objectValue"
+    <SchemaEditor v-if="useSchema" :schema="useSchema" :model-value="objectValue" :disabled="readonly"
       @update:model-value="set(JSON.stringify($event, null, 2))" @validity="schemaValidity" />
-    <el-input v-else type="textarea" :rows="4" :model-value="text" @update:model-value="set($event)" />
+    <el-input v-else type="textarea" :rows="4" :model-value="text" :disabled="readonly" @update:model-value="set($event)" />
     <el-button v-if="hasSchema" size="small" @click="jsonMode = !jsonMode">{{ jsonMode ? '显示选项表单' : '编辑 JSON' }}</el-button>
     <p v-for="hint in optionHints(field, result, undefined)" :key="hint" class="field-hint field-option-hint" role="status">{{ hint }}</p>
   </template>
-  <el-input-number v-else-if="field.kind === 'number'" :model-value="numberValue" :min="field.min" :max="field.max" :step="field.step"
+  <el-input-number v-else-if="field.kind === 'number'" :model-value="numberValue" :min="field.min" :max="field.max" :step="field.step" :disabled="readonly"
     controls-position="right" @update:model-value="set($event)" />
-  <el-input v-else-if="field.kind === 'json'" type="textarea" :rows="4" :model-value="text" @update:model-value="set($event)" />
-  <el-switch v-else-if="field.kind === 'boolean'" :model-value="modelValue === true" @update:model-value="set($event)" />
-  <input v-else-if="field.kind === 'file' || field.kind === 'archive'" type="file" class="file-input" :aria-label="field.label"
+  <el-input v-else-if="field.kind === 'json'" type="textarea" :rows="4" :model-value="text" :disabled="readonly" @update:model-value="set($event)" />
+  <el-switch v-else-if="field.kind === 'boolean'" :model-value="modelValue === true" :disabled="readonly" @update:model-value="set($event)" />
+  <input v-else-if="field.kind === 'file' || field.kind === 'archive'" type="file" class="file-input" :aria-label="field.label" :disabled="readonly"
     :accept="field.kind === 'archive' ? '.tgz,application/gzip' : '.json,application/json'" @change="readFile" />
   <div v-else-if="field.kind === 'upload'" class="upload-field">
-    <input type="file" class="file-input" :aria-label="field.label" :accept="field.accept" @change="uploadFile" />
+    <input type="file" class="file-input" :aria-label="field.label" :accept="field.accept" :disabled="readonly" @change="uploadFile" />
     <span v-if="reading" class="upload-state" role="status">{{ tr('正在上传') }} {{ Math.round(uploadProgress * 100) }}%</span>
     <span v-else-if="uploadedName" class="upload-state">{{ tr('已上传') }} {{ uploadedName }}</span>
   </div>
   <div v-else-if="field.kind === 'color'" class="color-field">
-    <input type="color" :aria-label="field.label" :value="text || '#4f5bd5'" @input="set(($event.target as HTMLInputElement).value)" />
-    <el-input :model-value="text" placeholder="#RRGGBB" clearable @update:model-value="set($event)" />
+    <input type="color" :aria-label="field.label" :value="text || '#4f5bd5'" :disabled="readonly" @input="set(($event.target as HTMLInputElement).value)" />
+    <el-input :model-value="text" placeholder="#RRGGBB" clearable :disabled="readonly" @update:model-value="set($event)" />
   </div>
-  <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="text" :label="field.label" :directory="field.directory" @update:model-value="set($event)" />
+  <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="text" :label="field.label" :directory="field.directory" :disabled="readonly" @update:model-value="set($event)" />
+  <el-input v-else-if="field.kind === 'password' && readonly" model-value="" disabled :placeholder="tr(field.saved ? '已保存' : '未填写')" />
   <div v-else-if="field.kind === 'password' && field.saved" class="secret-field">
     <el-input :model-value="text" type="password" show-password :disabled="clearing"
       :placeholder="clearing ? tr('保存后清除') : tr('已保存，留空保持不变')" @update:model-value="set($event)" />
@@ -210,5 +212,5 @@ function schemaValidity(valid: boolean) {
   </div>
   <el-input v-else :model-value="text" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
     :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" :maxlength="field.maxLength"
-    @update:model-value="set($event)" />
+    :disabled="readonly" @update:model-value="set($event)" />
 </template>

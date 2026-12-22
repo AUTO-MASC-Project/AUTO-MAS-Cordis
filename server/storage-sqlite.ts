@@ -9,7 +9,7 @@ function sqlitePath(options: Record<string, unknown>) {
   return options.path
 }
 
-function generationPath(path: string, generation: string) {
+export function generationPath(path: string, generation: string) {
   if (!/^[a-zA-Z0-9-]{1,80}$/u.test(generation)) throw new Error('SQLite 数据批次无效')
   return generation === 'legacy' ? path : `${path}.generation-${generation}.sqlite`
 }

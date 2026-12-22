@@ -240,17 +240,18 @@ export class NotificationService {
     const recipients = [...this.entries.values()].flatMap(({ channel }): Field[] => {
       const recipient = channel.recipient
       if (!recipient) return []
-      const base = { key: `notifyTo.${channel.id}`, label: `${channel.label}：${recipient.label}`, visibleWhen: enabled,
+      const base = { key: `notifyTo.${channel.id}`, label: `${channel.label}：${recipient.label}`, visibleWhen: enabled, level: 2 as const,
         ...recipient.hint ? { hint: recipient.hint } : {} }
       if (recipient.secret) return [{ ...base, kind: 'password', maxLength: recipientMax }]
-      if (recipient.source) return [{ ...base, kind: 'select', source: recipient.source }]
+      // The source lists targets the host is configured with, which are not the account owner's to see.
+      if (recipient.source) return [{ ...base, kind: 'select', source: recipient.source, level: 4 }]
       return [{ ...base, kind: 'text', maxLength: recipientMax, ...recipient.pattern ? { pattern: recipient.pattern } : {},
         ...recipient.patternHint ? { patternHint: recipient.patternHint } : {} }]
     })
     return [
-      { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', default: false,
+      { key: 'notifyEnabled', label: '单独通知此账号', kind: 'boolean', default: false, level: 2,
         hint: '开启后，这个账号的通知会额外发给下面填写的接收方，不受共享渠道的开关和最低级别影响。' },
-      { key: 'notifyKinds', label: '通知内容', kind: 'multiselect', allowCustom: true, visibleWhen: enabled,
+      { key: 'notifyKinds', label: '通知内容', kind: 'multiselect', allowCustom: true, visibleWhen: enabled, level: 2,
         options: kinds.map(entry => ({ label: entry.title, value: entry.kind, group: entry.sourceLabel, ...entry.description ? { description: entry.description } : {} })),
         default: kinds.filter(entry => accountDefault(entry)).map(entry => entry.kind), hint: '发给这个账号接收方的通知种类。' },
       ...recipients,
@@ -259,7 +260,7 @@ export class NotificationService {
 
   /** 托管 form fields: one select per kind of this adapter and the run-level host kinds (key `notice.<kind>`). */
   scriptFields(adapter: string): Field[] {
-    return this.runKinds(adapter).map(entry => ({ key: `notice.${entry.kind}`, label: entry.title, kind: 'select', default: 'follow',
+    return this.runKinds(adapter).map(entry => ({ key: `notice.${entry.kind}`, label: entry.title, kind: 'select', default: 'follow', level: 3,
       options: [{ label: '跟随全局', value: 'follow' }, { label: '开启', value: 'on' }, { label: '关闭', value: 'off' }],
       hint: `${entry.sourceLabel}${entry.description ? ` · ${entry.description}` : ''}。关闭后只进通知中心，不推送到任何渠道。` }))
   }

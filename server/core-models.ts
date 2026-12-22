@@ -51,7 +51,7 @@ export const coreModels: Record<string, ModelDefinition> = {
     { path: 'planIds[]', target: 'plans' },
   ] },
   schedule: { label: '队列调度状态', references: [{ path: 'id', target: 'queues', onDelete: 'cascade' }] },
-  plans: { label: '计划' },
+  plans: { label: '计划', references: [{ path: 'accountId', target: 'accounts', onDelete: 'cascade' }] },
   emulators: { label: '模拟器' },
   games: { label: '游戏' },
   installations: { label: '程序' },

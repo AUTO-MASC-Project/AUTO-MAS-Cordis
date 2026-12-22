@@ -2,7 +2,6 @@ import type { Context } from 'cordis'
 import type { AccessPrincipal } from './access.ts'
 import { publishedNodeCollection } from './blockly.ts'
 import type { Account, Script } from './execution.ts'
-import type { MarketItem } from './market.ts'
 import type { MasDatabase } from './database.ts'
 import { pageGrantId, type Component, type UiRegistry } from './ui.ts'
 import { isWorkflow, walkStatements, type WorkflowStatement } from './workflow-model.ts'
@@ -14,10 +13,12 @@ export const hostedHistoryTable: Component = {
   rowActions: [{ label: '查看详情', href: '/history/run/{id}' }],
 }
 
-const hostedTable: Component = {
-  type: 'table', title: '已授权托管', query: 'hosted-access.list',
-  columns: [{ key: 'name', label: '托管名称' }, { key: 'adapter', label: '专项类型' }, { key: 'availability', label: '调度状态' }],
-  rowActions: [{ label: '查看配置', href: '/my-hosted/{id}' }],
+export const hostedTable: Component = {
+  type: 'table', title: '已授权账号', query: 'hosted-access.list',
+  columns: [{ key: 'name', label: '账号' }, { key: 'script', label: '托管' }, { key: 'adapter', label: '专项类型' },
+    { key: 'availability', label: '调度状态' }, { key: 'lastStatus', label: '上次状态' }, { key: 'lastRunAt', label: '上次运行' },
+    { key: 'remaining', label: '剩余天数' }],
+  rowActions: [{ label: '查看账号', href: '/my-hosted/{id}' }],
 }
 
 const projectTable = (title: string, query: string): Component => ({
@@ -26,34 +27,34 @@ const projectTable = (title: string, query: string): Component => ({
 
 export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, database: MasDatabase, allowedScripts: (actor?: AccessPrincipal) => Script[],
   allowedAccounts: (actor?: AccessPrincipal) => Account[]) {
-  ui.sharedPage(ctx, 'scripts', [hostedTable])
-  ui.sharedPage(ctx, 'dashboard', [hostedTable, hostedHistoryTable])
-  ui.sharedPage(ctx, 'queues', [{ ...hostedHistoryTable, title: '运行中', queryInput: { active: true } }, hostedHistoryTable])
-  ui.sharedPage(ctx, 'emulators', [projectTable('关联模拟器', 'shared-access.emulators')])
-  ui.sharedPage(ctx, 'games', [projectTable('关联游戏', 'shared-access.games')])
-  ui.sharedPage(ctx, 'plans', [projectTable('关联计划表', 'shared-access.plans')])
-  ui.sharedPage(ctx, 'settings', [{ type: 'metrics', title: 'Runtime 连接状态', query: 'shared-access.runtime' }])
-  ui.sharedPage(ctx, 'community', [{
+  ui.standIn(ctx, 'scripts', [hostedTable])
+  ui.standIn(ctx, 'dashboard', [hostedTable, hostedHistoryTable])
+  ui.standIn(ctx, 'queues', [{ ...hostedHistoryTable, title: '运行中', queryInput: { active: true } }, hostedHistoryTable])
+  ui.standIn(ctx, 'emulators', [projectTable('关联模拟器', 'shared-access.emulators')])
+  ui.standIn(ctx, 'games', [projectTable('关联游戏', 'shared-access.games')])
+  ui.standIn(ctx, 'plans', [projectTable('关联计划表', 'shared-access.plans')])
+  ui.standIn(ctx, 'settings', [{ type: 'metrics', title: 'Runtime 连接状态', query: 'shared-access.runtime' }])
+  ui.standIn(ctx, 'community', [{
     type: 'table', title: '支持的游戏', query: 'shared-access.community', columns: [{ key: 'label', label: '游戏' }],
   }])
-  ui.sharedPage(ctx, 'workflows', [{
+  ui.standIn(ctx, 'workflows', [{
     type: 'table', title: '关联工作流', query: 'shared-access.workflows', columns: [
       { key: 'name', label: '名称' }, { key: 'nodes', label: '节点数' }, { key: 'timed', label: '定时调度' },
     ],
   }])
-  ui.sharedPage(ctx, 'blockly', [{
+  ui.standIn(ctx, 'blockly', [{
     type: 'table', title: '已发布节点', query: 'shared-access.blockly', columns: [
       { key: 'name', label: '节点名称' }, { key: 'version', label: '版本' },
     ],
   }])
-  ui.sharedPage(ctx, 'market', [{
+  ui.standIn(ctx, 'market', [{
     type: 'table', title: '插件目录', query: 'shared-access.market', fields: [{ key: 'search', label: '插件名称' }],
     submitLabel: '搜索', columns: [
       { key: 'name', label: '插件' }, { key: 'version', label: '版本' }, { key: 'description', label: '说明' },
     ],
   }])
-  ui.sharedPage(ctx, 'access', [hostedTable])
-  ui.sharedPage(ctx, 'plugins', [{
+  ui.standIn(ctx, 'access', [hostedTable])
+  ui.standIn(ctx, 'plugins', [{
     type: 'table', title: '插件状态', query: 'shared-access.plugins', columns: [
       { key: 'name', label: '插件' }, { key: 'version', label: '版本' }, { key: 'status', label: '状态' },
     ],
@@ -100,7 +101,7 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, database
     'shared-access.blockly': async () => (await database.list(publishedNodeCollection))
       .map(({ id, name, version }) => ({ id, name, version })),
     'shared-access.market': async input => {
-      const result = await ui.queries.get('market.search')?.({ search: input.search }) as { items: MarketItem[] } | undefined
+      const result = await ui.queries.get('market.search')?.({ search: input.search }) as { items: Array<{ name: string; version: string; description?: string }> } | undefined
       return result?.items.map(({ name, version, description }) => ({ id: name, name, version, description })) ?? []
     },
     'shared-access.plugins': async () => {

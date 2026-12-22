@@ -87,9 +87,7 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
         const before = days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined
         return { 已清理: await clearRuns(historyQueries, database, dataDir, before) }
       },
-    }, { capability: 'workspace.manage', delegatedRead: { capability: 'history.read' }, queries: {
-      'history.list': listGuard, 'history.storage': listGuard,
-    }, workflow: {
+    }, { level: 3, page: 2, queries: { 'history.list': listGuard }, workflow: {
       'history.list': { name: '查询运行历史', category: '宿主数据', description: '列出运行记录的摘要，最新的在前。填了运行 ID 时只返回那一条。',
         params: Schema.object({ id: Schema.string().default('').description('运行 ID，留空列出全部') }), output: '运行记录列表' },
       'history.clear': { name: '清理运行历史', category: '宿主数据', description: '删除若干天前已结束的运行记录和它们的失败回放，不能恢复。',

@@ -2,6 +2,7 @@ import type { SchemaNode } from '../server/schema'
 import type { TableColumn } from '../server/ui'
 import type { Field, FieldCondition, OptionQuery, OptionResult } from '../server/fields'
 import type { AppearanceSnapshot } from './theme'
+import { session } from './session'
 
 export type { TableColumn }
 export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar, OptionQuery, OptionResult } from '../server/fields'
@@ -38,9 +39,6 @@ export interface PageLink {
 
 export interface PluginSummary {
   version?: string
-  pendingVersion?: string
-  /** How the pending version takes effect: after running tasks, by an automatic restart, or by a manual restart. */
-  pendingApply?: 'idle-switch' | 'auto-restart' | 'restart'
   id: string
   name: string
   label?: string
@@ -70,7 +68,17 @@ export interface PluginDetail extends PluginSummary {
   provides?: string[]
   dependsOn?: string[]
   optionalServices?: string[]
+  levels?: LevelEntry[]
   panels?: Widget[]
+}
+
+/** What a plugin opened to which level. Without `level` it depends on the object. */
+export interface LevelEntry {
+  kind: 'page' | 'config' | 'field' | 'operation'
+  label: string
+  detail?: string
+  level?: number
+  readLevel?: number
 }
 
 export interface PluginConfigProfile {
@@ -101,6 +109,8 @@ export interface Widget {
   result?: boolean
   preview?: 'theme'
   sections?: FormSection[]
+  /** The account may look at this form but not submit it. */
+  readonly?: boolean
 }
 
 export interface Page {
@@ -134,9 +144,10 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, body === undefined ? { signal } : {
+  const preview = session.preview ? { 'x-mas-preview': session.preview } : undefined
+  const response = await fetch(path, body === undefined ? { headers: preview, signal } : {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...preview },
     body: JSON.stringify(body),
     signal,
   })
@@ -155,11 +166,14 @@ async function request<T>(path: string, body?: unknown, signal?: AbortSignal): P
 
 const ui = '/api/ui/v1'
 
+type Principal = { role: 'admin' | 'user'; userId?: string; username?: string; level?: number }
 export type AuthStatus = {
   required: boolean
   authenticated: boolean
   methods?: { password: boolean; token: boolean }
-  principal?: { role: 'admin' | 'user'; userId?: string; username?: string; level?: number }
+  principal?: Principal
+  /** The account whose view the console shows, while an administrator previews one. */
+  preview?: Principal
   registration?: { tokenRequired: boolean }
 }
 

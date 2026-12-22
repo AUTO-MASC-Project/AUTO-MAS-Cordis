@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-updates",
-  "version": "0.2.1",
+  "version": "0.4.0",
   "author": {
     "name": "Alirea",
     "url": "https://github.com/Alirea10"
@@ -31,23 +31,18 @@
     "hidden": false,
     "category": "core",
     "description": {
-      "zh": "检查 Cordis 运行时和桌面发行版的更新",
-      "en": "Check for Cordis runtime and desktop release updates"
+      "zh": "检查并下载桌面发行版的更新",
+      "en": "Check and download desktop releases"
     }
   },
   "autoMas": {
     "id": "updates",
-    "abi": 1,
-    "hostDependencies": {
-      "cordis": "4.0.0-rc.13",
-      "jsonc-parser": "~3.3.1",
-      "schemastery": "~3.18.0",
-      "semver": "~7.8.6",
-      "tar": "~7.5.23"
-    }
+    "abi": 1
   },
   "peerDependencies": {
-    "@auto-mas/runtime": "^0.12.0"
+    "@auto-mas/runtime": "^0.14.0",
+    "cordis": "4.0.0-rc.13",
+    "schemastery": "~3.18.0"
   },
   "peerDependenciesMeta": {
     "@auto-mas/runtime": {

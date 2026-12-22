@@ -11,6 +11,7 @@ import { internalHref } from './navigation'
 import PathPicker from './PathPicker.vue'
 import SchemaEditor from './SchemaEditor.vue'
 import PluginContextMenu from './PluginContextMenu.vue'
+import PluginLevels from './PluginLevels.vue'
 import WidgetSection from './WidgetSection.vue'
 import type { AppearanceSnapshot, ThemePreference, ThemePreview } from './theme'
 
@@ -133,8 +134,8 @@ const contextActions = computed(() => {
   const preferencesDisabled = busy || !preferenceActionsAvailable.value
   return [
     { id: 'toggle', label: plugin.enabled ? '停用插件' : '启用插件', icon: SwitchButton,
-      disabled: busy || plugin.required || plugin.id === 'setup' || !plugin.enabled && detail.value?.id === plugin.id && detail.value.credentialConfigured === false },
-    { id: 'reload', label: '重载配置', icon: Refresh, disabled: preferencesDisabled || plugin.id === 'setup' },
+      disabled: busy || plugin.required || !plugin.enabled && detail.value?.id === plugin.id && detail.value.credentialConfigured === false },
+    { id: 'reload', label: '重载配置', icon: Refresh, disabled: preferencesDisabled },
     { id: 'rename', label: '重命名', icon: EditPen, separator: true, disabled: preferencesDisabled },
     { id: 'uninstall', label: '移除插件', icon: Delete, disabled: busy || !plugin.canUninstall, danger: true },
     { id: 'clone', label: '克隆配置', icon: CopyDocument, separator: true, disabled: preferencesDisabled || !plugin.canManageProfiles },
@@ -352,7 +353,7 @@ async function loadPluginOptions() {
       loader.legacy = true
       loader.options = plugins.value.map(plugin => ({
         kind: 'installed', id: plugin.id, label: displayName(plugin), packageName: packageName(plugin),
-        enabled: plugin.enabled, available: plugin.enabled || !plugin.required && plugin.id !== 'setup',
+        enabled: plugin.enabled, available: plugin.enabled || !plugin.required,
       }))
     } else loader.lookupError = loadError(error)
   } finally {
@@ -441,7 +442,7 @@ async function changePlugin(kind: PluginOperation, plugin: PluginSummary | undef
   if (!plugin || operation.value || layoutBusy.value) return
   const id = plugin.id
   const target = detail.value?.id === id ? detail.value : undefined
-  if (kind === 'toggle' && (plugin.required || plugin.id === 'setup' || !plugin.enabled && target?.credentialConfigured === false)) return
+  if (kind === 'toggle' && (plugin.required || !plugin.enabled && target?.credentialConfigured === false)) return
   const draft = drafts.get(id)
   const save = kind === 'save' || kind === 'reload' && hasChanges(draft)
   if (save && (!draft?.valid || target?.editable === false || !hasChanges(draft))) {
@@ -742,8 +743,6 @@ onUnmounted(() => {
                 <span class="plugin-state" :data-tone="statusTone(detail)"><i aria-hidden="true" />{{ statusLabel(detail) }}</span>
                 <span v-if="detail.required" class="plugin-required">必需插件</span>
                 <span v-if="detail.version">v{{ detail.version }}</span>
-                <span v-if="detail.pendingVersion">{{ detail.pendingApply === 'idle-switch' ? '任务结束后切换到'
-                  : detail.pendingApply === 'auto-restart' ? '空闲时自动重启并切换到' : '重启后' }} v{{ detail.pendingVersion }}</span>
               </div>
             </div>
           </div>
@@ -751,8 +750,7 @@ onUnmounted(() => {
             <el-button v-if="relatedPage" tag="a" :href="relatedPage" :icon="ArrowRight">打开功能页</el-button>
             <el-button v-if="detail.canInspect" :loading="activeOperation === 'inspect'" :disabled="Boolean(operation)"
               @click="changePlugin('inspect')">读取配置声明</el-button>
-            <el-tag v-if="detail.id === 'setup'" type="info">由初始化向导管理</el-tag>
-            <el-button v-else-if="!detail.required" :loading="activeOperation === 'toggle'"
+            <el-button v-if="!detail.required" :loading="activeOperation === 'toggle'"
               :disabled="Boolean(operation) || !detail.enabled && detail.credentialConfigured === false"
               @click="changePlugin('toggle')">{{ detail.enabled ? '停用插件' : '启用插件' }}</el-button>
             <el-button v-if="detail.configurable && detail.schema && detail.editable !== false" type="primary" :loading="activeOperation === 'save'"
@@ -796,6 +794,7 @@ onUnmounted(() => {
           </section>
           <p v-else-if="detail.canInspect" class="plugin-no-config">读取声明后可查看配置项。此操作会载入插件模块。</p>
           <p v-else-if="!detail.configError && !detail.panels?.length" class="plugin-no-config">此插件没有可配置项。</p>
+          <PluginLevels v-if="detail.levels?.length" :key="`levels:${detail.id}`" :levels="detail.levels" />
           <section v-if="detail.panels?.length" :key="detail.id" class="plugin-panel-list widget-list" aria-label="插件工具">
             <WidgetSection v-for="(widget, index) in detail.panels" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`"
               :widget="widget" :refresh="refresh" :compact-tables="compactTables"

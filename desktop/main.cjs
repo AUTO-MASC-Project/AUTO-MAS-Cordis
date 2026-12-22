@@ -9,6 +9,8 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, se
 const { createDesktopCapabilities } = require('./capabilities.cjs')
 const { configureDesktopProfile } = require('./profile.cjs')
 
+// Development-only Electron entry for testing the source checkout.
+if (app.isPackaged) throw new Error('请使用独立的 AUTO-MAS-Cordis-Desktop 项目构建桌面端')
 const projectRoot = join(__dirname, '..')
 const iconPath = join(__dirname, 'app-icon.png')
 const apiToken = process.env.MAS_TOKEN
@@ -21,11 +23,9 @@ let quitting = false
 let stoppingBackend = false
 const appName = 'AUTO-MASC'
 let dataDir
-const setupResultFlag = '--show-setup-result'
-let firstWindowPath = process.argv.includes(setupResultFlag) ? '/setup' : '/'
 const loginOptions = process.platform === 'win32' ? { path: process.execPath, args: [] } : {}
 const capabilities = createDesktopCapabilities({
-  platform: process.platform, packaged: app.isPackaged,
+  platform: process.platform, packaged: false,
   setTray,
   reveal: () => { if (window && !window.isDestroyed() && !window.isVisible()) showWindow() },
   closing: () => quitting,
@@ -43,13 +43,11 @@ const capabilities = createDesktopCapabilities({
 
 function startBackend() {
   return new Promise((resolve, reject) => {
-    const cwd = app.isPackaged ? process.resourcesPath : projectRoot
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAS_TOKEN: token, MAS_API_TOKEN: apiToken || '',
       MAS_HEADLESS: '0', MAS_MANAGED_DESKTOP: '1', MAS_DATA_DIR: dataDir }
-    if (app.isPackaged) delete env.MAS_WEB_DIR
-    const entry = app.isPackaged ? join(projectRoot, 'dist', 'release', 'server', 'main.js') : join(projectRoot, 'server', 'main.ts')
+    const entry = join(projectRoot, 'server', 'main.ts')
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entry], {
-      cwd, env, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+      cwd: projectRoot, env, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     })
     backend = child
     const timeout = setTimeout(() => reject(new Error('The web server took too long to start.')), 20000)
@@ -201,8 +199,7 @@ function showWindow() {
     mainWindow.hide()
   })
   mainWindow.on('closed', () => { if (window === mainWindow) window = undefined })
-  const initialPage = new URL(firstWindowPath, origin).href
-  firstWindowPath = '/'
+  const initialPage = new URL('/', origin).href
   mainWindow.loadURL(initialPage).then(() => {
     if (!quitting && !mainWindow.isDestroyed()) mainWindow.show()
   }).catch(() => {
@@ -283,29 +280,13 @@ function registerNativeActions() {
     owner.hide()
     return true
   })
-  nativeAction('restart', async owner => {
-    if (!backend?.connected || !origin || !token || quitting) return false
-    try {
-      const [sessionCookie] = await owner.webContents.session.cookies.get({ url: origin, name: 'mas_session' })
-      const response = await fetch(new URL('/api/ui/v1/actions', origin), {
-        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-MAS-Desktop': '1', 'content-type': 'application/json',
-          ...(sessionCookie && { Cookie: `${sessionCookie.name}=${sessionCookie.value}` }) },
-        body: JSON.stringify({ id: 'setup.restart' }), redirect: 'error', signal: AbortSignal.timeout(4000),
-      })
-      if (!response.ok || (await response.json()).data !== true || quitting) return false
-      app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== setupResultFlag), setupResultFlag] })
-      setImmediate(() => app.quit())
-      return true
-    } catch { return false }
-  })
 }
 
 app.setName(appName)
 if (process.platform === 'win32') app.setAppUserModelId('org.cordismas.desktop')
 
 try {
-  const development = !app.isPackaged && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES &&
-    process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' && process.env.MAS_IGNORE_PLUGIN_RELEASES !== '1'
+  const development = process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
   const directory = resolve(process.env.MAS_DATA_DIR || join(homedir(), development ? '.cordis-mas-official-dev' : '.cordis-mas'))
   configureDesktopProfile(app, directory)
   dataDir = directory

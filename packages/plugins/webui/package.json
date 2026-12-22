@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-webui",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "author": {
     "name": "Alirea",
     "url": "https://github.com/Alirea10"
@@ -37,21 +37,23 @@
   },
   "autoMas": {
     "id": "webui",
-    "abi": 1,
-    "hostDependencies": {
-      "@cordisjs/logger-console": "~1.0.1",
-      "cordis": "4.0.0-rc.13",
-      "jsonc-parser": "~3.3.1",
-      "schemastery": "~3.18.0",
-      "yaml": "~2.8.2"
-    }
+    "abi": 1
   },
   "peerDependencies": {
-    "@auto-mas/runtime": "^0.12.0"
+    "@auto-mas/runtime": "^0.14.0",
+    "cordis": "4.0.0-rc.13",
+    "schemastery": "~3.18.0"
   },
   "peerDependenciesMeta": {
     "@auto-mas/runtime": {
       "optional": true
     }
+  },
+  "dependencies": {
+    "@cordisjs/logger-console": "1.0.1",
+    "yaml": "2.8.2"
+  },
+  "devDependencies": {
+    "cordis": "4.0.0-rc.13"
   }
 }

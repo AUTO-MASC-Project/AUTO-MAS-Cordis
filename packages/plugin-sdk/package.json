@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/plugin-sdk",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "description": "Public server contracts and WebUI components for AUTO-MASC plugins",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -64,10 +64,6 @@
     "./server/lifecycle-logs": {
       "types": "./dist/types/packages/plugin-sdk/src/server/lifecycle-logs.d.ts",
       "import": "./dist/server/lifecycle-logs.js"
-    },
-    "./server/market": {
-      "types": "./dist/types/packages/plugin-sdk/src/server/market.d.ts",
-      "import": "./dist/server/market.js"
     },
     "./server/mirrorchyan": {
       "types": "./dist/types/packages/plugin-sdk/src/server/mirrorchyan.d.ts",
@@ -161,7 +157,8 @@
     "access": "public"
   },
   "dependencies": {
-    "tar": "7.5.23"
+    "tar": "7.5.23",
+    "unzipper": "0.12.5"
   },
   "peerDependenciesMeta": {
     "@element-plus/icons-vue": {

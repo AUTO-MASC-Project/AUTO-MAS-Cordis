@@ -59,7 +59,10 @@ export type OptionContext = {
 export type OptionSourceSpec = {
   /** Owning adapter: values.scriptId must be one of its scripts. Filled in by the host for AdapterSpec.optionSources. */
   adapter?: string
-  /** Who may query; `{ capability: 'workspace.manage' }` by default. A function receives OptionQuery.values. */
+  /**
+   * Who may query. By default the lowest level that sees one of the adapter's fields using this source, 4 for other
+   * sources. A function receives OptionQuery.values. The host also requires access to the script and account in the values.
+   */
   access?: UiGuard<Input>
   /** 'options' (default) for select / multiselect; 'schema' for json-object sub forms. */
   output?: 'options' | 'schema'

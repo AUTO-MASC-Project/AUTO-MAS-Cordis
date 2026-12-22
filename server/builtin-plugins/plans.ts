@@ -4,11 +4,14 @@ import type { AdapterCatalog, AdapterSpec } from '../adapters.ts'
 import type { Script } from '../execution.ts'
 import { database as databaseOf, text, ui } from '../features.ts'
 import type { Feature } from '../features.ts'
-import { fieldIssue, parseFields, type Field } from '../fields.ts'
+import { adminLevel, operatorLevel, type AccessLevel } from '../access-policy.ts'
+import type { AccessPrincipal, AccessService } from '../access.ts'
+import { fieldAccess, fieldIssue, levelled, parseFields, type Field } from '../fields.ts'
 import { gameDay, gameDays, type GameDay } from '../game-clock.ts'
+import { mergePlan, ownPlanAvailable, planFields, planForLevel } from '../plan-access.ts'
 import { cycleKeyOf, cycleSummary, planSlots, slotEmpty, weekdayLabel, type Plan, type PlanBody, type PlanFields, type PlanService, type PlanSlot } from '../plans.ts'
 import type { ScriptManager } from '../script-manager.ts'
-import type { Input } from '../ui.ts'
+import type { Input, UiRule } from '../ui.ts'
 
 function record(value: unknown): value is Input {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -45,6 +48,13 @@ export default function createFeature(): Feature {
         const plan = plans.get(id)
         if (!plan) throw new Error('计划不存在')
         return plan
+      }
+      const levelOf = (actor?: AccessPrincipal): AccessLevel => actor?.level ?? 5
+      /** Shared plans are for operators, the plan of an account also for its owner. Other input cannot widen this. */
+      const planRule = (id: unknown, permit?: 'edit'): UiRule => {
+        const plan = typeof id === 'string' ? plans.get(id) : undefined
+        const account = plan?.accountId ? scripts.getAccount(plan.accountId) : undefined
+        return account ? { level: 2, scriptId: account.scriptId, accountId: account.id, permit } : operatorLevel
       }
       const planDay = (plan: Plan, now = new Date()) => gameDay(plans.adapterClock(plan.adapter, plans.referenceScript(plan)), now)
       const todayLabel = (plan: Plan) => {
@@ -92,18 +102,20 @@ export default function createFeature(): Feature {
         return { body: { cycle: body.cycle, base: clean(body.base) ?? {}, days: map(body.days), dates: map(body.dates) }, dropped }
       }
 
-      const save = async (id: string, values: PlanFields, previous?: Plan) => database.transaction(async tx => {
+      const save = async (id: string, values: PlanFields, previous?: Plan, isCurrent?: () => boolean) => database.transaction(async tx => {
+        if (isCurrent?.() === false) throw new Error('访问权限已变更，请重新加载')
         const current = await tx.get('plans', id)
         if (previous && JSON.stringify(current) !== JSON.stringify(previous)) throw new Error('计划已被修改，请重新加载后保存')
         if (!previous && current) throw new Error('计划已存在')
         return tx.put('plans', { id, ...values })
       })
 
-      registry.optionSource(ctx, 'plans.options', { cache: false, access: { capability: 'workspace.manage' }, resolve: ({ values, script }) => {
+      registry.optionSource(ctx, 'plans.options', { cache: false, access: 3, resolve: ({ values, script, account }) => {
         const adapter = script?.adapter ?? (typeof values.adapter === 'string' ? values.adapter : undefined)
         if (!adapter) return null
-        return plans.list().filter(plan => plan.adapter === adapter)
-          .map(plan => ({ label: plan.name, value: plan.id, description: `${cycleSummary(plan.cycle)} · 今天：${todayLabel(plan)}` }))
+        const owner = account?.id ?? values.id
+        return plans.list().filter(plan => plan.adapter === adapter && (!plan.accountId || plan.accountId === owner))
+          .map(plan => ({ label: plan.accountId ? `${plan.name}（专属）` : plan.name, value: plan.id, description: `${cycleSummary(plan.cycle)} · 今天：${todayLabel(plan)}` }))
       } })
 
       registry.scope(ctx, { id: 'plans', view: 'builtin:plans', layout: 'full', title: '计划', icon: 'plans',
@@ -118,64 +130,81 @@ export default function createFeature(): Feature {
               clock: spec ? plans.adapterClock(spec.id).label : undefined, plans: [] })
             const bindings = plans.bindings(plan.id)
             groups.get(key)!.plans.push({ id: plan.id, name: plan.name, description: plan.description,
-              cycle: plan.cycle ? cycleSummary(plan.cycle) : '—', today: todayLabel(plan),
+              owner: plan.accountId ? scripts.getAccount(plan.accountId)?.name : undefined, cycle: plan.cycle ? cycleSummary(plan.cycle) : '—', today: todayLabel(plan),
               accounts: bindings.accounts.length, scripts: bindings.scripts.length, queues: bindings.queues.length })
           }
           return [...groups.values()]
         },
         'plans.adapters': () => adapters.list().filter(hasPlannable).map(spec => ({ id: spec.id, title: spec.title, icon: spec.icon,
           description: spec.description, clock: plans.adapterClock(spec.id).label })),
-        'plans.get': input => {
+        'plans.get': (input, actor) => {
+          const level = levelOf(actor)
           const plan = requirePlan(text(input, 'id', '计划'))
           const spec = adapters.get(plan.adapter)
           if (!spec) throw new Error('计划所属的专项未启用')
           const reference = plans.referenceScript(plan)
           const day = planDay(plan)
-          return { plan, adapter: { id: spec.id, title: spec.title, icon: spec.icon }, fields: fieldsOf(plan.adapter),
+          const owner = plan.accountId ? scripts.getAccount(plan.accountId) : undefined
+          // The owner of an account learns nothing about other accounts, 托管 or queues.
+          const own = level < operatorLevel
+          const usable = own ? owner ? [owner] : [] : scripts.listAccounts().filter(account => !owner || account.id === owner.id)
+          const rule = planRule(plan.id, 'edit')
+          const editable = !actor || ((ctx.get('mas.access') as AccessService | undefined)?.allows(actor, typeof rule === 'number' ? { level: rule } : rule) ?? true)
+          return { plan: planForLevel(plans, plan, level), own, editable, owner: owner && { id: owner.id, scriptId: owner.scriptId, name: owner.name },
+            adapter: { id: spec.id, title: spec.title, icon: spec.icon }, fields: planFields(plans, plan.adapter, level),
             clock: day.clock.label, today: day, todayKey: plan.cycle ? cycleKeyOf(plan.cycle, day) ?? null : null,
-            referenceScriptId: reference?.id ?? null,
-            scripts: scripts.list().filter(script => script.adapter === plan.adapter).map(script => ({ id: script.id, name: script.name })),
-            accounts: scripts.listAccounts().filter(account => scripts.get(account.scriptId)?.adapter === plan.adapter)
-              .map(account => ({ id: account.id, scriptId: account.scriptId, name: `${scripts.get(account.scriptId)?.name ?? ''} · ${account.name}`,
+            referenceScriptId: own ? null : reference?.id ?? null,
+            scripts: own ? [] : scripts.list().filter(script => script.adapter === plan.adapter).map(script => ({ id: script.id, name: script.name })),
+            accounts: usable.filter(account => scripts.get(account.scriptId)?.adapter === plan.adapter)
+              .map(account => ({ id: account.id, scriptId: account.scriptId, name: own ? account.name : `${scripts.get(account.scriptId)?.name ?? ''} · ${account.name}`,
                 bound: account.planId === plan.id })),
-            bindings: bindingNames(plan.id),
-            importers: (spec.plans?.importers ?? []).map(({ id, label, description, fields }) => ({ id, label, description, fields: fields ?? [] })) }
+            bindings: own ? { accounts: [], scripts: [], queues: [] } : bindingNames(plan.id),
+            importers: level < adminLevel ? [] : (spec.plans?.importers ?? []).map(({ id, label, description, fields }) => ({ id, label, description, fields: fields ?? [] })) }
         },
         // The reference script and the saved values the plannable fields' sources depend on.
-        'plans.context': input => {
+        'plans.context': (input, actor) => {
           const plan = requirePlan(text(input, 'planId', '计划'))
-          const scriptId = text(input, 'scriptId', '托管', false)
+          const owner = plan.accountId ? scripts.getAccount(plan.accountId) : undefined
+          const scriptId = owner?.scriptId ?? text(input, 'scriptId', '托管', false)
           const chosen = scriptId ? scripts.get(scriptId) : undefined
           // `automatic`: the editor cleared the reference script but has not saved yet.
           const script = chosen?.adapter === plan.adapter ? chosen
             : plans.referenceScript(input.automatic === true ? { ...plan, referenceScriptId: undefined } : plan)
           if (!script) return { scriptId: null, values: {} }
           const accountId = text(input, 'accountId', '账号', false)
-          const account = accountId ? scripts.getAccount(accountId) : undefined
+          const account = owner ?? (accountId ? scripts.getAccount(accountId) : undefined)
           const { script: scriptFields, account: accountFields } = fieldsOf(plan.adapter)
           const keys = new Set([...scriptFields, ...accountFields].flatMap(field => [field.sourceBy, ...field.sourceInputs ?? []]).filter((key): key is string => !!key))
-          const all = [...adapters.get(plan.adapter)?.scriptFields ?? [], ...adapters.get(plan.adapter)?.accountFields ?? []]
+          const spec = adapters.get(plan.adapter)
+          const all = [...levelled(spec?.scriptFields ?? [], spec?.scriptSections), ...levelled(spec?.accountFields ?? [], spec?.accountSections)]
           const saved: Input = { ...record(script.adapterConfig) ? script.adapterConfig : {},
             ...account?.scriptId === script.id && record(account.accountConfig) ? account.accountConfig : {} }
           const values = Object.fromEntries([...keys].flatMap(key => {
             const value = saved[key]
-            if (all.find(field => field.key === key)?.kind === 'password' || value === undefined || value === null) return []
+            const field = all.find(item => item.key === key)
+            // What the caller may not see is filled in by the host when it queries the source.
+            if (!field || field.kind === 'password' || fieldAccess(field, levelOf(actor)) === 'hidden' || value === undefined || value === null) return []
             return [[key, value]]
           }))
           return { scriptId: script.id, ...account?.scriptId === script.id ? { accountId: account.id } : {}, values }
         },
-        'plans.preview': input => {
-          const plan = requirePlan(text(input, 'planId', '计划'))
+        'plans.preview': (input, actor) => {
+          const level = levelOf(actor)
+          const stored = requirePlan(text(input, 'planId', '计划'))
+          const plan = planForLevel(plans, stored, level)
           const days = Math.min(31, Math.max(1, Number(input.days) || 7))
           const accountId = text(input, 'accountId', '账号', false)
           const scriptId = text(input, 'scriptId', '托管', false)
-          const account = accountId ? scripts.getAccount(accountId) : undefined
+          const owner = plan.accountId ? scripts.getAccount(plan.accountId) : undefined
+          const account = owner ?? (accountId ? scripts.getAccount(accountId) : undefined)
           const script = scripts.get(account?.scriptId ?? scriptId)
           const fields = fieldsOf(plan.adapter)
+          const shown = planFields(plans, plan.adapter, level)
+          const visible = level >= adminLevel ? undefined : { script: new Set(shown.script.map(field => field.key)), account: new Set(shown.account.map(field => field.key)) }
           const label = (part: 'script' | 'account', key: string) => fields[part].find(field => field.key === key)?.label ?? key
           const row = (day: GameDay, merged: { script: Input; account: Input; run: boolean }, origin: (part: string, key: string) => string) => ({
             date: day.date, weekday: weekdayLabel(day.weekday), run: merged.run,
-            values: (['script', 'account'] as const).flatMap(part => Object.entries(merged[part]).map(([key, value]) => ({
+            values: (['script', 'account'] as const).flatMap(part => Object.entries(merged[part]).filter(([key]) => !visible || visible[part].has(key)).map(([key, value]) => ({
               part, key, label: label(part, key), value: display(fieldOf(plan.adapter, part, key), value), source: origin(part, key) }))),
           })
           if (script && script.adapter === plan.adapter) {
@@ -187,7 +216,9 @@ export default function createFeature(): Feature {
               const resolution = plans.resolve(target, new Date(day.start), day)
               return row(day, resolution, (part, key) => {
                 const origin = resolution.origins.get(`${part}.${key}`)
-                return origin ? `${origin.plan.name} · ${origin.label}` : ''
+                if (!origin) return ''
+                // The owner of an account does not learn which shared plans and queues the host uses.
+                return level < operatorLevel && origin.plan.id !== plan.id ? '管理员的设置' : `${origin.plan.name} · ${origin.label}`
               })
             })
           }
@@ -206,19 +237,43 @@ export default function createFeature(): Feature {
           })
         },
       }, {
-        'plans.save': async input => {
+        // Gives an account a plan of its own that starts from the plan it uses now.
+        'plans.own.create': async (input, actor, isCurrent) => {
+          const accountId = text(input, 'accountId', '账号')
+          const scriptId = text(input, 'scriptId', '托管')
+          const script = scripts.get(scriptId)
+          if (!script || !ownPlanAvailable(plans, script.adapter, levelOf(actor))) throw new Error('该专项没有可以在计划中调整的账号设置')
+          return database.transaction(async tx => {
+            if (isCurrent?.() === false) throw new Error('访问权限已变更，请重新加载')
+            const account = await tx.get('accounts', accountId)
+            if (!account || account.scriptId !== scriptId) throw new Error('账号不存在')
+            const bound = account.planId ? await tx.get('plans', account.planId) : undefined
+            if (bound?.accountId === account.id) return { id: bound.id }
+            const found = plans.own(account.id)
+            const own = found && await tx.get('plans', found.id)
+            const { id: _id, ...content } = structuredClone(bound?.adapter === script.adapter ? bound
+              : { id: '', name: '', adapter: script.adapter, cycle: { kind: 'weekly' } as const, base: {}, days: {}, dates: {} } satisfies Plan)
+            const plan = own ?? await tx.put('plans', { ...content, id: randomUUID(), name: `${account.name.slice(0, 50)}的计划`, accountId: account.id })
+            await tx.put('accounts', { ...account, planId: plan.id })
+            return { id: plan.id }
+          })
+        },
+        'plans.save': async (input, actor, isCurrent) => {
+          const level = levelOf(actor)
           const id = text(input, 'id', '计划', false)
           const existing = id ? requirePlan(id) : undefined
           const loaded = record(input.loaded) ? input.loaded : undefined
-          if (existing && loaded && JSON.stringify(existing) !== JSON.stringify(loaded)) throw new Error('计划已被修改，请重新加载后保存')
+          if (existing && loaded && JSON.stringify(planForLevel(plans, existing, level)) !== JSON.stringify(loaded)) throw new Error('计划已被修改，请重新加载后保存')
           // The editor submits the whole plan, so an optional key it leaves out (a cleared reference script) is removed.
-          const values = await plans.normalize(input, existing)
-          const saved = await save(existing?.id ?? randomUUID(), values, existing)
+          const adapter = existing?.adapter ?? text(input, 'adapter', '专项')
+          const values = await plans.normalize(mergePlan(plans, input, existing, adapter, level), existing)
+          const saved = await save(existing?.id ?? randomUUID(), values, existing, isCurrent)
           return { id: saved.id, name: saved.name }
         },
         'plans.copy': async input => {
           const plan = requirePlan(text(input, 'id', '计划'))
-          const { id: _id, ...rest } = structuredClone(plan)
+          // The copy is a shared plan.
+          const { id: _id, accountId: _accountId, ...rest } = structuredClone(plan)
           const copy = await save(randomUUID(), { ...rest, name: `${plan.name} 副本`.slice(0, 60) })
           return { id: copy.id }
         },
@@ -227,6 +282,8 @@ export default function createFeature(): Feature {
           // The database refuses to remove a plan that an account, a script or a queue still uses.
           await database.transaction(async tx => {
             if (!await tx.get('plans', plan.id)) throw new Error('计划不存在')
+            const owner = plan.accountId ? await tx.get('accounts', plan.accountId) : undefined
+            if (owner?.planId === plan.id) await tx.put('accounts', { ...owner, planId: undefined })
             await tx.remove('plans', plan.id)
           })
         },
@@ -245,6 +302,7 @@ export default function createFeature(): Feature {
           if (existing && existing.adapter !== spec.id) throw new Error('计划不属于该专项')
           const bind = input.bind === 'account' || input.bind === 'script' ? input.bind : undefined
           if (bind === 'account' && !account) throw new Error('请选择要绑定的账号')
+          if (existing?.accountId && (bind === 'script' || (bind === 'account' && account?.id !== existing.accountId))) throw new Error('专属计划只能用于所属的账号')
           // The import dialog submits the importer's fields next to the fixed values; `input` is accepted as well.
           const raw = record(input.input) ? input.input : Object.fromEntries((importer.fields ?? []).flatMap(field => Object.hasOwn(input, field.key) ? [[field.key, input[field.key]]] : []))
           const values = parseFields(importer.fields ?? [], raw, { context: { scriptId: script.id, ...account ? { accountId: account.id } : {} } })
@@ -268,17 +326,21 @@ export default function createFeature(): Feature {
           })
           return { id, dropped }
         },
-      }, { capability: 'workspace.manage' })
+      }, { level: 3,
+        queries: { 'plans.get': input => planRule(input.id), 'plans.context': input => planRule(input.planId), 'plans.preview': input => planRule(input.planId) },
+        actions: { 'plans.save': input => planRule(input.id, 'edit'), 'plans.copy': 3, 'plans.delete': 3, 'plans.import': 4,
+          'plans.own.create': input => ({ level: 2, scriptId: String(input.scriptId ?? ''), accountId: String(input.accountId ?? ''), permit: 'edit' }) } })
 
-      registry.pageRoutes(ctx, path => {
+      registry.pageRoutes(ctx, (path, actor) => {
         const match = /^\/plans\/([\w-]+)$/u.exec(path)
         if (!match) return undefined
         const plan = plans.get(match[1])
         if (!plan?.adapter || !adapters.get(plan.adapter)) return undefined
-        const { script, account } = fieldsOf(plan.adapter)
+        const { script, account } = planFields(plans, plan.adapter, levelOf(actor))
+        const parent = plan.accountId && levelOf(actor) < operatorLevel ? `/my-hosted/${plan.accountId}` : '/plans'
         // The forms are not rendered: the editor reads the fields from them, with their editor modules filled in.
-        return { id: 'plan-editor', path, view: 'builtin:plan-editor', layout: 'full', nav: false, parent: '/plans', title: plan.name,
+        return { id: 'plan-editor', path, view: 'builtin:plan-editor', layout: 'full', nav: false, parent, title: plan.name,
           components: [{ type: 'form', title: '托管设置', fields: script }, { type: 'form', title: '账号设置', fields: account }] }
-      }, { match: () => ({ capability: 'workspace.manage' }) })
+      }, { match: path => planRule(/^\/plans\/([\w-]+)$/u.exec(path)?.[1]) })
     } } }
 }

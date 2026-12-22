@@ -1,17 +1,16 @@
 import type { Context } from 'cordis'
-import { isSealed } from './field-secrets.ts'
-import { defaultGameClock, gameDay, type GameClock } from './game-clock.ts'
+import type { AccessPrincipal } from './access.ts'
+import { accountForm, associations, formValues, inSection, legacyValues, planField, targetPlatforms } from './account-form.ts'
+import { levelled } from './fields.ts'
+import { defaultGameClock, gameDay } from './game-clock.ts'
 import { AdapterCatalog, optionalText, targetSupport, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
-import { legacyDraft } from './migration/convert.ts'
-import { followAdapterClose, sortByOrder, type ScriptManager } from './script-manager.ts'
+import { followAdapterClose, sortByOrder, type SaveCaller, type ScriptManager } from './script-manager.ts'
 import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
 import type { NotificationService } from './notifications/service.ts'
 
 import { Schema } from './schema.ts'
-
-type EditorValue = string | number | boolean | string[]
 
 async function accountTags(spec: AdapterSpec | undefined, script: Script, account: Account) {
   try {
@@ -29,40 +28,13 @@ function required(input: Input, key: string, label: string) {
   return value
 }
 
-/** Marks password fields that hold a sealed value, so the form can say so without ever receiving the value. */
-function markSaved(fields: Field[], stored: Input): Field[] {
-  return fields.map(field => field.kind === 'password' && isSealed(stored[field.key]) ? { ...field, saved: true } : field)
-}
-
-function initial(input: Input, fields: Field[]): Record<string, EditorValue> {
-  const value: Record<string, EditorValue> = {}
-  for (const field of fields) {
-    const data = input[field.key]
-    if (field.kind === 'password' || data == null) continue
-    if ((field.kind === 'textarea' || field.kind === 'json-object' || field.kind === 'json') && typeof data === 'object') value[field.key] = JSON.stringify(data, null, 2)
-    else if (typeof data === 'number' || typeof data === 'boolean' || typeof data === 'string') value[field.key] = data
-    else if (Array.isArray(data) && data.every(item => typeof item === 'string')) value[field.key] = data
-  }
-  return value
-}
-
 const basic: Field[] = [{ key: 'name', label: '托管名称', required: true }]
-/** Puts fields that do not name their own section into `title`. Adapter fields keep the sections they declare. */
-const inSection = (title: string, fields: Field[]): Field[] => fields.map(field => field.section ? field : { ...field, section: title })
 const scriptSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '执行插件读取的路径和运行选项。' },
   { title: '关联设备', description: '运行时使用的模拟器、实例和游戏。' },
   { title: '计划表', description: '按游戏日覆盖托管和账号设置，托管下所有账号都会使用。' },
   { title: '运行限制', description: '超时、重试和每日次数，留空沿用专项默认值。', collapsed: true },
   { title: '通知', description: '按种类覆盖推送规则：开启或关闭这个托管的通知，关闭后只进通知中心。', collapsed: true },
-]
-const accountSections: FormSection[] = [
-  { title: '基本信息' }, { title: '专项配置', description: '这个账号运行的内容，留空时继承托管配置。' },
-  { title: '登录凭证', description: '切换账号所需的登录信息，已保存的密码不会回显。' },
-  { title: '运行设备', description: '留空时继承托管配置。' },
-  { title: '计划表', description: '按游戏日覆盖设置，优先于托管和队列的计划。' },
-  { title: '前后脚本', description: '每次运行前后执行的本机脚本。', collapsed: true },
-  { title: '单独通知', description: '把这个账号的通知额外发给它自己的接收方，例如本人的邮箱。', collapsed: true },
 ]
 /** The three run limits every adapter shares. The adapter's own defaults show as hints, not as saved values. */
 function runtimeFields(spec?: AdapterSpec): Field[] {
@@ -89,14 +61,6 @@ function migrationPaths(script?: Script) {
   })
 }
 
-/** Starting values converted from AUTO-MAS at import time, offered until the entry is first saved for that adapter. */
-function legacyValues(spec: AdapterSpec | undefined, row: object, scope: 'script' | 'account'): Input {
-  const draft = legacyDraft(row)
-  if (!spec || !draft) return {}
-  if (scope === 'script' && draft.adapter !== spec.id) return {}
-  return draft.values
-}
-
 /** A one-line reminder of the paths AUTO-MAS used, shown only while an imported entry still needs its executor. */
 function migrationNote(script?: Script): Component[] {
   const paths = script?.adapter === 'legacy' ? migrationPaths(script) : []
@@ -107,53 +71,23 @@ const closeOptions = [
   { label: '跟随专项', value: followAdapterClose }, { label: '只关闭本轮启动的', value: 'started' }, { label: '总是关闭', value: 'always' }, { label: '不关闭', value: 'never' },
 ]
 
-/** Target fields the adapter's declaration allows (docs/contracts/targets.md §2.4). None when it declares no targets. */
-function associations(ui: UiRegistry, spec: AdapterSpec | undefined, selected?: { emulatorId?: unknown; gameId?: unknown }, scope: 'script' | 'account' = 'script'): Field[] {
-  const targets = spec?.targets
-  if (!targets) return []
-  const emulator = !!targetSupport(targets, 'emulator')
-  const pc = !!targetSupport(targets, 'pc')
-  const cloud = !!targetSupport(targets, 'cloud')
-  const platforms = [emulator && 'android', pc && 'pc', cloud && 'cloud'].filter(Boolean).join(',')
-  const select = (key: string, label: string, source: string, sourceInputs?: string[]): Field => {
-    const value = optionalText(selected?.[key as 'emulatorId' | 'gameId'])
-    if (ui.hasOptionSource(source)) return { key, label, kind: 'select', source, ...(sourceInputs ? { sourceInputs } : {}) }
-    return { key, label, kind: 'select', options: value ? [{ value, label: value }] : [] }
-  }
-  const fields: Field[] = []
-  if (emulator) {
-    fields.push(select('emulatorId', '关联模拟器', 'emulators.options'))
-    if (ui.hasOptionSource('emulators.instances')) {
-      fields.push({ key: 'emulatorInstance', label: '模拟器实例', kind: 'select', source: 'emulators.instances', sourceBy: 'emulatorId',
-        hint: '留空时使用模拟器配置中已有的默认实例。' })
-    }
-  }
-  if (platforms) fields.push(select('gameId', '关联游戏', 'games.options', ['platforms']))
-  if (scope === 'script' && (pc || cloud)) {
-    fields.push({ key: 'targetClose', label: '结束后关闭游戏', kind: 'select', options: closeOptions, default: followAdapterClose,
-      hint: '跟随专项时按专项的设定，通常只关闭本轮启动的游戏。由脚本连接的云游戏不由宿主关闭。' })
-  }
-  return fields
-}
-
 /** The script program select, when the adapter declares `installation` (docs/contracts/installations.md). */
 function installationFields(ui: UiRegistry, spec: AdapterSpec | undefined, selected?: { installationId?: unknown }): Field[] {
   const declared = spec?.installation
   if (!declared) return []
   const hint = `可选择${declared.required ? '' : '（可留空）'}在「脚本程序」页登记的程序。设置了运行前更新的程序会在每次运行前检查更新。`
   if (ui.hasOptionSource('installations.options')) {
-    return [{ key: 'installationId', label: '脚本程序', kind: 'select', source: 'installations.options', sourceInputs: ['kinds'], required: declared.required, hint }]
+    return [{ key: 'installationId', label: '脚本程序', kind: 'select', source: 'installations.options', sourceInputs: ['kinds'], required: declared.required, level: 3, hint }]
   }
   const value = optionalText(selected?.installationId)
-  return [{ key: 'installationId', label: '脚本程序', kind: 'select', options: value ? [{ value, label: value }] : [], hint: '启用「运行环境」插件后可选择脚本程序。' }]
+  return [{ key: 'installationId', label: '脚本程序', kind: 'select', options: value ? [{ value, label: value }] : [], level: 3, hint: '启用「运行环境」插件后可选择脚本程序。' }]
 }
 
-/** Input of the game and script program option sources, passed through the form's fixed values. */
-function targetPlatforms(spec: AdapterSpec | undefined) {
-  const kinds = spec?.installation ? { kinds: spec.installation.kinds.join(',') } : {}
-  const targets = spec?.targets
-  if (!targets) return kinds
-  return { ...kinds, platforms: [targetSupport(targets, 'emulator') && 'android', targetSupport(targets, 'pc') && 'pc', targetSupport(targets, 'cloud') && 'cloud'].filter(Boolean).join(',') }
+/** The close policy, for adapters that can run a desktop or cloud game. */
+function closeField(spec: AdapterSpec): Field[] {
+  return spec.targets && (targetSupport(spec.targets, 'pc') || targetSupport(spec.targets, 'cloud')) ? [{
+    key: 'targetClose', label: '结束后关闭游戏', kind: 'select', options: closeOptions, default: followAdapterClose,
+    hint: '跟随专项时按专项的设定，通常只关闭本轮启动的游戏。由脚本连接的云游戏不由宿主关闭。' }] : []
 }
 
 /** States the declared `target.self-launch` exception on the script page (docs/contracts/targets.md §2.9). */
@@ -172,20 +106,6 @@ function cloudOptions(spec: AdapterSpec | undefined): Component[] {
   return lines.length ? [{ type: 'text', title: '选项来自网络', text: `${lines.join('\n')}\n网络不可用时使用上次读取的结果，并在字段下提示选项可能不是最新。` }] : []
 }
 
-/** The plan select of the script and account editors (docs/contracts/plans.md §2.10). */
-function planField(clock: GameClock, scope: 'script' | 'account'): Field {
-  return { key: 'planId', label: '计划表', kind: 'select', source: 'plans.options', sourceBy: scope === 'script' ? 'adapter' : 'scriptId', section: '计划表',
-    hint: `按${clock.label}换日。留空表示不使用计划，在「计划」页面新建和编辑计划。` }
-}
-
-/** The account form's「单独通知」values: recipients are keyed `notifyTo.<channel>`; sealed ones only mark the field as saved. */
-function accountNotifyValues(account: Account | undefined): Input {
-  const notify = account?.notify
-  if (!notify) return {}
-  return { notifyEnabled: notify.enabled, ...notify.kinds ? { notifyKinds: notify.kinds } : {},
-    ...Object.fromEntries(Object.entries(notify.to ?? {}).map(([channel, value]) => [`notifyTo.${channel}`, value])) }
-}
-
 /** The 托管 form's「通知」values: one `notice.<kind>` select per kind. */
 function scriptNoticeValues(script: Script | undefined, fields: Field[]): Input {
   const kinds = script?.notify?.kinds ?? {}
@@ -199,6 +119,11 @@ function runOptions(input: Input) {
   const overrides = input.overrides
   if (overrides !== undefined && (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))) throw new Error('运行覆盖必须是 JSON 对象')
   return { ...overrides, accountId: input.accountId }
+}
+
+/** Saves on behalf of the caller of an action: their level decides what may change, losing access stops the write. */
+function savedBy(actor?: AccessPrincipal, isCurrent?: () => boolean): SaveCaller {
+  return { level: actor?.level, actor: actor?.username, authorize: () => { if (isCurrent?.() === false) throw new Error('访问权限已变更，请重新加载') } }
 }
 
 export function workspace(ctx: Context) {
@@ -288,10 +213,11 @@ export function workspace(ctx: Context) {
         return { ...summary(script, accountRows.length), accountRows }
       }))
     },
+    'accounts.edits': input => (scripts.getAccount(required(input, 'accountId', '账号'))?.edits ?? []).map(({ at, by, fields }) => ({ at: new Date(at).toLocaleString('zh-CN', { hour12: false }), by, fields: fields.join('、') })),
     'scripts.migrationPaths': input => migrationPaths(scripts.get(required(input, 'id', '托管'))),
   }, {
-    'scripts.create': async input => {
-      const { id, name, adapter } = await scripts.save(input)
+    'scripts.create': async (input, actor, isCurrent) => {
+      const { id, name, adapter } = await scripts.save(input, savedBy(actor, isCurrent))
       return { id, name, adapter }
     },
     // A shared template is plain JSON of the general script's own fields. Only those fields are read, nothing else is trusted.
@@ -319,8 +245,8 @@ export function workspace(ctx: Context) {
       if (value !== undefined && typeof value !== 'boolean') throw new Error('启用状态必须为布尔值')
       return scripts.toggle(required(input, 'id', '托管'), value)
     },
-    'accounts.create': async input => {
-      const { id, scriptId, name } = await scripts.saveAccount(input)
+    'accounts.create': async (input, actor, isCurrent) => {
+      const { id, scriptId, name } = await scripts.saveAccount(input, savedBy(actor, isCurrent))
       return { id, scriptId, name }
     },
     'accounts.run': async input => {
@@ -345,7 +271,13 @@ export function workspace(ctx: Context) {
       const account = await scripts.toggleAccount(required(input, 'id', '账号'), value)
       return { id: account.id, enabled: account.enabled !== false }
     },
-  }, { capability: 'workspace.manage', workflow: {
+  }, { level: 3, actions: {
+    // Creating a 托管 picks the program and paths it runs with.
+    'scripts.create': input => ({ level: input.id ? 3 : 4 }), 'scripts.import-template': 4,
+    'scripts.run': input => ({ level: input.overrides === undefined ? 3 : 4 }),
+    // Owners save their own accounts; which settings they may change is decided per field (server/account-form.ts).
+    'accounts.create': input => ({ level: input.id ? 2 : 3, permit: 'edit', scriptId: input.scriptId as string, accountId: input.id as string | undefined }),
+  }, workflow: {
     'scripts.list': { name: '列出托管', category: '宿主数据', description: '列出全部托管的摘要。', output: '托管列表' },
     'accounts.list': { name: '列出账号', category: '宿主数据', description: '列出一个托管下的账号摘要。',
       params: Schema.object({ scriptId: Schema.string().default('').description('托管 ID') }), output: '账号列表' },
@@ -355,7 +287,7 @@ export function workspace(ctx: Context) {
       params: Schema.object({ id: Schema.string().default('').description('账号 ID'), value: Schema.boolean().default(true).description('参与调度') }), output: '账号状态' },
   } })
 
-  function editor(path: string, adapter: string, script?: Script): Page | undefined {
+  function editor(path: string, adapter: string, script?: Script, actor?: AccessPrincipal): Page | undefined {
     const spec = adapters.get(adapter)
     if (!spec) return undefined
     const runtime = runtimeFields(spec)
@@ -363,25 +295,26 @@ export function workspace(ctx: Context) {
     const plan = plannable.script.length || plannable.account.length ? [planField(scripts.plans.adapterClock(adapter, script), 'script')] : []
     // The script program comes before the adapter's fields, which often depend on it (profiles, project options).
     const fields = [...inSection('基本信息', [...basic, ...runtime.filter(field => field.key === 'enabled')]), ...inSection('脚本程序', installationFields(ui, spec, script)),
-      ...inSection('专项配置', spec.scriptFields), ...inSection('关联设备', associations(ui, spec, script)), ...plan, ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
+      ...inSection('专项配置', levelled(spec.scriptFields, spec.scriptSections)),
+      ...inSection('关联设备', [...associations(ui, spec, script), ...closeField(spec)]), ...plan, ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
     const noticeFields = notifications()?.scriptFields(spec.id) ?? []
     fields.push(...inSection('通知', noticeFields))
+    const stored: Input = script ? { ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
+      emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, installationId: script.installationId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId,
+      ...scriptNoticeValues(script, noticeFields) } : { name: `新${spec.title.split(' · ', 1)[0]}托管` }
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
       links: [{ label: '返回', href: parent }, ...script?.planId ? [{ label: '编辑计划', href: `/plans/${script.planId}` }] : [], ...spec.links ?? []],
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
-        type: 'form' as const, title: '托管配置', action: 'scripts.create', fields: markSaved(fields, script?.adapterConfig as Input ?? {}), sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec), ...(script ? { id: script.id } : {}) },
-        initial: script ? initial({ ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
-          emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, installationId: script.installationId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId,
-          ...scriptNoticeValues(script, noticeFields) }, fields)
-          : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
+        type: 'form' as const, title: '托管配置', action: 'scripts.create', ...formValues(fields, stored, actor?.level ?? 5, name => ui.editorFor(name)),
+        sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec), ...(script ? { id: script.id } : {}) },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
       }])],
     }
   }
 
-  ui.pageRoutes(ctx, path => {
+  ui.pageRoutes(ctx, (path, actor) => {
     if (path === '/scripts/new') return {
       id: 'script-new', path, nav: false, parent: '/scripts', title: '新建托管', description: '选择专项类型，再填写该专项所需的配置。',
       components: ['通用', '游戏专项'].flatMap(group => {
@@ -393,14 +326,14 @@ export function workspace(ctx: Context) {
       }),
     }
     const creation = /^\/scripts\/new\/([\w-]+)$/.exec(path)
-    if (creation) return editor(path, creation[1])
+    if (creation) return editor(path, creation[1], undefined, actor)
     const match = /^\/scripts\/([\w-]+)(?:\/(.*))?$/.exec(path)
     if (!match) return undefined
     const [, id, route = ''] = match
     const script = scripts.get(id)
     if (!script) return undefined
     const base = `/scripts/${id}`
-    if (route === 'edit') return editor(path, script.adapter, script)
+    if (route === 'edit') return editor(path, script.adapter, script, actor)
     if (script.adapter === 'legacy' && route === 'reconfigure') return {
       id: 'script-reconfigure', path, nav: false, parent: base, title: '配置迁移后的托管', description: '选择当前可用的执行插件并核对所需参数。原有账号及关联队列会保留。',
       components: [{ type: 'choices', title: '选择可用执行插件', items: adapters.list().map(spec => ({
@@ -408,49 +341,16 @@ export function workspace(ctx: Context) {
       })) }],
     }
     const newAdapter = /^reconfigure\/([\w-]+)$/.exec(route)
-    if (newAdapter && script.adapter === 'legacy') return editor(path, newAdapter[1], script)
+    if (newAdapter && script.adapter === 'legacy') return editor(path, newAdapter[1], script, actor)
     const accountEdit = /^accounts\/([\w-]+)\/edit$/.exec(route)
     if (route === 'accounts/new' || accountEdit) {
       const account = accountEdit ? scripts.getAccount(accountEdit[1]) : undefined
       if (accountEdit && (!account || account.scriptId !== id)) return undefined
-      const spec = adapters.get(script.adapter)
-      const adapterFields = spec?.accountFields ?? []
-      const savedLoginField: Field[] = account?.loginAccount && !adapterFields.some(field => field.key === 'loginAccount')
-        ? [{ key: 'loginAccount', label: '登录账号', hint: '记录游戏账号标识，执行时由所选执行插件的配置决定。' }] : []
-      const deviceFields = spec?.targets && spec.targets.perAccount !== false
-        ? associations(ui, spec, account, 'account').map(field => field.key === 'emulatorId' ? { ...field, label: '账号单独使用的模拟器', hint: '留空时继承托管配置。托管使用桌面或云游戏时，选择模拟器后不再继承该游戏。' }
-          : field.key === 'gameId' ? { ...field, label: '账号单独使用的游戏', hint: '留空时继承托管配置。选择桌面或云游戏时不再继承托管的模拟器。' } : field)
-        : []
-      const plannable = scripts.plans.fields(script.adapter)
-      let clock = defaultGameClock
-      try { clock = scripts.plans.clockFor({ adapter: script.adapter, adapterConfig: script.adapterConfig, accountConfig: account?.accountConfig }) } catch { /* default */ }
-      const plan = plannable.script.length || plannable.account.length ? [planField(clock, 'account')] : []
-      const fields: Field[] = [
-        ...inSection('基本信息', [
-          { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' },
-          { key: 'remainingDays', label: '剩余天数', kind: 'number', min: -1, max: 9999, step: 1, default: -1, hint: '-1 表示不限。每天首次成功运行后减 1，减到 0 时该账号不再参与调度。' },
-          { key: 'note', label: '备注说明', kind: 'textarea', maxLength: 500, hint: '仅用于自己查看，例如账号用途或到期时间。' },
-          { key: 'enabled', label: '参与调度', kind: 'boolean', default: true },
-        ]),
-        ...inSection('登录凭证', savedLoginField), ...inSection('专项配置', adapterFields),
-        ...inSection('运行设备', deviceFields), ...plan,
-        ...inSection('前后脚本', [
-          { key: 'scriptBefore', label: '任务前脚本', maxLength: 1000, hint: '该账号每次运行前执行一次，重试时不会重复执行。支持 .bat .cmd .ps1 .py .js .sh .exe；失败只记录并通知，不会中断任务。' },
-          { key: 'scriptAfter', label: '任务后脚本', maxLength: 1000, hint: '该账号运行结束后执行一次，任务失败或被取消也会执行。' },
-        ]),
-        ...inSection('单独通知', notifications()?.accountFields(script.adapter) ?? []),
-      ]
       return { id: 'account-editor', path, nav: false, parent: base, title: account ? '编辑账号' : '添加账号', description: script.name,
         links: account?.planId ? [{ label: '编辑计划', href: `/plans/${account.planId}` }] : undefined,
-        components: [{ type: 'form', title: '账号配置', action: 'accounts.create',
-          fields: markSaved(fields, { ...account?.accountConfig as Input | undefined, ...accountNotifyValues(account) }), sections: [...spec?.accountSections ?? [], ...accountSections],
-          fixed: { scriptId: id, ...targetPlatforms(spec), ...(account ? { id: account.id } : {}) }, initial: account ? initial({
-            ...account, ...legacyValues(spec, account, 'account'), ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
-            note: account.note, remainingDays: account.remainingDays ?? -1, scriptBefore: account.scriptBefore, scriptAfter: account.scriptAfter,
-            ...accountNotifyValues(account),
-          }, fields) : { name: '新账号' },
-          submitLabel: account ? '保存账号' : '添加账号', successHref: base,
-        }],
+        components: [{ ...accountForm({ ui, adapters, scripts, notifications: notifications() }, script, account, actor?.level ?? 5), successHref: base },
+          ...account?.edits?.length ? [{ type: 'table' as const, title: '最近修改', query: 'accounts.edits', queryInput: { scriptId: id, accountId: account.id },
+            columns: [{ key: 'at', label: '时间' }, { key: 'by', label: '修改者' }, { key: 'fields', label: '修改的设置' }] }] : []],
       }
     }
     if (route) return undefined
@@ -466,5 +366,5 @@ export function workspace(ctx: Context) {
           { id: 'accounts.delete', label: '删除', confirm: '删除该账号？此操作不能撤销。' }],
       }],
     }
-  }, { match: () => ({ capability: 'workspace.manage' }) })
+  }, { match: path => /^\/scripts\/(?:new|[\w-]+\/reconfigure)(?:\/|$)/u.test(path) ? 4 : path.startsWith('/scripts/') ? 3 : undefined })
 }

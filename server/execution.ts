@@ -130,7 +130,9 @@ export type Account = Row & { name: string; loginAccount?: string; scriptId: str
   /** Days left on a paid account: -1 or unset is unlimited, 0 skips the account. */
   remainingDays?: number
   /** Counter state kept by the host: day key, successful runs that day, last verdict and time. */
-  proxyDay?: string; proxyCount?: number; lastStatus?: string; lastRunAt?: string }
+  proxyDay?: string; proxyCount?: number; lastStatus?: string; lastRunAt?: string
+  /** The latest changes of its settings, newest first: who, when and the labels of the changed fields, never their values. */
+  edits?: { at: string; by: string; fields: string[] }[] }
 
 /** Where the platform of a game profile is read; a mirror of `games` fits. */
 export type GameLookup = { get(id: string): { platform?: string } | undefined }

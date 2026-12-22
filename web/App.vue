@@ -6,8 +6,9 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import { shortBuiltinPackageName } from '../server/builtin-sources'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, query, signOut } from './api'
 import type { AuthStatus, Page } from './api'
+import { endPreview, session } from './session'
 import SettingsTabs from './SettingsTabs.vue'
-import SetupAdmin from './plugin-pages/SetupAdmin.vue'
+import AdminRegistration from './plugin-pages/AdminRegistration.vue'
 import ConsoleLanguage from './ConsoleLanguage.vue'
 import { consoleLocale, loadDesktopLocale, tr, trf } from './locale'
 import { desktop } from './desktop'
@@ -21,14 +22,12 @@ import { applyTheme, isAppearanceSnapshot, resolveTheme, themeAsset, wallpaperLa
 
 const PluginManager = defineAsyncComponent(() => import('./PluginManager.vue'))
 const PluginClientPage = defineAsyncComponent(() => import('./PluginClientPage.vue'))
-const SetupWizard = pluginViews.get('builtin:setup')
 const pages = ref<Page[]>([])
 const principal = shallowRef<AuthStatus['principal']>()
 const registration = ref<AuthStatus['registration']>()
 const guestAvailable = ref(false)
 const guest = computed(() => principal.value?.role === 'user' && !principal.value.userId)
 const delegated = computed(() => principal.value?.role === 'user')
-const setupPage = computed(() => delegated.value ? undefined : pages.value.find(page => page.id === 'setup' && page.view === 'builtin:setup'))
 const currentPage = ref<Page>()
 const pageView = computed(() => currentPage.value?.view ? pluginViews.get(currentPage.value.view) : undefined)
 const parentRoute = ref<Page>()
@@ -36,9 +35,9 @@ const location = ref(new URL(window.location.href))
 const selectedPlugin = computed(() => location.value.searchParams.get('plugin') ?? undefined)
 const navigationPages = computed(() => pages.value.filter(page =>
   // Older settings packages registered the same root as a hidden page.
-  (page.nav !== false || page.id === 'settings') && (page.id !== 'my-hosted' || delegated.value)))
+  (page.nav !== false || page.id === 'settings') && (page.id !== 'my-hosted' || session.level < 3)))
 const dashboard = computed(() => currentPage.value?.id === 'dashboard')
-const homePage = computed(() => navigationPages.value.find(page => page.id === (delegated.value ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
+const homePage = computed(() => navigationPages.value.find(page => page.id === (session.level < 3 ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
 const legacyPluginForms = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
 const pageWidgets = computed(() => currentPage.value?.components.filter(widget =>
   currentPage.value?.id !== 'plugins' || !widget.action || !legacyPluginForms.has(widget.action)) ?? [])
@@ -121,7 +120,7 @@ const systemColor = window.matchMedia('(prefers-color-scheme: dark)')
 const systemDark = ref(systemColor.matches)
 const appearanceScreen = computed(() => {
   if (needsLogin.value) return false
-  return !!setupPage.value || (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
+  return (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
     location.value.pathname === '/settings/appearance' ||
     (location.value.pathname === '/plugins' && shortBuiltinPackageName(selectedPlugin.value ?? '') === 'appearance')
 })
@@ -330,6 +329,8 @@ function navigate(href: string) {
 function followLink(event: MouseEvent) {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   const anchor = (event.target as Element | null)?.closest('a[href]') as HTMLAnchorElement | null
+  // A preview starts with a page load, so nothing of the administrator's own view stays behind.
+  if (anchor && internalUrl(anchor.href)?.searchParams.has('preview')) return
   if (!anchor || anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self') || !internalUrl(anchor.href)) return
   event.preventDefault()
   navigate(anchor.href)
@@ -377,17 +378,6 @@ async function loadPages(navigation = false) {
     if (appearanceVersion === appearanceWriteVersion) updateAppearance(isAppearanceSnapshot(snapshot) ? snapshot : undefined)
     shellError.value = ''
     serviceAvailable.value = true
-    const wizard = setupPage.value
-    if (wizard) {
-      const path = pageHref(wizard)
-      if (`${location.value.pathname}${location.value.search}${location.value.hash}` !== path) replaceLocation(path)
-      currentPage.value = wizard
-      parentRoute.value = undefined
-      notFound.value = false
-      refreshVersion.value++
-      return
-    }
-    if (!delegated.value && location.value.pathname === '/setup') replaceLocation('/')
     const home = homePage.value && pageHref(homePage.value)
     const delegatedHome = delegated.value && home ? home : undefined
     const legacy = legacyPage(location.value, loaded)
@@ -442,12 +432,6 @@ async function loadPages(navigation = false) {
       if (navigation && currentPage.value) void nextTick(() => pageTitle.value?.focus({ preventScroll: true }))
     }
   }
-}
-
-function finishSetup() {
-  themePreview.value = undefined
-  replaceLocation('/')
-  void loadPages(true)
 }
 
 function refreshSoon() {
@@ -586,6 +570,7 @@ function lockConsole() {
   }
   stopUpdates()
   clearPageState()
+  endPreview()
   principal.value = undefined
   needsLogin.value = true
   mobileNav.value = false
@@ -601,13 +586,16 @@ function applyAuth(status: AuthStatus) {
     lockConsole()
     return false
   }
+  if (session.preview && !status.preview) endPreview()
+  const next = status.preview ?? status.principal
   const previous = principal.value
-  const changed = previous?.role !== status.principal?.role || previous?.userId !== status.principal?.userId || previous?.level !== status.principal?.level
+  const changed = previous?.role !== next?.role || previous?.userId !== next?.userId || previous?.level !== next?.level
   if (changed) {
     stopUpdates()
     clearPageState()
   }
-  principal.value = status.principal
+  principal.value = next
+  session.level = next?.level ?? 5
   needsLogin.value = false
   leaveLogin()
   return changed
@@ -678,6 +666,7 @@ async function handleSignOut() {
   if (signingOut.value) return
   signingOut.value = true
   authVersion++
+  endPreview()
   try {
     applyAuth(await signOut())
     if (!needsLogin.value) { await loadPages(true); connectUpdates() }
@@ -686,6 +675,11 @@ async function handleSignOut() {
   } finally {
     signingOut.value = false
   }
+}
+
+function leavePreview() {
+  endPreview()
+  window.location.assign('/access')
 }
 
 async function registered(status: AuthStatus) {
@@ -771,7 +765,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
 </script>
 
 <template>
-  <SetupAdmin v-if="registration" :registration="registration" @registered="registered" />
+  <AdminRegistration v-if="registration" :registration="registration" @registered="registered" />
   <div v-else-if="needsLogin" class="auth-shell">
     <div class="auth-panel">
       <div class="brand auth-brand">
@@ -813,9 +807,6 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
       <el-button type="primary" @click="initialize">重新连接</el-button>
     </div>
   </div>
-
-  <component :is="SetupWizard" v-else-if="setupPage" :refresh="refreshVersion" :appearance="appearance"
-    :rail-collapsed="railCollapsed" @theme-preview="previewTheme" @layout="setRailCollapsed" @finished="finishSetup" />
 
   <div v-else class="app-shell" :class="{ 'app-rail-collapsed': railCollapsed }" @click="followLink">
     <button v-if="mobileNav" class="nav-scrim" type="button" aria-label="关闭导航" @click="mobileNav = false" />
@@ -876,6 +867,10 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
           </template>
         </div>
         <div class="topbar-actions">
+          <div v-if="session.preview" class="preview-state" role="status">
+            <span>{{ trf('以 {name} 预览（只读）', { name: principal?.username ?? '' }) }}</span>
+            <el-button size="small" @click="leavePreview">{{ tr('退出预览') }}</el-button>
+          </div>
           <div v-if="!dashboard && pageLinks.length" class="page-links">
             <el-button v-for="link in pageLinks" :key="link.href" tag="a" :href="link.href" :type="link.primary ? 'primary' : undefined"
               :icon="link.external ? TopRight : link.primary ? ArrowRight : undefined"
@@ -888,7 +883,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
           </el-badge>
           <span class="status-dot" role="status" :class="{ online }" :aria-label="connectionText" :title="connectionText" />
           <el-button v-if="guest" class="logout-button" :icon="Lock" @click="lockConsole">{{ tr('登录') }}</el-button>
-          <el-button v-else-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"
+          <el-button v-else-if="authRequired && !session.preview" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('登出')" :title="tr('登出')"
             @click="handleSignOut"><span>{{ tr('登出') }}</span></el-button>
         </div>
       </header>

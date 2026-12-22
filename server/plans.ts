@@ -5,7 +5,7 @@
 import type { AdapterCatalog } from './adapters.ts'
 import type { DatabaseMirror, MasDatabase } from './database.ts'
 import type { Account, Script } from './execution.ts'
-import { FieldError, fieldIssue, fieldKinds, visibleFields, type Field } from './fields.ts'
+import { FieldError, fieldIssue, fieldKinds, levelled, visibleFields, type Field } from './fields.ts'
 import { checkGameClock, dateOrdinal, defaultGameClock, gameDay, ordinalDate, type GameClock, type GameDay } from './game-clock.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
 import type { Row } from './storage.ts'
@@ -41,6 +41,8 @@ export type PlanFields = {
   dates: Record<string, PlanSlot>
   /** Which script option sources are queried with while editing. */
   referenceScriptId?: string
+  /** The account this plan belongs to. Only that account can use it, its owner may edit it, and it is deleted with the account. */
+  accountId?: string
 }
 
 /** Plan content that imports and legacy conversion hand to the host. */
@@ -198,10 +200,11 @@ export class PlanService {
     for (const mirror of Object.values(this.records)) mirror.dispose()
   }
 
-  /** Plannable fields of an adapter. */
+  /** Plannable fields of an adapter, with explicit levels. */
   fields(adapter: string): { script: Field[]; account: Field[] } {
     const spec = this.adapters.get(adapter)
-    return { script: spec?.scriptFields.filter(field => field.plannable) ?? [], account: spec?.accountFields?.filter(field => field.plannable) ?? [] }
+    return { script: levelled(spec?.scriptFields ?? [], spec?.scriptSections).filter(field => field.plannable),
+      account: levelled(spec?.accountFields ?? [], spec?.accountSections).filter(field => field.plannable) }
   }
 
   /** The game clock of a run target (with accountId), from the configuration before plans apply. */
@@ -230,6 +233,9 @@ export class PlanService {
   get(id: string): Plan | undefined { return this.records.plans.get(id) }
 
   list(): Plan[] { return this.records.plans.list() }
+
+  /** The plan that belongs to an account. */
+  own(accountId: string): Plan | undefined { return this.list().find(plan => plan.accountId === accountId) }
 
   /** Plans a run target uses, lowest scope first. Missing plans or plans of another adapter throw. */
   private bound(script: Script): { scope: PlanScope; plan: Plan }[] {
@@ -362,8 +368,10 @@ export class PlanService {
     return snapshot
   }
 
-  /** The reference script of a plan: the stored one, the first bound script, or the adapter's first script. */
-  referenceScript(plan: Pick<Plan, 'adapter' | 'id' | 'referenceScriptId'>): Script | undefined {
+  /** The reference script of a plan: that of the account it belongs to, the stored one, the first bound script, or the adapter's first script. */
+  referenceScript(plan: Pick<Plan, 'adapter' | 'id' | 'referenceScriptId' | 'accountId'>): Script | undefined {
+    const owner = plan.accountId ? this.records.accounts.get(plan.accountId) : undefined
+    if (owner) return this.records.scripts.get(owner.scriptId)
     const scripts = this.records.scripts.list().filter(script => script.adapter === plan.adapter)
     const own = plan.referenceScriptId ? scripts.find(script => script.id === plan.referenceScriptId) : undefined
     if (own) return own
@@ -395,7 +403,8 @@ export class PlanService {
     const cycle = readCycle(input.cycle)
     const referenceScriptId = typeof input.referenceScriptId === 'string' && input.referenceScriptId
       && this.records.scripts.get(input.referenceScriptId)?.adapter === adapter ? input.referenceScriptId : undefined
-    const reference = this.referenceScript({ adapter, id: existing?.id ?? '', referenceScriptId })
+    const owner = existing?.accountId ? this.records.accounts.get(existing.accountId) : undefined
+    const reference = this.referenceScript({ adapter, id: existing?.id ?? '', referenceScriptId, accountId: owner?.id })
     const today = gameDay(this.adapterClock(adapter, reference), now)
     const slot = async (value: unknown, label: string, previous: PlanSlot | undefined): Promise<PlanSlot | undefined> => {
       if (value === undefined || value === null) return undefined
@@ -404,7 +413,7 @@ export class PlanService {
       const result: PlanSlot = {}
       for (const part of ['script', 'account'] as const) {
         const values = await this.part(part === 'script' ? plannable.script : plannable.account, value[part], `${label}的${part === 'script' ? '托管设置' : '账号设置'}`,
-          reference, previous?.[part])
+          reference, previous?.[part], owner)
         if (Object.keys(values).length) result[part] = values
       }
       if (value.run !== undefined && value.run !== null) {
@@ -435,11 +444,13 @@ export class PlanService {
       if (result) dates[key] = result
     }
     if (Object.keys(dates).length > 60) throw new Error('指定日期最多 60 个')
-    return { name, ...(description ? { description } : {}), adapter, cycle, base, days, dates, ...(referenceScriptId ? { referenceScriptId } : {}) }
+    return { name, ...(description ? { description } : {}), adapter, cycle, base, days, dates, ...(referenceScriptId ? { referenceScriptId } : {}),
+      ...(existing?.accountId ? { accountId: existing.accountId } : {}) }
   }
 
   /** Checks one part of a slot: plannable keys only, the kind check, normalisation and the option source check. */
-  private async part(fields: Field[], value: unknown, label: string, reference: Script | undefined, previous: Input | undefined) {
+  private async part(fields: Field[], value: unknown, label: string, reference: Script | undefined, previous: Input | undefined,
+    owner?: Account) {
     if (value === undefined || value === null) return {}
     if (!record(value)) throw new Error(`${label}的格式无效`)
     const result: Input = {}
@@ -460,10 +471,10 @@ export class PlanService {
     const ui = this.options.ui?.()
     // Without a script of this adapter there is nothing to query the sources with; the run checks the values instead.
     if (ui && reference && Object.keys(result).length) {
-      const saved = record(reference.adapterConfig) ? reference.adapterConfig : {}
+      const saved = { ...record(reference.adapterConfig) ? reference.adapterConfig : {}, ...record(owner?.accountConfig) ? owner.accountConfig : {} }
       const input = { ...saved, ...result }
       try {
-        await ui.checkSourcedValues(fields, input, { context: { ...input, scriptId: reference.id }, previous, keys: Object.keys(result) })
+        await ui.checkSourcedValues(fields, input, { context: { ...input, scriptId: reference.id, ...owner ? { accountId: owner.id } : {} }, previous, keys: Object.keys(result) })
       } catch (error) {
         throw new Error(`${label}：${error instanceof Error ? error.message : String(error)}`)
       }

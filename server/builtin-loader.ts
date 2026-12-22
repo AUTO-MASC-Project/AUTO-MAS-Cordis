@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context } from 'cordis'
 import { Inject } from 'cordis'
 import { builtinPackageName, builtinSources, defaultPluginIds, officialPluginIds } from './builtin-sources.ts'
 import type { Feature, FeatureRuntime } from './features.ts'
-import { describeRelease, packagedRoots, releaseCollection, selectedRelease, type PackageRelease, type ReleaseSelection } from './plugin-releases.ts'
+import { describeRelease, createPluginResolver, type PackageRelease } from './plugin-releases.ts'
 import type { officialWorkspaceOverrides } from './plugin-workspace.ts'
 import type { createHmrFeature } from './plugin-hmr.ts'
 import type { UiRegistry } from './ui.ts'
@@ -37,9 +36,9 @@ function clientFeature(feature: Feature, packaged: PackageRelease): Feature {
     await component.apply(ctx, config)
     await ctx.inject(['mas.ui'], scope => {
       const ui = scope.get('mas.ui') as UiRegistry
-      const workspace = ['scheduler', 'scripts', 'environment', 'plans', 'history'].includes(feature.id)
-      for (const view of packaged.views) ui.client(scope, `builtin:${view}`, { root, entry: 'index.js', ownerPage: feature.id,
-        ...(workspace && { access: { capability: 'workspace.manage' } as const }) })
+      // Runs and plans are also shown to the owners of single accounts; the queries behind the views decide what they get.
+      const shared = ['plans', 'history'].includes(feature.id)
+      for (const view of packaged.views) ui.client(scope, `builtin:${view}`, { root, entry: 'index.js', ownerPage: feature.id, ...shared && { access: 2 } })
     })
   } } }
 }
@@ -50,37 +49,23 @@ export function officialFeature(factory: Factory, runtime: FeatureRuntime, id: s
   return packaged ? clientFeature(feature, packaged) : feature
 }
 
-export async function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boolean; preferSource: boolean;
+export async function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boolean;
   overrides: Awaited<ReturnType<typeof officialWorkspaceOverrides>>; activeDriver?: PackageRelease }, warn: (message: string) => void) {
   const key = options.hot ? randomUUID() : undefined
   const compiled = import.meta.url.endsWith('.js')
-  const usingSource = (id: string) => options.overrides.has(id) || !compiled && options.preferSource && (id === 'hmr' || Object.hasOwn(builtinSources, id))
+  const usingSource = (id: string) => options.overrides.has(id) || !compiled && (id === 'hmr' || Object.hasOwn(builtinSources, id))
   const vendorRoot = fileURLToPath(new URL('../packages/', import.meta.url))
-  const require = createRequire(import.meta.url)
-  const compatibilityBundle = compiled && (require('../package.json') as { compatibilityPlugins?: boolean }).compatibilityPlugins === true
-  const selected = new Map<string, PackageRelease>()
-  const previous = new Map<string, PackageRelease>()
-  const bundled = new Map<string, PackageRelease>()
-  const selections = new Map<string, ReleaseSelection>((await runtime.database.list(releaseCollection)).map(row => [row.id, row]))
+  const resolvePlugin = createPluginResolver()
+  const installed = new Map<string, PackageRelease>()
   for (const id of officialPluginIds) {
     if (options.activeDriver?.id === id && !options.overrides.has(id)) {
-      bundled.set(id, options.activeDriver)
+      installed.set(id, options.activeDriver)
     } else if (compiled || (id !== 'hmr' && !Object.hasOwn(builtinSources, id))) {
-      const installed = !compiled || defaultPluginIds.has(id) || compatibilityBundle || (id === 'desktop' && !!runtime.desktopHost)
-      for (const root of packagedRoots(id, installed)) {
-        try { bundled.set(id, describeRelease(root, id)); break }
-        catch (error) { warn(`随包插件 ${id} 不可用。${(error as Error).message}`) }
+      for (const root of resolvePlugin(id)) {
+        try { installed.set(id, describeRelease(root, id)); break }
+        catch (error) { warn(`已安装插件 ${id} 不可用。${(error as Error).message}`) }
       }
     }
-    if (usingSource(id) || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') continue
-    const requested = selections.get(id)
-    if (!requested) continue
-    if (requested.previous) {
-      try { previous.set(id, selectedRelease(runtime.dataDir, { id, ...requested.previous })) }
-      catch (error) { warn(`插件 ${id} 的上一版本不可用。${(error as Error).message}`) }
-    }
-    try { selected.set(id, selectedRelease(runtime.dataDir, requested)) }
-    catch (error) { warn(`插件 ${id}@${requested.version} 无法加载。${(error as Error).message}`) }
   }
   const sources = new Map<string, string>()
   if (!compiled) {
@@ -98,7 +83,7 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
       export default prepareBuiltinConfig(feature.component);`
     return [id, `data:text/javascript,${encodeURIComponent(source)}`]
   }))
-  function active(id: string) { return selected.get(id) ?? previous.get(id) ?? bundled.get(id) }
+  function active(id: string) { return installed.get(id) }
   function withStorageSupport(feature: Feature) {
     const { id, component } = feature
     const dependencies = Inject.resolve(component.inject)
@@ -111,14 +96,6 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
     return !Object.hasOwn(dependencies, 'mas.storage-core') && !Object.hasOwn(dependencies, 'mas.store')
   }
 
-  function rejectStaged(id: string) {
-    if (!selected.has(id) && !previous.has(id)) return false
-    const reject = selected.has(id) ? selected : previous
-    const failed = reject.get(id)!
-    reject.delete(id)
-    warn(`插件 ${id}@${failed.version} 加载失败，正在尝试上一版本。`)
-    return true
-  }
   for (const id of defaultPluginIds) {
     if (active(id) || entries.has(id) || id === 'hmr' && !compiled) continue
     throw new Error(`缺少默认插件 ${builtinPackageName(id)}${compiled ? '' : '，请运行 corepack yarn prepare:plugins'}`)
@@ -136,12 +113,9 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
     try {
       return { release, factory: await importFactory(release) }
     } catch (error) {
-      if (!rejectStaged(id)) {
-        if (defaultPluginIds.has(id)) throw error
-        warn(`插件 ${id}@${release.version} 导入失败。${(error as Error).message}`)
-        return undefined
-      }
-      return await loadRelease(id)
+      if (defaultPluginIds.has(id) || process.env.MAS_RUNTIME_CANDIDATE === '1') throw error
+      warn(`插件 ${id}@${release.version} 导入失败。${(error as Error).message}`)
+      return undefined
     }
   }
   const sourceManifest = (id: string) => !compiled && (id === 'hmr' || Object.hasOwn(builtinSources, id))
@@ -160,51 +134,17 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
   return {
     usingSource,
     ids: officialPluginIds.filter(id => id !== 'hmr' && (entries.has(id) || active(id))),
-    bundledByDefault(id: string) { return entries.has(id) || bundled.has(id) },
+    isAvailable(id: string) { return entries.has(id) || installed.has(id) },
     packagedRoot(id: string) { return options.overrides.get(id)?.release.root ?? active(id)?.root },
-    bundledManifest(id: string) {
-      const root = bundled.get(id)?.root
-      return root ? join(root, 'package.json') : sourceManifest(id)
-    },
-    optionalBundled: () => [...bundled.values()].filter(release => !defaultPluginIds.has(release.id) && release.id !== 'desktop'),
-    rejectStaged,
     version(id: string) { return options.overrides.get(id)?.release.version ?? active(id)?.version ?? sourceVersion(id) },
-    release(id: string) { return options.overrides.get(id)?.release ?? active(id) },
-    selectLive(id: string, release?: PackageRelease) {
-      const old = selected.get(id)
-      const fallback = previous.get(id)
-      if (release) selected.set(id, release); else selected.delete(id)
-      previous.delete(id)
-      return () => {
-        if (old) selected.set(id, old); else selected.delete(id)
-        if (fallback) previous.set(id, fallback)
-      }
-    },
-    bundledRelease(id: string) { return bundled.get(id) },
-    async releasedFeature(release: PackageRelease) {
-      const feature = officialFeature(await importFactory(release), runtime, release.id, release)
-      if (defaultPluginIds.has(release.id) && !withStorageSupport(feature)) throw new Error(`${release.id} 的此版本不支持当前运行时的存储接口`)
-      return feature
-    },
-    bundledVersion(id: string) { return bundled.get(id)?.version ?? sourceVersion(id) },
     webRoot: () => {
       const release = active('webui')
       return release ? join(release.root, 'dist', 'web') : undefined
     },
     async hmrFeature(fallback: typeof createHmrFeature, ...args: Parameters<typeof createHmrFeature>) {
-      for (;;) {
-        try {
-          const loaded = await loadRelease('hmr')
-          if (!loaded) checkSourcePeer('hmr')
-          return (loaded?.factory ?? fallback)(...args)
-        }
-        catch (error) {
-          if (rejectStaged('hmr')) continue
-          checkSourcePeer('hmr')
-          warn(`已使用宿主热重载组件。${(error as Error).message}`)
-          return fallback(...args)
-        }
-      }
+      const loaded = await loadRelease('hmr')
+      if (!loaded) checkSourcePeer('hmr')
+      return (loaded?.factory ?? fallback)(...args)
     },
     async load(id: string): Promise<Feature | undefined> {
       const override = options.overrides.get(id)?.release
@@ -218,8 +158,7 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
           return feature
         }
         catch (error) {
-          if (rejectStaged(id)) return this.load(id)
-          if (defaultPluginIds.has(id)) throw error
+          if (defaultPluginIds.has(id) || process.env.MAS_RUNTIME_CANDIDATE === '1') throw error
           warn(`插件 ${id} 的组件声明不可用。${(error as Error).message}`)
           return undefined
         }
@@ -235,10 +174,6 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
       }
       const module = await import(entry)
       return key ? module.feature : officialFeature(module.default, runtime, id, override)
-    },
-    async inspectRelease(release: PackageRelease): Promise<Feature> {
-      const factory = await importFactory(release) as Factory
-      return officialFeature(factory, runtime, release.id)
     },
     dispose() { if (key) runtimes.delete(key) },
   }

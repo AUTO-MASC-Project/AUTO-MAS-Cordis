@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
 import type { DesktopHost, DesktopNativeAction } from '../desktop-host.ts'
 import { ui, type Feature, type FeatureRuntime } from '../features.ts'
-import type { MarketUpgrades } from '../market.ts'
 import { Schema } from '../schema.ts'
 
 const Config = Schema.object({
@@ -22,8 +21,16 @@ const loginLabels = {
 const trayItems = [
   { id: 'open-data', label: '打开数据文件夹' },
   { id: 'open-terminal', label: '打开终端' },
-  { id: 'upgrade-plugins', label: '强行升级全部插件' },
+  { id: 'upgrade-plugins', label: '预检运行环境更新' },
 ] as const
+
+type MarketUpgrades = {
+  previewAll(): Promise<{
+    changes: { name: string; before?: string; after?: string }[]
+    warnings: string[]
+    errors: string[]
+  }>
+}
 
 async function registerTrayActions(ctx: Context, host: DesktopHost, owner: string, dataDir: string) {
   const { setTrayActions, onTrayAction, performNative } = host
@@ -40,12 +47,14 @@ async function registerTrayActions(ctx: Context, host: DesktopHost, owner: strin
     if (!market) throw new Error('请先启用插件市场')
     upgrading = true
     try {
-      const result = await market.upgradeAll()
+      const { changes, warnings, errors } = await market.previewAll()
       if (!active) return
-      const summary = `已升级 ${result.updated} 个，跳过 ${result.skipped} 个，失败 ${result.failures.length} 个。`
-      const failures = result.failures.map(({ name, reason }) => `${name}：${reason}`)
-      if (result.restartRequired) failures.unshift('重启 AUTO-MASC 后应用新版本。')
-      await message('插件批量升级', summary, failures.join('\n').slice(0, 8000))
+      const summary = errors.length ? '预检发现冲突，已保留当前环境。'
+        : changes.length ? `发现 ${changes.length} 项变更，请在「插件市场 → 环境与依赖」中预检并确认。`
+          : warnings.length ? '部分版本无法确认，请查看详情。' : '未发现可用更新。'
+      const detail = [...errors, ...warnings, ...changes.map(({ name, before, after }) =>
+        `${name}  ${before ?? '未安装'} → ${after ?? '卸载'}`)]
+      await message('运行环境更新预检', summary, detail.join('\n').slice(0, 8000))
     } finally {
       upgrading = false
     }

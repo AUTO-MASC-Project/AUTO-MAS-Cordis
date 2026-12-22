@@ -15,7 +15,7 @@ import { GameRegistry } from './games.ts'
 import { host as defaultHost, type EnvironmentHost } from './host.ts'
 import { installationSection } from './installation-pages.ts'
 import { InstallationRegistry, type InstallationServices } from './installations.ts'
-import { emulatorSection, gameSection, profileAccess, profileSection } from './pages.ts'
+import { editorAccess, emulatorSection, gameSection, profileAccess, profileSection } from './pages.ts'
 import { prepareEnvironment, resourceKeys } from './prepare.ts'
 
 export type { EmulatorConnection } from './connection.ts'
@@ -139,6 +139,7 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
       const { emulators } = environment
       const ui = ctx.get('mas.ui') as UiRegistry
       ui.optionSource(ctx, 'emulators.instances', {
+        access: profileAccess,
         // Listing instances starts the emulator manager's command line, so the list is kept for half a minute.
         cache: { key: context => optionalText(context.values.emulatorId), ttl: 30_000 },
         resolve: context => emulators.instances(optionalText(context.values.emulatorId)),
@@ -152,7 +153,7 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
         'emulators.import': input => emulators.importDiscovered(input.ids),
         'emulators.operate': input => emulators.operate(input, ctx.get('mas.runner') as Runner | undefined),
         'games.read-version': input => environment.readGameVersion(optionalText(input.id)),
-      }, { capability: 'workspace.manage' })
+      }, { level: profileAccess, actions: { 'emulators.import': editorAccess } })
       // Both sections belong to this plugin, so its detail page shows them as one panel.
       const sections = [...[emulatorSection(emulators), gameSection(environment.games)].map(section => profileSection(ctx, database, section)),
         installationSection(ctx, database, environment.installations)]
@@ -160,9 +161,11 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
       ui.scope(ctx, {
         id: 'environment', path: '/environment', view: 'builtin:environment', title: '运行环境', icon: 'environment',
         description: '管理模拟器、游戏和脚本程序，查看版本并管理脚本程序的更新。', components: sections.flatMap(section => section.components),
-      }, {}, {}, profileAccess)
+      }, {}, {}, { level: profileAccess })
       ui.panel(ctx, 'environment', sections.flatMap(section => section.components),
-        Object.assign({}, ...sections.map(section => section.queries)), Object.assign({}, ...sections.map(section => section.actions)), profileAccess)
+        Object.assign({}, ...sections.map(section => section.queries)), Object.assign({}, ...sections.map(section => section.actions)),
+        { level: profileAccess, actions: Object.fromEntries(['emulators.save', 'emulators.remove', 'games.save', 'games.remove', 'installations.save',
+          'installations.install', 'installations.remove'].map(name => [name, editorAccess])) })
     },
   } }
 }
