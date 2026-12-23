@@ -7,6 +7,8 @@ import type { NoticeContext, NoticeLevel } from './types.ts'
 export type ChannelCapabilities = {
   format: 'text' | 'markdown'
   images?: boolean
+  /** Takes the content of text attachments (run logs). */
+  texts?: boolean
   /** Characters; the host cuts longer content. */
   maxTitle?: number
   maxBody?: number
@@ -19,7 +21,9 @@ export type OutgoingNotification = {
   sections?: ResultSection[]
   context: NoticeContext
   images: { name: string; mime: string; data: Uint8Array }[]
-  /** Every attachment of the notice, described only; the bytes of images reach `images` on channels that take them. */
+  /** Credentials of the run are already redacted. */
+  texts: { name: string; text: string }[]
+  /** Every attachment of the notice, described only; contents reach `images` and `texts` on channels that take them. */
   attachments: { name: string; kind: 'image' | 'text'; mime: string; bytes: number }[]
   time: string
   /** A test send from the rules page. */
@@ -63,15 +67,16 @@ export function markdownText(source: RenderSource): string {
   return [source.body, ...fields.length ? ['', ...fields] : [], ...sections, ...context ? ['', `> ${context}`] : []].join('\n')
 }
 
-/** What one channel receives. Images reach only channels that declare `images: true`. */
-export function renderNotice(source: RenderSource, capabilities: ChannelCapabilities, images: OutgoingNotification['images'] = [], test = false): OutgoingNotification {
+/** What one channel receives. Attachment contents reach only channels that declare `images` or `texts`. */
+export function renderNotice(source: RenderSource, capabilities: ChannelCapabilities,
+  files: Partial<Pick<OutgoingNotification, 'images' | 'texts'>> = {}, test = false): OutgoingNotification {
   const title = cut(source.title, capabilities.maxTitle, '…')
   return {
     id: source.id, kind: source.kind, source: source.source, level: source.level, title,
     text: cut(plainText(source), capabilities.maxBody),
     ...capabilities.format === 'markdown' ? { markdown: cut(markdownText(source), capabilities.maxBody) } : {},
     ...source.fields ? { fields: source.fields } : {}, ...source.sections ? { sections: source.sections } : {},
-    context: source.context, images: capabilities.images ? images : [],
+    context: source.context, images: capabilities.images && files.images || [], texts: capabilities.texts && files.texts || [],
     attachments: (source.attachments ?? []).map(({ name, kind, mime, bytes }) => ({ name, kind, mime, bytes })), time: source.time, ...test ? { test: true } : {},
   }
 }

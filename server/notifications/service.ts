@@ -366,7 +366,7 @@ export class NotificationService {
     const time = new Date().toISOString()
     const source: RenderSource = { id: `test:${randomUUID()}`, kind: 'host:test', source: 'host', level: 'info', title: 'AUTO-MASC 测试通知',
       body: '这是一条测试通知。收到它说明这个通知渠道可以正常发送。', context: {}, time }
-    const result = await this.deliver(entry, renderNotice(source, entry.channel.capabilities, [], true), value)
+    const result = await this.deliver(entry, renderNotice(source, entry.channel.capabilities, {}, true), value)
     if (result === 'skipped') throw new NotificationError('没有可用的通知目标')
     return { 状态: result === 'sent' ? '已发送' : '已提交' }
   }
@@ -408,8 +408,11 @@ export class NotificationService {
 
   /** Delivers the given deliveries of a stored entry and writes each outcome back. */
   private async deliverEntry(entry: InboxEntry, indexes: number[]) {
-    const images = (await this.inbox.attachments(entry.id)).filter(item => item.ref.kind === 'image')
-      .map(item => ({ name: item.ref.name, mime: item.ref.mime, data: new Uint8Array(item.data) }))
+    const stored = await this.inbox.attachments(entry.id)
+    const files = {
+      images: stored.filter(item => item.ref.kind === 'image').map(item => ({ name: item.ref.name, mime: item.ref.mime, data: new Uint8Array(item.data) })),
+      texts: stored.filter(item => item.ref.kind === 'text').map(item => ({ name: item.ref.name, text: item.data.toString('utf8') })),
+    }
     const source: RenderSource = entry
     return Promise.allSettled(indexes.map(async index => {
       const delivery = entry.deliveries[index]
@@ -421,7 +424,7 @@ export class NotificationService {
         const recipient = delivery.route === 'account' ? await this.accountRecipient(entry, delivery.channel)
           : { value: delivery.route === 'direct' ? delivery.recipient : undefined }
         if (recipient.error) throw new NotificationError(recipient.error)
-        outcome = await this.deliver(target, renderNotice(source, target.channel.capabilities, images), recipient.value)
+        outcome = await this.deliver(target, renderNotice(source, target.channel.capabilities, files), recipient.value)
         return outcome
       } catch (failure) {
         error = deliveryError(failure)

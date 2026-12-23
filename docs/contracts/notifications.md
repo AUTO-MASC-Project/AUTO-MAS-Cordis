@@ -192,7 +192,7 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 
 | kind | 名称 | 级别 | 来自 |
 |---|---|---|---|
-| `host:run.finished` | 运行结束 | 按结果：`error`（运行出错，或 `outcome: 'failed'`）、`warning`（`incomplete`）、`info`（已取消）、`success`（其余） | `mas/run-finished`，正文、字段、`sections` 由 digest 生成；`error` 时附上运行日志最后 50 行作为文本附件 |
+| `host:run.finished` | 运行结束 | 按结果：`error`（运行出错，或 `outcome: 'failed'`）、`warning`（`incomplete`）、`info`（已取消）、`success`（其余） | `mas/run-finished`，正文、字段、`sections` 由 digest 生成；`error` 时附上运行日志末尾 64 KiB 以内的完整行，作为文本附件 |
 | `host:queue.finished` | 队列结束汇总 | 有失败为 `error`，有未做完为 `warning`，全部取消为 `info`，否则 `success` | `mas/queue-finished` |
 | `host:queue.script-failed` | 队列前后脚本失败 | `error` | `mas/queue-script-failed` |
 | `host:user-script` | 账号前后脚本失败 | `error` | execution.ts，`instance` 为「任务前脚本」或「任务后脚本」 |
@@ -331,7 +331,7 @@ export type AccountNotify = {
 - `text`：纯文本。依次是正文、字段（`键：值` 每行一项）、`sections`（`【标题】` 加行，与 `describeResult` 共用实现），最后一行是上下文（`托管 · 账号`）。
 - `markdown`：只给 `format: 'markdown'` 的渠道。字段用列表，节标题加粗。
 - 超过 `maxTitle` / `maxBody` 时截断，正文末尾加「…（内容过长，完整内容见 AUTO-MASC 通知中心）」。
-- 图片附件只交给 `images: true` 的渠道。文本附件不发给渠道，只在收件箱里查看和下载。
+- 图片附件只交给 `images: true` 的渠道，文本附件（如运行日志）的内容只交给 `texts: true` 的渠道，其余渠道只收到附件的名称和大小。文本附件在存入收件箱前已经脱敏。是否真正发出由渠道的配置决定。
 
 ### 2.8 渠道接口（server/notifications/service.ts、channel.ts）
 
@@ -340,6 +340,8 @@ export type DeliveryOutcome = 'sent' | 'submitted' | 'skipped'
 export type ChannelCapabilities = {
   format: 'text' | 'markdown'
   images?: boolean
+  /** Takes the content of text attachments (run logs). */
+  texts?: boolean
   /** Characters; the host cuts longer content. */
   maxTitle?: number
   maxBody?: number
@@ -360,7 +362,9 @@ export type OutgoingNotification = {
   sections?: ResultSection[]
   context: NoticeContext
   images: { name: string; mime: string; data: Uint8Array }[]
-  /** Every attachment of the notice, described only; the bytes of images reach `images` on channels that take them. */
+  /** Credentials of the run are already redacted. */
+  texts: { name: string; text: string }[]
+  /** Every attachment of the notice, described only; contents reach `images` and `texts` on channels that take them. */
   attachments: { name: string; kind: 'image' | 'text'; mime: string; bytes: number }[]
   time: string
   /** A test send from the rules page. */
@@ -468,7 +472,7 @@ Webhook 渠道 POST 一份 JSON：
   attachments?: { name, kind, mime, bytes }[] }  // metadata of every attachment (image and text), never the bytes
 ```
 
-`attachments` 取自 `OutgoingNotification.attachments`，所以 Webhook 不需要声明 `images: true`。
+`attachments` 取自 `OutgoingNotification.attachments`，所以 Webhook 不需要声明 `images` 或 `texts`。
 
 旧的 `payload.type` 不再发送。
 
@@ -531,7 +535,7 @@ Webhook 渠道 POST 一份 JSON：
 |---|---|
 | community | 用 `catalog(ctx, 'community', [{ key: 'sign.finished', title: '游戏社区签到汇总', level: 'success' }], { label: '游戏社区' })` 声明；签到汇总改为用返回的发射器 `emit`（不写 `source`），级别按结果计算（有失败为 `error`，需验证为 `warning`，否则为 `success`），`fields` 放各项计数；删除 `mas/community-signed` 和 `Notification` 的使用 |
 | notifications（Webhook） | 改为一个渠道 `notifications`：`capabilities: { format: 'text' }`，接收方为「Webhook 目标」（`source: 'notifications.targets'`，由插件注册选项源；指名的目标即使关闭了共享分发也照常发送）；`unavailable()` 只在一个目标都没有时报告，没有启用的目标时共享分发返回 `'skipped'`；载荷按 §2.10；删除目标上的 `failureOnly / community` 和旧版 URL 迁移；目标表的「测试」改为调用 `notifications.test('notifications', 目标 id)` |
-| notification-smtp | `channelFeature`；`capabilities: { format: 'text', images: true }`，图片作为邮件附件发送；接收方「收件邮箱」（带 `pattern`） |
+| notification-smtp | `channelFeature`；`capabilities: { format: 'text', images: true, texts: true }`，按「发送附件」开关把图片和文本作为邮件附件发送，按「显示日志预览」开关把文本折叠显示在邮件里；接收方「收件邮箱」（带 `pattern`） |
 | notification-serverchan | `capabilities: { format: 'markdown', maxTitle: 32, maxBody: 30000 }`；接收方「接收方 SendKey」，`secret: true`；正文使用 `markdown ?? text` |
 | notification-satori | `capabilities: { format: 'text', maxBody: 4000 }`；接收方「频道 ID」 |
 | notification-qqbot | 直接 `register`（保留自己的扫码页）；`capabilities: { format: 'text', maxTitle: 100, maxBody: 1399 }`，删除自己的截断（发送的是「标题、换行、正文」，合计不超过 QQ 的 1500 字）；接收方「群 OpenID」（单聊写成 `user:<OpenID>`）；扫码页的测试改为调用 `notifications.test(id)` |

@@ -1,3 +1,4 @@
+import { contractLimits } from '../adapter-contract.ts'
 import type { Account, Run, Script } from '../execution.ts'
 import type { RunNoticeEvent } from '../run-lifecycle.ts'
 import type { QueueFinished, QueueResult, QueueScriptFailure } from '../scheduler.ts'
@@ -7,8 +8,6 @@ import { noticeKind, type NoticeContext, type NoticeInput, type NoticeLevel } fr
 
 const runStatusLabels: Record<Run['status'], string> = { running: '运行中', success: '成功', error: '失败', cancelled: '已取消' }
 const outcomeLabels: Record<string, string> = { completed: '完成', incomplete: '未做完', failed: '失败' }
-const logLines = 50
-const logBytes = 64 * 1024
 
 /** The names and ids a run notice carries. */
 export function runContext(run: Pick<Run, 'id' | 'name' | 'scriptId' | 'accountId' | 'queueId' | 'workflow'>, script?: Pick<Script, 'name' | 'adapter'>,
@@ -26,11 +25,16 @@ export function runLevel(run: Pick<Run, 'status' | 'result'>): NoticeLevel {
   return 'success'
 }
 
-/** The tail of the run log, kept under the text attachment limit. */
+/** The last whole lines of the run log that fit in a text attachment. Channels decide how much of it they show. */
 function logTail(logs: readonly string[]) {
-  let text = logs.slice(-logLines).join('\n')
-  while (Buffer.byteLength(text) > logBytes) text = text.slice(Math.ceil(text.length / 10))
-  return text
+  let start = logs.length
+  let bytes = -1
+  while (start > 0) {
+    bytes += Buffer.byteLength(logs[start - 1]) + 1
+    if (bytes > contractLimits.textBytes) break
+    start--
+  }
+  return logs.slice(start).join('\n')
 }
 
 /** `host:run.finished`. A run whose adapter asked to `suppress` is still stored; the caller does not deliver it. */

@@ -96,7 +96,7 @@ scope.effect(() => registry.registerNode({
 
 ```ts
 notifications.register(ctx, {
-  id: 'notification-smtp', label: 'SMTP 邮件通知', capabilities: { format: 'text', images: true },
+  id: 'notification-smtp', label: 'SMTP 邮件通知', capabilities: { format: 'text', images: true, texts: true },
   recipient: { label: '收件邮箱', placeholder: '留空发给渠道配置的收件人', pattern: '[^\\s@,;]+@[^\\s@,;]+', patternHint: '形如 name@example.com' },
   async send(message, { signal, recipient }) { … },
 })
