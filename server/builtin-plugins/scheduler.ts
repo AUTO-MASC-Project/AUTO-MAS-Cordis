@@ -35,12 +35,14 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
       schedulerIdle: event => { void ctx.parallel('mas/scheduler-idle', event).catch(warn) },
       scriptFailed: event => { void ctx.parallel('mas/queue-script-failed', event).catch(warn) },
       startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', validateTarget(script) {
-        if (script.executionTarget !== 'desktop-session') return
-        const issue = desktopSessionIssue((ctx.get('mas.adapters') as AdapterCatalog).get(script.adapter), scripts.prepareRun(script).target?.kind)
+        // The selected game may move the run into the session, which only the prepared snapshot shows.
+        const snapshot = scripts.prepareRun(script)
+        if (snapshot.executionTarget !== 'desktop-session') return
+        const issue = desktopSessionIssue((ctx.get('mas.adapters') as AdapterCatalog).get(script.adapter), snapshot.target?.kind)
         if (issue) throw new Error(issue)
         const session = ctx.get('mas.desktop-session') as DesktopSession | undefined
         if (!session) throw new Error('请先启用 Windows 桌面分身插件')
-        session.ready(script)
+        session.ready(snapshot)
       }, deferStartup(queue, resume, fail) {
         return (ctx.get('mas.desktop-session') as DesktopSession | undefined)?.deferStartup(queue.id, resume, fail)
       } })

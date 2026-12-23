@@ -69,8 +69,11 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
         if (script.executionTarget === 'desktop-session') {
           const issue = desktopSessionIssue(spec, script.target?.kind)
           if (issue) throw new Error(issue)
-          desktop().ready(script)
-          return { script, target: { kind: 'other' }, close: async () => {} }
+          const session = desktop()
+          if (typeof session.host !== 'function') throw new Error('当前桌面分身插件版本过旧，请更新后重试')
+          session.ready(script)
+          await session.open(options.signal)
+          return environment.prepare(script, options, adapterTargets(spec), base => session.host(base))
         }
         const leases: (() => Promise<void>)[] = []
         const release = async () => {

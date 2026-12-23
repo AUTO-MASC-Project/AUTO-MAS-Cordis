@@ -22,6 +22,8 @@ export type GameProfile = Row & {
   /** The game process when it differs from `command` (launcher, Starward). An absolute path, or only a file name matched by image name. */
   windowExecutable?: string
   waitForWindow?: boolean
+  /** Runs using this game take place in the Windows desktop session (docs/contracts/targets.md §2.8). */
+  desktopSession?: boolean
   gameBiz?: string; installPath?: string
   /** Version last read from the device (Android); desktop versions are read from the files when listed. */
   version?: string; versionAt?: number

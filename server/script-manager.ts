@@ -759,6 +759,8 @@ export class ScriptManager {
       }
     }
     if (game) plan.game = structuredClone(game) as GameProfile
+    // The script has to share the game's desktop to see its window and send it input, so the whole run moves.
+    if (kind === 'pc' && plan.game?.desktopSession) snapshot.executionTarget = 'desktop-session'
     snapshot.target = plan
     return snapshot
   }

@@ -20,6 +20,7 @@ type TargetEntry = {
   launcher?: 'exe' | 'starward'
   service?: string
   windowExecutable?: string
+  desktopSession?: boolean
   address?: string
   driverLabel?: string
   managed?: boolean
@@ -62,7 +63,7 @@ function mode(entry: TargetEntry) {
     return '通用模拟器'
   }
   if (entry.platform === 'cloud') return '云游戏'
-  if (entry.platform === 'pc') return entry.launcher === 'starward' ? 'Starward' : '桌面'
+  if (entry.platform === 'pc') return `${entry.launcher === 'starward' ? 'Starward' : '桌面'}${entry.desktopSession ? ' · 桌面分身' : ''}`
   return '安卓'
 }
 

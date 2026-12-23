@@ -122,7 +122,9 @@ export const host: EnvironmentHost = {
       const result = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', [
         '$ErrorActionPreference = "Stop"',
         '$wanted = $env:MAS_TARGET_IMAGE_NAME',
-        '$rows = @(Get-Process | ForEach-Object { try { $image = $_.Path; if ($image) { $leaf = [IO.Path]::GetFileName($image); if ($leaf -ieq $wanted -or $leaf -match "~[0-9]+") { [pscustomobject]@{ pid = $_.Id; image = $image; windowHandle = [int64]$_.MainWindowHandle } } } } catch {} })',
+        // Programs in the Windows desktop session belong to runs there; their windows cannot be reached from here.
+        '$session = [Diagnostics.Process]::GetCurrentProcess().SessionId',
+        '$rows = @(Get-Process | Where-Object { $_.SessionId -eq $session } | ForEach-Object { try { $image = $_.Path; if ($image) { $leaf = [IO.Path]::GetFileName($image); if ($leaf -ieq $wanted -or $leaf -match "~[0-9]+") { [pscustomobject]@{ pid = $_.Id; image = $image; windowHandle = [int64]$_.MainWindowHandle } } } } catch {} })',
         'ConvertTo-Json -InputObject $rows -Compress',
       ].join('\n')], signal, { ...process.env, MAS_TARGET_IMAGE_NAME: basename(expected) })
       if (result.code !== 0) throw new Error('无法检查 Windows 游戏进程')

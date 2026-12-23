@@ -77,9 +77,11 @@ export class Environment {
   /**
    * Updates the script program (`script.installation`) when it asks for updates before runs, then starts or borrows
    * the planned emulator and game (`script.target`) and closes them by the plan's policy when the run ends.
+   * `place` puts the programs somewhere other than this desktop, such as the Windows desktop session.
    */
-  prepare(script: Script, options: TargetRunOptions, declaration?: AdapterTargets): Promise<PreparedTargets> {
-    return prepareEnvironment({ emulators: this.emulators, games: this.games, installations: this.installations, host: this.host, files: this.files },
+  prepare(script: Script, options: TargetRunOptions, declaration?: AdapterTargets,
+    place: (host: EnvironmentHost) => EnvironmentHost = host => host): Promise<PreparedTargets> {
+    return prepareEnvironment({ emulators: this.emulators, games: this.games, installations: this.installations, host: place(this.host), files: this.files },
       script, options, declaration)
   }
 

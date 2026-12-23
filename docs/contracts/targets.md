@@ -248,8 +248,12 @@ export class Games {
 
 ### 2.8 桌面分身
 
-- 宿主在调用 `DesktopSession.ready` 之前检查：专项声明了 `desktopSession: true`，目标为 `other`，没有窗口句柄要求。否则报"该专项不支持在桌面分身中运行"或"桌面分身中只能运行未关联模拟器和游戏的托管"。检查由 `desktopSessionIssue`（server/adapters.ts）完成，运行准备和队列预检都调用它，预检按 `prepareRun` 得到的目标种类判断。
-- 插件的 `ready()` 只检查会话本身（已连接、在 Windows 上），不再认识专项 id。
+- 一次运行整体在主桌面或整体在分身中。队列的执行位置选了桌面分身，或所选桌面游戏勾选了「在桌面分身中运行」（`GameProfile.desktopSession`）时，运行进入分身。后者由 `prepareRun` 把快照的 `executionTarget` 置为 `desktop-session`，因此判断执行位置要看 `prepareRun` 的结果。
+- 宿主在调用 `DesktopSession.ready` 之前检查：专项声明了 `desktopSession: true`，目标为 `pc` 或 `other`。`emulator` 与 `cloud` 不能进入分身。检查由 `desktopSessionIssue`（server/adapters.ts）完成，运行准备和队列预检都调用它，预检按 `prepareRun` 得到的目标种类判断。
+- 插件的 `ready()` 只检查会话本身（在 Windows 上，已连接或有保存的密码），不认识专项 id。运行准备随后调用 `open(signal)`，未连接时自动连接。
+- `host(base)` 返回在分身中启动、查找和打开程序的 `EnvironmentHost`，其余能力沿用 `base`。宿主把它交给 `Environment.prepare` 的 `place` 参数，借用、等待窗口、就绪后等待和关闭策略与主桌面相同。`options.target.process` 中的窗口句柄只在分身内有效，专项须把使用它的程序交给 `options.launchProcess`。
+- 宿主默认的 `desktop()` 只返回本会话的进程，主桌面与分身互不借用、互不关闭对方的游戏。互斥键不区分会话，同一游戏不会在两边同时运行。
+- 分身中的运行不触发 `mas/before-targets`，虚拟显示器等针对主桌面的准备不适用于分身。
 - 宿主删除 server/desktop-session.ts 中未使用的 `WindowsDesktopSession` 和 server/desktop-session-native.ts，只保留 `DesktopSession` 接口。
 
 ### 2.9 可声明的例外
@@ -292,17 +296,17 @@ export class Games {
 | 专项 | 声明 | 改动 |
 |---|---|---|
 | maa | emulator、other（note：由 MAA 按自身设备配置连接） | `--addr` 和原生模式的连接地址改读 `options.target.adb.serial` |
-| maafw、m9a、mss | emulator、pc、other；`window` 按控制器是否为 Win32 判断（mss 只支持 Win32 控制器，恒为 true）；maafw 加 `desktopSession: true` | 删除托管与账号的 `address`、`adbPath`、`windowHandle` 字段，改读 `options.target`（`adb`、`process.windowHandle`）；`fromLegacy` 不再映射设备字段 |
+| maafw、m9a、mss | emulator、pc、other；`window` 按控制器是否为 Win32 判断（mss 只支持 Win32 控制器，恒为 true）；`desktopSession: true` | 删除托管与账号的 `address`、`adbPath`、`windowHandle` 字段，改读 `options.target`（`adb`、`process.windowHandle`）；`fromLegacy` 不再映射设备字段 |
 | baah | emulator、other | 删除 `usesAccountAdbTarget`；设备地址读 `options.target` |
 | src | emulator、other | 删除 `usesAccountAdbTarget` 和保存在托管里的 `address`；`before-targets` 改读 `script.target`；运行时地址读 `options.target` |
-| maaend | emulator、pc（script）、other；`target.self-launch` | 只加声明。MaaEnd 没有接收设备和游戏路径的接口，说明与例外中写明所选模拟器 / 游戏配置须与 MaaEnd 实例指向同一设备 / 游戏 |
-| okww | pc（host）、other；`window: () => true`；`beforeLaunch` 追加 `-krqlv=hd`；`exitGraceSeconds: 90` | 删除 `gameEnabled` 等四个字段与 `startGame` / 收尾逻辑；`validateRun` 检查所选游戏是 `Client-Win64-Shipping.exe`；说明建议「就绪后等待」60 秒（原 `gameWait` 默认值） |
-| oknte | pc（host）、other；`window: () => true`；`beforeLaunch` 关掉常驻启动器、追加 `/autoplay`；`exitGraceSeconds` 在账号带 `-e`（exitOnFinish）时为 90，否则为 0 | 删除六个游戏字段和 `launchGame` / `settleGame`；用户建游戏配置：启动程序选启动器，游戏进程填 `HTGame.exe`，「就绪后等待」建议 60 秒；`other` 目标且带 `-e` 时插件自己等游戏退出 |
-| bettergi | pc（host）、other；`close: 'always'`；`beforeLaunch` 关掉路径不同的原神客户端 | 删除账号 `gamePath`、托管 `closeGame` 字段和 `ensureGame`；混服账号改为账号单独选游戏配置；`other` 目标结束后插件自己关闭原神客户端 |
-| zenless | pc（script）、other；`close` 随 `afterDone`；`target.self-launch` | 删除账号 `gamePath`，`game_path` 改写 `options.target.game.executable`；`validateRun` 检查所选游戏配置指向 `ZenlessZoneZero.exe`，原生配置模式拒绝选择游戏配置；兜底 taskkill 只在 `other` 目标时保留 |
-| hsr | pc（script）、cloud（script）、other；`perAccount: false`；`target.self-launch` | 只加声明 |
+| maaend | emulator、pc（script）、other；`target.self-launch`；`desktopSession: true` | 只加声明。MaaEnd 没有接收设备和游戏路径的接口，说明与例外中写明所选模拟器 / 游戏配置须与 MaaEnd 实例指向同一设备 / 游戏 |
+| okww | pc（host）、other；`window: () => true`；`beforeLaunch` 追加 `-krqlv=hd`；`exitGraceSeconds: 90`；`desktopSession: true` | 删除 `gameEnabled` 等四个字段与 `startGame` / 收尾逻辑；`validateRun` 检查所选游戏是 `Client-Win64-Shipping.exe`；说明建议「就绪后等待」60 秒（原 `gameWait` 默认值） |
+| oknte | pc（host）、other；`window: () => true`；`beforeLaunch` 关掉常驻启动器、追加 `/autoplay`；`exitGraceSeconds` 在账号带 `-e`（exitOnFinish）时为 90，否则为 0；`desktopSession: true` | 删除六个游戏字段和 `launchGame` / `settleGame`；用户建游戏配置：启动程序选启动器，游戏进程填 `HTGame.exe`，「就绪后等待」建议 60 秒；`other` 目标且带 `-e` 时插件自己等游戏退出 |
+| bettergi | pc（host）、other；`close: 'always'`；`beforeLaunch` 关掉路径不同的原神客户端；`desktopSession: true` | 删除账号 `gamePath`、托管 `closeGame` 字段和 `ensureGame`；混服账号改为账号单独选游戏配置；`other` 目标结束后插件自己关闭原神客户端 |
+| zenless | pc（script）、other；`close` 随 `afterDone`；`target.self-launch`；`desktopSession: true` | 删除账号 `gamePath`，`game_path` 改写 `options.target.game.executable`；`validateRun` 检查所选游戏配置指向 `ZenlessZoneZero.exe`，原生配置模式拒绝选择游戏配置；兜底 taskkill 只在 `other` 目标时保留 |
+| hsr | pc（script）、cloud（script）、other；`perAccount: false`；`target.self-launch`；`desktopSession: true` | 加声明；三月七在分身中经 `options.launchProcess` 执行，且要求 MASC 以管理员身份运行（非管理员时三月七经自己的计划任务启动工作进程，会落在主桌面） |
 | whimbox | pc（script）、other；`perAccount: false`；`target.self-launch` | 只加声明 |
-| desktop-session | — | `ready()` 删除专项 id 与目标检查 |
+| desktop-session | — | `ready()` 删除专项 id 与目标检查；提供 `open()` 与 `host()` |
 | virtual-display | — | 改读 `script.target?.kind === 'pc'` |
 | node-module | 不声明（等于只支持 other，不显示目标选择） | 无 |
 | emulator-mumu / ldplayer / modavd、maafw-projects | — | 无（驱动接口不变） |

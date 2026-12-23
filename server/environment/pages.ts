@@ -158,7 +158,7 @@ function gameProfile(input: Input, current: TargetProfile | undefined, games: Ga
   const base: GameProfile = { id: config.id, name: config.name, enabled: config.enabled, timeoutSeconds: config.timeoutSeconds, platform: 'android',
     settleSeconds: settle || undefined, packageName: undefined, activity: undefined, address: undefined, adbPath: undefined,
     launcher: undefined, command: undefined, args: undefined, cwd: undefined, windowExecutable: undefined, waitForWindow: undefined,
-    gameBiz: undefined, installPath: undefined, service: undefined }
+    desktopSession: undefined, gameBiz: undefined, installPath: undefined, service: undefined }
   if (input.platform === 'android') {
     const android = profile({ name: input.name, timeoutSeconds: input.timeoutSeconds, address: input.address, adbPath: input.adbPath }, current)
     const packageName = androidPackage(input.packageName)
@@ -173,14 +173,15 @@ function gameProfile(input: Input, current: TargetProfile | undefined, games: Ga
   if (input.platform !== 'pc') throw new Error('请选择游戏平台')
   const windowExecutable = gameExecutableName(input.windowExecutable)
   const waitForWindow = input.waitForWindow === true || undefined
+  const desktopSession = process.platform === 'win32' && input.desktopSession === true || undefined
   if (input.launcher === 'starward') {
     if (process.platform !== 'win32') throw new Error('Starward 游戏启动仅适用于 Windows')
-    return { ...base, platform: 'pc', launcher: 'starward', ...starwardSettings(input.gameBiz, input.installPath), windowExecutable, waitForWindow }
+    return { ...base, platform: 'pc', launcher: 'starward', ...starwardSettings(input.gameBiz, input.installPath), windowExecutable, waitForWindow, desktopSession }
   }
   if (input.launcher !== undefined && input.launcher !== 'exe') throw new Error('请选择桌面游戏的启动方式')
   const program = profile({ name: input.name, timeoutSeconds: input.timeoutSeconds, command: input.command, args: input.args, cwd: input.cwd }, current)
   if (!program.command) throw new Error('请选择桌面游戏的启动程序')
-  return { ...base, platform: 'pc', launcher: 'exe', command: program.command, args: program.args, cwd: program.cwd, windowExecutable, waitForWindow }
+  return { ...base, platform: 'pc', launcher: 'exe', command: program.command, args: program.args, cwd: program.cwd, windowExecutable, waitForWindow, desktopSession }
 }
 
 export function gameSection(games: GameRegistry): Section {
@@ -208,6 +209,8 @@ export function gameSection(games: GameRegistry): Section {
     makeField('windowExecutable', '游戏进程（可选）', { ...pcOnly, maxLength: 1000,
       hint: '游戏本体与启动程序不同时填写（经启动器拉起、Starward）。填绝对路径，或只填文件名（如 HTGame.exe）按进程名匹配。' }),
     makeField('waitForWindow', '等待主窗口', { ...pcOnly, kind: 'boolean', hint: '游戏出现主窗口后才交给脚本，仅适用于 Windows。' }),
+    ...process.platform === 'win32' ? [makeField('desktopSession', '在桌面分身中运行', { ...pcOnly, kind: 'boolean',
+      hint: '游戏和使用它的脚本都在桌面分身中运行，不占用主桌面的鼠标、键盘和焦点。需先在「桌面分身」插件中完成开通，且专项支持桌面分身。' })] : [],
     makeField('service', '云游戏服务', { ...cloudOnly, kind: 'select', required: true, options: games.cloudOptions() }),
     makeField('settleSeconds', '就绪后等待（秒）', { kind: 'number', min: 0, max: 300, step: 1, default: 0, hint: '宿主启动游戏后再等待的时间。' }),
     timeoutField],
@@ -220,6 +223,7 @@ export function gameSection(games: GameRegistry): Section {
           : game.platform === 'pc' ? game.command : game.address || game.packageName
       return { platform: game.platform, launcher: game.platform === 'pc' ? game.launcher ?? 'exe' : undefined, service: game.service,
         address: game.address, packageName: game.packageName, command: game.command, windowExecutable: game.windowExecutable, gameBiz: game.gameBiz, target,
+        desktopSession: game.platform === 'pc' && game.desktopSession === true || undefined,
         version: await games.version(game).catch(() => undefined), versionAt: game.platform === 'android' ? game.versionAt : undefined }
     },
   }

@@ -78,7 +78,7 @@ export function targetSupport(targets: AdapterTargets, kind: TargetKind) {
 /** Why a run cannot go to the Windows desktop session; checked before the session itself (docs/contracts/targets.md §2.8). */
 export function desktopSessionIssue(spec: Pick<AdapterSpec, 'targets'> | undefined, kind: TargetKind | undefined) {
   if (spec?.targets?.desktopSession !== true) return '该专项不支持在桌面分身中运行'
-  if ((kind ?? 'other') !== 'other') return '桌面分身中只能运行未关联模拟器和游戏的托管'
+  if (kind === 'emulator' || kind === 'cloud') return '桌面分身中不能使用模拟器和云游戏，请改选桌面游戏或不关联启动目标'
   return undefined
 }
 
