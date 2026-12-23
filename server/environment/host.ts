@@ -86,7 +86,8 @@ export const host: EnvironmentHost = {
   },
   async start(executable, args, cwd, signal) {
     signal.throwIfAborted()
-    const child = spawn(executable, args, { cwd, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: 'ignore' })
+    // Games and emulators are foreground programs; windowsHide would also hide their main window.
+    const child = spawn(executable, args, { cwd, shell: false, windowsHide: false, detached: process.platform !== 'win32', stdio: 'ignore' })
     const finished = new Promise<void>(resolve => child.once('close', () => resolve()))
     const acquired = await new Promise<boolean>(resolve => {
       child.once('spawn', () => resolve(true))
