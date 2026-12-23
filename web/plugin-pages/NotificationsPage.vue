@@ -3,8 +3,17 @@
  * Notification inbox (docs/contracts/notifications.md §2.9): a day-grouped list filling the content area, with the
  * filters in a right sidebar that starts collapsed.
  */
-import { CircleCheck, CircleClose, Expand, Fold, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
-import { ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon, ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowDown, Check, CircleCheck, CircleClose, Delete, Expand, Filter, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
+import {
+  ElBadge, ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDescriptions, ElDescriptionsItem, ElDropdown, ElDropdownItem, ElDropdownMenu, ElEmpty, ElIcon,
+  ElMessage, ElMessageBox, ElSkeleton,
+} from 'element-plus'
+import 'element-plus/es/components/badge/style/css'
+import 'element-plus/es/components/descriptions/style/css'
+import 'element-plus/es/components/descriptions-item/style/css'
+import 'element-plus/es/components/empty/style/css'
+import 'element-plus/es/components/skeleton/style/css'
+import 'element-plus/es/components/skeleton-item/style/css'
 import 'element-plus/es/components/checkbox/style/css'
 import 'element-plus/es/components/checkbox-group/style/css'
 import 'element-plus/es/components/date-picker/style/css'
@@ -184,6 +193,15 @@ function dayLabel(time: string) {
   if (day(date) === day(yesterday)) return tr('昨天')
   return day(date)
 }
+// Notification text carries machine timestamps; show them in the reader's own time zone.
+const pad = (value: number) => String(value).padStart(2, '0')
+function localTimes(text: string) {
+  return text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/gu, value => {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? value
+      : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  })
+}
 const clock = (time: string) => new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const stamp = (time: string) => new Date(time).toLocaleString()
 
@@ -198,6 +216,11 @@ const groups = computed(() => {
   return result
 })
 
+/** The one delivery state worth a colored tag; everything else stays quiet text. */
+function deliveryTone(item: Summary) {
+  return item.failed || item.deliveries.failed ? 'danger' : item.deliveries.pending ? 'warning' : undefined
+}
+
 function deliverySummary(counts: Counts) {
   const parts = (['sent', 'submitted', 'pending', 'failed', 'skipped'] as const).filter(status => counts[status])
     .map(status => `${tr(statusLabels[status])} ${counts[status]}`)
@@ -205,6 +228,7 @@ function deliverySummary(counts: Counts) {
 }
 
 const contextTags = (context: Context) => [context.scriptName, context.accountName, context.queueName && `${tr('队列')}：${context.queueName}`].filter(Boolean) as string[]
+const meta = (item: Summary) => [sourceLabel(item.source), kindTitle(item.kind), ...contextTags(item.context)]
 const scriptAccounts = computed(() => filter.scriptId ? options.value.accounts.filter(account => account.scriptId === filter.scriptId) : options.value.accounts)
 const activeFilters = computed(() => [filter.levels.length, filter.source, filter.kind, filter.scriptId, filter.accountId, filter.range?.length, filter.failed, filter.text.trim()]
   .filter(Boolean).length)
@@ -232,195 +256,226 @@ void loadFilters()
 </script>
 
 <template>
-  <section class="inbox" :class="{ 'with-sidebar': sidebar }" :aria-busy="loading">
-    <header class="inbox-toolbar">
-      <el-switch v-model="filter.unread" :active-text="tr('只看未读')" />
-      <span v-if="activeFilters" class="inbox-muted">{{ trf('已启用 {count} 个筛选条件', { count: String(activeFilters) }) }}</span>
-      <div class="inbox-actions">
-        <el-button :loading="busy === 'read-all'" @click="markAllRead">{{ tr('全部标为已读') }}</el-button>
-        <el-dropdown trigger="click" @command="clear">
-          <el-button :loading="busy === 'clear'">{{ tr('清空') }}</el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="read">{{ tr('已读的') }}</el-dropdown-item>
-              <el-dropdown-item command="all">{{ tr('全部') }}</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button :icon="sidebar ? Expand : Fold" :aria-pressed="sidebar" @click="sidebar = !sidebar">{{ tr(sidebar ? '收起侧栏' : '筛选') }}</el-button>
-      </div>
-    </header>
-    <el-alert v-if="loadError" class="inbox-alert" :title="loadError" type="error" :closable="false" show-icon />
+  <div class="inbox-page">
+    <section class="inbox" :class="{ 'with-sidebar': sidebar }" :aria-busy="loading" data-mas-surface="panel">
+      <header class="inbox-toolbar">
+        <el-switch v-model="filter.unread" :active-text="tr('只看未读')" />
+        <el-tag v-if="activeFilters" size="small" round effect="plain" closable @close="resetFilters">
+          {{ trf('已启用 {count} 个筛选条件', { count: String(activeFilters) }) }}
+        </el-tag>
+        <div class="inbox-actions">
+          <el-button text :icon="Check" :loading="busy === 'read-all'" @click="markAllRead">{{ tr('全部标为已读') }}</el-button>
+          <el-dropdown trigger="click" @command="clear">
+            <el-button text :icon="Delete" :loading="busy === 'clear'">{{ tr('清空') }}<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="read">{{ tr('已读的') }}</el-dropdown-item>
+                <el-dropdown-item command="all">{{ tr('全部') }}</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-badge :value="activeFilters" :hidden="!activeFilters || sidebar" type="primary">
+            <el-button :type="sidebar ? 'primary' : undefined" :icon="sidebar ? Expand : Filter" :aria-pressed="sidebar" @click="sidebar = !sidebar">
+              {{ tr(sidebar ? '收起侧栏' : '筛选') }}
+            </el-button>
+          </el-badge>
+        </div>
+      </header>
+      <el-alert v-if="loadError" class="inbox-alert" :title="loadError" type="error" :closable="false" show-icon />
 
-    <div class="inbox-body">
-      <div class="inbox-canvas">
-        <p v-if="!loading && !items.length && !loadError" class="inbox-empty">{{ tr(activeFilters || filter.unread ? '没有符合条件的通知。' : '还没有通知。') }}</p>
-        <section v-for="group in groups" :key="group.label" class="inbox-day">
-          <h2>{{ group.label }}</h2>
-          <article v-for="item in group.items" :key="item.id" class="inbox-item" :class="[`level-${item.level}`, { unread: !item.read, open: expanded === item.id }]">
-            <button type="button" class="inbox-row" :aria-expanded="expanded === item.id" @click="toggle(item)">
-              <el-icon class="inbox-level" :class="`tone-${levels[item.level].tone}`" :title="tr(levels[item.level].label)"><component :is="levels[item.level].icon" /></el-icon>
-              <span class="inbox-main">
-                <span class="inbox-title">{{ item.title }}</span>
-                <span class="inbox-excerpt">{{ item.excerpt }}</span>
-                <span class="inbox-tags">
-                  <el-tag size="small" effect="plain">{{ sourceLabel(item.source) }}</el-tag>
-                  <el-tag size="small" effect="plain" type="info">{{ kindTitle(item.kind) }}</el-tag>
-                  <el-tag v-for="tag in contextTags(item.context)" :key="tag" size="small" effect="plain" type="info">{{ tag }}</el-tag>
+      <div class="inbox-body">
+        <div class="inbox-canvas">
+          <el-skeleton v-if="loading && !items.length" class="inbox-loading" :rows="6" animated />
+          <el-empty v-else-if="!items.length && !loadError" :image-size="88"
+            :description="tr(activeFilters || filter.unread ? '没有符合条件的通知。' : '还没有通知。')" />
+          <section v-for="group in groups" :key="group.label" class="inbox-day">
+            <h2><span>{{ group.label }}</span><small>{{ group.items.length }}</small></h2>
+            <article v-for="item in group.items" :key="item.id" class="inbox-item" :class="[`level-${item.level}`, { unread: !item.read, open: expanded === item.id }]">
+              <button type="button" class="inbox-row" :aria-expanded="expanded === item.id" @click="toggle(item)">
+                <el-icon class="inbox-level" :class="`tone-${levels[item.level].tone}`" :title="tr(levels[item.level].label)"><component :is="levels[item.level].icon" /></el-icon>
+                <span class="inbox-main">
+                  <span class="inbox-heading">
+                    <i v-if="!item.read" class="inbox-dot" :title="tr('未读')" />
+                    <span class="inbox-title">{{ item.title }}</span>
+                  </span>
+                  <span v-if="item.excerpt" class="inbox-excerpt">{{ localTimes(item.excerpt) }}</span>
+                  <span class="inbox-tags">
+                    <span v-for="(label, index) in meta(item)" :key="`${index}:${label}`">{{ label }}</span>
+                  </span>
                 </span>
-              </span>
-              <span class="inbox-side">
-                <time :datetime="item.time" :title="stamp(item.time)">{{ clock(item.time) }}</time>
-                <small :class="{ 'inbox-failed': item.failed }">{{ deliverySummary(item.deliveries) }}</small>
-              </span>
-            </button>
-            <div v-if="expanded === item.id" class="inbox-detail">
-              <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
-              <template v-if="details.get(item.id)">
-                <pre class="inbox-text">{{ details.get(item.id)!.body }}</pre>
-                <dl v-if="details.get(item.id)!.fields" class="inbox-fields">
-                  <template v-for="(value, key) in details.get(item.id)!.fields" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></template>
-                </dl>
-                <div v-for="section in details.get(item.id)!.sections ?? []" :key="section.title" class="inbox-section">
-                  <strong>{{ section.title }}</strong>
-                  <table><tbody><tr v-for="row in section.rows" :key="row.label"><th scope="row">{{ row.label }}</th><td>{{ row.value }}</td></tr></tbody></table>
-                </div>
-                <div v-if="details.get(item.id)!.attachments.length" class="inbox-attachments">
-                  <strong>{{ tr('附件') }}</strong>
-                  <div v-for="file in details.get(item.id)!.attachments" :key="file.id" class="inbox-attachment">
-                    <a v-if="file.kind === 'image'" :href="file.href" :download="file.name" class="inbox-thumb"><img :src="file.href" :alt="file.name" loading="lazy" /></a>
-                    <details v-else>
-                      <summary>{{ file.name }} <small>{{ formatBytes(file.bytes) }}</small></summary>
-                      <pre class="inbox-text inbox-preview">{{ file.text }}</pre>
-                    </details>
-                    <a :href="file.href" :download="file.name">{{ tr('下载') }} {{ file.name }}</a>
+                <span class="inbox-side">
+                  <time :datetime="item.time" :title="stamp(item.time)">{{ clock(item.time) }}</time>
+                  <el-tag v-if="deliveryTone(item)" size="small" round :type="deliveryTone(item)">{{ deliverySummary(item.deliveries) }}</el-tag>
+                  <small v-else>{{ deliverySummary(item.deliveries) }}</small>
+                </span>
+              </button>
+              <div v-if="expanded === item.id" class="inbox-detail">
+                <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
+                <el-skeleton v-if="!details.get(item.id) && !detailError" :rows="3" animated />
+                <template v-if="details.get(item.id)">
+                  <pre class="inbox-text">{{ localTimes(details.get(item.id)!.body) }}</pre>
+                  <el-descriptions v-if="details.get(item.id)!.fields" class="inbox-fields" :column="2" size="small" border>
+                    <el-descriptions-item v-for="(value, key) in details.get(item.id)!.fields" :key="key" :label="String(key)">{{ value }}</el-descriptions-item>
+                  </el-descriptions>
+                  <el-descriptions v-for="section in details.get(item.id)!.sections ?? []" :key="section.title" class="inbox-section"
+                    :title="section.title" :column="1" size="small" border>
+                    <el-descriptions-item v-for="row in section.rows" :key="row.label" :label="row.label">{{ row.value }}</el-descriptions-item>
+                  </el-descriptions>
+                  <div v-if="details.get(item.id)!.attachments.length" class="inbox-attachments">
+                    <strong>{{ tr('附件') }}</strong>
+                    <div v-for="file in details.get(item.id)!.attachments" :key="file.id" class="inbox-attachment">
+                      <a v-if="file.kind === 'image'" :href="file.href" :download="file.name" class="inbox-thumb"><img :src="file.href" :alt="file.name" loading="lazy" /></a>
+                      <details v-else>
+                        <summary>{{ file.name }} <small>{{ formatBytes(file.bytes) }}</small></summary>
+                        <pre class="inbox-text inbox-preview">{{ file.text }}</pre>
+                      </details>
+                      <a :href="file.href" :download="file.name">{{ tr('下载') }} {{ file.name }}</a>
+                    </div>
                   </div>
-                </div>
-                <div class="inbox-deliveries">
-                  <strong>{{ tr('投递结果') }}</strong>
-                  <p v-if="!details.get(item.id)!.deliveries.length" class="inbox-muted">{{ tr('按推送规则没有推送到任何渠道，只保存在通知中心。') }}</p>
-                  <ul v-else>
-                    <li v-for="delivery in details.get(item.id)!.deliveries" :key="delivery.index">
-                      <el-tag size="small" :type="delivery.status === 'failed' ? 'danger' : delivery.status === 'pending' ? 'warning' : delivery.status === 'skipped' ? 'info' : 'success'">
-                        {{ tr(statusLabels[delivery.status]) }}
-                      </el-tag>
-                      <span>{{ delivery.label }}</span>
-                      <small class="inbox-muted">{{ tr(routeLabels[delivery.route]) }} · {{ trf('第 {count} 次', { count: String(delivery.attempts) }) }} · {{ stamp(delivery.at) }}</small>
-                      <span v-if="delivery.error" class="inbox-error">{{ delivery.error }}</span>
-                      <el-button v-if="delivery.status === 'failed'" size="small" link type="primary" :loading="busy === `retry:${item.id}:${delivery.index}`"
-                        @click="retry(item.id, delivery.index)">{{ tr('重试') }}</el-button>
-                    </li>
-                  </ul>
-                </div>
-                <div class="inbox-detail-actions">
-                  <a v-if="item.context.runId" :href="`/history/run/${encodeURIComponent(item.context.runId)}`">{{ tr('查看运行详情') }}</a>
-                  <el-button v-if="details.get(item.id)!.deliveries.filter(delivery => delivery.status === 'failed').length > 1" size="small"
-                    :loading="busy === `retry:${item.id}:all`" @click="retry(item.id)">{{ tr('重试全部失败项') }}</el-button>
-                  <el-button size="small" :loading="busy === `remove:${item.id}`" @click="remove(item)">{{ tr('删除') }}</el-button>
-                  <small class="inbox-muted">{{ item.kind }}{{ item.instance ? ` · ${item.instance}` : '' }} · {{ stamp(item.time) }}</small>
-                </div>
-              </template>
-            </div>
-          </article>
-        </section>
-        <div v-if="hasMore" class="inbox-more"><el-button :loading="loading" @click="loadMore">{{ tr('加载更多') }}</el-button></div>
-      </div>
+                  <div class="inbox-deliveries">
+                    <strong>{{ tr('投递结果') }}</strong>
+                    <p v-if="!details.get(item.id)!.deliveries.length" class="inbox-muted">{{ tr('按推送规则没有推送到任何渠道，只保存在通知中心。') }}</p>
+                    <ul v-else>
+                      <li v-for="delivery in details.get(item.id)!.deliveries" :key="delivery.index">
+                        <el-tag size="small" round :type="delivery.status === 'failed' ? 'danger' : delivery.status === 'pending' ? 'warning' : delivery.status === 'skipped' ? 'info' : 'success'">
+                          {{ tr(statusLabels[delivery.status]) }}
+                        </el-tag>
+                        <span class="inbox-channel">{{ delivery.label }}</span>
+                        <small class="inbox-muted">{{ tr(routeLabels[delivery.route]) }} · {{ trf('第 {count} 次', { count: String(delivery.attempts) }) }} · {{ stamp(delivery.at) }}</small>
+                        <span v-if="delivery.error" class="inbox-error">{{ delivery.error }}</span>
+                        <el-button v-if="delivery.status === 'failed'" size="small" link type="primary" :loading="busy === `retry:${item.id}:${delivery.index}`"
+                          @click="retry(item.id, delivery.index)">{{ tr('重试') }}</el-button>
+                      </li>
+                    </ul>
+                  </div>
+                  <footer class="inbox-detail-actions">
+                    <el-button v-if="item.context.runId" tag="a" size="small" :href="`/history/run/${encodeURIComponent(item.context.runId)}`">{{ tr('查看运行详情') }}</el-button>
+                    <el-button v-if="details.get(item.id)!.deliveries.filter(delivery => delivery.status === 'failed').length > 1" size="small"
+                      :loading="busy === `retry:${item.id}:all`" @click="retry(item.id)">{{ tr('重试全部失败项') }}</el-button>
+                    <el-button size="small" type="danger" plain :icon="Delete" :loading="busy === `remove:${item.id}`" @click="remove(item)">{{ tr('删除') }}</el-button>
+                    <small class="inbox-muted">{{ item.kind }}{{ item.instance ? ` · ${item.instance}` : '' }} · {{ stamp(item.time) }}</small>
+                  </footer>
+                </template>
+              </div>
+            </article>
+          </section>
+          <div v-if="hasMore" class="inbox-more"><el-button :loading="loading" @click="loadMore">{{ tr('加载更多') }}</el-button></div>
+        </div>
 
-      <aside v-if="sidebar" class="inbox-sidebar" :aria-label="tr('筛选')">
-        <label class="inbox-field"><span>{{ tr('搜索') }}</span><el-input v-model="filter.text" clearable :placeholder="tr('标题或正文')" /></label>
-        <div class="inbox-field"><span>{{ tr('级别') }}</span>
-          <el-checkbox-group v-model="filter.levels">
-            <el-checkbox v-for="(info, level) in levels" :key="level" :value="level">{{ tr(info.label) }}</el-checkbox>
-          </el-checkbox-group>
-        </div>
-        <label class="inbox-field"><span>{{ tr('来源') }}</span>
-          <el-select v-model="filter.source" clearable value-on-clear="" :placeholder="tr('全部')">
-            <el-option v-for="source in options.sources" :key="source.id" :value="source.id" :label="source.label" />
-          </el-select>
-        </label>
-        <label class="inbox-field"><span>{{ tr('种类') }}</span>
-          <el-select v-model="filter.kind" clearable filterable value-on-clear="" :placeholder="tr('全部')">
-            <el-option v-for="kind in options.kinds" :key="kind.kind" :value="kind.kind" :label="kind.title">
-              <span>{{ kind.title }}</span> <small class="inbox-muted">{{ kind.kind }}</small>
-            </el-option>
-          </el-select>
-        </label>
-        <label class="inbox-field"><span>{{ tr('托管') }}</span>
-          <el-select v-model="filter.scriptId" clearable filterable value-on-clear="" :placeholder="tr('全部')">
-            <el-option v-for="script in options.scripts" :key="script.id" :value="script.id" :label="script.name" />
-          </el-select>
-        </label>
-        <label class="inbox-field"><span>{{ tr('账号') }}</span>
-          <el-select v-model="filter.accountId" clearable filterable value-on-clear="" :placeholder="tr('全部')">
-            <el-option v-for="account in scriptAccounts" :key="account.id" :value="account.id" :label="account.name" />
-          </el-select>
-        </label>
-        <div class="inbox-field"><span>{{ tr('时间范围') }}</span>
-          <el-date-picker v-model="filter.range" type="datetimerange" value-format="YYYY-MM-DDTHH:mm:ssZ" :start-placeholder="tr('开始')" :end-placeholder="tr('结束')" />
-        </div>
-        <el-checkbox v-model="filter.failed">{{ tr('仅投递失败') }}</el-checkbox>
-        <el-button :disabled="!activeFilters" @click="resetFilters">{{ tr('清除筛选') }}</el-button>
-        <p class="inbox-hint">{{ tr('通知中心保存全部通知，包括推送规则关闭的种类。通知不会自动清理，可随时清空。') }}</p>
-      </aside>
-    </div>
-  </section>
+        <aside v-if="sidebar" class="inbox-sidebar" :aria-label="tr('筛选')">
+          <label class="inbox-field"><span>{{ tr('搜索') }}</span><el-input v-model="filter.text" clearable :placeholder="tr('标题或正文')" /></label>
+          <div class="inbox-field"><span>{{ tr('级别') }}</span>
+            <el-checkbox-group v-model="filter.levels">
+              <el-checkbox v-for="(info, level) in levels" :key="level" :value="level">{{ tr(info.label) }}</el-checkbox>
+            </el-checkbox-group>
+          </div>
+          <label class="inbox-field"><span>{{ tr('来源') }}</span>
+            <el-select v-model="filter.source" clearable value-on-clear="" :placeholder="tr('全部')">
+              <el-option v-for="source in options.sources" :key="source.id" :value="source.id" :label="source.label" />
+            </el-select>
+          </label>
+          <label class="inbox-field"><span>{{ tr('种类') }}</span>
+            <el-select v-model="filter.kind" clearable filterable value-on-clear="" :placeholder="tr('全部')">
+              <el-option v-for="kind in options.kinds" :key="kind.kind" :value="kind.kind" :label="kind.title">
+                <span>{{ kind.title }}</span> <small class="inbox-muted">{{ kind.kind }}</small>
+              </el-option>
+            </el-select>
+          </label>
+          <label class="inbox-field"><span>{{ tr('托管') }}</span>
+            <el-select v-model="filter.scriptId" clearable filterable value-on-clear="" :placeholder="tr('全部')">
+              <el-option v-for="script in options.scripts" :key="script.id" :value="script.id" :label="script.name" />
+            </el-select>
+          </label>
+          <label class="inbox-field"><span>{{ tr('账号') }}</span>
+            <el-select v-model="filter.accountId" clearable filterable value-on-clear="" :placeholder="tr('全部')">
+              <el-option v-for="account in scriptAccounts" :key="account.id" :value="account.id" :label="account.name" />
+            </el-select>
+          </label>
+          <div class="inbox-field"><span>{{ tr('时间范围') }}</span>
+            <el-date-picker v-model="filter.range" type="datetimerange" value-format="YYYY-MM-DDTHH:mm:ssZ" :start-placeholder="tr('开始')" :end-placeholder="tr('结束')" />
+          </div>
+          <el-checkbox v-model="filter.failed">{{ tr('仅投递失败') }}</el-checkbox>
+          <el-button :disabled="!activeFilters" @click="resetFilters">{{ tr('清除筛选') }}</el-button>
+          <p class="inbox-hint">{{ tr('通知中心保存全部通知，包括推送规则关闭的种类。通知不会自动清理，可随时清空。') }}</p>
+        </aside>
+      </div>
+    </section>
+  </div>
 </template>
 
 <style scoped>
-.inbox { display: grid; grid-template-rows: auto auto 1fr; height: 100%; min-height: 0; box-sizing: border-box; }
-.inbox-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
-.inbox-actions { display: flex; gap: 8px; margin-left: auto; }
+/* One panel holds the whole inbox, so it reads the same over a plain background and over a theme wallpaper. */
+.inbox-page { height: 100%; min-height: 0; box-sizing: border-box; padding: 14px 18px 18px; }
+.inbox { display: grid; grid-template-rows: auto auto 1fr; height: 100%; min-height: 0; box-sizing: border-box; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--mas-surface); }
+.inbox-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 9px 14px 9px 18px; border-bottom: 1px solid var(--line); }
+.inbox-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .inbox-actions .el-button { margin: 0; }
-.inbox-alert { margin: 8px 18px 0; width: auto; }
+.inbox-actions .el-badge { margin-left: 6px; }
+.inbox-alert { margin: 10px 18px 0; width: auto; }
 .inbox-body { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .with-sidebar .inbox-body { grid-template-columns: minmax(0, 1fr) 320px; }
-.inbox-canvas { min-width: 0; min-height: 0; overflow: auto; padding: 4px 18px 24px; }
-.inbox-empty { color: var(--muted); padding: 32px 0; text-align: center; }
-.inbox-day h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 10px 0 6px; font-size: 13px; color: var(--muted); background: var(--mas-surface); }
-.inbox-item { border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; margin-bottom: 8px; background: var(--mas-surface); }
-.inbox-item.level-info { border-left-color: var(--el-color-info); }
-.inbox-item.level-success { border-left-color: var(--el-color-success); }
-.inbox-item.level-warning { border-left-color: var(--el-color-warning); }
-.inbox-item.level-error { border-left-color: var(--el-color-danger); }
-.inbox-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; width: 100%; padding: 10px 12px; border: 0; background: transparent;
-  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.inbox-canvas { min-width: 0; min-height: 0; overflow: auto; padding-bottom: 12px; }
+.inbox-loading { padding: 18px; box-sizing: border-box; }
+
+.inbox-day h2 { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 18px;
+  border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--mas-subtle) 92%, transparent); backdrop-filter: blur(8px);
+  color: var(--mas-secondary-text); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+.inbox-day h2 small { padding: 0 7px; border-radius: 9px; background: var(--mas-neutral-bg); color: var(--muted); font-weight: 500; letter-spacing: 0; }
+
+.inbox-item { border-bottom: 1px solid var(--line); }
+.inbox-item.open { background: color-mix(in srgb, var(--mas-subtle) 70%, transparent); }
+.inbox-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; width: 100%; padding: 11px 18px; border: 0;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .inbox-row:hover { background: var(--mas-hover); }
-.inbox-level { font-size: 18px; margin-top: 2px; }
+.inbox-row:focus-visible { outline: 2px solid var(--mas-focus); outline-offset: -2px; }
+.inbox-level { width: 30px; height: 30px; border-radius: 50%; font-size: 17px; background: color-mix(in srgb, currentColor 13%, transparent); }
 .tone-info { color: var(--el-color-info); }
 .tone-success { color: var(--el-color-success); }
 .tone-warning { color: var(--el-color-warning); }
 .tone-danger { color: var(--el-color-danger); }
-.inbox-main { display: grid; gap: 4px; min-width: 0; }
-.inbox-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.unread .inbox-title { font-weight: 700; }
-.inbox-excerpt { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.inbox-side { display: grid; justify-items: end; align-content: start; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.inbox-failed, .inbox-error { color: var(--el-color-danger); }
-.inbox-detail { display: grid; gap: 12px; padding: 4px 16px 14px 40px; border-top: 1px solid var(--line); }
-.inbox-text { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-.inbox-preview { max-height: 320px; overflow: auto; font-family: var(--el-font-family-mono, monospace); font-size: 12px; background: var(--mas-subtle); padding: 8px; }
-.inbox-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
-.inbox-fields dt { color: var(--muted); }
-.inbox-fields dd { margin: 0; overflow-wrap: anywhere; }
-.inbox-section table { border-collapse: collapse; margin-top: 4px; font-size: 13px; }
-.inbox-section th, .inbox-section td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
-.inbox-section th { font-weight: 500; color: var(--muted); }
-.inbox-attachments, .inbox-deliveries { display: grid; gap: 6px; }
+.inbox-main { display: grid; gap: 3px; min-width: 0; }
+.inbox-heading { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.inbox-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--mas-primary); }
+.inbox-title { overflow: hidden; color: var(--mas-secondary-text); font-size: 14px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.unread .inbox-title { color: var(--mas-text); font-weight: 650; }
+.inbox-excerpt { overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-tags { display: flex; flex-wrap: wrap; color: var(--muted); font-size: 12px; line-height: 1.5; opacity: .85; }
+.inbox-tags span:not(:last-child)::after { content: '·'; margin: 0 6px; opacity: .7; }
+.inbox-side { display: grid; justify-items: end; align-content: start; gap: 5px; padding-top: 2px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.inbox-side time { font-variant-numeric: tabular-nums; }
+.inbox-error { color: var(--el-color-danger); }
+
+.inbox-detail { display: grid; gap: 14px; padding: 2px 18px 16px 60px; }
+.inbox-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.7; }
+.inbox-preview { max-height: 320px; overflow: auto; margin-top: 6px; padding: 9px 11px; border-radius: 7px; background: var(--mas-subtle);
+  font-family: var(--el-font-family-mono, monospace); font-size: 12px; }
+.inbox-fields, .inbox-section { max-width: 760px; }
+.inbox-section :deep(.el-descriptions__header) { margin-bottom: 6px; }
+.inbox-section :deep(.el-descriptions__title) { font-size: 13px; }
+.inbox-attachments, .inbox-deliveries { display: grid; gap: 7px; font-size: 13px; }
 .inbox-attachment { display: grid; gap: 4px; justify-items: start; }
-.inbox-thumb img { max-width: 240px; max-height: 180px; border: 1px solid var(--line); border-radius: 4px; }
-.inbox-deliveries ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.inbox-attachment a { color: var(--mas-primary); }
+.inbox-thumb img { max-width: 240px; max-height: 180px; border: 1px solid var(--line); border-radius: 7px; }
+.inbox-deliveries ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; }
 .inbox-deliveries li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.inbox-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.inbox-channel { font-weight: 550; }
+.inbox-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .inbox-detail-actions .el-button { margin: 0; }
-.inbox-more { display: flex; justify-content: center; padding: 12px; }
+.inbox-detail-actions small { margin-left: auto; }
+.inbox-more { display: flex; justify-content: center; padding: 14px; }
 .inbox-muted { color: var(--muted); font-size: 12px; }
-.inbox-sidebar { min-height: 0; overflow: auto; border-left: 1px solid var(--line); padding: 12px 14px 18px; display: grid; align-content: start; gap: 12px; }
-.inbox-field { display: grid; gap: 4px; }
-.inbox-field > span { color: var(--muted); font-size: 12px; }
+
+.inbox-sidebar { min-height: 0; overflow: auto; border-left: 1px solid var(--line); padding: 14px 16px 18px; display: grid; align-content: start; gap: 13px; }
+.inbox-field { display: grid; gap: 5px; }
+.inbox-field .el-checkbox-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.inbox-field > span { color: var(--mas-secondary-text); font-size: 12px; font-weight: 600; }
+.inbox-field :deep(.el-date-editor) { width: 100%; box-sizing: border-box; }
 .inbox-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 @media (max-width: 900px) {
+  .inbox-page { padding: 10px; }
   .with-sidebar .inbox-body { grid-template-columns: minmax(0, 1fr); }
   .inbox-sidebar { border-left: 0; border-top: 1px solid var(--line); }
+  .inbox-detail { padding-left: 18px; }
 }
 </style>
