@@ -3,10 +3,13 @@
  * Notification rules (docs/contracts/notifications.md §2.6, §2.9): a matrix of notice kinds × channels filling the content
  * area, with the explanation and pruning in a right sidebar that starts collapsed.
  */
-import { Expand, Fold } from '@element-plus/icons-vue'
-import { ElCheckbox, ElDialog, ElMessage, ElMessageBox } from 'element-plus'
+import { Check, Expand, InfoFilled, Promotion, RefreshLeft } from '@element-plus/icons-vue'
+import { ElCheckbox, ElDialog, ElEmpty, ElMessage, ElMessageBox, ElSkeleton } from 'element-plus'
 import 'element-plus/es/components/checkbox/style/css'
 import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/empty/style/css'
+import 'element-plus/es/components/skeleton/style/css'
+import 'element-plus/es/components/skeleton-item/style/css'
 import 'element-plus/es/components/message-box/style/css'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { act, errorMessage, query, type Page } from '../api'
@@ -39,6 +42,7 @@ const levelOptions: { value: Level; label: string }[] = [
   { value: 'info', label: '信息及以上' }, { value: 'success', label: '成功及以上' }, { value: 'warning', label: '警告及以上' }, { value: 'error', label: '仅错误' },
 ]
 const levelLabels: Record<Level, string> = { info: '信息', success: '成功', warning: '警告', error: '错误' }
+const levelTones = { info: 'info', success: 'success', warning: 'warning', error: 'danger' } as const
 
 function canonical(value: unknown): string {
   return JSON.stringify(value, (_, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
@@ -171,154 +175,176 @@ void load(true)
 </script>
 
 <template>
-  <section class="rules" :class="{ 'with-sidebar': sidebar }" :aria-busy="!draft && !loadError">
-    <header class="rules-toolbar">
-      <span v-if="dirty" class="rules-dirty" role="status">{{ tr('有未保存的修改') }}</span>
-      <div class="rules-actions">
-        <el-button type="primary" :loading="saving" :disabled="!dirty" @click="save">{{ tr('保存') }}</el-button>
-        <el-button :disabled="!dirty || saving" @click="discard">{{ tr('放弃修改') }}</el-button>
-        <el-button :icon="sidebar ? Expand : Fold" :aria-pressed="sidebar" @click="sidebar = !sidebar">{{ tr(sidebar ? '收起侧栏' : '说明') }}</el-button>
-      </div>
-    </header>
-    <el-alert v-if="loadError" class="rules-alert" :title="loadError" type="error" :closable="false" show-icon />
+  <div class="rules-page">
+    <section class="rules" :class="{ 'with-sidebar': sidebar }" :aria-busy="!draft && !loadError">
+      <header class="rules-toolbar">
+        <el-tag v-if="dirty" class="rules-dirty" type="warning" round role="status">{{ tr('有未保存的修改') }}</el-tag>
+        <div class="rules-actions">
+          <el-button type="primary" :icon="Check" :loading="saving" :disabled="!dirty" @click="save">{{ tr('保存') }}</el-button>
+          <el-button :icon="RefreshLeft" :disabled="!dirty || saving" @click="discard">{{ tr('放弃修改') }}</el-button>
+          <el-button text :icon="sidebar ? Expand : InfoFilled" :aria-pressed="sidebar" @click="sidebar = !sidebar">{{ tr(sidebar ? '收起侧栏' : '说明') }}</el-button>
+        </div>
+      </header>
+      <el-alert v-if="loadError" class="rules-alert" :title="loadError" type="error" :closable="false" show-icon />
+      <el-skeleton v-if="!draft && !loadError" class="rules-loading" :rows="8" animated />
 
-    <div v-if="state && draft" class="rules-body">
-      <div class="rules-canvas">
-        <p v-if="!state.channels.length" class="rules-empty">{{ tr('还没有启用通知渠道。在插件中心启用通知插件后，可以在这里设置推送规则。') }}</p>
-        <table class="rules-grid" :style="{ '--channel-count': state.channels.length }">
-          <thead>
-            <tr>
-              <th class="rules-corner" scope="col">{{ tr('通知种类') }}</th>
-              <th v-for="channel in state.channels" :key="channel.id" scope="col" class="rules-channel">
-                <div class="rules-channel-head">
-                  <strong :title="channel.label">{{ channel.label }}</strong>
-                  <el-tag v-if="channel.unavailable" size="small" type="danger" :title="channel.unavailable">{{ tr('不可用') }}</el-tag>
-                  <el-tag v-else size="small" type="success">{{ tr('可用') }}</el-tag>
-                </div>
-              </th>
-            </tr>
-            <tr v-if="state.channels.length" class="rules-options">
-              <th scope="row">{{ tr('渠道设置') }}</th>
-              <td v-for="channel in state.channels" :key="channel.id">
-                <div class="rules-controls" role="group" :aria-label="channel.label">
-                  <el-switch :model-value="route(channel.id).enabled" :active-text="tr('启用')" size="small"
-                    @update:model-value="value => editRoute(channel.id, next => { next.enabled = value === true })" />
-                  <el-select :model-value="route(channel.id).minLevel" size="small" :aria-label="tr('最低级别')"
-                    @update:model-value="(value: Level) => editRoute(channel.id, next => { next.minLevel = value })">
-                    <el-option v-for="option in levelOptions" :key="option.value" :value="option.value" :label="tr(option.label)" />
-                  </el-select>
-                  <el-checkbox :model-value="route(channel.id).queueDigest" size="small"
-                    @update:model-value="value => editRoute(channel.id, next => { next.queueDigest = value === true })">{{ tr('队列内只发汇总') }}</el-checkbox>
-                  <el-button size="small" @click="openTest(channel)">{{ tr('测试') }}</el-button>
-                  <small v-if="channel.unavailable" class="rules-error">{{ channel.unavailable }}</small>
-                  <small v-if="channel.last" class="rules-muted" :title="channel.last.error">{{ channel.last.status }} · {{ stamp(channel.last.time) }}</small>
-                </div>
-              </td>
-            </tr>
-          </thead>
-          <tbody>
-            <template v-for="group in groups" :key="group.label">
-              <tr class="rules-group-row"><th :colspan="state.channels.length + 1" scope="rowgroup"><span>{{ group.label }}</span></th></tr>
-              <tr v-for="kind in group.kinds" :key="kind.kind">
-                <th scope="row" class="rules-kind">
-                  <div class="rules-kind-head">
-                    <el-switch :model-value="kindOn(kind)" size="small" :aria-label="trf('推送「{title}」', { title: kind.title })"
-                      @update:model-value="value => setKind(kind, value === true)" />
-                    <span>{{ kind.title }}</span>
-                    <el-tag size="small" effect="plain" type="info">{{ tr(levelLabels[kind.level]) }}</el-tag>
+      <div v-if="state && draft" class="rules-body">
+        <div class="rules-canvas">
+          <el-empty v-if="!state.channels.length" :image-size="72" :description="tr('还没有启用通知渠道。在插件中心启用通知插件后，可以在这里设置推送规则。')" />
+          <table class="rules-grid" :style="{ '--channel-count': state.channels.length }">
+            <thead>
+              <tr>
+                <th class="rules-corner" scope="col">{{ tr('通知种类') }}</th>
+                <th v-for="channel in state.channels" :key="channel.id" scope="col" class="rules-channel">
+                  <div class="rules-channel-head">
+                    <strong :title="channel.label">{{ channel.label }}</strong>
+                    <el-tag v-if="channel.unavailable" size="small" round type="danger" :title="channel.unavailable">{{ tr('不可用') }}</el-tag>
+                    <el-tag v-else size="small" round type="success">{{ tr('可用') }}</el-tag>
                   </div>
-                  <small class="rules-muted">{{ kind.kind }}{{ kind.description ? ` · ${kind.description}` : '' }}</small>
                 </th>
-                <td v-for="channel in state.channels" :key="channel.id" :class="{ off: !kindOn(kind) || !route(channel.id).enabled }">
-                  <el-select :model-value="cellValue(channel.id, kind.kind)" size="small" :disabled="!kindOn(kind)"
-                    :aria-label="`${kind.title} · ${channel.label}`" @update:model-value="(value: 'level' | 'always' | 'never') => setCell(channel.id, kind.kind, value)">
-                    <el-option value="level" :label="tr('按级别')" />
-                    <el-option value="always" :label="tr('总是')" />
-                    <el-option value="never" :label="tr('从不')" />
-                  </el-select>
-                </td>
+                <td class="rules-filler" aria-hidden="true" />
               </tr>
-            </template>
-          </tbody>
-        </table>
+              <tr v-if="state.channels.length" class="rules-options">
+                <th scope="row">{{ tr('渠道设置') }}</th>
+                <td v-for="channel in state.channels" :key="channel.id">
+                  <div class="rules-controls" role="group" :aria-label="channel.label">
+                    <div class="rules-line">
+                      <el-switch :model-value="route(channel.id).enabled" :active-text="tr('启用')"
+                        @update:model-value="value => editRoute(channel.id, next => { next.enabled = value === true })" />
+                      <el-button size="small" :icon="Promotion" @click="openTest(channel)">{{ tr('测试') }}</el-button>
+                    </div>
+                    <div class="rules-line">
+                      <span class="rules-muted">{{ tr('最低级别') }}</span>
+                      <el-select :model-value="route(channel.id).minLevel" size="small" :aria-label="tr('最低级别')"
+                        @update:model-value="(value: Level) => editRoute(channel.id, next => { next.minLevel = value })">
+                        <el-option v-for="option in levelOptions" :key="option.value" :value="option.value" :label="tr(option.label)" />
+                      </el-select>
+                    </div>
+                    <el-checkbox :model-value="route(channel.id).queueDigest" size="small"
+                      @update:model-value="value => editRoute(channel.id, next => { next.queueDigest = value === true })">{{ tr('队列内只发汇总') }}</el-checkbox>
+                    <small v-if="channel.unavailable" class="rules-error">{{ channel.unavailable }}</small>
+                    <small v-if="channel.last" class="rules-muted" :title="channel.last.error">{{ channel.last.status }} · {{ stamp(channel.last.time) }}</small>
+                  </div>
+                </td>
+                <td class="rules-filler" aria-hidden="true" />
+              </tr>
+            </thead>
+            <tbody>
+              <template v-for="group in groups" :key="group.label">
+                <tr class="rules-group-row"><th :colspan="state.channels.length + 2" scope="rowgroup"><span>{{ group.label }}</span></th></tr>
+                <tr v-for="kind in group.kinds" :key="kind.kind" class="rules-row">
+                  <th scope="row" class="rules-kind">
+                    <div class="rules-kind-head">
+                      <el-switch :model-value="kindOn(kind)" size="small" :aria-label="trf('推送「{title}」', { title: kind.title })"
+                        @update:model-value="value => setKind(kind, value === true)" />
+                      <span class="rules-kind-title">{{ kind.title }}</span>
+                      <el-tag size="small" round :type="levelTones[kind.level]">{{ tr(levelLabels[kind.level]) }}</el-tag>
+                    </div>
+                    <small class="rules-muted rules-kind-note" :title="kind.kind">{{ kind.description || kind.kind }}</small>
+                  </th>
+                  <td v-for="channel in state.channels" :key="channel.id" :class="{ off: !kindOn(kind) || !route(channel.id).enabled }">
+                    <el-select :model-value="cellValue(channel.id, kind.kind)" size="small" :disabled="!kindOn(kind)" :class="`rules-cell-${cellValue(channel.id, kind.kind)}`"
+                      :aria-label="`${kind.title} · ${channel.label}`" @update:model-value="(value: 'level' | 'always' | 'never') => setCell(channel.id, kind.kind, value)">
+                      <el-option value="level" :label="tr('按级别')" />
+                      <el-option value="always" :label="tr('总是')" />
+                      <el-option value="never" :label="tr('从不')" />
+                    </el-select>
+                  </td>
+                  <td class="rules-filler" aria-hidden="true" />
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <aside v-if="sidebar" class="rules-sidebar" :aria-label="tr('说明')">
+          <h2>{{ tr('说明') }}</h2>
+          <p>{{ tr('每条通知都会先存进通知中心，再按这里的规则推送到渠道。') }}</p>
+          <p>{{ tr('左侧开关决定一种通知是否推送到共享渠道；关闭后仍保存在通知中心。托管可以在编辑页按种类单独开启或关闭。') }}</p>
+          <p>{{ tr('每个渠道只推送不低于「最低级别」的通知。单元格设为「总是」时忽略级别，设为「从不」时不推送。') }}</p>
+          <p>{{ tr('「队列内只发汇总」开启后，队列中每个账号的运行结束通知不再推送到这个渠道，只发队列结束汇总。') }}</p>
+          <p>{{ tr('账号的单独通知不受这里的渠道开关和级别影响，在账号编辑页设置。') }}</p>
+          <h2>{{ tr('清理失效项') }}</h2>
+          <p>{{ tr('插件停用后，它的种类和渠道的设置会保留，以便重新启用时沿用。') }}</p>
+          <ul v-if="staleCount" class="rules-stale">
+            <li v-for="kind in state.stale.kinds" :key="kind">{{ tr('种类') }} {{ kind }}</li>
+            <li v-for="channel in state.stale.channels" :key="channel">{{ tr('渠道') }} {{ channel }}</li>
+          </ul>
+          <p v-else class="rules-muted">{{ tr('没有失效项。') }}</p>
+          <el-button :disabled="!staleCount" @click="prune">{{ tr('清理失效项') }}</el-button>
+        </aside>
       </div>
 
-      <aside v-if="sidebar" class="rules-sidebar" :aria-label="tr('说明')">
-        <h2>{{ tr('说明') }}</h2>
-        <p>{{ tr('每条通知都会先存进通知中心，再按这里的规则推送到渠道。') }}</p>
-        <p>{{ tr('左侧开关决定一种通知是否推送到共享渠道；关闭后仍保存在通知中心。托管可以在编辑页按种类单独开启或关闭。') }}</p>
-        <p>{{ tr('每个渠道只推送不低于「最低级别」的通知。单元格设为「总是」时忽略级别，设为「从不」时不推送。') }}</p>
-        <p>{{ tr('「队列内只发汇总」开启后，队列中每个账号的运行结束通知不再推送到这个渠道，只发队列结束汇总。') }}</p>
-        <p>{{ tr('账号的单独通知不受这里的渠道开关和级别影响，在账号编辑页设置。') }}</p>
-        <h2>{{ tr('清理失效项') }}</h2>
-        <p>{{ tr('插件停用后，它的种类和渠道的设置会保留，以便重新启用时沿用。') }}</p>
-        <ul v-if="staleCount" class="rules-stale">
-          <li v-for="kind in state.stale.kinds" :key="kind">{{ tr('种类') }} {{ kind }}</li>
-          <li v-for="channel in state.stale.channels" :key="channel">{{ tr('渠道') }} {{ channel }}</li>
-        </ul>
-        <p v-else class="rules-muted">{{ tr('没有失效项。') }}</p>
-        <el-button :disabled="!staleCount" @click="prune">{{ tr('清理失效项') }}</el-button>
-      </aside>
-    </div>
-
-    <el-dialog :model-value="!!testing" :title="trf('测试 {name}', { name: testing?.label ?? '' })" width="min(480px, 94vw)"
-      @update:model-value="value => { if (!value) testing = undefined }">
-      <div v-if="testing" class="rules-test">
-        <label v-if="testing.recipient" class="rules-field">
-          <span>{{ testing.recipient.label }}{{ tr('（可选，不保存）') }}</span>
-          <el-input v-model="testRecipient" :type="testing.recipient.secret ? 'password' : 'text'" show-password
-            :placeholder="testing.recipient.placeholder ?? tr('留空时发给渠道自己配置的接收方')" />
-        </label>
-        <p v-else class="rules-muted">{{ tr('发送一条测试通知到这个渠道配置的接收方。') }}</p>
-        <p v-if="testResult" role="status">{{ testResult }}</p>
-      </div>
-      <template #footer>
-        <el-button @click="testing = undefined">{{ tr('关闭') }}</el-button>
-        <el-button type="primary" :loading="testBusy" @click="sendTest">{{ tr('发送测试通知') }}</el-button>
-      </template>
-    </el-dialog>
-  </section>
+      <el-dialog :model-value="!!testing" :title="trf('测试 {name}', { name: testing?.label ?? '' })" width="min(480px, 94vw)"
+        @update:model-value="value => { if (!value) testing = undefined }">
+        <div v-if="testing" class="rules-test">
+          <label v-if="testing.recipient" class="rules-field">
+            <span>{{ testing.recipient.label }}{{ tr('（可选，不保存）') }}</span>
+            <el-input v-model="testRecipient" :type="testing.recipient.secret ? 'password' : 'text'" show-password
+              :placeholder="testing.recipient.placeholder ?? tr('留空时发给渠道自己配置的接收方')" />
+          </label>
+          <p v-else class="rules-muted">{{ tr('发送一条测试通知到这个渠道配置的接收方。') }}</p>
+          <p v-if="testResult" role="status">{{ testResult }}</p>
+        </div>
+        <template #footer>
+          <el-button @click="testing = undefined">{{ tr('关闭') }}</el-button>
+          <el-button type="primary" :loading="testBusy" @click="sendTest">{{ tr('发送测试通知') }}</el-button>
+        </template>
+      </el-dialog>
+    </section>
+  </div>
 </template>
 
 <style scoped>
-.rules { display: grid; grid-template-rows: auto auto 1fr; height: 100%; min-height: 0; box-sizing: border-box; }
-.rules-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
-.rules-dirty { color: var(--el-color-warning); font-size: 12px; }
-.rules-actions { display: flex; gap: 8px; margin-left: auto; }
+/* The matrix sits on one opaque panel, so no theme wallpaper shows between the toolbar and the table. */
+.rules-page { height: 100%; min-height: 0; box-sizing: border-box; padding: 14px 18px 18px; }
+.rules { display: grid; grid-template-rows: auto auto 1fr; height: 100%; min-height: 0; box-sizing: border-box; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--mas-surface); }
+.rules-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 9px 14px 9px 18px; border-bottom: 1px solid var(--line); }
+.rules-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .rules-actions .el-button { margin: 0; }
 .rules-alert { margin: 8px 18px 0; width: auto; }
+.rules-loading { grid-row: 3; padding: 18px; box-sizing: border-box; }
 .rules-body { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .with-sidebar .rules-body { grid-template-columns: minmax(0, 1fr) 320px; }
-.rules-canvas { --header-height: 40px; min-width: 0; min-height: 0; overflow: auto; container-type: inline-size; scroll-padding-top: var(--header-height); }
-.rules-empty { color: var(--muted); padding: 18px; }
+.rules-canvas { --header-height: 44px; min-width: 0; min-height: 0; overflow: auto; container-type: inline-size; scroll-padding-top: var(--header-height); }
 .rules-grid {
-  --kind-width: clamp(220px, 32cqi, 420px);
-  --channel-width: 248px;
+  --kind-width: clamp(240px, 34cqi, 440px);
+  --channel-width: 260px;
   table-layout: fixed;
   width: 100%;
   min-width: calc(var(--kind-width) + var(--channel-count) * var(--channel-width));
   border-collapse: separate;
   border-spacing: 0;
-  background: var(--mas-background);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.rules-grid th, .rules-grid td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 12px; vertical-align: middle; }
+.rules-grid th, .rules-grid td { border-bottom: 1px solid var(--line); padding: 10px 14px; vertical-align: middle; }
 .rules-grid th { background: var(--mas-surface); font-weight: 500; text-align: left; }
-.rules-grid th[scope="col"] { position: sticky; top: 0; z-index: 2; height: var(--header-height); font-weight: 600; }
-.rules-grid th[scope="row"] { position: sticky; left: 0; z-index: 1; }
-.rules-grid th.rules-corner { left: 0; z-index: 3; }
-.rules-corner:not(:only-child) { width: var(--kind-width); }
-.rules-channel-head, .rules-kind-head { display: flex; align-items: center; gap: 8px; }
+.rules-grid th[scope="col"], .rules-grid thead tr:first-child .rules-filler { position: sticky; top: 0; z-index: 2; height: var(--header-height); background: var(--mas-surface); }
+.rules-grid th[scope="col"] { padding-block: 6px; font-weight: 600; }
+.rules-grid th[scope="row"] { position: sticky; left: 0; z-index: 1; border-right: 1px solid var(--line); }
+.rules-grid th.rules-corner { left: 0; z-index: 3; width: var(--kind-width); padding-left: 18px; border-right: 1px solid var(--line); }
+.rules-grid th.rules-channel { width: var(--channel-width); }
+.rules-grid th.rules-kind, .rules-options > th { padding-left: 18px; }
+.rules-channel-head, .rules-kind-head, .rules-line { display: flex; align-items: center; gap: 8px; }
 .rules-channel-head strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rules-grid .rules-options td { vertical-align: top; }
-.rules-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
-.rules-controls .el-select { width: 140px; }
-.rules-kind-head { flex-wrap: wrap; gap: 4px 8px; }
-.rules-grid .rules-group-row th { background: var(--mas-subtle); color: var(--muted); font-size: 12px; }
-.rules-group-row span { position: sticky; left: 12px; display: inline-block; }
-.rules-grid tbody td .el-select { width: 110px; }
-.rules-grid td.off { background: var(--mas-subtle); }
+.rules-grid .rules-options > th, .rules-grid .rules-options > td { border-bottom-width: 2px; vertical-align: top; }
+.rules-controls { display: grid; justify-items: start; gap: 8px; }
+.rules-line { justify-self: stretch; justify-content: space-between; }
+.rules-line .el-select { width: 140px; }
+.rules-controls .el-checkbox { height: auto; }
+.rules-grid .rules-group-row th { padding: 6px 18px; background: var(--mas-subtle); color: var(--mas-secondary-text); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+.rules-group-row span { position: sticky; left: 18px; display: inline-block; }
+.rules-row:hover > th, .rules-row:hover > td { background: var(--mas-hover); }
+.rules-kind-head { flex-wrap: wrap; gap: 4px 9px; }
+.rules-kind-title { font-weight: 550; }
+.rules-kind-note { display: block; margin: 2px 0 0 39px; line-height: 1.5; }
+.rules-grid tbody td .el-select { width: 120px; }
+/* A cell that overrides the level rule stands out from the ones that follow it. */
+.rules-cell-always :deep(.el-select__selected-item) { color: var(--el-color-success); font-weight: 600; }
+.rules-cell-never :deep(.el-select__selected-item) { color: var(--el-color-danger); font-weight: 600; }
+.rules-grid td.off { opacity: .55; }
 .rules-muted { color: var(--muted); font-size: 12px; font-weight: 400; }
 .rules-error { color: var(--el-color-danger); font-size: 12px; }
 .rules-sidebar { min-height: 0; overflow: auto; border-left: 1px solid var(--line); padding: 8px 16px 18px; font-size: 13px; line-height: 1.7; }
@@ -329,10 +355,12 @@ void load(true)
 .rules-field { display: grid; gap: 4px; }
 .rules-field > span { color: var(--muted); font-size: 12px; }
 @container (max-width: 520px) {
-  .rules-grid { --kind-width: 42cqi; --channel-width: max(184px, 58cqi); }
+  .rules-grid { --kind-width: 46cqi; --channel-width: max(200px, 54cqi); }
   .rules-grid th, .rules-grid td { padding-inline: 8px; }
+  .rules-kind-note { margin-left: 0; }
 }
 @media (max-width: 900px) {
+  .rules-page { padding: 10px; }
   .with-sidebar .rules-body { grid-template-columns: minmax(0, 1fr); }
   .rules-sidebar { border-left: 0; border-top: 1px solid var(--line); }
 }
