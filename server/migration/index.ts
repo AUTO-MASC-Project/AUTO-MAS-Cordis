@@ -4,7 +4,7 @@ import { parse } from 'yaml'
 import type { QueueTriggers } from '../queue-config.ts'
 import { previewHistory } from './history.ts'
 import { readSource, record, scrub, text, type LegacyRecord } from './source.ts'
-import { deviceReference, emulatorProfile, executable, gameProfile, hostPath, pathMetadata, type LegacyEntry } from './targets.ts'
+import { deviceReference, emulatorInstances, emulatorProfile, executable, gameProfile, hostPath, pathMetadata, type LegacyEntry } from './targets.ts'
 
 export interface MigrationPreview {
   scripts: LegacyRecord[]
@@ -63,7 +63,7 @@ function nested(data: LegacyRecord, name: string, warnings: string[]): LegacyEnt
   }
 }
 
-function script({ id, type, data }: LegacyEntry, emulators: Map<unknown, LegacyRecord>, game?: LegacyRecord): LegacyRecord {
+function script({ id, type, data }: LegacyEntry, emulators: ReturnType<typeof emulatorInstances>, game?: LegacyRecord): LegacyRecord {
   const info = record(data.Info)
   const config = record(data.Script)
   const gameConfig = record(data.Game)
@@ -73,7 +73,7 @@ function script({ id, type, data }: LegacyEntry, emulators: Map<unknown, LegacyR
   const maaProject = ['MaaFWConfig', 'M9AConfig', 'MSSConfig'].includes(type) ? hostPath(info.Path) : ''
   const maaAdapter = type === 'M9AConfig' ? 'm9a' : type === 'MSSConfig' ? 'mss' : 'maafw'
   const device = deviceReference(data)
-  const emulator = device && emulators.get(device.emulatorId)
+  const emulator = emulators.resolve(device)
   const paths = {
     ...pathMetadata({ scriptDirectory: cwd, scriptExecutable: scriptPath }),
     ...record(record(emulator?.legacy).paths), ...record(record(game?.legacy).paths),
@@ -94,7 +94,6 @@ function script({ id, type, data }: LegacyEntry, emulators: Map<unknown, LegacyR
     ...(maaProject ? { projectPath: maaProject } : {}),
     enabled: false,
     ...(emulator ? { emulatorId: emulator.id } : {}),
-    ...(emulator && emulator.kind !== 'adb' && device?.index !== undefined && /^\d{1,10}$/u.test(device.index) ? { emulatorInstance: device.index } : {}),
     ...(game ? { gameId: game.id } : {}),
     ...(game?.platform === 'pc' && gameConfig.IfForceClose === true ? { targetClose: 'always' } : {}),
     legacy: { type, paths, ...(device ? { device } : {}),
@@ -232,14 +231,14 @@ export async function previewMigration(path: string, options: { includeHistory?:
     configuration(root, 'plans.yaml', 'PlanConfig.json', warnings),
     configuration(root, 'emulators.yaml', 'EmulatorConfig.json', warnings),
   ])
-  const emulators = legacyEmulators.map(emulatorProfile)
-  const emulatorById = new Map(emulators.map(row => [row.id, row]))
+  const instances = emulatorInstances(legacyEmulators.map(emulatorProfile))
   const games: LegacyRecord[] = []
   const scripts = legacyScripts.map(entry => {
     const game = gameProfile(entry, text(record(entry.data.Info).Name, entry.id))
     if (game) games.push(game)
-    return script(entry, emulatorById, game)
+    return script(entry, instances, game)
   })
+  const emulators = instances.profiles()
   const queues = legacyQueues.map(entry => queue(entry, warnings))
   const plans = legacyPlans.map(plan)
   const importedAccounts = accounts(legacyScripts, legacyPlans, warnings)

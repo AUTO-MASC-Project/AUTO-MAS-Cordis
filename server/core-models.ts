@@ -8,12 +8,12 @@ import type { Installation } from './environment/installations.ts'
 import type { Workflow, WorkflowRun, WorkflowStep } from './workflow-model.ts'
 
 /** Hosted scripts keep the target they were bound to. */
-export type ManagedScript = Script & { emulatorId?: string; emulatorInstance?: unknown; gameId?: string; installationId?: string; adapterConfig?: Record<string, unknown> }
+export type ManagedScript = Script & { emulatorId?: string; gameId?: string; installationId?: string; adapterConfig?: Record<string, unknown> }
 
 declare module './database.ts' {
   interface MasTables {
     scripts: ManagedScript
-    accounts: Account & { emulatorId?: string; emulatorInstance?: unknown; gameId?: string }
+    accounts: Account & { emulatorId?: string; gameId?: string }
     queues: Queue
     plans: Plan
     runs: Run
@@ -35,14 +35,14 @@ declare module './database.ts' {
 export const coreModels: Record<string, ModelDefinition> = {
   scripts: { label: '托管', references: [
     { path: 'planId', target: 'plans' },
-    { path: 'emulatorId', target: 'emulators', onDelete: 'detach', clear: ['emulatorInstance'] },
+    { path: 'emulatorId', target: 'emulators', onDelete: 'detach' },
     { path: 'gameId', target: 'games', onDelete: 'detach' },
     { path: 'installationId', target: 'installations', onDelete: 'detach' },
   ] },
   accounts: { label: '账号', references: [
     { path: 'scriptId', target: 'scripts', onDelete: 'cascade' },
     { path: 'planId', target: 'plans' },
-    { path: 'emulatorId', target: 'emulators', onDelete: 'detach', clear: ['emulatorInstance'] },
+    { path: 'emulatorId', target: 'emulators', onDelete: 'detach' },
     { path: 'gameId', target: 'games', onDelete: 'detach' },
   ] },
   queues: { label: '队列', references: [

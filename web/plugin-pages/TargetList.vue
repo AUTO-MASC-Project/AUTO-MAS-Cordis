@@ -73,7 +73,7 @@ function desktopIcon(entry: TargetEntry) {
 
 function primaryFact(entry: TargetEntry) {
   if (entry.managed) {
-    return { label: entry.instanceIndex === undefined ? '管理程序' : `管理程序 · 默认实例 ${entry.instanceIndex}`, value: entry.command }
+    return { label: entry.instanceIndex === undefined ? '管理程序' : `管理程序 · 实例 ${entry.instanceIndex}`, value: entry.command }
   }
   if (emulator.value) return { label: 'ADB 地址', value: entry.address || entry.target }
   if (entry.platform === 'cloud') return { label: '云游戏服务', value: entry.target }

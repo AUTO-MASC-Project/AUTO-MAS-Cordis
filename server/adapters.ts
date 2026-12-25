@@ -155,7 +155,7 @@ export type AdapterSpec = {
 
 /** Script field keys copied to the top level of a run, and keys the host keeps for itself: never plannable. */
 const unplannableKeys = new Set(['command', 'args', 'cwd', 'env', 'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig',
-  'emulatorId', 'emulatorInstance', 'gameId', 'installationId', 'installation', 'projectPath', 'installRoot', 'device', 'planId', 'queueId', 'runOverrides', 'day', 'plan', 'target'])
+  'emulatorId', 'gameId', 'installationId', 'installation', 'projectPath', 'installRoot', 'device', 'planId', 'queueId', 'runOverrides', 'day', 'plan', 'target'])
 
 /** Keys that decide which program runs on the host: only administrators may change them. */
 const hostKeys = new Set(['command', 'args', 'cwd', 'env'])

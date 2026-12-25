@@ -29,8 +29,8 @@ export type Script = Row & {
   cwd?: string
   projectPath?: string
   env?: Record<string, string>
+  /** Emulator profile; a managed profile names the one instance it starts. */
   emulatorId?: string
-  emulatorInstance?: string
   gameId?: string
   /** Close policy for the game after the run. Unset follows the adapter's declaration. */
   targetClose?: TargetClose
@@ -117,7 +117,7 @@ export class ResourceBusyError extends Error {
 export type Adapter = (script: Script, options: RunOptions) => Promise<void>
 
 export type Account = Row & { name: string; loginAccount?: string; scriptId: string; enabled: boolean; args?: string[]; planId?: string;
-  emulatorId?: string; emulatorInstance?: string; gameId?: string
+  emulatorId?: string; gameId?: string
   /** Position in lists, set by moving rows up or down. Unset sorts last. */
   order?: number
   /** Free-form remark shown beside the account. */
@@ -146,7 +146,7 @@ export function forAccount(games: GameLookup, script: Script, account: Account):
     ...accountTarget(script, account, id => games.get(id)?.platform) }
 }
 
-type TargetSelection = { emulatorId?: string; emulatorInstance?: string; gameId?: string }
+type TargetSelection = { emulatorId?: string; gameId?: string }
 
 /**
  * The selection an account runs with: its own emulator or game replaces the script's. A game of another kind
@@ -155,11 +155,10 @@ type TargetSelection = { emulatorId?: string; emulatorInstance?: string; gameId?
 export function accountTarget(script: TargetSelection, account: TargetSelection, platformOf: (gameId: string) => string | undefined): TargetSelection {
   const desktop = (id: string | undefined) => !!id && ['pc', 'cloud'].includes(platformOf(id) ?? '')
   const emulatorId = account.emulatorId || (desktop(account.gameId) ? undefined : script.emulatorId)
-  const emulatorInstance = account.emulatorId ? account.emulatorInstance : emulatorId ? script.emulatorInstance : undefined
   const gameId = account.gameId || (account.emulatorId && desktop(script.gameId) ? undefined : script.gameId)
-  const result: TargetSelection = { emulatorId, emulatorInstance, gameId }
+  const result: TargetSelection = { emulatorId, gameId }
   // Keys neither side set stay absent rather than explicitly undefined.
-  for (const key of ['emulatorId', 'emulatorInstance', 'gameId'] as const) if (result[key] === undefined && script[key] === undefined) delete result[key]
+  for (const key of ['emulatorId', 'gameId'] as const) if (result[key] === undefined && script[key] === undefined) delete result[key]
   return result
 }
 

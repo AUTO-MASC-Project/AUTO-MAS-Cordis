@@ -7,7 +7,8 @@ import type { Runner } from '../execution.ts'
 import type { Component, Field, FieldOption, Handler, Input, UiRegistry } from '../ui.ts'
 import { androidActivity, androidPackage } from './android.ts'
 import { checkedAdb } from './connection.ts'
-import { adbKind, managedEmulator, selectedInstance, type EmulatorProfile, type EmulatorRegistry, type TargetProfile } from './emulators.ts'
+import { adbKind, emulatorKey, managedEmulator, type EmulatorProfile, type EmulatorRegistry, type TargetProfile } from './emulators.ts'
+import { instanceIndex } from './managed-instance.ts'
 import type { GameProfile, GameRegistry } from './games.ts'
 import { starwardGames, starwardSettings } from './starward.ts'
 
@@ -74,7 +75,10 @@ export function emulatorSection(registry: EmulatorRegistry): Section {
       const fields = [...basics, makeField('kind', '管理方式', { kind: 'select', required: true, default: drivers[0]?.kind ?? adbKind, options }),
         { ...addressField, ...when(adbKind), required: true }, { ...adbPathField, ...when(adbKind) }]
       for (const { kind, driver } of drivers) {
-        fields.push(makeField(`${kind}:command`, driver.commandField.label, { ...when(kind), kind: 'hostpath', required: true, hint: driver.commandField.hint }))
+        fields.push(makeField(`${kind}:command`, driver.commandField.label, { ...when(kind), kind: 'hostpath', required: true, hint: driver.commandField.hint }),
+          // One profile is one instance: hosted scripts and accounts that pick this profile run exactly this instance.
+          makeField(`${kind}:instance`, '模拟器实例', { ...when(kind), kind: 'select', required: true, source: 'emulators.form-instances',
+            sourceBy: `${kind}:command`, hint: `托管和账号选择此配置时启动这个实例。没有需要的实例时，可在列表的「管理实例」中新建。` }))
         for (const field of driver.fields ?? []) fields.push({ ...field, ...when(kind), key: `${kind}:${field.key}` })
       }
       fields.push(makeField('command', '启动程序', { ...when(adbKind), kind: 'hostpath', hint: '可选择保持运行的前台程序。' }),
@@ -88,6 +92,7 @@ export function emulatorSection(registry: EmulatorRegistry): Section {
       return Object.fromEntries(fields.flatMap(field => {
         if (field.key === 'kind') return [[field.key, emulator.kind]]
         if (field.key === `${prefix}command`) return [[field.key, emulator.command]]
+        if (field.key === `${prefix}instance`) return emulator.instanceIndex === undefined ? [] : [[field.key, String(emulator.instanceIndex)]]
         if (field.key.startsWith(prefix)) return [[field.key, emulator.options?.[field.key.slice(prefix.length)] ?? field.default]]
         if (['name', 'timeoutSeconds'].includes(field.key)) return [[field.key, current[field.key] ?? field.default]]
         return []
@@ -108,21 +113,13 @@ export function emulatorSection(registry: EmulatorRegistry): Section {
         const value = input[`${kind}:${field.key}`]
         return value === undefined ? [] : [[field.key, value]]
       }))
-      const same = previous?.kind === kind && previous.command === command
-      return { ...config, kind, command, args: undefined, options, address: same ? previous.address : undefined, adbPath: same ? previous.adbPath : undefined,
-        instanceIndex: same ? previous.instanceIndex : undefined } satisfies EmulatorProfile
-    },
-    async saved(tx, previous, next) {
-      const before = previous as EmulatorProfile | undefined
-      const after = next as EmulatorProfile
-      // Scripts that followed the profile's default instance keep the instance they used before the default changed.
-      if (!before || !managedEmulator(before.kind) || before.instanceIndex === undefined || after.kind !== before.kind
-        || after.instanceIndex === before.instanceIndex) return
-      for (const script of await tx.list('scripts', { where: { emulatorId: before.id } })) {
-        if (script.emulatorInstance !== undefined) continue
-        const instance = selectedInstance(script, before)
-        if (instance !== undefined) await tx.put('scripts', { ...script, emulatorInstance: instance })
-      }
+      const instance = instanceIndex(input[`${kind}:instance`])
+      if (instance === undefined) throw new Error('请选择模拟器实例')
+      const next = { ...config, kind, command, instanceIndex: Number(instance) }
+      const owner = registry.list().find(item => item.id !== next.id && emulatorKey(item) === emulatorKey(next))
+      if (owner) throw new Error(`实例 ${instance} 已用于模拟器配置「${owner.name}」`)
+      const same = previous?.kind === kind && previous.command === command && previous.instanceIndex === next.instanceIndex
+      return { ...next, args: undefined, options, address: same ? previous.address : undefined, adbPath: same ? previous.adbPath : undefined } satisfies EmulatorProfile
     },
     async row(item) {
       const emulator = item as EmulatorProfile

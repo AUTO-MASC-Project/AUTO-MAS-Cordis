@@ -132,7 +132,7 @@ export type Field = {
 }
 ```
 
-- `checkFields` 拒绝把 `plannable` 用在 `password`、`file`、`archive`、`upload` 上。`AdapterCatalog.register` 另外拒绝托管字段中会被复制到运行顶层的键（`command`、`args`、`cwd`、`env`）和宿主保留的键：`id`、`name`、`adapter`、`enabled`、`accountId`、`accountConfig`、`adapterConfig`、`emulatorId`、`emulatorInstance`、`gameId`、`projectPath`、`installRoot`、`device`、`planId`、`queueId`、`runOverrides`、`day`、`plan`、`target`。例如 BetterGI 的执行计划字段因此叫 `executionPlan` 而不是 `plan`。
+- `checkFields` 拒绝把 `plannable` 用在 `password`、`file`、`archive`、`upload` 上。`AdapterCatalog.register` 另外拒绝托管字段中会被复制到运行顶层的键（`command`、`args`、`cwd`、`env`）和宿主保留的键：`id`、`name`、`adapter`、`enabled`、`accountId`、`accountConfig`、`adapterConfig`、`emulatorId`、`gameId`、`projectPath`、`installRoot`、`device`、`planId`、`queueId`、`runOverrides`、`day`、`plan`、`target`。例如 BetterGI 的执行计划字段因此叫 `executionPlan` 而不是 `plan`。
 - 带 `editor` 的字段可以排期（例如 maafw 的任务实例队列、BAAH 的配置选择），计划里存整个字段值。
 - 计划里的值存储格式与账号上的相同，所以选项源（C6）、`allowCustom`、哨兵项照常可用。
 - 专项的可排期字段 = `scriptFields` 与 `accountFields` 中标了 `plannable` 的字段，宿主按 `PlanService.fields(adapter)` 给出 `{ script: Field[]; account: Field[] }`。没有可排期字段的专项不显示计划入口。

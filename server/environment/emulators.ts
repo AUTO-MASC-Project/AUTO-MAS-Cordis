@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { optionalText } from '../adapters.ts'
-import type { Runner, Script } from '../execution.ts'
+import type { Runner } from '../execution.ts'
 import type { TargetRunOptions } from '../run-lifecycle.ts'
 import type { DatabaseMirror, MasDatabase, Row } from '../database.ts'
 import type { Field, Input } from '../ui.ts'
@@ -26,6 +26,7 @@ export type TargetProfile = Row & {
 /** `kind` is `adb` for a plain ADB target, otherwise the ID of the driver that manages its instances. */
 export type EmulatorProfile = TargetProfile & {
   kind: string
+  /** The one instance a managed profile starts. Every managed profile names an instance; plain ADB targets have none. */
   instanceIndex?: number
   /** Values of the driver's own fields. */
   options?: Input
@@ -137,10 +138,10 @@ export function emulatorKey(profile: Pick<EmulatorProfile, 'kind' | 'address' | 
   return emulatorIdentity({ ...profile, command: profile.command ? executablePath(profile.command) : undefined })
 }
 
-/** Instance a script uses on a managed emulator: the script's own choice, otherwise the profile default. */
-export function selectedInstance(script: Pick<Script, 'emulatorInstance'>, emulator?: Partial<EmulatorProfile>) {
+/** Instance a managed profile starts, or undefined for a plain ADB target. */
+export function profileInstance(emulator?: Partial<EmulatorProfile>) {
   if (!emulator || !managedEmulator(emulator.kind)) return undefined
-  return instanceIndex(script.emulatorInstance) ?? instanceIndex(emulator.instanceIndex)
+  return instanceIndex(emulator.instanceIndex)
 }
 
 export class EmulatorRegistry {
@@ -303,13 +304,8 @@ export class EmulatorRegistry {
   }
 
   private async assertUnreferenced(key: string, index: string) {
-    const profiles = new Map(this.list().filter(item => emulatorKey({ ...item, instanceIndex: undefined }) === key).map(item => [item.id, item]))
-    const where = { emulatorId: { in: [...profiles.keys()] } }
-    const references = (await Promise.all([this.database.list('scripts', { where }), this.database.list('accounts', { where })])).flat()
-    if ([...profiles.values()].some(item => item.instanceIndex === Number(index)) || references.some(row =>
-      row.emulatorId && selectedInstance(row, profiles.get(row.emulatorId)) === index)) {
-      throw new Error('此模拟器实例被 Cordis 配置、托管或账号引用，请先解除绑定')
-    }
+    const owner = this.list().find(item => emulatorKey({ ...item, instanceIndex: undefined }) === key && item.instanceIndex === Number(index))
+    if (owner) throw new Error(`此模拟器实例属于模拟器配置「${owner.name}」，请先删除该配置`)
   }
 
   async screenshot(input: Input) {
@@ -335,16 +331,26 @@ export class EmulatorRegistry {
     return { png: `data:image/png;base64,${bytes.toString('base64')}` }
   }
 
-  /** Instance options for a profile's selector, or null for a plain ADB target. */
-  async instances(id: string) {
-    const emulator = this.get(id)
-    if (!emulator || !managedEmulator(emulator.kind)) return null
-    const driver = this.requireDriver(emulator.kind)
-    const rows = await driver.list(driver.command(emulator.command), this.host, AbortSignal.timeout(8000))
-    return rows.map(row => {
+  /**
+   * Instances a driver reports for a manager executable, for the profile editor. Instances already taken by another
+   * profile are listed disabled, so each instance belongs to one profile.
+   */
+  async instanceOptions(kind: string, command: string, selected?: string) {
+    const driver = this.requireDriver(kind)
+    const manager = driver.command(command)
+    const rows = await driver.list(manager, this.host, AbortSignal.timeout(8000))
+    const taken = new Map(this.list().filter(item => item.kind === kind && item.command && executablePath(item.command) === executablePath(manager)
+      && item.instanceIndex !== undefined).map(item => [String(item.instanceIndex), item.name]))
+    const options: { value: string; label: string; disabled?: boolean; description?: string }[] = rows.map(row => {
       const value = instanceIndex(row.index)!
       const name = optionalText(row.name)
-      return { value, label: name ? `${name}（实例 ${value}）` : `实例 ${value}` }
-    }).sort((a, b) => Number(a.value) - Number(b.value))
+      // The profile being edited keeps its own instance selectable.
+      const owner = value === selected ? undefined : taken.get(value)
+      return { value, label: name ? `${name}（实例 ${value}）` : `实例 ${value}`, ...owner ? { disabled: true, description: `已用于「${owner}」` } : {} }
+    })
+    if (selected !== undefined && !options.some(option => option.value === selected)) {
+      options.push({ value: selected, label: `实例 ${selected}`, disabled: true, description: '多开器中没有这个实例' })
+    }
+    return options.sort((a, b) => Number(a.value) - Number(b.value))
   }
 }

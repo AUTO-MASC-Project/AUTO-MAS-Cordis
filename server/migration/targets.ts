@@ -62,6 +62,36 @@ export function emulatorProfile({ id, type, data }: LegacyEntry): LegacyRecord {
   }
 }
 
+/**
+ * A managed emulator profile names one instance, so a legacy manager becomes one profile for each instance the
+ * imported scripts use. A manager no script points at an instance of stays whole and needs an instance chosen on review.
+ */
+export function emulatorInstances(legacy: LegacyRecord[]) {
+  const byId = new Map(legacy.map(row => [row.id, row]))
+  const split = new Map<unknown, Map<string, LegacyRecord>>()
+  return {
+    resolve(device: ReturnType<typeof deviceReference>) {
+      const base = device && byId.get(device.emulatorId)
+      const index = base && base.kind !== 'adb' && device.index !== undefined && /^\d{1,10}$/u.test(device.index) ? String(Number(device.index)) : undefined
+      if (!base || index === undefined) return base
+      const instances = split.get(base.id) ?? new Map<string, LegacyRecord>()
+      split.set(base.id, instances)
+      let row = instances.get(index)
+      if (!row) {
+        row = { ...base, id: `${text(base.id)}-${index}`, name: `${text(base.name)}（实例 ${index}）`, instanceIndex: Number(index) }
+        // The legacy address belonged to the manager entry; the driver finds each instance's own address.
+        delete row.address
+        instances.set(index, row)
+      }
+      return row
+    },
+    profiles: () => legacy.flatMap(row => {
+      const instances = split.get(row.id)
+      return instances ? [...instances.values()] : [row]
+    }),
+  }
+}
+
 export function deviceReference(data: LegacyRecord) {
   const emulator = record(data.Emulator)
   const game = record(data.Game)

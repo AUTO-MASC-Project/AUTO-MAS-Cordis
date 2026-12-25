@@ -14,7 +14,7 @@
 
 - `Emulators`（server/targets.ts:359）管理模拟器配置，驱动有 adb、mumu、ldplayer、modavd 四种，后三种由插件注册（`registerMumu` / `registerNative`）。
 - `Games`（server/targets.ts:546）管理游戏配置，`GameProfile.kind` 只有 `'adb' | 'desktop' | 'starward'`（targets.ts:23），没有云游戏。
-- `Games.prepare`（targets.ts:592）按托管上的 `emulatorId` / `emulatorInstance` / `gameId` 准备模拟器和游戏。只关闭本轮自己启动的进程，借用已在运行的进程。
+- `Games.prepare`（targets.ts:592）按托管上的 `emulatorId` / `gameId` 准备模拟器和游戏，托管型模拟器启动配置里选定的那个实例。只关闭本轮自己启动的进程，借用已在运行的进程。
 - `Games.resourceKeys`（targets.ts:577）给出互斥键：`target:emulator:<id>`、`target:game:<id>`、模拟器实例键、`adb:<地址>`、`target:desktop:<exe>`、`target:starward:<biz>`。
 - 账号只能覆盖模拟器（`forAccount`，server/execution.ts:111），不能覆盖游戏。
 
@@ -146,10 +146,11 @@ export type GameProfile = Row & {
 
 ### 2.4 选择与运行快照
 
-- 托管保存 `emulatorId`、`emulatorInstance`、`gameId`、`targetClose`（关闭策略，空表示跟随专项）。
-- 账号保存 `emulatorId`、`emulatorInstance`、`gameId`，仅当 `targets.perAccount !== false` 时可编辑；`forAccount` 一并覆盖 `gameId`。账号留空的一半继承托管；账号选了桌面或云游戏时不再继承托管的模拟器，账号选了模拟器而托管用的是桌面或云游戏时不再继承该游戏（`accountTarget`，server/execution.ts），所以账号可以换用另一种目标。
+- 托管保存 `emulatorId`、`gameId`、`targetClose`（关闭策略，空表示跟随专项）。
+- 托管型模拟器配置（MuMu、雷电、ModAVD 等驱动）就是一个具体实例：编辑器必须选「模拟器实例」（选项源 `emulators.form-instances`，按多开器程序列出实例，已被同一多开器其他配置占用的实例禁用），保存为 `instanceIndex`，同一驱动和多开器程序下一个实例只能属于一个配置。托管和账号只选配置，不再单独选实例。自动发现为每个实例各建一个配置；从原版迁移时，同一个原版模拟器按脚本用到的实例拆成多个配置（`<原 id>-<实例>`）。
+- 账号保存 `emulatorId`、`gameId`，仅当 `targets.perAccount !== false` 时可编辑；`forAccount` 一并覆盖 `gameId`。账号留空的一半继承托管；账号选了桌面或云游戏时不再继承托管的模拟器，账号选了模拟器而托管用的是桌面或云游戏时不再继承该游戏（`accountTarget`，server/execution.ts），所以账号可以换用另一种目标。
 - 保存时校验：选的模拟器 / 游戏的种类必须在 `supports` 里（安卓游戏算 `emulator`，pc 游戏算 `pc`，云游戏算 `cloud`），引用的配置必须存在（否则报"关联的模拟器不存在""关联的游戏不存在"）。下拉框只列出支持的平台；已保存但被过滤掉的选择仍列出，并标注"已停用""平台不受支持"或"配置已删除"，以便用户看清并改选。
-- 表单不提供的字段在保存时清空：专项不支持模拟器时清空 `emulatorId` / `emulatorInstance`，不支持任何游戏平台时清空 `gameId`，不支持 pc / 云游戏时清空 `targetClose`。这样旧数据里专项不支持的关联不会让托管或账号无法保存。
+- 表单不提供的字段在保存时清空：专项不支持模拟器时清空 `emulatorId`，不支持任何游戏平台时清空 `gameId`，不支持 pc / 云游戏时清空 `targetClose`。这样旧数据里专项不支持的关联不会让托管或账号无法保存。
 - 「结束后关闭游戏」的「跟随专项」选项取值 `'adapter'`（Element Plus 把空字符串当作未选择），保存为未设置。
 - `prepareRun` 把选择解析成 `script.target: TargetPlan`，取代原来的 `script.emulator` / `script.game` 快照：
 
@@ -161,7 +162,7 @@ export type TargetPlan = {
   launch: 'host' | 'script'
   close: TargetClose
   emulator?: EmulatorProfile
-  /** 托管型模拟器的实例编号。 */
+  /** 托管型模拟器的实例编号，取自模拟器配置的 `instanceIndex`。 */
   instance?: string
   game?: GameProfile
 }

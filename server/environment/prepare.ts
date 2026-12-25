@@ -190,7 +190,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       if (parts.emulators.managedBusy(emulator)) throw new Error('所选模拟器正在进行实例维护')
       if (managedEmulator(emulator.kind)) {
         const driver = parts.emulators.requireDriver(emulator.kind)
-        if (plan.instance === undefined) throw new Error('请在托管配置中选择模拟器实例')
+        if (plan.instance === undefined) throw new Error(`模拟器配置「${emulator.name}」未选择实例`)
         Object.assign(target, await driver.prepare({ profile: emulator, index: plan.instance, command: driver.command(emulator.command), host: runtime,
           signal, undo, options, probeAdb: (connection, request) => new Android(connection, runtime).ready(request) }))
         return

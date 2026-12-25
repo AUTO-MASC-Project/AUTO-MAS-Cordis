@@ -300,7 +300,7 @@ export function workspace(ctx: Context) {
     const noticeFields = notifications()?.scriptFields(spec.id) ?? []
     fields.push(...inSection('通知', noticeFields))
     const stored: Input = script ? { ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
-      emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId, installationId: script.installationId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId,
+      gameId: script.gameId, installationId: script.installationId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId,
       ...scriptNoticeValues(script, noticeFields) } : { name: `新${spec.title.split(' · ', 1)[0]}托管` }
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'

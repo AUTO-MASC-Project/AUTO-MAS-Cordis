@@ -11,6 +11,7 @@ import type { FieldSecrets } from '../field-secrets.ts'
 import type { MirrorChyan } from '../mirrorchyan.ts'
 import { Android, androidPackage } from './android.ts'
 import { EmulatorRegistry, managedEmulator } from './emulators.ts'
+import { instanceIndex } from './managed-instance.ts'
 import { GameRegistry } from './games.ts'
 import { host as defaultHost, type EnvironmentHost } from './host.ts'
 import { installationSection } from './installation-pages.ts'
@@ -140,11 +141,16 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
       ctx.effect(() => () => { clearTimeout(startup); clearInterval(hourly) })
       const { emulators } = environment
       const ui = ctx.get('mas.ui') as UiRegistry
-      ui.optionSource(ctx, 'emulators.instances', {
-        access: profileAccess,
-        // Listing instances starts the emulator manager's command line, so the list is kept for half a minute.
-        cache: { key: context => optionalText(context.values.emulatorId), ttl: 30_000 },
-        resolve: context => emulators.instances(optionalText(context.values.emulatorId)),
+      // The instance select of the emulator profile editor; its sourceBy field is `<driver>:command`.
+      ui.optionSource(ctx, 'emulators.form-instances', {
+        access: profileAccess, cache: false,
+        async resolve(context) {
+          const key = Object.keys(context.values).find(name => name.endsWith(':command'))
+          const command = key ? optionalText(context.values[key]) : ''
+          if (!key || !command) return []
+          const selected = context.selected?.map(value => instanceIndex(value)).find(value => value !== undefined)
+          return emulators.instanceOptions(key.slice(0, -':command'.length), command, selected)
+        },
       })
       ui.scope(ctx, undefined, {
         'emulators.maintenance': input => emulators.maintenanceOf(input.emulatorId),

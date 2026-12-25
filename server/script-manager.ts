@@ -8,10 +8,9 @@ import type { ManagedScript } from './core-models.ts'
 import { accountTarget, forAccount, targetsFor, type Account, type AccountNotify, type Script, type ScriptNotify } from './execution.ts'
 import type { Feature } from './features.ts'
 import type { Row } from './storage.ts'
-import { managedEmulator, selectedInstance, type EmulatorProfile } from './environment/emulators.ts'
+import { managedEmulator, profileInstance, type EmulatorProfile } from './environment/emulators.ts'
 import type { CloudProvider, GameProfile, TargetPlan } from './environment/games.ts'
 import type { Installation, InstallationSnapshot } from './environment/installations.ts'
-import { instanceIndex } from './environment/managed-instance.ts'
 import { starwardSettings } from './environment/starward.ts'
 import { FieldError, StaleFormError, fieldAccess, fieldIssue, levelled, parseFields, visibleFields } from './fields.ts'
 import { accountRules, accountValues, changedFields, formRevision, legacyValues, mergeForLevel, revisionKey } from './account-form.ts'
@@ -71,6 +70,11 @@ export function offeredTargets(spec: Pick<AdapterSpec, 'targets'> | undefined) {
 /** The「跟随专项」option of the close policy select; Element Plus treats an empty string as no value. */
 export const followAdapterClose = 'adapter'
 
+// A managed profile is one instance, so a profile saved before that rule must be edited first.
+function assertInstance(emulator: Partial<EmulatorProfile> | undefined) {
+  if (managedEmulator(emulator?.kind) && profileInstance(emulator) === undefined) throw new Error(`模拟器配置「${emulator?.name ?? ''}」未选择实例，请先在运行环境中编辑`)
+}
+
 function targetClose(value: unknown): TargetClose | undefined {
   if (value == null || value === '' || value === followAdapterClose) return undefined
   if (!closePolicies.includes(value as TargetClose)) throw new Error('结束后关闭游戏的选项无效')
@@ -78,7 +82,7 @@ function targetClose(value: unknown): TargetClose | undefined {
 }
 
 const protectedFields = new Set([
-  'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig', 'emulatorId', 'emulatorInstance', 'gameId', 'installationId',
+  'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig', 'emulatorId', 'gameId', 'installationId',
   'command', 'cwd', 'projectPath', 'installRoot', 'env', 'device',
 ])
 
@@ -396,21 +400,14 @@ export class ScriptManager {
     // Links the editor does not offer for this adapter are dropped, so a stale one can never block saving.
     const offered = offeredTargets(spec)
     const emulatorId = offered.emulator ? this.linkedId(input, 'emulatorId', existing?.emulatorId, this.emulators(), '模拟器') : undefined
-    const emulator = emulatorId ? this.emulators()?.get(emulatorId) : undefined
-    let emulatorInstance: string | undefined
-    if (managedEmulator(emulator?.kind)) {
-      emulatorInstance = Object.hasOwn(input, 'emulatorInstance') ? instanceIndex(input.emulatorInstance)
-        : existing && existing.emulatorId === emulatorId ? selectedInstance(existing, emulator) : undefined
-      if (emulatorInstance === undefined) emulatorInstance = instanceIndex(emulator?.instanceIndex)
-      if (emulatorInstance === undefined) throw new Error('请选择模拟器实例')
-    }
+    assertInstance(emulatorId ? this.emulators()?.get(emulatorId) : undefined)
     const gameId = offered.game ? this.linkedId(input, 'gameId', existing?.gameId, this.games(), '游戏') : undefined
     this.checkSelection(spec, emulatorId, gameId)
     const close = !offered.close ? undefined : Object.hasOwn(input, 'targetClose') ? targetClose(input.targetClose) : existing?.targetClose
     const planId = this.planId(input, adapter, existing?.adapter === adapter ? existing.planId : undefined)
     const notify = scriptNotify(input, existing?.notify)
     const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds, runTimesLimit, runIdleMinutes, proxyTimesLimit,
-      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId, installationId, targetClose: close, planId, notify }
+      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, gameId, installationId, targetClose: close, planId, notify }
     // An imported AUTO-MAS record is converted once. After it is saved for a real adapter only the new configuration remains.
     if (adapter !== 'legacy') delete (script as { legacy?: unknown }).legacy
     return this.database.transaction(async tx => {
@@ -497,17 +494,10 @@ export class ScriptManager {
       const effective = accountTarget(script, { emulatorId, gameId }, id => this.games()?.get(id)?.platform)
       this.checkSelection(spec, effective.emulatorId, effective.gameId)
     }
-    const emulator = emulatorId ? this.emulators()?.get(emulatorId) : undefined
-    let emulatorInstance: string | undefined
-    if (managedEmulator(emulator?.kind)) {
-      emulatorInstance = instanceIndex(input.emulatorInstance)
-        ?? (account?.emulatorId === emulatorId ? instanceIndex(account?.emulatorInstance) : undefined)
-        ?? instanceIndex(emulator?.instanceIndex)
-      if (emulatorInstance === undefined) throw new Error('请选择账号使用的模拟器实例')
-    }
+    assertInstance(emulatorId ? this.emulators()?.get(emulatorId) : undefined)
     const save = (config: Input) => {
       const args = script.adapter === 'general' ? textList(config.args) : []
-      const row: Account & { legacy?: unknown } = { ...shared, args, planId, accountConfig: config, emulatorId, emulatorInstance, gameId }
+      const row: Account & { legacy?: unknown } = { ...shared, args, planId, accountConfig: config, emulatorId, gameId }
       delete row.legacy
       return persist(row)
     }
@@ -753,8 +743,7 @@ export class ScriptManager {
     if (emulator) {
       plan.emulator = structuredClone(emulator) as EmulatorProfile
       if (managedEmulator(emulator.kind)) {
-        const instance = selectedInstance(snapshot, emulator)
-        snapshot.emulatorInstance = instance
+        const instance = profileInstance(emulator)
         if (instance !== undefined) plan.instance = instance
       }
     }
@@ -780,8 +769,8 @@ export class ScriptManager {
     const emulator = emulatorId ? this.emulators()?.get(emulatorId) : undefined
     if (emulatorId && (!emulator || emulator.enabled === false)) {
       issues.push({ kind: 'emulator', targetId: emulatorId, message: emulator ? '关联的模拟器配置已停用' : '关联的模拟器配置不可用' })
-    } else if (managedEmulator(emulator?.kind) && selectedInstance(script, emulator) === undefined) {
-      issues.push({ kind: 'emulator', message: '请在托管配置中选择模拟器实例' })
+    } else if (managedEmulator(emulator?.kind) && profileInstance(emulator) === undefined) {
+      issues.push({ kind: 'emulator', targetId: emulatorId, message: '模拟器配置未选择实例' })
     } else if (emulator && !managedEmulator(emulator.kind) && !emulator.address) {
       issues.push({ kind: 'emulator', targetId: emulatorId, message: '模拟器缺少 ADB 地址' })
     }
@@ -834,11 +823,6 @@ export class ScriptManager {
     }
     await spec?.validateRun?.(snapshot, signal)
     signal?.throwIfAborted()
-  }
-
-  emulatorInstance(script: Script) {
-    const id = optionalText(script.emulatorId)
-    return selectedInstance(script, id ? this.emulators()?.get(id) : undefined)
   }
 }
 

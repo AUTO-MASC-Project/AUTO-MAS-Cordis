@@ -36,7 +36,7 @@ const hookFields: Field[] = [
 ]
 /** Settings whose options depend on the installed plugins; only their level matters when saving. */
 const linkFields: Field[] = [
-  { key: 'emulatorId', label: '模拟器', level: 3 }, { key: 'emulatorInstance', label: '模拟器实例', level: 3 },
+  { key: 'emulatorId', label: '模拟器', level: 3 },
   { key: 'gameId', label: '游戏', level: 3 }, { key: 'planId', label: '计划表', level: 3 },
 ]
 
@@ -74,7 +74,7 @@ function accountNotifyValues(account: Account | undefined): Input {
 
 /** The stored settings of an account under the keys of its form. Passwords are sealed values. */
 export function accountValues(spec: Pick<AdapterSpec, 'id'> | undefined, account: Account): Input {
-  return { emulatorId: account.emulatorId, emulatorInstance: account.emulatorInstance, gameId: account.gameId, planId: account.planId,
+  return { emulatorId: account.emulatorId, gameId: account.gameId, planId: account.planId,
     ...legacyValues(spec, account, 'account'), ...account.accountConfig as Input | undefined, name: account.name, loginAccount: account.loginAccount,
     enabled: account.enabled, note: account.note, remainingDays: account.remainingDays ?? -1, scriptBefore: account.scriptBefore, scriptAfter: account.scriptAfter,
     ...accountNotifyValues(account) }
@@ -176,13 +176,8 @@ export function associations(ui: UiRegistry, spec: AdapterSpec | undefined, sele
     return { key, label, kind: 'select', options: value ? [{ value, label: value }] : [], level: 3 }
   }
   const fields: Field[] = []
-  if (targetSupport(targets, 'emulator')) {
-    fields.push(select('emulatorId', '关联模拟器', 'emulators.options'))
-    if (ui.hasOptionSource('emulators.instances')) {
-      fields.push({ key: 'emulatorInstance', label: '模拟器实例', kind: 'select', source: 'emulators.instances', sourceBy: 'emulatorId', level: 3,
-        hint: '留空时使用模拟器配置中已有的默认实例。' })
-    }
-  }
+  // A managed emulator profile is one instance, so choosing the profile chooses the instance.
+  if (targetSupport(targets, 'emulator')) fields.push(select('emulatorId', '关联模拟器', 'emulators.options'))
   if (platforms) fields.push(select('gameId', '关联游戏', 'games.options', ['platforms']))
   return fields
 }

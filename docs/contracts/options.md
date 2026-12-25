@@ -31,7 +31,7 @@
 | 选项源 | 位置 | 数据 | 说明 |
 |---|---|---|---|
 | `emulators.options`、`games.options` | targets.ts:1102（`${id}.options`），字段 workspace.ts:128、:134 | 数据库 | 靠 `selected*Id` 列出失效的存量值 |
-| `emulators.instances` | targets.ts:1171，字段 workspace.ts:130 | 调用多开器命令行 | 每次都启动外部进程 |
+| `emulators.form-instances` | environment/index.ts，字段 environment/pages.ts（模拟器配置的「模拟器实例」） | 调用多开器命令行 | `cache: false`，按 `<驱动>:command` 列出；同一多开器已被其他配置占用的实例标 `disabled` |
 | `accounts.plans` | workspace.ts:244，字段 :380 | 数据库 | |
 | `queues.scripts` | run-pages.ts:162，字段 :26；QueueEditorPage.vue:78 直接调用 | 数据库 | |
 | `scripts.options`、`scripts.adapters` | workspace.ts:243、:245 | 数据库 / 目录 | 没有任何地方使用 |
