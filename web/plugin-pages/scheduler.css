@@ -125,8 +125,7 @@ button.account-row:hover, .account-focused { background: var(--mas-selected); }
 .console-modes button:hover { color: var(--mas-console-text); }
 .console-modes button[aria-pressed="true"] { background: var(--mas-console-border); color: var(--mas-console-text); }
 .console-toolbar select { max-width: 245px; min-height: 31px; border-color: var(--mas-console-border); background: var(--mas-console-chrome); color: var(--mas-console-text); color-scheme: var(--mas-console-color-scheme, dark); font-size: 12px; }
-.follow-logs { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--mas-console-muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
-.follow-logs input, .scope-group input { accent-color: var(--mas-primary); }
+.scope-group input { accent-color: var(--mas-primary); }
 .console-current { justify-content: space-between; color: var(--mas-console-text); font-size: 12px; overflow-wrap: anywhere; }
 .console-current > span:first-child { min-width: 0; }
 .console-run-state { color: var(--mas-console-muted); font-size: 11px; font-weight: 650; }

@@ -528,7 +528,7 @@ h1, h2, p { margin: 0; }
 .ordered-selection .el-button { margin-left: 7px; padding: 2px; }
 .widget-text { padding: 0 20px 20px; color: var(--mas-secondary-text); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .download-action { margin-top: 9px; }
-.action-result { max-height: 300px; overflow: auto; margin: 0 20px 17px; padding: 12px; background: var(--mas-subtle); border: 1px solid var(--line); border-radius: 8px; color: var(--mas-secondary-text); font-size: 13px; }
+.action-result { --log-view-max-height: 300px; margin: 0 20px 17px; border-radius: 8px; }
 .log-view { margin: 0 18px 18px; border-radius: 9px; }
 .widget-alert { display: flex; align-items: center; gap: 9px; padding: 0 20px 15px; }
 .widget-metrics .widget-alert { padding-inline: 0; }

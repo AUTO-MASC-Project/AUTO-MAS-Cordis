@@ -422,9 +422,6 @@ function dateLabel(value: string, timeOnly = false) {
               <option value="">自动跟随当前任务</option>
               <option v-for="row in runRows" :key="row.id" :value="row.id">{{ runName(row) }}</option>
             </select>
-            <label v-if="outputMode === 'logs'" class="follow-logs">
-              <input v-model="followLogs" type="checkbox" />跟随输出
-            </label>
           </div>
           <div v-if="currentRun" class="console-current">
             <span>{{ runName(currentRun) }}</span>
@@ -434,7 +431,7 @@ function dateLabel(value: string, timeOnly = false) {
             <p v-if="outputError" class="console-empty console-error" role="alert">{{ outputError }}</p>
             <p v-else-if="outputLoading" class="console-empty">正在读取运行输出…</p>
             <p v-else-if="!currentRunId" class="console-empty">执行任务后，输出将在这里显示。</p>
-            <LogViewer v-else-if="outputMode === 'logs' && logs.length" :lines="logs" :auto-scroll="followLogs" line-numbers label="任务日志内容" />
+            <LogViewer v-else-if="outputMode === 'logs' && logs.length" :lines="logs" v-model:auto-scroll="followLogs" line-numbers label="任务日志内容" name="任务日志" />
             <ol v-else-if="outputMode === 'timeline' && timeline.length" class="stage-lines">
               <li v-for="event in timeline" :key="event.sequence">
                 <time :datetime="event.at"><Clock aria-hidden="true" />{{ dateLabel(event.at, true) }}</time>

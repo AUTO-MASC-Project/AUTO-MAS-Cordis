@@ -28,18 +28,6 @@
 }
 .management-actions .el-button { margin-left: 0; }
 .management-status { flex: none; }
-.management-log {
-  max-height: 65vh;
-  margin: 0;
-  padding: 16px 18px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--mas-console);
-  color: var(--mas-console-text);
-  font-size: 12px;
-  line-height: 1.65;
-}
 .management-icon {
   display: grid;
   place-items: center;

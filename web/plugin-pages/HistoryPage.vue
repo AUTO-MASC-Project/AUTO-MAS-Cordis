@@ -150,7 +150,7 @@ const detailHref = (id: string) => `/history/run/${encodeURIComponent(id)}`
         <p v-if="selected.error" class="history-run-error">{{ selected.error }}</p>
       </div>
       <el-alert v-if="logsError" :title="logsError" type="error" :closable="false" class="management-error" />
-      <LogViewer v-else-if="lines.length" :lines="lines" label="日志内容" />
+      <LogViewer v-else-if="lines.length" :lines="lines" label="日志内容" line-numbers :name="selected ? `${selected.name}-${formatRunDate(selected.started)}` : '任务日志'" />
       <p v-else class="management-empty">{{ logsLoading ? '正在加载日志…' : '暂无日志。' }}</p>
     </section>
   </div>

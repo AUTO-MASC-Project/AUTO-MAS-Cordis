@@ -126,7 +126,7 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
               </li>
             </ol>
             <p v-else class="management-empty">这个线程还没有步骤记录。</p>
-            <pre v-if="thread.logs?.length" class="management-log workflow-thread-log" tabindex="0" :aria-label="`${threadName(thread, index)} 的日志`"><code>{{ thread.logs.join('\n') }}</code></pre>
+            <LogViewer v-if="thread.logs?.length" class="workflow-thread-log" :lines="thread.logs" :label="`${threadName(thread, index)} 的日志`" />
           </section>
           <p v-if="!run.threads.length" class="management-empty">这次触发没有启动线程。</p>
 
@@ -155,15 +155,15 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
             <p v-if="inspected.warning" class="workflow-run-warning">{{ inspected.warning }}</p>
             <div v-if="inspected.input !== undefined" class="workflow-result-section">
               <h3>输入</h3>
-              <pre class="management-log" tabindex="0" aria-label="步骤输入"><code>{{ show(inspected.input) }}</code></pre>
+              <LogViewer class="workflow-node-log" :lines="[show(inspected.input)]" format="json" label="步骤输入" />
             </div>
             <div v-if="inspected.output !== undefined" class="workflow-result-section">
               <h3>输出</h3>
-              <pre class="management-log" tabindex="0" aria-label="步骤输出"><code>{{ show(inspected.output) }}</code></pre>
+              <LogViewer class="workflow-node-log" :lines="[show(inspected.output)]" format="json" label="步骤输出" />
             </div>
             <div v-if="inspected.logs?.length || inspected.taskId" class="workflow-result-section">
               <h3>日志</h3>
-              <pre v-if="inspected.logs?.length" class="management-log" tabindex="0" aria-label="步骤日志"><code>{{ inspected.logs.join('\n') }}</code></pre>
+              <LogViewer v-if="inspected.logs?.length" class="workflow-node-log" :lines="inspected.logs" label="步骤日志" />
               <el-alert v-else-if="logs.error.value" :title="logs.error.value" type="error" :closable="false" />
               <LogViewer v-else-if="logs.rows.value.length" class="workflow-node-log" :lines="logs.rows.value" label="步骤日志" />
               <p v-else class="management-empty">{{ logs.loading.value ? '正在读取日志…' : '暂无日志。' }}</p>
@@ -196,14 +196,13 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
 .workflow-result-steps button[aria-pressed='true'], .workflow-result-steps button:hover { background: var(--mas-selected); }
 .workflow-result-steps button:focus-visible { outline-offset: -3px; }
 .workflow-result-steps span { min-width: 0; overflow-wrap: anywhere; }
-.workflow-thread-log { max-height: 220px; }
+.workflow-thread-log { --log-view-height: 260px; }
 .workflow-variables { display: grid; gap: 9px; margin: 0; padding: 0 18px 16px; font-size: 13px; }
 .workflow-variables div { display: grid; gap: 3px; }
 .workflow-variables code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .workflow-result-detail h2 { overflow-wrap: anywhere; }
 .workflow-result-section { padding: 0 14px 14px; }
 .workflow-result-section h3 { margin: 0 0 7px; font-size: 13px; }
-.workflow-result-section .management-log { max-height: 350px; border-radius: 7px; }
 .workflow-node-log { border-radius: 7px; }
 .workflow-result-section .management-empty { border: 1px solid var(--mas-border); border-radius: 7px; }
 @media (max-width: 850px) { .workflow-node-results { grid-template-columns: minmax(0, 1fr); } }

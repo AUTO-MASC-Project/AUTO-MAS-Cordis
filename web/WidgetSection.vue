@@ -567,7 +567,7 @@ onUnmounted(() => {
         </template>
       </div>
     </el-form>
-    <pre v-if="actionResult" class="action-result" aria-live="polite"><code>{{ actionResult }}</code></pre>
+    <LogViewer v-if="actionResult" class="action-result" aria-live="polite" :lines="[actionResult]" format="json" :label="tr('操作结果')" />
 
     <div v-if="widget.query && loading && data === undefined && widget.type !== 'form'" class="widget-loading" role="status">
       <span class="loading-spinner" />正在加载…
@@ -630,7 +630,7 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="widget.type === 'logs'">
-      <LogViewer v-if="logs.length" class="log-view" :lines="logs" :label="widget.title" />
+      <LogViewer v-if="logs.length" class="log-view" :lines="logs" :label="widget.title" line-numbers />
       <p v-else-if="!error" class="widget-empty compact">暂无日志</p>
     </template>
 

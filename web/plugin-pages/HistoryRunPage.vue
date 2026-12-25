@@ -83,13 +83,13 @@ const run = computed(() => runs.value[0])
       <section class="management-panel history-log-panel" aria-label="任务日志" :aria-busy="logsLoading && !lines.length">
         <header class="management-heading"><h2>任务日志</h2></header>
         <el-alert v-if="logsError" :title="logsError" type="error" :closable="false" class="management-error" />
-        <LogViewer v-else-if="lines.length" :lines="lines" label="日志内容" />
+        <LogViewer v-else-if="lines.length" :lines="lines" label="日志内容" line-numbers :name="run ? `${run.name}-${formatRunDate(run.started)}` : '任务日志'" />
         <p v-else class="management-empty">{{ logsLoading ? '正在加载日志…' : '暂无日志。' }}</p>
       </section>
       <section v-if="output.length || outputError" class="management-panel" aria-label="节点输出">
         <header class="management-heading"><h2>节点输出</h2></header>
         <el-alert v-if="outputError" :title="outputError" type="error" :closable="false" class="management-error" />
-        <pre v-else class="management-log" tabindex="0" aria-label="输出内容"><code>{{ output.join('\n') }}</code></pre>
+        <LogViewer v-else :lines="output" format="json" label="输出内容" name="节点输出" />
       </section>
     </div>
   </div>
