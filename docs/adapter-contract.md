@@ -83,6 +83,28 @@ observeLog?: (script) => { line(text: string): void; finish(outcome: 'success' |
 - 观察器抛异常或返回无效结果只会被忽略并记一行日志，不影响脚本。
 - 与 `parseTaskLog` 互补：后者逐行产出时间线事件，前者累计整个运行的摘要。
 
+### 3.1 启动脚本程序并跟随日志文件
+
+启动 Windows 脚本程序的专项一律用 `@auto-mas/plugin-sdk/server/native-program`，不得在插件里复制进程启动、日志跟随或空闲检查的代码。
+
+```ts
+runObservedProcess(script, options, files: { directory, filenames }, observation, { closeOnCompletion?, linger? }): Promise<void>
+
+type NativeObservation = {
+  consume(line: string, source: 'process' | 'file'): void
+  readonly complete: boolean
+  readonly failed?: boolean
+  finish(processError?: unknown): void
+}
+```
+
+- 宿主启动 `script` 描述的进程，同时跟随目录里匹配 `filenames` 的日志文件。启动前已有的内容不读，运行中新建或轮转的文件会接着读。进程输出和日志文件的每一行都写入运行日志，再交给 `consume`。
+- 同一行可能既出现在进程输出里又写进日志文件，要计数时只认一种 `source`。
+- `failed` 为真时立即停止进程。`complete` 为真后，进程默认等它自己退出。声明 `closeOnCompletion` 时到时停止，数字是宽限毫秒数，`true` 等于 1500。
+- 启动的只是启动器、真正干活的是另一个进程时，用 `linger` 报告它是否还在运行，宿主继续跟随日志直到完成、失败或它退出。
+- `finish` 在读完最后一行后调用一次，抛错即本次运行失败。进程由宿主因 `complete` 或 `failed` 停止时没有 `processError`。用户停止或日志超时不会调用 `finish`。
+- 同一模块还提供 `windowsOnly`（用于 `AdapterSpec.supports`）、`assertWindowsProgramIdle`、`openNativeEditor`、`existingPath`、`configName`、`requiredText`、`optionalText`。
+
 ## 4. 运行中通知
 
 完整规则见[通知契约](contracts/notifications.md)，这里只列专项需要知道的部分。

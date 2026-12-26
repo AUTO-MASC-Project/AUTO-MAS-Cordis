@@ -1,5 +1,5 @@
 import type { Context } from 'cordis'
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
@@ -7,6 +7,7 @@ import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import type { Runner, Script } from './execution.ts'
 import type { InstallationSnapshot } from './environment/installations.ts'
 import { database as databaseOf, field, text, ui } from './features.ts'
+import { assertWindowsProgramIdle, windowsOnly } from './native-program.ts'
 import type { ScriptManager } from './script-manager.ts'
 import type { Component, Field, Input } from './ui.ts'
 
@@ -52,22 +53,6 @@ declare module './database.ts' {
 const maxFiles = 256
 const maxBytes = 8 * 1024 * 1024
 const retainedSnapshots = 10
-const windowsOnly = () => process.platform === 'win32' ? undefined : '此执行器需要 Windows 桌面会话'
-
-async function assertWindowsProgramIdle(command: string, signal: AbortSignal) {
-  signal.throwIfAborted()
-  const pidList = await new Promise<string>((resolve, reject) => execFile('powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-Command', [
-      '$ErrorActionPreference = "Stop"',
-      '$name = [System.IO.Path]::GetFileNameWithoutExtension($env:MAS_NATIVE_PROGRAM)',
-      'Get-Process | Where-Object { $_.ProcessName -eq $name -and (!$_.Path -or $_.Path -eq $env:MAS_NATIVE_PROGRAM) } | Select-Object -ExpandProperty Id',
-    ].join('\n'),
-  ], { env: { ...process.env, MAS_NATIVE_PROGRAM: command }, windowsHide: true, signal, timeout: 8000 }, (error, stdout) => {
-    if (error) reject(new Error(`无法检查 ${basename(command)} 是否已打开`, { cause: error }))
-    else resolve(stdout)
-  }))
-  if (pidList.trim()) throw new Error(`请先关闭正在运行的 ${basename(command)}`)
-}
 
 const fileName = /^[^/\\:*?"<>|\u0000-\u001f]+\.json$/iu
 const explicitFileName = /^[^/\\:*?"<>|\u0000-\u001f]+\.(?:json|yaml|yml)$/iu

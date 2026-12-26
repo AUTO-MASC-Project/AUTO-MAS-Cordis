@@ -67,7 +67,7 @@
 | `shared/game-plugins/profile-options.ts` | 7 | baah、bettergi、hsr、maa、maaend、zenless、maa-updates 完全相同；maa-updates 里那份没人引用（maa-updates 已于 0.12.0 删除） |
 | `client/task-queue.js` | 3 | maafw、m9a、mss 完全相同，随 `shared/maa/*` 一起复制，属于 MaaFramework 运行时的整体复制 |
 
-`native.ts`（13 份，进程启动、日志跟随、空闲检查）属于启动与运行，归 C3，不在本分册处理。
+`native.ts`（12 份，进程启动、日志跟随、空闲检查）已合并为宿主的 `server/native-program.ts`，见[专项适配契约](../adapter-contract.md) §3.1。
 
 ### 1.7 设置层级没有成文
 
@@ -343,7 +343,7 @@ export function archiveNativeConfiguration(adapter: string, config: Input, input
 - 注册的查询和动作不变：`<adapter>.native.info`、`.snapshots`（C6 起为 `cache: false` 选项源）、`.open`、`.backup`、`.restore`，传了 `edit` 时有 `.edit`，传了 `describe` 时有 `.preview`。
 - 备份仍存在 `native-config-backups` 集合、用 `CredentialVault('plugin')` 加密，归属哈希算法不变，**现有备份照常可读，不需要迁移**。
 - 对原来六份旧版副本的使用者，行为有三处变化：内容与最近一份相同时不重复备份（手动备份会提示"未重复保存"）；每个配置目录只保留最近 10 份；列表按时间倒序。
-- 宿主模块内部自带 Windows 进程空闲检查，不依赖插件的 `native.ts`。
+- Windows 进程空闲检查用宿主的 `server/native-program.ts`，与专项共用一份实现。
 
 #### 档案选项
 
@@ -510,6 +510,5 @@ export type ListItemField = Field & {
 
 1. **选项源**（C6）：选项的来源、过期、分组、`allowCustom`、`onMissing`、存量值失效提示。本分册只做静态选项的成员检查。
 2. **凭据引用**：`credential-ref` 种类，账号字段引用 plugin-community 等提供方保存的凭据，等 C5 §4 细化。
-3. **`native.ts` 合并**：13 份进程启动、日志跟随、空闲检查的副本归 C3 启动目标处理。
-4. **按种类区分的判别联合类型**：现在 `Field` 是一个扁平类型，约束放错种类靠 `checkFields` 在登记时发现。将来可以改为按 `kind` 区分的联合类型，让编辑器直接报错，但要先收掉各处 `Partial<Field>` 的写法。
-5. **插件自管表单的自动校验**：现在要靠插件在动作里调用 `parseFields`。将来可以让 `UiRegistry` 按"表单 → 动作"的对应关系自动校验，前提是动作和表单一一对应。
+3. **按种类区分的判别联合类型**：现在 `Field` 是一个扁平类型，约束放错种类靠 `checkFields` 在登记时发现。将来可以改为按 `kind` 区分的联合类型，让编辑器直接报错，但要先收掉各处 `Partial<Field>` 的写法。
+4. **插件自管表单的自动校验**：现在要靠插件在动作里调用 `parseFields`。将来可以让 `UiRegistry` 按"表单 → 动作"的对应关系自动校验，前提是动作和表单一一对应。

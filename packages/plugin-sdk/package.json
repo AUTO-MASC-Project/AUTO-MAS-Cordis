@@ -77,6 +77,10 @@
       "types": "./dist/types/packages/plugin-sdk/src/server/native-config.d.ts",
       "import": "./dist/server/native-config.js"
     },
+    "./server/native-program": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/native-program.d.ts",
+      "import": "./dist/server/native-program.js"
+    },
     "./server/notifications/channel": {
       "types": "./dist/types/packages/plugin-sdk/src/server/notifications/channel.d.ts",
       "import": "./dist/server/notifications/channel.js"

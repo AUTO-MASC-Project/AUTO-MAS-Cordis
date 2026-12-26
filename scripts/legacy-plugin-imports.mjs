@@ -36,7 +36,6 @@ function legacyModule(path) {
     const imports = adapterIds.map(id => `import { ${id} } from ${JSON.stringify(adapterUrl(id))}`)
     return 'data:text/javascript,' + encodeURIComponent([...imports, `export const gameAdapters = [${adapterIds.join(',')}]`].join('\n'))
   }
-  if (path === 'game-plugins/native.ts') return moduleUrl('baah', path, 'shared/' + path)
   if (path.startsWith('game-plugins/')) {
     const id = basename(path, '.ts')
     if (adapterIds.includes(id)) return adapterUrl(id)
