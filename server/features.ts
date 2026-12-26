@@ -1,3 +1,4 @@
+import type { ChangeScope } from './access.ts'
 import type { MasFiles } from './files.ts'
 import type { Component as CordisComponent, Context } from 'cordis'
 import type { WebAuth } from './auth.ts'
@@ -24,7 +25,8 @@ export type FeatureRuntime = {
   historyQueries: RunStorageQueries
   auth: WebAuth
   desktopHost?: DesktopHost
-  publish: () => void
+  /** Tells open consoles to refresh. Without a scope only level 4 and above hear about it (docs/contracts/access.md §2.10). */
+  publish: (concerns?: ChangeScope) => void
   publishLogs: () => void
   consumeSchedulerStartup: () => boolean
   consumeCommunityStartup?: () => boolean

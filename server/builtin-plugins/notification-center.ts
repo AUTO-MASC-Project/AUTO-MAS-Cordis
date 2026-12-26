@@ -80,7 +80,7 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
         service.catalog(ctx, 'host', hostKinds, { label: '宿主' })
         const host = hostNotices(service)
         // Only deliveries started before this point belong to an earlier process; later ones are in flight now.
-        void inbox.recover(new Date().toISOString()).then(publish, warn)
+        void inbox.recover(new Date().toISOString()).then(() => publish(), warn)
 
         const scriptOf = async (id: string | undefined) => id ? await database.get('scripts', id) : undefined
         const accountOf = async (id: string | undefined) => id ? await database.get('accounts', id) : undefined

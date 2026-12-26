@@ -31,7 +31,7 @@ import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, schemaForLevel, schemaLevel, schemaLevels, secretAt, type SchemaNode, type Schema } from './schema.ts'
 import { WebAuth, type AuthIdentity } from './auth.ts'
-import type { AccessPrincipal, AccessService } from './access.ts'
+import type { AccessPrincipal, AccessService, ChangeScope } from './access.ts'
 import { adminLevel, type AccessLevel } from './access-policy.ts'
 import { registerAccess } from './access-plugin.ts'
 import { httpsOrigins, isLoopback, loadListenerSettings, registerListenerSettings, type ListenerSettings } from './runtime-listener.ts'
@@ -146,7 +146,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     await context.use(LoaderConsoleExporter, options.loaderLogs ? {} : { levels: { loader: -1 } })
   }
   const ws = new WebSocketServer({ noServer: true, maxPayload: 16384 })
-  const socketRequests = new WeakMap<WebSocket, IncomingMessage>()
+  const socketRequests = new WeakMap<WebSocket, { request: IncomingMessage; actor: AccessPrincipal }>()
   const getAccess = () => context.get('mas.access') as AccessService | undefined
   const closeAuthSocket = (client: WebSocket) => {
     if (client.readyState !== WebSocket.OPEN) return
@@ -209,18 +209,41 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   let logEventTimer: ReturnType<typeof setTimeout> | undefined
   let publishing = true
   let revision = 0
-  const broadcast = (data: string) => {
+  /** Who may listen to events (docs/contracts/access.md §2.10). */
+  const eventActor = (request: IncomingMessage) => {
+    const access = requestAccess(request)
+    return access && !access.preview && access.actor.level >= 2 ? access.actor : undefined
+  }
+  /** The account behind an open link as it is now, or undefined once it signed out or its level changed. */
+  const socketActor = (client: WebSocket) => {
+    const opened = socketRequests.get(client)
+    const actor = opened && eventActor(opened.request)
+    return actor && actor.userId === opened.actor.userId && actor.level === opened.actor.level ? actor : undefined
+  }
+  const broadcast = (dataFor: (actor: AccessPrincipal) => string | undefined) => {
     for (const client of ws.clients) {
-      const request = socketRequests.get(client)
-      if (!request || requestAccess(request)?.actor.role !== 'admin') closeAuthSocket(client)
-      else if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 65536) client.send(data)
+      const actor = socketActor(client)
+      if (!actor) {
+        closeAuthSocket(client)
+        continue
+      }
+      const data = dataFor(actor)
+      if (data && client.readyState === WebSocket.OPEN && client.bufferedAmount < 65536) client.send(data)
     }
   }
-  const publish = () => {
-    if (!publishing || eventTimer) return
+  const pendingScopes = new Map<string, ChangeScope>()
+  const publish = (concerns?: ChangeScope) => {
+    if (!publishing) return
+    if (concerns !== undefined) pendingScopes.set(JSON.stringify(concerns), concerns)
+    if (eventTimer) return
     eventTimer = setTimeout(() => {
       eventTimer = undefined
-      broadcast(JSON.stringify({ type: 'changed', revision: ++revision }))
+      const scopes = [...pendingScopes.values()]
+      pendingScopes.clear()
+      const access = getAccess()
+      revision++
+      broadcast(actor => actor.role === 'admin' ? JSON.stringify({ type: 'changed', revision })
+        : access && scopes.some(scope => access.concerns(actor, scope)) ? '{"type":"changed"}' : undefined)
     }, 125)
     eventTimer.unref()
   }
@@ -229,7 +252,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     if (!publishing || logEventTimer || !ws.clients.size) return
     logEventTimer = setTimeout(() => {
       logEventTimer = undefined
-      broadcast('{"type":"logger-changed"}')
+      broadcast(actor => actor.role === 'admin' ? '{"type":"logger-changed"}' : undefined)
     }, 125)
     logEventTimer.unref()
   }
@@ -1183,9 +1206,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
           return !!active && active.actor.role === current.actor.role && active.actor.userId === current.actor.userId
             && ui.allowsHandler(active, mutation, id, input as Input)
         }
+        const concerns = mutation ? ui.changesOf(current.actor, id, input as Input) : undefined
         const data = await action(input as Input, current.actor, isCurrent)
         if (!mutation && !isCurrent()) return json(response, 403, { error: '访问权限已变更' })
-        if (mutation) publish()
+        if (mutation) publish(concerns)
         return json(response, 200, { data: data ?? null })
       }
       if (method === 'POST' && url.pathname === `${api}/reveal`) {
@@ -1267,17 +1291,17 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     })
   })
   server.on('upgrade', (request, socket, head) => {
-    if (options.headless || !publishing || request.url !== `${api}/events` || !sameOrigin(request)
-      || requestAccess(request)?.actor.role !== 'admin') {
+    const actor = options.headless || !publishing || request.url !== `${api}/events` || !sameOrigin(request) ? undefined : eventActor(request)
+    if (!actor) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
     ws.handleUpgrade(request, socket, head, client => {
-      socketRequests.set(client, request)
+      socketRequests.set(client, { request, actor })
       const expiry = auth.sessionExpiry(request, viaHttpsProxy(request))
       if (expiry !== undefined) {
         const timer = setTimeout(() => {
-          if (!requestAccess(request)) closeAuthSocket(client)
+          if (!socketActor(client)) closeAuthSocket(client)
         }, Math.max(0, expiry - Date.now()))
         timer.unref()
         client.once('close', () => clearTimeout(timer))
@@ -1286,7 +1310,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       client.on('message', data => {
         if (data.toString() === 'ping' && client.readyState === WebSocket.OPEN) client.send('{"type":"pong"}')
       })
-      client.send(JSON.stringify({ type: 'snapshot', revision, heartbeat: true }))
+      client.send(JSON.stringify({ type: 'snapshot', ...(actor.role === 'admin' && { revision }), heartbeat: true }))
     })
   })
 

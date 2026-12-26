@@ -509,7 +509,7 @@ export function hostNotices(service: NotificationService): {
   - 列头显示渠道名、可用状态、启用开关、最低级别、"队列内只发汇总"、「测试」按钮。测试按钮打开弹层，可以填一个临时接收方（不保存）。
   - 单元格三态：按级别 / 总是 / 从不。
   - 右侧栏默认收起：说明、清理失效项。
-- **铃铛**：`App.vue` 顶栏在 `connection` 状态点旁加一个铃铛按钮。页面列表里有 `notification-inbox` 时指向通知中心，徽标取 `notification-center.unread`；没有它但有 `my-notifications` 时指向「我的通知」，徽标取 `my-notifications.unread`；两者都没有时不显示。页面刷新时（管理员收到 `changed` 事件，其他用户定时）一并刷新。
+- **铃铛**：`App.vue` 顶栏在 `connection` 状态点旁加一个铃铛按钮。页面列表里有 `notification-inbox` 时指向通知中心，徽标取 `notification-center.unread`；没有它但有 `my-notifications` 时指向「我的通知」，徽标取 `my-notifications.unread`；两者都没有时不显示。页面刷新时一并刷新：收到 `changed` 事件时，以及非管理员的定时刷新（[访问契约](access.md) §2.10）。账号的通知存入后，宿主通知能访问该账号的登录账号。
 - **设置 →「通知」**：只保留各渠道插件的 `plugin-config`，外加一张 `choices` 卡片，链接到通知中心和推送规则。原来的"通知渠道"状态表移到规则页的列头。
 - 旧的 `/notifications`、`/settings/notifications` 别名保持指向设置页（server/app.test.ts:54 依赖它）。
 

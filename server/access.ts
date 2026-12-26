@@ -25,6 +25,12 @@ export type AccessRequirement = {
 /** `readOnly` grants show the account without letting its owner change it. */
 export type HostedGrant = { scriptId: string; accountId: string; runNow: boolean; readOnly?: boolean }
 
+/**
+ * Whom a change concerns (docs/contracts/access.md §2.10): a level, a requirement as on a query, or one login account.
+ * Administrators hear about every change, so only what lower levels may see needs one.
+ */
+export type ChangeScope = AccessLevel | AccessRequirement | { userId: string }
+
 type Grants = { id: string; hosted: HostedGrant[]; routes: string[]; excludedRoutes?: string[]; level?: AccessLevel }
 type GuestSettings = { enabled: boolean; routes: string[] }
 /** The level set for a page, and the level it declared at that time. */
@@ -56,10 +62,10 @@ export class AccessService {
   private readonly database: MasDatabase
   private readonly mirrors: Mirrors
   private readonly auth: WebAuth
-  private readonly changed: () => void
+  private readonly changed: (concerns?: ChangeScope) => void
 
   /** Loads the access configuration into memory, so that access checks stay synchronous. Call `dispose` when done. */
-  static async open(database: MasDatabase, auth: WebAuth, changed: () => void = () => {}) {
+  static async open(database: MasDatabase, auth: WebAuth, changed: (concerns?: ChangeScope) => void = () => {}) {
     await migrateScriptGrants(database)
     const mirrors: Partial<Mirrors> = {}
     try {
@@ -75,7 +81,7 @@ export class AccessService {
   }
 
   /** Prefer `AccessService.open`, which creates `mirrors`. */
-  constructor(database: MasDatabase, mirrors: Mirrors, auth: WebAuth, changed: () => void = () => {}) {
+  constructor(database: MasDatabase, mirrors: Mirrors, auth: WebAuth, changed: (concerns?: ChangeScope) => void = () => {}) {
     this.database = database
     this.mirrors = mirrors
     this.auth = auth
@@ -97,7 +103,7 @@ export class AccessService {
     if (!name || name.length > 64) throw new Error('请输入最多 64 个字符的等级名称')
     if (typeof input.allAccounts !== 'boolean') throw new Error('请选择托管账号范围')
     await this.database.put(policies, { id: String(level), level, name, allAccounts: input.allAccounts })
-    this.changed()
+    this.changed(2)
   }
 
   guestSettings(): GuestSettings {
@@ -143,7 +149,7 @@ export class AccessService {
       if (Object.keys(pages).length) await tx.put(policies, { id: 'pages', pages })
       else await tx.remove(policies, 'pages')
     })
-    this.changed()
+    this.changed(2)
   }
 
   accountLevel(userId: string): AccessLevel {
@@ -215,6 +221,12 @@ export class AccessService {
     return !!(scriptId || accountId) && !!grants?.hosted.some(grant => (!accountId || grant.accountId === accountId) && (!scriptId || grant.scriptId === scriptId)
       && this.mirrors.accounts.get(grant.accountId)?.scriptId === grant.scriptId
       && (permit !== 'run' || grant.runNow) && (permit !== 'edit' || !grant.readOnly))
+  }
+
+  /** Whether `principal` should hear about a change. */
+  concerns(principal: AccessPrincipal, scope: ChangeScope = {}): boolean {
+    if (typeof scope === 'object' && 'userId' in scope) return principal.userId === scope.userId || this.allows(principal)
+    return this.allows(principal) || this.allows(principal, typeof scope === 'number' ? { level: scope } : scope)
   }
 
   canRun(userId: string, scriptId: string, accountId: string): boolean {
@@ -293,7 +305,7 @@ export class AccessService {
       else await tx.remove(collection, data.id)
       return true
     })
-    if (saved) this.changed()
+    if (saved) this.changed({ userId })
   }
 }
 

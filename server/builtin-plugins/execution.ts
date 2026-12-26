@@ -49,7 +49,7 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
         if (next !== account) await tx.put('accounts', next)
       })
     }
-    const executor = new Runner(database, historyQueries, publish, run => {
+    const executor = new Runner(database, historyQueries, run => publish(run?.accountId ? { level: 2, scriptId: run.scriptId, accountId: run.accountId } : 3), run => {
       void recordAccount(run).catch(logEventFailure)
       void ctx.parallel('mas/run-finished', run).catch(logEventFailure)
     }, config, {

@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { stripTypeScriptTypes } from 'node:module'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
-import type { AccessLevel, AccessPrincipal, AccessRequirement } from './access.ts'
+import type { AccessLevel, AccessPrincipal, AccessRequirement, ChangeScope } from './access.ts'
 import { adminLevel, defaultLevel } from './access-policy.ts'
 import { checkFieldForm, checkFieldList, type FieldForm, type FieldList } from './field-forms.ts'
 import { fieldsForLevel, type Field, type FieldCondition, type OptionQuery, type OptionResult } from './fields.ts'
@@ -518,6 +518,20 @@ export class UiRegistry {
     if (mutation && (access.actor.level === 1 || access.preview)) return false
     const requirement = this.withOwner(this.evaluate((mutation ? this.actionAccess : this.queryAccess).get(id), input, access.actor), input)
     return !!requirement && access.allows(requirement)
+  }
+
+  /**
+   * Whom an action concerns once it is done (docs/contracts/access.md §2.10). Ask before running it: the guard may look up
+   * what the action removes.
+   */
+  changesOf(actor: AccessPrincipal, id: string, input: Input): ChangeScope | undefined {
+    const requirement = this.withOwner(this.evaluate(this.actionAccess.get(id), input, actor), input)
+    if (!requirement) return
+    const { level = defaultLevel, scriptId, accountId } = requirement
+    // Whoever changes an account, its owner sees the same record.
+    if (scriptId || accountId) return { level: 2, ...scriptId ? { scriptId } : {}, ...accountId ? { accountId } : {} }
+    if (level >= 3) return level
+    return actor.userId === undefined ? undefined : { userId: actor.userId }
   }
 
   /**

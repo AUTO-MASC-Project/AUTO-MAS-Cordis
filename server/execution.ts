@@ -241,13 +241,13 @@ export class Runner {
 
   private readonly database: MasDatabase
   private readonly history: RunStorageQueries
-  private changed: () => void
+  private changed: (run?: Run) => void
   private finished: (run: Run) => void
   private options: { logLineLimit?: number; defaultTimeoutSeconds?: number }
   private readonly lifecycle: RunnerLifecycle
 
   /** Call `recoverInterrupted` once before the first start, so runs left `running` by an earlier process are closed. */
-  constructor(database: MasDatabase, history: RunStorageQueries, changed: () => void, finished: (run: Run) => void = () => {},
+  constructor(database: MasDatabase, history: RunStorageQueries, changed: (run?: Run) => void, finished: (run: Run) => void = () => {},
     options: { logLineLimit?: number; defaultTimeoutSeconds?: number } = {}, lifecycle: RunnerLifecycle = {}) {
     this.database = database
     this.history = history
@@ -366,7 +366,7 @@ export class Runner {
       released = true
       keys.forEach(key => this.claimed.delete(key))
       this.active.delete(run.id)
-      if (this.hold?.state.runId === run.id) { this.hold = undefined; this.changed() }
+      if (this.hold?.state.runId === run.id) { this.hold = undefined; this.changed(run) }
     }
     const ready = database.put('runs', run).then(async () => {
       try {
@@ -375,7 +375,7 @@ export class Runner {
         await database.remove('runs', run.id)
         throw error
       }
-      this.changed()
+      this.changed(run)
     })
     const done = ready.then(async () => {
       const timeout = setTimeout(() => controller.abort(new Error('运行超时')), (script.timeoutSeconds ?? this.defaultTimeout()) * 1000)
@@ -386,7 +386,7 @@ export class Runner {
         run.finished = new Date().toISOString()
         await database.put('runs', run)
         release()
-        this.changed()
+        this.changed(run)
         try { this.finished(run) } catch (error) { console.error('运行结束事件处理失败', error) }
       }
       return run
@@ -403,7 +403,7 @@ export class Runner {
     const log: RunOptions['log'] = line => {
       run.logs.push(line.slice(0, 16000))
       if (run.logs.length > (this.options.logLineLimit ?? 4000)) run.logs.shift()
-      this.changed()
+      this.changed(run)
     }
     const report = (stage: RunStageEvent['stage'], status: RunStageEvent['status'], message?: string, taskLabel?: string,
       extra: Pick<RunStageEvent, 'taskId' | 'progress' | 'detail'> = {}) => {
@@ -414,7 +414,7 @@ export class Runner {
         ...(run.workflow ? { workflow: run.workflow } : {}) })
       stages.push(event)
       const announce = () => {
-        this.changed()
+        this.changed(run)
         try { this.lifecycle.stage?.(event) } catch (error) { log(`运行事件处理失败: ${String(error)}`) }
       }
       const snapshot = structuredClone(run)
@@ -466,7 +466,7 @@ export class Runner {
       signal.throwIfAborted()
       invoked = true
       this.executingScripts.add(run.id)
-      this.changed()
+      this.changed(run)
       const policy = runPolicy(original, this.lifecycle.runDefaults?.(original.adapter))
       let lastActivity = Date.now()
       const adapterOptions: RunOptions = { ...options, target: targets?.target ?? { kind: 'other' }, started, log: line => {
@@ -554,7 +554,7 @@ export class Runner {
       const hold = this.hold
       if (hold?.state.runId === run.id) {
         if (hold.state.phase === 'pausing') hold.state.phase = 'paused'
-        this.changed()
+        this.changed(run)
         await hold.gate.promise
         // The script signal was cancelled. Cleanup gets its own lifetime.
         options.signal = new AbortController().signal

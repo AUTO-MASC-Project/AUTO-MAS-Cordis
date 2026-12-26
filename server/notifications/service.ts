@@ -1,5 +1,6 @@
 import type { Context } from 'cordis'
 import { randomUUID } from 'node:crypto'
+import type { ChangeScope } from '../access.ts'
 import { contractLimits, normalizeNotice } from '../adapter-contract.ts'
 import type { Account, Script } from '../execution.ts'
 import { isSealed, type FieldSecrets } from '../field-secrets.ts'
@@ -105,7 +106,7 @@ export type NotificationServiceOptions = {
   inbox: NotificationInbox
   /** Reveals account recipients; without it secret recipients are not delivered. */
   secrets?: () => FieldSecrets | undefined
-  changed?: () => void
+  changed?: (concerns?: ChangeScope) => void
 }
 
 /** The notification center (docs/contracts/notifications.md §2.8). */
@@ -116,7 +117,7 @@ export class NotificationService {
   private readonly savedRules: DatabaseMirror<typeof rulesCollection>
   private readonly lastDeliveries: DatabaseMirror<typeof results>
   private readonly secrets: () => FieldSecrets | undefined
-  private readonly changed: () => void
+  private readonly changed: (concerns?: ChangeScope) => void
   private readonly watchers = new Set<() => void>()
   /** When each source pushed its recent freeform messages. Outlives the catalog, so reloading a plugin does not reset it. */
   private readonly pushes = new Map<string, number[]>()
@@ -366,7 +367,9 @@ export class NotificationService {
       release?.()
       return draft.id
     }
-    this.changed()
+    const { scriptId, accountId } = entry.context
+    // Owners read the notices of their accounts; how they were delivered only matters to administrators.
+    this.changed(accountId ? { level: 2, ...scriptId ? { scriptId } : {}, accountId } : undefined)
     if (deliveries.length && !limited) await this.deliverEntry(entry, deliveries.map((_, index) => index))
     return entry.id
   }

@@ -28,6 +28,8 @@ const registration = ref<AuthStatus['registration']>()
 const guestAvailable = ref(false)
 const guest = computed(() => principal.value?.role === 'user' && !principal.value.userId)
 const delegated = computed(() => principal.value?.role === 'user')
+// Guests and previews are not sent events, their pages only refresh on a timer.
+const receivesEvents = computed(() => !session.preview && (principal.value?.level ?? 5) >= 2)
 const currentPage = ref<Page>()
 const pageView = computed(() => currentPage.value?.view ? pluginViews.get(currentPage.value.view) : undefined)
 const parentRoute = ref<Page>()
@@ -453,7 +455,7 @@ function refreshSoon() {
 }
 
 function connectEvents() {
-  if (disposed || needsLogin.value || delegated.value || socket) return
+  if (disposed || needsLogin.value || !receivesEvents.value || socket) return
   window.clearTimeout(reconnectTimer)
   reconnectTimer = undefined
   const stream = new WebSocket(eventsUrl())
@@ -467,6 +469,7 @@ function connectEvents() {
     connected.value = false
     socket = undefined
     if (code === 4001 || code === 1006) void refreshAuth(false)
+    schedulePoll(true)
     reconnectTimer = window.setTimeout(connectEvents, reconnectDelay)
     reconnectDelay = Math.min(reconnectDelay * 2, 5000)
   }
@@ -480,6 +483,7 @@ function connectEvents() {
       if (type === 'snapshot') {
         connected.value = true
         reconnectDelay = 1000
+        schedulePoll(true)
         // Older backends do not answer pings, so only watch the link when the backend announces support.
         if (message.heartbeat === true && heartbeatTimer === undefined) {
           heartbeatTimer = window.setInterval(() => {
@@ -515,18 +519,22 @@ function retryEvents() {
 }
 
 function connectUpdates() {
-  if (disposed || needsLogin.value) return
-  if (!delegated.value) {
-    connectEvents()
-    return
+  connectEvents()
+  schedulePoll()
+}
+
+/** Below level 4 not every change is announced, so the page also refreshes on a timer, slowly while events arrive. */
+function schedulePoll(restart = false) {
+  if (restart) {
+    window.clearTimeout(pollTimer)
+    pollTimer = undefined
   }
-  if (pollTimer === undefined) {
-    pollTimer = window.setTimeout(async () => {
-      pollTimer = undefined
-      await refreshAuth(false, true)
-      connectUpdates()
-    }, 5000)
-  }
+  if (disposed || needsLogin.value || !delegated.value || pollTimer !== undefined) return
+  pollTimer = window.setTimeout(async () => {
+    pollTimer = undefined
+    await refreshAuth(false, true)
+    schedulePoll()
+  }, connected.value ? 30000 : 5000)
 }
 
 function stopUpdates() {
@@ -616,7 +624,7 @@ async function refreshAuth(reconnect = true, refreshPage = false) {
     if (request !== authVersion || disposed) return
     const changed = applyAuth(status)
     if (!needsLogin.value && (before || changed || refreshPage && !pageRequest)) await loadPages()
-    if (reconnect) connectUpdates()
+    if (reconnect || changed) connectUpdates()
   } catch (error) {
     if (request !== authVersion || disposed) return
     if (needsLogin.value || refreshPage) shellError.value = errorMessage(error)

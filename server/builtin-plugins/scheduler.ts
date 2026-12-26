@@ -1,4 +1,5 @@
 import type { Context } from 'cordis'
+import { guestQueueRoute } from '../access-policy.ts'
 import type { DesktopSession } from '../desktop-session.ts'
 import { desktopSessionIssue, type AdapterCatalog } from '../adapters.ts'
 import { database as databaseOf, runner, ui } from '../features.ts'
@@ -26,7 +27,7 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
     const database = databaseOf(ctx)
     ctx.provide('mas.queue-extensions', new QueueExtensions(database))
     const warn = (error: unknown) => ctx.logger('scheduler').warn(error)
-    const engine = new Scheduler(database, runner(ctx), scripts, { ...config, changed: publish,
+    const engine = new Scheduler(database, runner(ctx), scripts, { ...config, changed: () => publish({ level: 2, routeId: guestQueueRoute }),
       queueFinished: event => { void ctx.parallel('mas/queue-finished', event).catch(warn) },
       schedulerIdle: event => { void ctx.parallel('mas/scheduler-idle', event).catch(warn) },
       scriptFailed: event => { void ctx.parallel('mas/queue-script-failed', event).catch(warn) },
