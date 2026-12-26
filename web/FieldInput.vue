@@ -16,6 +16,7 @@ import { displayOptions, optionHints, type FormValue } from './field-options'
 import FieldOptionSelect from './FieldOptionSelect.vue'
 import PathPicker from './PathPicker.vue'
 import { tr } from './locale'
+import { useSavedSecret } from './saved-secret'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
 // Their fields are drawn by this component again, so they are loaded on demand.
 const DeclaredForm = defineAsyncComponent(() => import('./DeclaredForm.vue'))
@@ -173,6 +174,9 @@ async function readFile(event: Event) {
   }
 }
 
+const { available: revealable, shown: secret, loading: revealing, toggle: toggleSecret, hide: hideSecret } = useSavedSecret(() =>
+  props.field.kind === 'password' && props.field.saved && !props.clearing ? props.field.reveal : undefined)
+
 const running = ref<string>()
 const actionNote = ref<{ text: string; failed: boolean }>()
 async function runAction(action: FieldAction) {
@@ -243,12 +247,17 @@ function schemaValidity(valid: boolean) {
     <el-input :model-value="text" placeholder="#RRGGBB" clearable :disabled="readonly" @update:model-value="set($event)" />
   </div>
   <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="text" :label="field.label" :directory="field.directory" :disabled="readonly" @update:model-value="set($event)" />
-  <el-input v-else-if="field.kind === 'password' && readonly" model-value="" disabled :placeholder="tr(field.saved ? '已保存' : '未填写')" />
+  <el-input v-else-if="field.kind === 'password' && readonly && !field.saved" model-value="" disabled :placeholder="tr('未填写')" />
   <div v-else-if="field.kind === 'password' && field.saved" class="secret-field">
-    <el-input :model-value="text" type="password" show-password :disabled="clearing"
+    <el-input v-if="secret !== undefined" :model-value="secret" readonly :aria-label="field.label" autocomplete="off" />
+    <el-input v-else-if="readonly" model-value="" disabled :placeholder="tr('已保存')" />
+    <el-input v-else :model-value="text" type="password" show-password :disabled="clearing"
       :placeholder="clearing ? tr('保存后清除') : tr('已保存，留空保持不变')" @update:model-value="set($event)" />
-    <el-button v-if="clearing" link type="primary" @click="emit('clearing', false)">{{ tr('撤销') }}</el-button>
-    <el-button v-else link type="danger" @click="set(''); emit('clearing', true)">{{ tr('清除') }}</el-button>
+    <el-button v-if="revealable" link type="primary" :loading="revealing" @click="toggleSecret">{{ tr(secret === undefined ? '查看' : '隐藏') }}</el-button>
+    <template v-if="!readonly">
+      <el-button v-if="clearing" link type="primary" @click="emit('clearing', false)">{{ tr('撤销') }}</el-button>
+      <el-button v-else link type="danger" @click="hideSecret(); set(''); emit('clearing', true)">{{ tr('清除') }}</el-button>
+    </template>
   </div>
   <el-input v-else :model-value="text" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
     :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" :maxlength="field.maxLength"

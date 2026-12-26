@@ -42,7 +42,7 @@ const linkFields: Field[] = [
 
 const accountSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '这个账号运行的内容，留空时继承托管配置。' },
-  { title: '登录凭证', description: '切换账号所需的登录信息，已保存的密码不会回显。' },
+  { title: '登录凭证', description: '切换账号所需的登录信息。' },
   { title: '运行设备', description: '留空时继承托管配置。' },
   { title: '计划表', description: '按游戏日覆盖设置，优先于托管和队列的计划。' },
   { title: '前后脚本', description: '每次运行前后执行的本机脚本。', collapsed: true },
@@ -80,9 +80,13 @@ export function accountValues(spec: Pick<AdapterSpec, 'id'> | undefined, account
     ...accountNotifyValues(account) }
 }
 
+/** The secret source that hands out the passwords of a form, and the input naming their owner. */
+export type FormSecrets = { source: string; input: Input }
+
 /** Marks password fields that hold a sealed value, so the form can say so without ever receiving the value. */
-export function markSaved(fields: Field[], stored: Input): Field[] {
-  return fields.map(field => field.kind === 'password' && isSealed(stored[field.key]) ? { ...field, saved: true } : field)
+export function markSaved(fields: Field[], stored: Input, secrets?: FormSecrets): Field[] {
+  return fields.map(field => field.kind === 'password' && isSealed(stored[field.key])
+    ? { ...field, saved: true, ...secrets && { reveal: { source: secrets.source, input: { ...secrets.input, key: field.key } } } } : field)
 }
 
 /** Stored values in the shape the form controls take. Passwords are left out. */
@@ -103,7 +107,7 @@ export function initial(input: Input, fields: readonly Field[]): Record<string, 
  * Stored values for a form shown to a caller of `level`, and the fields to show. Hooks that split a value by level turn
  * it into the caller's part; a field whose value they cannot show is left out.
  */
-export function formValues(fields: readonly Field[], stored: Input, level: AccessLevel, lookup: HookLookup): { fields: Field[]; initial: Record<string, EditorValue> } {
+export function formValues(fields: readonly Field[], stored: Input, level: AccessLevel, lookup: HookLookup, secrets?: FormSecrets): { fields: Field[]; initial: Record<string, EditorValue> } {
   const values = { ...stored }
   const shown = level >= adminLevel ? [...fields] : fields.filter(field => {
     const hooks = lookup(field)?.level
@@ -111,7 +115,7 @@ export function formValues(fields: readonly Field[], stored: Input, level: Acces
     try { values[field.key] = hooks.read(stored[field.key], level) } catch { return false }
     return true
   })
-  return { fields: markSaved(shown, stored), initial: initial(values, shown) }
+  return { fields: markSaved(shown, stored, secrets), initial: initial(values, shown) }
 }
 
 /**
@@ -219,7 +223,7 @@ export function accountForm(services: { ui: UiRegistry; adapters: AdapterCatalog
     ...inSection('前后脚本', hookFields), ...inSection('单独通知', services.notifications?.accountFields(script.adapter) ?? []),
   ]
   const stored = account ? accountValues(spec, account) : { name: '新账号' }
-  const values = formValues(fields, stored, level, field => ui.hooksFor(field))
+  const values = formValues(fields, stored, level, field => ui.hooksFor(field), account && { source: 'accounts.secret', input: { id: account.id } })
   return { type: 'form', title: '账号配置', action: 'accounts.create', ...values, sections: [...spec?.accountSections ?? [], ...accountSections],
     fixed: { scriptId: script.id, ...targetPlatforms(spec), ...(account ? { id: account.id, [revisionKey]: scripts.accountRevision(account, level) } : {}) }, submitLabel: account ? '保存账号' : '添加账号' }
 }

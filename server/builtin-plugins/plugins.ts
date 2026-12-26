@@ -9,6 +9,8 @@ type PluginManager = {
   /** The lowest level that sees anything of a plugin's settings. */
   configLevel(id: string): AccessLevel;
   detail(id: string, level?: AccessLevel): Promise<unknown>; save(id: string, config: unknown, profileId?: string, level?: AccessLevel): Promise<unknown>;
+  /** One secret of a plugin's saved settings. `path` leads to it; numbers are list positions. */
+  reveal(id: string, path: readonly (string | number)[], level: AccessLevel): Promise<string | undefined>;
   inspect(id: string): Promise<unknown>;
   groups(): string[]; createGroup(name: string): Promise<void>; moveGroup(id: string, group?: string | null): Promise<void>;
   rename(id: string, name: string): Promise<void>; reload(id: string): Promise<void>;
@@ -24,6 +26,11 @@ type PluginManager = {
 export default function createFeature(): Feature {
   return { id: 'plugins', name: '插件中心', description: '控制当前发行版的 Cordis 组件', required: true, component: { inject: ['mas.ui', 'mas.plugins'], apply(ctx) {
     const manager = ctx.get('mas.plugins') as PluginManager
+    ui(ctx).secretSource(ctx, 'plugins.secret', { reveal(input, actor) {
+      const { path } = input
+      if (!Array.isArray(path) || path.length > 40 || path.some(key => typeof key !== 'string' && !Number.isInteger(key))) throw new Error('配置项无效')
+      return manager.reveal(text(input, 'id', '插件 ID'), path, actor.level)
+    } })
     ui(ctx).scope(ctx, { id: 'plugins', title: '插件配置', icon: 'plugins', description: '按分组管理插件、运行状态与配置', components: [
       { type: 'plugin-manager', title: '插件配置' },
     ] }, {

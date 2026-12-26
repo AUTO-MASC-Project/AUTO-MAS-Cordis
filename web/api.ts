@@ -72,6 +72,11 @@ export interface PluginDetail extends PluginSummary {
   panels?: Widget[]
 }
 
+/** Reads one saved secret (docs/contracts/credentials.md §2.5). Do not keep the result anywhere but in the control showing it. */
+export async function reveal(source: string, input: Record<string, unknown> = {}, signal?: AbortSignal): Promise<string> {
+  return (await request<{ value: string }>(`${ui}/reveal`, { source, input }, signal)).value
+}
+
 /** What a plugin opened to which level. Without `level` it depends on the object. */
 export interface LevelEntry {
   kind: 'page' | 'config' | 'field' | 'operation'

@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { computed, provide, reactive, watch } from 'vue'
 import type { SchemaNode } from '../server/schema'
+import { schemaSecrets, type SecretPath } from './saved-secret'
 import SchemaField from './SchemaField.vue'
 
-const props = defineProps<{ schema: SchemaNode; modelValue: unknown; disabled?: boolean }>()
+const props = defineProps<{
+  schema: SchemaNode; modelValue: unknown; disabled?: boolean
+  /** The plugin these settings belong to and its saved settings, so that saved secrets can be viewed. */
+  saved?: { plugin: string; config: unknown }
+}>()
 const emit = defineEmits<{ 'update:modelValue': [value: unknown]; validity: [valid: boolean] }>()
 const invalid = reactive(new Set<symbol>())
 provide<(item: symbol, invalid: boolean) => void>('schema-validity', (item, error) => {
@@ -11,6 +16,18 @@ provide<(item: symbol, invalid: boolean) => void>('schema-validity', (item, erro
   else invalid.delete(item)
 })
 watch(() => invalid.size === 0, valid => emit('validity', valid), { immediate: true })
+/** A list position names a saved secret only while that row is still the saved one: rows can be moved, added and removed. */
+function unchangedRows(path: SecretPath) {
+  let draft: any = props.modelValue
+  let config: any = props.saved?.config
+  for (const key of path) {
+    draft = draft?.[key]
+    config = config?.[key]
+    if (typeof key === 'number' && (config === undefined || JSON.stringify(draft) !== JSON.stringify(config))) return false
+  }
+  return true
+}
+provide(schemaSecrets, path => props.saved && unchangedRows(path) ? { source: 'plugins.secret', input: { id: props.saved.plugin, path } } : undefined)
 const references = computed(() => {
   const found = new Map<string | number, SchemaNode>()
   const visit = (node?: SchemaNode) => {

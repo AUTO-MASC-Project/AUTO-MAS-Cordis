@@ -73,6 +73,16 @@ export type FormSourceSpec = FieldHooks & {
   access?: UiGuard<Input>
 } & ({ kind: 'form'; load(values: Input, actor?: AccessPrincipal, isCurrent?: () => boolean): FieldForm | Promise<FieldForm> }
   | { kind: 'list'; load(values: Input, actor?: AccessPrincipal, isCurrent?: () => boolean): FieldList | Promise<FieldList> })
+/**
+ * Hands out one saved secret at a time to level 4 or 5 over a trusted connection (docs/contracts/credentials.md §2.5).
+ * `input` only names the secret. The result goes straight to the caller: do not log or keep it.
+ */
+export type SecretSourceSpec = {
+  /** 4 when left out; lower levels are refused. */
+  level?: AccessLevel
+  /** Returns undefined when nothing is saved. Errors are shown to the caller, so keep values out of them. */
+  reveal(input: Input, actor: AccessPrincipal): string | undefined | Promise<string | undefined>
+}
 /** Optional title order, descriptions, initial collapse state and level for the sections a form's fields name. */
 export type FormSection = { title: string; description?: string; collapsed?: boolean; level?: AccessLevel }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
@@ -150,6 +160,7 @@ export class UiRegistry {
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
   private readonly formSources = new Map<string, FormSourceSpec>()
+  private readonly secretSources = new Map<string, SecretSourceSpec>()
   private readonly changed: () => void
   private readonly scripts?: () => ScriptManager | undefined
   private readonly optionSources: OptionSources
@@ -267,6 +278,22 @@ export class UiRegistry {
     return field.form ? this.formSources.get(field.form) : undefined
   }
 
+  /** Registers the secret source `name` for the lifetime of the scope. It is no query, so nothing else can call it. */
+  secretSource(ctx: Context, name: string, spec: SecretSourceSpec) {
+    if ((spec.level ?? adminLevel) < adminLevel) throw new Error(`密文源 ${name} 的等级不能低于 ${adminLevel}`)
+    this.register(ctx, [[this.secretSources, name, spec]], {}, {})
+  }
+
+  /** The secret source `name` when the caller may use it. Previews show what others see, so they never may. */
+  secretSourceFor(access: UiAccess, name: string): SecretSourceSpec | undefined {
+    const spec = this.secretSources.get(name)
+    return spec && !access.preview && access.actor.level >= (spec.level ?? adminLevel) ? spec : undefined
+  }
+
+  hasSecretSource(name: string) {
+    return this.secretSources.has(name)
+  }
+
   /** Publish one image owned by a plugin for the lifetime of its scope. */
   image(ctx: Context, id: string, file: string, access: UiRule = 2) {
     const entry = basename(file)
@@ -326,8 +353,12 @@ export class UiRegistry {
         values, sections: component.sections, fallback: 1, readonly: component.readonly,
       })
       if (component.fields.length && !result.fields.length) return
-      result.fields = result.fields.map(field => field.actions
-        ? { ...field, actions: field.readonly ? undefined : field.actions.filter(action => this.offersAction(access, action.id, values)) } : field)
+      result.fields = result.fields.map(field => {
+        if (!field.actions && !field.reveal) return field
+        const { reveal, ...shown } = field
+        if (field.actions) shown.actions = field.readonly ? undefined : field.actions.filter(action => this.offersAction(access, action.id, values))
+        return reveal && this.secretSourceFor(access, reveal.source) ? { ...shown, reveal } : shown
+      })
       const kept = new Set(result.fields.map(field => field.key))
       const removed = new Set(component.fields.filter(field => !kept.has(field.key)).map(field => field.key))
       if (removed.size && component.initial) result.initial = Object.fromEntries(Object.entries(component.initial).filter(([key]) => !removed.has(key)))
@@ -654,6 +685,7 @@ export class UiRegistry {
         if (map === this.queries) return [this.operationLevel(id, this.queryAccess.get(id))]
         if (map === this.actions) return [this.operationLevel(id, this.actionAccess.get(id))]
         if (map === this.downloads) return [this.operationLevel(id, this.downloadAccess.get(id))]
+        if (map === this.secretSources) return [this.operationLevel(id, this.secretSources.get(id)?.level)]
         if (map === this.routes) return [this.operationLevel(id, this.routeAccess.get(id))]
         return []
       }) }

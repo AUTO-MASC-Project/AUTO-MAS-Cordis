@@ -34,7 +34,8 @@ function fields(registry: InstallationRegistry, current?: Installation): Field[]
   const updatable = kinds.filter(item => item.provider.updater).map(item => item.kind)
   for (const field of updateFields(kinds.flatMap(item => item.provider.updater?.sources ?? []))) {
     const visible = field.visibleWhen ? { and: [{ key: 'kind', in: updatable }, field.visibleWhen] } : { key: 'kind', in: updatable }
-    fields.push({ ...field, visibleWhen: visible, ...field.key === 'cdk' && isSealed(current?.update.cdk) ? { saved: true } : {} })
+    fields.push({ ...field, visibleWhen: visible, ...field.key === 'cdk' && isSealed(current?.update.cdk)
+      ? { saved: true, reveal: { source: 'installations.secret', input: { id: current!.id } } } : {} })
   }
   return fields
 }
@@ -106,6 +107,10 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     'installations.dismiss': input => registry.dismissInstall(optionalText(input.id)),
   }, { level: profileAccess, actions: { 'installations.discover': editorAccess, 'installations.action': editorAccess, 'installations.preview': editorAccess,
     'installations.verify-cdk': editorAccess, 'installations.dismiss': editorAccess } })
+  ui.secretSource(ctx, 'installations.secret', { reveal(input) {
+    const current = chosen(input)
+    return secrets()?.reveal(current.update.cdk, { kind: 'installation', id: current.id }, 'cdk')
+  } })
   ui.optionSource(ctx, 'installations.options', { cache: false, access: profileAccess, resolve(context) {
     // `kinds` is a list or a comma separated string of the kinds an adapter accepts.
     const raw = context.values.kinds

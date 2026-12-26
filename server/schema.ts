@@ -435,6 +435,22 @@ export function schemaLevel(root: SchemaNode): AccessLevel | undefined {
   return ([operatorLevel, adminLevel, 5] as AccessLevel[]).find(level => schemaForLevel(root, level) !== undefined)
 }
 
+/**
+ * The secret stored at `path`, whose numbers are list positions. Only a setting the schema marks as secret is handed out, and
+ * none that is hidden or lies inside a hidden or secret part. Pass the schema of the caller's level.
+ */
+export function secretAt(root: SchemaNode, value: unknown, path: readonly (string | number)[]): string | undefined {
+  const refs = indexNodes(root)
+  let nodes = expand([root], value, refs)
+  for (const key of path) {
+    if (nodes.some(node => privateValue(node.meta) || hidesKeys(node, refs))) return undefined
+    value = Array.isArray(value) ? typeof key === 'number' ? value[key] : undefined : plain(value) ? own(value, String(key)) : undefined
+    nodes = expand(at(nodes, key), value, refs)
+  }
+  if (nodes.some(node => node.meta?.hidden === true) || !nodes.some(node => secret(node.meta))) return undefined
+  return typeof value === 'string' && value ? value : undefined
+}
+
 export function publicConfig(node: SchemaNode, value: unknown): unknown {
   return expose([node], value, indexNodes(node))
 }

@@ -29,7 +29,7 @@ import { FieldError } from './fields.ts'
 import type { SettingsService } from './settings.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
-import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, schemaForLevel, schemaLevel, schemaLevels, type SchemaNode, type Schema } from './schema.ts'
+import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, schemaForLevel, schemaLevel, schemaLevels, secretAt, type SchemaNode, type Schema } from './schema.ts'
 import { WebAuth, type AuthIdentity } from './auth.ts'
 import type { AccessPrincipal, AccessService } from './access.ts'
 import { adminLevel, type AccessLevel } from './access-policy.ts'
@@ -130,6 +130,17 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     return webOrigins.find(origin => origin.host === host)
   }
   const viaHttpsProxy = (request: IncomingMessage) => !!proxyOrigin(request)
+  /** Whether secrets may be sent back to this caller (docs/contracts/credentials.md §2.6). `sameOrigin` was checked before. */
+  const trustedConnection = (request: IncomingMessage) => {
+    const { headers, socket } = request
+    if (!socket.remoteAddress || !isLoopback(socket.remoteAddress)) return false
+    if (viaHttpsProxy(request)) {
+      const forwarded = String(headers['x-forwarded-proto'] ?? 'https').split(',', 1)[0].trim().toLowerCase()
+      return headers.origin !== undefined && forwarded === 'https'
+    }
+    return !Object.keys(headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-'))
+      && isLoopback(new URL(`http://${headers.host}`).hostname.replace(/^\[|\]$/gu, ''))
+  }
   const hmrCapable = options.hmrCapable ?? options.hmr ?? false
   if (options.loaderLogs || options.logWebAddress || hmrCapable) {
     await context.use(LoaderConsoleExporter, options.loaderLogs ? {} : { levels: { loader: -1 } })
@@ -620,6 +631,16 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         profiles: configError ? undefined : profiles,
         credentialConfigured: credential?.configured, ...settings,
         canInspect: external.has(id) && !inspected.has(id) && !configError }
+    },
+    /** One secret of the saved settings, for the secret source `plugins.secret` (docs/contracts/credentials.md §2.5). */
+    async reveal(id: string, path: readonly (string | number)[], level: AccessLevel): Promise<string | undefined> {
+      if (id === 'auth') throw new Error('登录账号的密码只保存校验值，无法查看')
+      const schema = schemas.get(id)
+      const declared = schema ? describeSchema(schema) : pluginSchemas.get(id)?.schema
+      const shown = declared && level >= this.configLevel(id) ? schemaForLevel(declared, level) : undefined
+      if (!shown) throw new Error('没有可查看的配置项')
+      if (unreadableConfigs.has(id)) throw new Error(configUnavailable)
+      return secretAt(shown, await readConfig(id), path)
     },
     async inspect(id: string) {
       if (!external.has(id) || id.startsWith('npm:')) throw new Error('请选择已登记的第三方插件')
@@ -1166,6 +1187,28 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         if (!mutation && !isCurrent()) return json(response, 403, { error: '访问权限已变更' })
         if (mutation) publish()
         return json(response, 200, { data: data ?? null })
+      }
+      if (method === 'POST' && url.pathname === `${api}/reveal`) {
+        const { source, input = {} } = await body(request)
+        if (typeof source !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查看请求格式无效' })
+        const mayReveal = (caller: UiAccess) => caller.actor.role === 'admin' && !caller.preview && caller.actor.level >= adminLevel
+        const current = requestAccess(request)
+        if (!accepting()) return unavailable()
+        if (!current) return json(response, 401, { error: '请先登录' })
+        if (!mayReveal(current)) return json(response, 403, { error: current.preview ? '预览时不能查看已保存的内容' : '只有管理员可以查看已保存的内容' })
+        if (!trustedConnection(request)) return json(response, 403, { error: '当前连接不可信。请在运行 MASC 的电脑上打开控制台，或通过设置里登记的 HTTPS 地址访问后再查看' })
+        const spec = ui.secretSourceFor(current, source)
+        if (!spec) return json(response, ui.hasSecretSource(source) ? 403 : 404, { error: ui.hasSecretSource(source) ? '无权查看此内容' : '对应插件未启用' })
+        const value = await spec.reveal(input as Input, current.actor)
+        const active = requestAccess(request)
+        if (!accepting() || !active || !mayReveal(active) || active.actor.userId !== current.actor.userId || ui.secretSourceFor(active, source) !== spec) {
+          return json(response, 403, { error: '访问权限已变更' })
+        }
+        if (value === undefined || value === '') return json(response, 404, { error: '没有已保存的内容' })
+        const { id, key, path } = input as Input
+        context.logger('credentials').info('%s 查看了已保存的内容：%s', active.actor.username ?? '本机管理员',
+          [source, id, key, ...Array.isArray(path) ? path : []].filter(item => typeof item === 'string' || typeof item === 'number').join(' / ').slice(0, 200))
+        return json(response, 200, { value })
       }
       return json(response, 404, { error: 'API 不存在' })
     }

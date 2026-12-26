@@ -115,6 +115,11 @@ export type Field = {
   upload?: string; accept?: string; maxBytes?: number
   /** Filled in by the host, do not declare: set on a password field that already holds a sealed value: the form shows it as saved and offers to clear it. */
   saved?: boolean
+  /**
+   * password: where level 4 and above can read the saved value again (docs/contracts/credentials.md §2.5). The host fills it
+   * in for the fields it seals; a plugin that seals a value itself sets it together with `saved`, see `ui.secretSource`.
+   */
+  reveal?: { source: string; input?: Record<string, unknown> }
   /** Can be overridden per day in a plan (docs/contracts/plans.md). */
   plannable?: boolean
   /**

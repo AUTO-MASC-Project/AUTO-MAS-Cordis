@@ -156,6 +156,11 @@ export type Field = {
   upload?: string; accept?: string; maxBytes?: number
   /** 由宿主填写，声明时不要写。 */
   saved?: boolean
+  /**
+   * password：已保存内容的查看入口（C5 §2.5）。宿主保存的字段由宿主填写；插件自己密封的字段在已保存时自己写。
+   * 只下发给 4 级及以上。
+   */
+  reveal?: { source: string; input?: Input }
 }
 ```
 
@@ -377,6 +382,8 @@ export type FormSourceSpec = FieldHooks & { access?: UiGuard<Input> } & (
 class UiRegistry {
   /** 登记表单源 `name`，同时是同名查询；名字重复时抛错，作用域释放时注销。 */
   formSource(ctx: Context, name: string, spec: FormSourceSpec): void
+  /** 登记密文源，供密码字段的 `reveal` 使用，见凭据契约 §2.5。 */
+  secretSource(ctx: Context, name: string, spec: SecretSourceSpec): void
   /** 字段的服务端钩子，来自它的表单源。 */
   hooksFor(field: Field): FieldHooks | undefined
 }
@@ -433,7 +440,7 @@ export type ListItemField = Field & {
 2. `load` 收到字段 `sourceBy` / `sourceInputs` 指定的本表单的值，以及表单的 `scriptId` / `accountId`。`sourceBy` 指向的值为空时不读取；这些值变化后自动重读。
 3. 宿主检查 `load` 返回的内容，写错时该查询直接报错。块的 `key` 不能重复，也不能叫 `revision`。
 4. 子表单里只能用 `text`、`textarea`、`number`、`boolean`、`select`、`multiselect`、`color`、`json`，`list` 里还能用 `password`；不能再嵌套 `form` / `list`，也不能用 `actions`。
-5. `list` 里的密码由插件在保存时（`prepare` / `prepareAccount`）密封，值里只留引用；`load` 和存储值都不得带明文。
+5. `list` 里的密码由插件在保存时（`prepare` / `prepareAccount`）密封，值里只留引用；`load` 和存储值都不得带明文。要让管理员能重新查看时，类型的密码字段写 `reveal: { source }`：控制台自己判断哪一项已保存，并把该项存储的引用作为 `input.value` 传给密文源（C5 §2.5）。
 6. **浏览器的检查只是即时反馈。** 提交的值可能是任何符合种类的 JSON，插件必须在 `parse`、`prepareAccount` 或动作里按自己的格式再校验一次。`parse` 必须幂等（§2.4）。
 7. 读写脚本配置格式的代码留在插件服务端，宿主不认识任何专项的格式。直接改脚本文件的表单用文件内容的摘要作 `revision`，保存时核对，对不上就报错，不覆盖别人刚保存的内容。
 8. 服务端需要读懂或改写这些值时，用 `field-forms` 导出的 `formChanges`、`changesRevision`、`blockTasks`、`listItems`、`listText`、`itemValue`、`setItemValue` 等函数，不要自己再写一份。

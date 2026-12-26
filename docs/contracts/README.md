@@ -49,7 +49,7 @@ export type AdapterSpec = {
 | C2 声明式界面 | [ui.md](ui.md) | 各层级设置怎么声明、怎么渲染、怎么校验 | 已实现 |
 | C3 启动目标 | [targets.md](targets.md) | 模拟器 / PC / 云游戏，谁负责启动、谁负责占用，游戏配置复用 | 已实现 |
 | C4 通知 | [notifications.md](notifications.md) | 通知目录与级别、收件箱、按种类 × 渠道的推送规则、类型化渠道接口 | 已实现 |
-| C5 凭据 | [credentials.md](credentials.md) | 密码类字段的密封、运行时取用、日志脱敏、跨插件账号 | 已实现 |
+| C5 凭据 | [credentials.md](credentials.md) | 密码类字段的密封、运行时取用、日志脱敏、管理员在可信连接内查看、跨插件账号 | 已实现 |
 | C6 选项源 | [options.md](options.md) | 下拉框的选项从脚本本地资源或云端读取，带缓存、兜底、过期提示和存量值校验 | 已实现 |
 | C7 计划表 | [plans.md](plans.md) | MASC 统一的"按天变化"计划，由专项翻译成各脚本的配置 | 已实现 |
 | C8 脚本程序 | [installations.md](installations.md) | 用户已安装的脚本程序统一登记，专项的更新模块负责版本检查和更新，宿主在运行前调用 | 已实现 |

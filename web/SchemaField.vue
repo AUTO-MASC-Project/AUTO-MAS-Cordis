@@ -2,9 +2,11 @@
 import { computed, inject, onUnmounted, ref, useId, watch } from 'vue'
 import type { SchemaNode } from '../server/schema'
 import PathPicker from './PathPicker.vue'
+import { tr } from './locale'
+import { schemaSecrets, useSavedSecret, type SecretPath } from './saved-secret'
 
 defineOptions({ name: 'SchemaField' })
-const props = defineProps<{ node: SchemaNode; modelValue: unknown; references: Map<string | number, SchemaNode>; depth: number; label?: string; disabled?: boolean; omit?: string[] }>()
+const props = defineProps<{ node: SchemaNode; modelValue: unknown; references: Map<string | number, SchemaNode>; depth: number; label?: string; disabled?: boolean; omit?: string[]; path?: SecretPath }>()
 const emit = defineEmits<{ 'update:modelValue': [value: unknown] }>()
 const validity = inject<(item: symbol, invalid: boolean) => void>('schema-validity')
 const validationId = Symbol()
@@ -30,6 +32,11 @@ const jsonDraft = ref<string>()
 const jsonInvalid = ref(false)
 const showPassword = ref(false)
 const password = computed(() => role.value === 'secret' || role.value === 'password' || meta.value.writeOnly === true || meta.value.password === true)
+/** Only a control without a new value offers the saved one. */
+const locate = inject(schemaSecrets, undefined)
+const inside = (key: string | number): SecretPath => [...props.path ?? [], key]
+const { available: revealable, shown: secret, loading: revealing, toggle: toggleSecret } = useSavedSecret(() =>
+  password.value && !text(props.modelValue) ? locate?.(props.path ?? []) : undefined)
 const missingRequired = computed(() => meta.value.required === true && meta.value.default === undefined &&
   (actual.value == null || typeof actual.value === 'string' && !actual.value.trim()))
 const emptyContainer = computed(() => {
@@ -312,12 +319,12 @@ function updateDate(value: string) {
     <div v-show="!collapse" class="s-control">
       <el-button v-if="recursive" size="small" :disabled="disabled" @click="update(initial(node))">添加{{ label || '配置' }}</el-button>
       <div v-else-if="node.type === 'object'" class="s-object">
-        <SchemaField v-for="[key, child] in entries" :key="key" :node="child" :model-value="record(actual)[key]" :label="key"
+        <SchemaField v-for="[key, child] in entries" :key="key" :node="child" :model-value="record(actual)[key]" :label="key" :path="inside(key)"
           :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="objectValue(key, $event)" />
         <span v-if="!entries.length" class="s-hint">无可编辑字段</span>
       </div>
       <div v-else-if="node.type === 'intersect'" class="s-intersect">
-        <SchemaField v-for="group in groups" :key="group.key" :node="group.item" :model-value="actual" :omit="group.omit"
+        <SchemaField v-for="group in groups" :key="group.key" :node="group.item" :model-value="actual" :omit="group.omit" :path="path"
           :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="intersection(group.item, $event)" />
       </div>
       <template v-else-if="role === 'table' && ['array', 'dict'].includes(node.type) && tableColumns.length">
@@ -332,6 +339,7 @@ function updateDate(value: string) {
               <th v-if="dictTable" scope="row">{{ rowKey }}</th>
               <td v-for="column in tableColumns" :key="column.key ?? ''">
                 <SchemaField :node="column.schema" :model-value="column.key === undefined ? value : record(value)[column.key]"
+                  :path="[...inside(dictTable ? rowKey : Number(rowKey)), ...column.key === undefined ? [] : [column.key]]"
                   :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="setCell(rowKey, column.key, $event)" />
               </td>
               <td>
@@ -368,7 +376,7 @@ function updateDate(value: string) {
       <template v-else-if="node.type === 'array' && node.inner">
         <div v-if="Array.isArray(actual) && actual.length" class="s-stack">
           <div v-for="(item, index) in actual" :key="index" class="s-repeat">
-            <SchemaField :node="node.inner" :model-value="item" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="arrayValue(index, $event)" />
+            <SchemaField :node="node.inner" :model-value="item" :references="references" :depth="depth + 1" :disabled="disabled" :path="inside(index)" @update:model-value="arrayValue(index, $event)" />
             <div class="s-operations">
               <el-button size="small" :aria-label="`上移第 ${index + 1} 行`" :disabled="disabled || !index" @click="move(index, -1)">↑</el-button>
               <el-button size="small" :aria-label="`下移第 ${index + 1} 行`" :disabled="disabled || index === actual.length - 1" @click="move(index, 1)">↓</el-button>
@@ -380,12 +388,12 @@ function updateDate(value: string) {
       </template>
       <div v-else-if="node.type === 'tuple'" class="s-tuple">
         <SchemaField v-for="(item, index) in values" :key="index" :node="item" :model-value="Array.isArray(actual) ? actual[index] : undefined"
-          :label="`第 ${index + 1} 项`" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="arrayValue(index, $event)" />
+          :label="`第 ${index + 1} 项`" :path="inside(index)" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="arrayValue(index, $event)" />
       </div>
       <template v-else-if="node.type === 'dict' && node.inner">
         <div class="s-stack">
           <div v-for="(item, key) in record(actual)" :key="key" class="s-repeat">
-            <SchemaField :node="node.inner" :model-value="item" :label="key" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="objectValue(key, $event)" />
+            <SchemaField :node="node.inner" :model-value="item" :label="key" :path="inside(key)" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="objectValue(key, $event)" />
             <el-button size="small" type="danger" plain :disabled="disabled" :aria-label="`删除 ${key}`" @click="objectValue(key, undefined)">删除</el-button>
           </div>
           <div v-if="canAddRow" class="s-add">
@@ -406,10 +414,10 @@ function updateDate(value: string) {
           <option v-if="branch === -1" :value="-1" disabled>请选择</option>
           <option v-for="(item, index) in values" :key="index" :value="index">{{ branchLabel(item, index) }}</option>
         </select>
-        <SchemaField v-if="!literalUnion && values[branch] && schema(values[branch]).type !== 'const'" :key="branch" :node="values[branch]" :model-value="actual"
+        <SchemaField v-if="!literalUnion && values[branch] && schema(values[branch]).type !== 'const'" :key="branch" :node="values[branch]" :model-value="actual" :path="path"
           :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="update" />
       </template>
-      <SchemaField v-else-if="node.type === 'transform' && node.inner" :node="node.inner" :model-value="actual" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="update" />
+      <SchemaField v-else-if="node.type === 'transform' && node.inner" :node="node.inner" :model-value="actual" :references="references" :depth="depth + 1" :disabled="disabled" :path="path" @update:model-value="update" />
       <PathPicker v-else-if="node.type === 'string' && isPath" :model-value="text(actual)" :directory="directory" :label="label" :disabled="disabled"
         :allow-directory="pathFilters.includes('directory')" :filters="pathFilters" :allow-create="extra.allowCreate === true" @update:model-value="update" />
       <el-select v-else-if="node.type === 'boolean' && meta.required" :model-value="actual" :aria-label="label" :disabled="disabled" placeholder="请选择" @update:model-value="update">
@@ -440,9 +448,11 @@ function updateDate(value: string) {
         <el-input v-if="['textarea', 'code', 'markdown'].includes(role)" type="textarea" :aria-label="label" :disabled="disabled" :model-value="text(actual)"
           :autosize="Array.isArray(extra.rows) ? { minRows: Number(extra.rows[0]) || 2, maxRows: Number(extra.rows[1]) || 8 } : { minRows: 2, maxRows: 8 }" @update:model-value="update" />
         <div v-else-if="password || role === 'link'" class="s-input-with-action">
-          <input :type="password && !showPassword ? 'password' : 'text'" :aria-label="label" :disabled="disabled" :autocomplete="password ? 'new-password' : undefined"
+          <input v-if="secret !== undefined" type="text" readonly autocomplete="off" :aria-label="label" :value="secret" />
+          <input v-else :type="password && !showPassword ? 'password' : 'text'" :aria-label="label" :disabled="disabled" :autocomplete="password ? 'new-password' : undefined"
             :placeholder="password ? '留空保留已有值' : typeof meta.default === 'string' ? meta.default : undefined" :value="password ? text(modelValue) : text(actual)" @input="update(($event.target as HTMLInputElement).value)" />
-          <el-button v-if="password" size="small" :disabled="disabled" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</el-button>
+          <el-button v-if="revealable" size="small" :loading="revealing" @click="toggleSecret">{{ tr(secret === undefined ? '查看' : '隐藏') }}</el-button>
+          <el-button v-else-if="password" size="small" :disabled="disabled" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</el-button>
           <el-button tag="a" size="small" v-else-if="safeLink(actual)" :href="safeLink(actual)" target="_blank" rel="noreferrer">打开链接 ↗</el-button>
         </div>
         <input v-else :type="role === 'color' ? 'color' : 'text'" :aria-label="label" :disabled="disabled"

@@ -790,7 +790,7 @@ onUnmounted(() => {
             </div>
             <p v-if="detail.canInspect" class="plugin-settings-note">读取声明会载入插件模块。可先填写配置，再启用插件。</p>
             <SchemaEditor :key="`${detail.id}:${detail.profiles?.active ?? ''}`" :schema="detail.schema" :model-value="currentDraft?.value" :disabled="detail.editable === false"
-              @update:model-value="setDraft" @validity="setValidity" />
+              :saved="detail.id === 'auth' ? undefined : { plugin: detail.id, config: detail.config }" @update:model-value="setDraft" @validity="setValidity" />
           </section>
           <p v-else-if="detail.canInspect" class="plugin-no-config">读取声明后可查看配置项。此操作会载入插件模块。</p>
           <p v-else-if="!detail.configError && !detail.panels?.length" class="plugin-no-config">此插件没有可配置项。</p>

@@ -42,6 +42,7 @@ async function save() {
     const saved = await act('plugins.save', { id: props.id, config: draft.value, profileId: profile.value?.id })
     if (disposed) return
     draft.value = saved
+    detail.value = { ...detail.value, config: saved }
     dirty.value = false
     emit('changed')
   } catch (cause) {
@@ -58,7 +59,7 @@ onBeforeUnmount(() => { disposed = true; request?.abort() })
     <el-alert v-if="error || detail?.configError || detail?.configValidationError"
       :title="error || detail?.configError || detail?.configValidationError" type="error" :closable="false" show-icon />
     <SchemaEditor v-if="detail?.schema" :key="profile?.id" :schema="detail.schema" :model-value="draft"
-      :disabled="saving || detail.editable === false" @validity="valid = $event" @update:model-value="draft = $event; dirty = true" />
+      :disabled="saving || detail.editable === false" :saved="id === 'auth' ? undefined : { plugin: id, config: detail.config }" @validity="valid = $event" @update:model-value="draft = $event; dirty = true" />
     <div class="settings-plugin-actions">
       <el-button v-if="session.level >= 4" tag="a" :href="`/plugins?plugin=${encodeURIComponent(id)}`">{{ tr('插件详情') }}</el-button>
       <span v-if="detail?.profiles && detail.profiles.items.length > 1">{{ profile?.name }}</span>

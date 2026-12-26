@@ -1,7 +1,9 @@
 import type { Context } from 'cordis'
 import type { AccessPrincipal } from './access.ts'
-import { accountForm, associations, formValues, inSection, legacyValues, planField, targetPlatforms } from './account-form.ts'
-import { levelled } from './fields.ts'
+import type { AccessLevel } from './access-policy.ts'
+import { accountForm, accountRules, accountValues, associations, formValues, inSection, legacyValues, planField, targetPlatforms } from './account-form.ts'
+import type { FieldSecrets, SecretOwner } from './field-secrets.ts'
+import { fieldAccess, levelled } from './fields.ts'
 import { defaultGameClock, gameDay } from './game-clock.ts'
 import { AdapterCatalog, optionalText, targetSupport, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
@@ -287,6 +289,26 @@ export function workspace(ctx: Context) {
       params: Schema.object({ id: Schema.string().default('').description('账号 ID'), value: Schema.boolean().default(true).description('参与调度') }), output: '账号状态' },
   } })
 
+  /** One sealed password of a script or account, when the caller of `level` finds that field in the form. */
+  function savedSecret(rules: readonly Field[], stored: Input, owner: SecretOwner, key: unknown, level: AccessLevel) {
+    const field = rules.find(field => field.key === key)
+    if (field?.kind !== 'password' || fieldAccess(field, level) === 'hidden') throw new Error('没有可查看的密码字段')
+    return (ctx.get('mas.field-secrets') as FieldSecrets | undefined)?.reveal(stored[field.key], owner, field.key)
+  }
+  ui.secretSource(ctx, 'scripts.secret', { reveal(input, actor) {
+    const script = scripts.get(required(input, 'id', '托管'))
+    const spec = script && adapters.get(script.adapter)
+    if (!spec) throw new Error('托管不存在或专项未启用')
+    return savedSecret(levelled(spec.scriptFields, spec.scriptSections), script.adapterConfig as Input | undefined ?? {}, { kind: 'script', id: script.id }, input.key, actor.level)
+  } })
+  ui.secretSource(ctx, 'accounts.secret', { reveal(input, actor) {
+    const account = scripts.getAccount(required(input, 'id', '账号'))
+    const script = account && scripts.get(account.scriptId)
+    if (!script) throw new Error('账号不存在')
+    const spec = adapters.get(script.adapter)
+    return savedSecret(accountRules(spec, notifications()?.accountFields(script.adapter)), accountValues(spec, account), { kind: 'account', id: account.id }, input.key, actor.level)
+  } })
+
   function editor(path: string, adapter: string, script?: Script, actor?: AccessPrincipal): Page | undefined {
     const spec = adapters.get(adapter)
     if (!spec) return undefined
@@ -307,7 +329,8 @@ export function workspace(ctx: Context) {
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
       links: [{ label: '返回', href: parent }, ...script?.planId ? [{ label: '编辑计划', href: `/plans/${script.planId}` }] : [], ...spec.links ?? []],
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
-        type: 'form' as const, title: '托管配置', action: 'scripts.create', ...formValues(fields, stored, actor?.level ?? 5, field => ui.hooksFor(field)),
+        type: 'form' as const, title: '托管配置', action: 'scripts.create', ...formValues(fields, stored, actor?.level ?? 5, field => ui.hooksFor(field),
+          script && { source: 'scripts.secret', input: { id: script.id } }),
         sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec), ...(script ? { id: script.id } : {}) },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
       }])],

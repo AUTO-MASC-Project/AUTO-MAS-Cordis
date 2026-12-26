@@ -91,9 +91,12 @@ function toggleOpen(key: string) { if (!expanded.delete(key)) expanded.add(key) 
 const hidesSecret = (row: Row, field: ListItemField) => field.kind === 'password' && !typedSecrets.has(secretKey(row, field))
 /** A stored password is only marked as saved; what the user types here is shown to them. */
 function shownFields(row: Row): ListItemField[] {
-  return row.type ? itemFields(row.type, row.item).map(field =>
-    field.kind === 'password' && (savedSecrets.has(secretKey(row, field)) || (hidesSecret(row, field) && itemValue(row.item, field) !== undefined))
-      ? { ...field, saved: true } : field) : []
+  return row.type ? itemFields(row.type, row.item).map(field => {
+    if (field.kind !== 'password') return field
+    const stored = savedSecrets.get(secretKey(row, field)) ?? (hidesSecret(row, field) ? itemValue(row.item, field) : undefined)
+    if (stored === undefined) return field
+    return { ...field, saved: true, ...field.reveal && { reveal: { source: field.reveal.source, input: { ...field.reveal.input, value: stored } } } }
+  }) : []
 }
 function shownValues(row: Row) {
   return Object.fromEntries((row.type?.fields ?? []).map(field => [field.key, hidesSecret(row, field) ? undefined : itemValue(row.item, field)]))

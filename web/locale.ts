@@ -316,6 +316,8 @@ const english: Record<string, string> = {
   '以 {name} 预览（只读）': 'Previewing as {name} (read-only)',
   '退出预览': 'Exit preview',
   '已保存': 'Saved',
+  '查看': 'View',
+  '隐藏': 'Hide',
   '未填写': 'Not set',
   '只读': 'Read-only',
   '专属': 'Belongs to',
