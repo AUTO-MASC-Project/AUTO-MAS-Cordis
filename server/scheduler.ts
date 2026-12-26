@@ -233,8 +233,10 @@ export class Scheduler {
         try {
           this.validateTarget?.(target)
           await this.scripts.validateRun(target, signal)
-          // A plan reference that cannot be used only warns: the run goes on with the next level.
-          rows.push(this.row(entry, 'ready', this.scripts.plans.warnings(target).join('；'), target))
+          // Plan problems only warn: an unusable reference is skipped and the adapter handles an expired value.
+          const snapshot = this.scripts.prepareRun(target)
+          const warnings = [...snapshot.plan?.warnings ?? [], ...await this.scripts.plans.expired(snapshot)]
+          rows.push(this.row(entry, 'ready', warnings.join('；'), target))
         } catch (error) {
           signal?.throwIfAborted()
           rows.push(this.row(entry, 'blocked', error instanceof Error ? error.message : '执行配置检查失败。', target))

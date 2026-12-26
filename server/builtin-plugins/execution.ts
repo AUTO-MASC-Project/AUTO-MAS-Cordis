@@ -102,7 +102,10 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
         const session = desktop()
         return adapter(script, { ...options, launchProcess: (input, config) => session.launchProcess(input, config) })
       },
-      before: (script, options) => ctx.serial('mas/before-script', structuredClone(script), options),
+      async before(script, options) {
+        for (const warning of await scripts.plans.expired(script)) options.log(warning)
+        await ctx.serial('mas/before-script', structuredClone(script), options)
+      },
       after: (script, options, outcome) => ctx.serial('mas/after-script', structuredClone(script), options, outcome),
       stage: event => { void ctx.parallel('mas/run-stage', event).catch(logEventFailure) },
     })

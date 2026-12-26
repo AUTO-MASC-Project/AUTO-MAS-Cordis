@@ -275,9 +275,28 @@ export class PlanService {
     return { found, warnings }
   }
 
-  /** The warnings about plan references of a run target that are skipped. */
-  warnings(script: Script): string[] {
-    return this.bound(script).warnings
+  /**
+   * Planned values of a run snapshot that their option source no longer offers, such as a finished activity stage.
+   * Only warnings: the adapter's own fallback applies (docs/contracts/plans.md §2.6).
+   */
+  async expired(snapshot: Script): Promise<string[]> {
+    const ui = this.options.ui?.()
+    const spec = this.adapters.get(snapshot.adapter)
+    const plan = snapshot.plan
+    if (!ui || !spec || !plan) return []
+    const input: Input = { ...record(snapshot.adapterConfig) ? snapshot.adapterConfig : {},
+      ...record(snapshot.accountConfig) ? snapshot.accountConfig : {} }
+    const context: Input = { ...input, scriptId: snapshot.id, ...snapshot.accountId ? { accountId: snapshot.accountId } : {} }
+    const checks = ([[spec.scriptFields, plan.script], [spec.accountFields ?? [], plan.account]] as const)
+      .flatMap(([fields, keys]) => keys.map(async key => {
+        try {
+          await ui.checkSourcedValues(fields, input, { context, keys: [key] })
+        } catch (error) {
+          const name = plan.sources.find(source => source.keys.includes(key))?.name ?? ''
+          return `计划「${name}」的值可能已失效：${error instanceof Error ? error.message : String(error)}`
+        }
+      }))
+    return (await Promise.all(checks)).filter(warning => warning !== undefined)
   }
 
   /** Turns off the references of a run target to plans that no longer exist. */
