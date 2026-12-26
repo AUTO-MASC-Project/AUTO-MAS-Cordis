@@ -62,7 +62,7 @@ type UiGuard<T> = UiRule | ((input: T, actor?: AccessPrincipal) => UiRule | unde
 | 选项源 | `OptionSourceSpec.access`，缺省值见 §2.6 |
 | 页面里的组件 | 组件的 `level` |
 | 分组、字段 | 分组的 `level`；字段的 `level` 与 `readLevel` |
-| 字段编辑器 | `FieldEditorSpec.access`（缺省 2），值需要分级时实现 `level` 钩子，见 [ui.md](ui.md) §2.6 |
+| 表单源 | `FormSourceSpec.access`（与查询相同，缺省 4），值需要分级时实现 `level` 钩子，见 [ui.md](ui.md) §2.6 |
 | 插件配置 | `Schema.xxx().level(4)`，见 §2.5 |
 
 ```ts

@@ -8,7 +8,7 @@ import { defaultGameClock, type GameClock } from './game-clock.ts'
 import { legacyDraft } from './migration/convert.ts'
 import type { NotificationService } from './notifications/service.ts'
 import type { ScriptManager } from './script-manager.ts'
-import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
+import type { Component, Field, FieldHooks, FormSection, Input, UiRegistry } from './ui.ts'
 
 /**
  * The account form (docs/contracts/access.md): one set of fields for administrators and for the user who owns the account.
@@ -16,7 +16,7 @@ import type { Component, Field, FormSection, Input, UiRegistry } from './ui.ts'
  */
 
 type EditorValue = string | number | boolean | string[]
-type EditorLookup = (name: string) => ReturnType<UiRegistry['editorFor']> | undefined
+type HookLookup = (field: Field) => FieldHooks | undefined
 
 /** Puts fields that do not name their own section into `title`. Adapter fields keep the sections they declare. */
 export const inSection = (title: string, fields: Field[]): Field[] => fields.map(field => field.section ? field : { ...field, section: title })
@@ -92,6 +92,7 @@ export function initial(input: Input, fields: readonly Field[]): Record<string, 
     const data = input[field.key]
     if (field.kind === 'password' || data == null) continue
     if ((field.kind === 'textarea' || field.kind === 'json-object' || field.kind === 'json') && typeof data === 'object') value[field.key] = JSON.stringify(data, null, 2)
+    else if ((field.kind === 'form' || field.kind === 'list') && typeof data === 'object') value[field.key] = JSON.stringify(data)
     else if (typeof data === 'number' || typeof data === 'boolean' || typeof data === 'string') value[field.key] = data
     else if (Array.isArray(data) && data.every(item => typeof item === 'string')) value[field.key] = data
   }
@@ -99,13 +100,13 @@ export function initial(input: Input, fields: readonly Field[]): Record<string, 
 }
 
 /**
- * Stored values for a form shown to a caller of `level`, and the fields to show. Editors that split a value by level turn
+ * Stored values for a form shown to a caller of `level`, and the fields to show. Hooks that split a value by level turn
  * it into the caller's part; a field whose value they cannot show is left out.
  */
-export function formValues(fields: readonly Field[], stored: Input, level: AccessLevel, editor: EditorLookup): { fields: Field[]; initial: Record<string, EditorValue> } {
+export function formValues(fields: readonly Field[], stored: Input, level: AccessLevel, lookup: HookLookup): { fields: Field[]; initial: Record<string, EditorValue> } {
   const values = { ...stored }
   const shown = level >= adminLevel ? [...fields] : fields.filter(field => {
-    const hooks = field.editor ? editor(field.editor)?.level : undefined
+    const hooks = lookup(field)?.level
     if (!hooks || stored[field.key] === undefined || fieldAccess(field, level) === 'hidden') return true
     try { values[field.key] = hooks.read(stored[field.key], level) } catch { return false }
     return true
@@ -117,7 +118,7 @@ export function formValues(fields: readonly Field[], stored: Input, level: Acces
  * What to save when a caller of `level` submits a form: settings above the level keep their stored value, a different value
  * for one of them throws FieldError. `fields` carry explicit levels, see `levelled`.
  */
-export function mergeForLevel(fields: readonly Field[], submitted: Input, stored: Input, level: AccessLevel, editor: EditorLookup): Input {
+export function mergeForLevel(fields: readonly Field[], submitted: Input, stored: Input, level: AccessLevel, lookup: HookLookup): Input {
   const merged = mergeFields(fields, submitted, stored, level)
   const cleared = clearedSecrets(submitted)
   for (const field of fields) {
@@ -129,10 +130,10 @@ export function mergeForLevel(fields: readonly Field[], submitted: Input, stored
       continue
     }
     if (field.kind === 'password' && empty && isSealed(stored[key]) && !cleared.has(key)) merged[key] = stored[key]
-    const hooks = level < adminLevel && field.editor ? editor(field.editor)?.level : undefined
+    const hooks = level < adminLevel ? lookup(field)?.level : undefined
     if (!hooks) continue
     if (empty && stored[key] !== undefined) {
-      // The form left out a value the editor could not show; it must not count as emptied.
+      // The form left out a value the hooks could not show; it must not count as emptied.
       try { hooks.read(stored[key], level) } catch { merged[key] = stored[key]; continue }
     }
     const issue = fieldIssue(field, value)
@@ -150,9 +151,9 @@ export const revisionKey = '$revision'
  * Identifies the stored values a caller of `level` may change. A form sends the one it was opened with, so that saving an old
  * page cannot undo what someone else saved since. Settings above the level do not count: such a form never writes them.
  */
-export function formRevision(fields: readonly Field[], stored: Input, level: AccessLevel, editor: EditorLookup): string {
+export function formRevision(fields: readonly Field[], stored: Input, level: AccessLevel, lookup: HookLookup): string {
   const own = fields.filter(field => fieldAccess(field, level) === 'edit')
-  const { fields: shown, initial } = formValues(own, stored, level, editor)
+  const { fields: shown, initial } = formValues(own, stored, level, lookup)
   const values = shown.map(({ key, kind }) => [key, kind === 'password' ? stored[key] : initial[key]] as const)
     .filter(([, value]) => value !== undefined && value !== null && value !== '').sort(([a], [b]) => a < b ? -1 : 1)
   return createHash('sha256').update(JSON.stringify(values)).digest('base64url')
@@ -218,7 +219,7 @@ export function accountForm(services: { ui: UiRegistry; adapters: AdapterCatalog
     ...inSection('前后脚本', hookFields), ...inSection('单独通知', services.notifications?.accountFields(script.adapter) ?? []),
   ]
   const stored = account ? accountValues(spec, account) : { name: '新账号' }
-  const values = formValues(fields, stored, level, name => ui.editorFor(name))
+  const values = formValues(fields, stored, level, field => ui.hooksFor(field))
   return { type: 'form', title: '账号配置', action: 'accounts.create', ...values, sections: [...spec?.accountSections ?? [], ...accountSections],
     fixed: { scriptId: script.id, ...targetPlatforms(spec), ...(account ? { id: account.id, [revisionKey]: scripts.accountRevision(account, level) } : {}) }, submitLabel: account ? '保存账号' : '添加账号' }
 }

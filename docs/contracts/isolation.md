@@ -341,7 +341,7 @@ export type Field = {
 }
 ```
 
-只改控件，不新增页面：`web/FieldInput.vue` 按 `inherit` 显示占位与三态开关，`WidgetSection.vue` 与计划表编辑器自动沿用。专项自带的编辑器（MAA 任务设置）按同样的文案自行实现。
+只改控件，不新增页面：`web/FieldInput.vue` 按 `inherit` 显示占位与三态开关，`WidgetSection.vue` 与计划表编辑器自动沿用。子表单（MAA 任务设置）用 `fields` 块的 `overrides` 标注改动过的项并提供整块还原，见 [ui.md](ui.md) §2.6。
 
 ### 7.3 各专项的模式与合并方式
 

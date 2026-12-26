@@ -8,6 +8,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from '
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
 import type { AccessLevel, AccessPrincipal, AccessRequirement } from './access.ts'
 import { adminLevel, defaultLevel } from './access-policy.ts'
+import { checkFieldForm, checkFieldList, type FieldForm, type FieldList } from './field-forms.ts'
 import { fieldsForLevel, type Field, type FieldCondition, type OptionQuery, type OptionResult } from './fields.ts'
 import type { ContractException } from './managed-files.ts'
 import { checkOptionSource, optionQuery, OptionSources, type OptionSourceSpec } from './option-sources.ts'
@@ -50,19 +51,13 @@ type ScopeAccess = {
 }
 type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
 type ResolverAccess = { match: (path: string, actor?: AccessPrincipal) => UiRule | undefined; routes?: DelegatedRoute[] }
-export type { Field, FieldCondition, FieldKind, FieldOption, FieldScalar, OptionQuery, OptionResult } from './fields.ts'
-/**
- * A browser editor for fields that name it in `Field.editor` (docs/contracts/ui.md §2.6). Its module is published as
- * `builtin:field.<name>` and exports mount(element, context), see web/PluginFieldEditor.vue.
- */
-export type FieldEditorSpec = {
-  root: string
-  entry: string
-  /** Who may load the editor; the fields using it decide who can change them. Level 2 by default: the module holds no data. */
-  access?: UiRule
-  /** Called by the server after the kind's base checks: throws a Chinese message when invalid, otherwise returns the value to store. */
+export type { Field, FieldAction, FieldCondition, FieldKind, FieldOption, FieldScalar, OptionQuery, OptionResult } from './fields.ts'
+export type { FieldForm, FieldList, FormAction, FormBlock, FormNotice, FormTask, ListItem, ListItemField, ListItemType } from './field-forms.ts'
+/** What the server does with a field value beyond the checks of its kind. */
+export type FieldHooks = {
+  /** Called after the kind's base checks: throws a Chinese message when invalid, otherwise returns the value to store. */
   parse?(value: unknown, field: Field): unknown
-  /** For editors whose value holds parts that only some levels may see or change, e.g. a JSON text with a device setting. */
+  /** For values with parts that only some levels may see or change, e.g. a JSON text with a device setting. */
   level?: {
     /** Turns the stored value into what a caller of `level` sees. Throws when it cannot be shown; the host leaves the field out. */
     read(stored: unknown, level: AccessLevel): unknown
@@ -70,6 +65,14 @@ export type FieldEditorSpec = {
     merge(submitted: unknown, stored: unknown, level: AccessLevel): unknown
   }
 }
+/**
+ * Describes the sub form of `form` fields or the items of `list` fields (docs/contracts/ui.md §2.6). `load` receives the
+ * values of the field's sourceBy / sourceInputs and the form's scriptId / accountId.
+ */
+export type FormSourceSpec = FieldHooks & {
+  access?: UiGuard<Input>
+} & ({ kind: 'form'; load(values: Input, actor?: AccessPrincipal, isCurrent?: () => boolean): FieldForm | Promise<FieldForm> }
+  | { kind: 'list'; load(values: Input, actor?: AccessPrincipal, isCurrent?: () => boolean): FieldList | Promise<FieldList> })
 /** Optional title order, descriptions, initial collapse state and level for the sections a form's fields name. */
 export type FormSection = { title: string; description?: string; collapsed?: boolean; level?: AccessLevel }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
@@ -146,7 +149,7 @@ export class UiRegistry {
   private readonly methodWatchers = new Set<() => void>()
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
-  private readonly editors = new Map<string, FieldEditorSpec>()
+  private readonly formSources = new Map<string, FormSourceSpec>()
   private readonly changed: () => void
   private readonly scripts?: () => ScriptManager | undefined
   private readonly optionSources: OptionSources
@@ -251,20 +254,17 @@ export class UiRegistry {
     })
   }
 
-  /** Registers the field editor `name`; its browser module is published as `builtin:field.<name>` for the lifetime of the scope. */
-  fieldEditor(ctx: Context, name: string, spec: FieldEditorSpec) {
-    if (!viewId.test(name) || name.startsWith('builtin:')) throw new Error(`字段编辑器名称无效: ${name}`)
-    ctx.effect(() => {
-      if (this.editors.has(name)) throw new Error(`重复注册字段编辑器: ${name}`)
-      this.editors.set(name, spec)
-      return () => { this.editors.delete(name) }
-    })
-    this.client(ctx, `builtin:field.${name}`, { root: spec.root, entry: spec.entry, access: spec.access ?? 2 })
+  /** Registers the form source `name` for the lifetime of the scope. It is also the query `name`; the host checks what it returns. */
+  formSource(ctx: Context, name: string, spec: FormSourceSpec) {
+    this.register(ctx, [[this.formSources, name, spec], ...spec.access === undefined ? [] : [[this.queryAccess, name, spec.access] as Registration]], {
+      [name]: async (values, actor, isCurrent) => spec.kind === 'form'
+        ? checkFieldForm(name, await spec.load(values ?? {}, actor, isCurrent)) : checkFieldList(name, await spec.load(values ?? {}, actor, isCurrent)),
+    }, {})
   }
 
-  /** The registered editor `name`, for server-side hooks such as parse and level. */
-  editorFor(name: string): FieldEditorSpec | undefined {
-    return this.editors.get(name)
+  /** The server-side hooks of a field, from its form source. */
+  hooksFor(field: Field): FieldHooks | undefined {
+    return field.form ? this.formSources.get(field.form) : undefined
   }
 
   /** Publish one image owned by a plugin for the lifetime of its scope. */
@@ -326,6 +326,8 @@ export class UiRegistry {
         values, sections: component.sections, fallback: 1, readonly: component.readonly,
       })
       if (component.fields.length && !result.fields.length) return
+      result.fields = result.fields.map(field => field.actions
+        ? { ...field, actions: field.readonly ? undefined : field.actions.filter(action => this.offersAction(access, action.id, values)) } : field)
       const kept = new Set(result.fields.map(field => field.key))
       const removed = new Set(component.fields.filter(field => !kept.has(field.key)).map(field => field.key))
       if (removed.size && component.initial) result.initial = Object.fromEntries(Object.entries(component.initial).filter(([key]) => !removed.has(key)))
@@ -359,10 +361,7 @@ export class UiRegistry {
       delete layout.parent
       delete layout.nav
     }
-    const components = page.components.map(component => component.fields ? { ...component, fields: component.fields.map(field => ({
-      ...field, editorModule: field.editor ? moduleFor(`builtin:field.${field.editor}`) : undefined,
-    })) } : component)
-    return { ...layout, components, viewModule: moduleFor(page.view) }
+    return { ...layout, viewModule: moduleFor(page.view) }
   }
 
   async viewAsset(pathname: string, access?: UiAccess) {

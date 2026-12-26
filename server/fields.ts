@@ -7,11 +7,15 @@ import type { SchemaNode } from './schema.ts'
 
 export type FieldScalar = string | number | boolean
 
-/** Field kinds built into the host. Plugins cannot add kinds; they swap the control with `editor`. */
+/**
+ * Field kinds built into the host. Plugins cannot add kinds. `form` and `list` draw what the form source named in `form`
+ * describes (docs/contracts/ui.md §2.6); their values are JSON text of an object and of an array.
+ */
 export type FieldKind =
   | 'text' | 'textarea' | 'password' | 'number' | 'boolean'
   | 'select' | 'multiselect' | 'hostpath' | 'color'
   | 'file' | 'archive' | 'upload' | 'json-object' | 'json'
+  | 'form' | 'list'
 
 /** Static options and the options an option source returns share this type (docs/contracts/options.md §2.2). */
 export type FieldOption = {
@@ -25,7 +29,7 @@ export type FieldOption = {
   disabled?: boolean
 }
 
-/** What the console and plugin editors submit when they query an option source. */
+/** What the console submits when it queries an option source. */
 export type OptionQuery = {
   /** Current values of the field's sourceBy and sourceInputs, plus the form's scriptId / accountId. */
   values?: Record<string, unknown>
@@ -60,13 +64,20 @@ export type FieldCondition =
   | { and: readonly FieldCondition[] }
   | { or: readonly FieldCondition[] }
 
+export type FieldAction = { id: string; label: string; confirm?: string }
+
 export type Field = {
   key: string
   label: string
   /** Shape of the value and the default control. Defaults to 'text'. */
   kind?: FieldKind
-  /** Name of an editor registered with `ui.fieldEditor` (text, textarea, select, json and json-object only). `kind` still decides the value shape and base checks. */
-  editor?: string
+  /** form, list: name of the form source registered with `ui.formSource`. `sourceBy` / `sourceInputs` hand it values of this form. */
+  form?: string
+  /**
+   * Buttons below the field. Each runs the action `id` with the field's sourceBy / sourceInputs values and the form's
+   * scriptId / accountId, shows the `message` it returns and reads the field's options again. The value is left alone.
+   */
+  actions?: FieldAction[]
   required?: boolean
   default?: unknown
   /**
@@ -102,9 +113,7 @@ export type Field = {
   directory?: boolean
   /** upload; file and archive may also use maxBytes */
   upload?: string; accept?: string; maxBytes?: number
-  /** Filled in by the host; do not declare. */
-  editorModule?: string
-  /** Set by the host on a password field that already holds a sealed value: the form shows it as saved and offers to clear it. */
+  /** Filled in by the host, do not declare: set on a password field that already holds a sealed value: the form shows it as saved and offers to clear it. */
   saved?: boolean
   /** Can be overridden per day in a plan (docs/contracts/plans.md). */
   plannable?: boolean
@@ -136,11 +145,10 @@ type KindRule = {
 const defaultMaxBytes = 8 * 1024 * 1024
 const textLike = new Set<FieldKind>(['text', 'textarea', 'password'])
 const sourceKinds = new Set<FieldKind>(['select', 'multiselect', 'json-object'])
-const lengthKinds = new Set<FieldKind>(['text', 'textarea', 'password', 'hostpath'])
+const lengthKinds = new Set<FieldKind>(['text', 'textarea', 'password', 'hostpath', 'form', 'list'])
+const formKinds = new Set<FieldKind>(['form', 'list'])
 const optionKinds = new Set<FieldKind>(['select', 'multiselect'])
 const byteKinds = new Set<FieldKind>(['upload', 'file', 'archive'])
-// Field editors exchange text with the form, so they only edit kinds whose value is text.
-const editorKinds = new Set<FieldKind>(['text', 'textarea', 'select', 'json', 'json-object'])
 // Secrets and file payloads cannot be scheduled per day (docs/contracts/plans.md §2.3).
 const unplannableKinds = new Set<FieldKind>(['password', 'file', 'archive', 'upload'])
 
@@ -230,6 +238,13 @@ function parseJson(text: string): { value: unknown } | undefined {
 
 function serializable(value: unknown) {
   try { return JSON.stringify(value) !== undefined } catch { return false }
+}
+
+/** JSON text, or the value itself, of the shape a `form` or `list` field stores. */
+function describedIssue(field: Field, value: unknown, valid: (value: unknown) => boolean) {
+  const parsed = typeof value === 'string' ? parseJson(value)?.value : value
+  if (!valid(parsed) || !serializable(parsed)) return `${field.label}格式不正确`
+  return textIssue(field, typeof value === 'string' ? value : JSON.stringify(value))
 }
 
 const utf8 = new TextEncoder()
@@ -330,6 +345,9 @@ export const fieldKinds: Readonly<Record<FieldKind, KindRule>> = {
     },
     normalize: value => typeof value === 'string' ? value : JSON.stringify(value),
   },
+  // What the text means is up to the form source, so its `parse` checks the parts.
+  form: { wide: true, check: (value, field) => describedIssue(field, value, record), normalize: value => typeof value === 'string' ? value : JSON.stringify(value) },
+  list: { wide: true, check: (value, field) => describedIssue(field, value, Array.isArray), normalize: value => typeof value === 'string' ? value : JSON.stringify(value) },
 }
 
 function ruleFor(field: Field): KindRule | undefined {
@@ -507,12 +525,12 @@ export class StaleFormError extends Error {
 /**
  * Validates and normalises the values of one form and returns what should be stored.
  * Sealed passwords stay as they are; visible fields fall back to their default when empty and go through the kind
- * rules and the field editor's `parse`; hidden fields keep only their default, except a sealed password, which is
+ * rules and the `parse` of the field's form source; hidden fields keep only their default, except a sealed password, which is
  * kept. The first problem throws FieldError.
  */
 export function parseFields(fields: readonly Field[], input: Readonly<Record<string, unknown>>, options?: {
   context?: Readonly<Record<string, unknown>>
-  editor?: (name: string) => { parse?(value: unknown, field: Field): unknown } | undefined
+  hooks?: (field: Field) => { parse?(value: unknown, field: Field): unknown } | undefined
 }): Record<string, unknown> {
   const shown = new Set(visibleFields(fields, input, options?.context ?? input))
   const output: Record<string, unknown> = Object.create(null)
@@ -537,7 +555,7 @@ export function parseFields(fields: readonly Field[], input: Readonly<Record<str
     if (issue) throw new FieldError(field.key, issue)
     const rule = ruleFor(field)!
     let stored = rule.normalize ? rule.normalize(value) : value
-    const parse = field.editor ? options?.editor?.(field.editor)?.parse : undefined
+    const parse = options?.hooks?.(field)?.parse
     if (parse) {
       try { stored = parse(stored, field) }
       catch (error) { throw new FieldError(field.key, error instanceof Error ? error.message : String(error)) }
@@ -573,16 +591,18 @@ export function checkFields(fields: readonly Field[]): void {
     if (!optionKinds.has(kind) && field.allowCustom !== undefined) misplaced('allowCustom')
     if (!sourceKinds.has(kind) && field.source !== undefined) misplaced('source')
     if (field.source !== undefined && (typeof field.source !== 'string' || !field.source)) throw new Error(`字段 ${name} 的选项源名无效`)
-    // Without a source, sourceBy / sourceInputs only hand inputs to a field editor.
-    if (field.source === undefined && field.editor === undefined && (field.sourceBy !== undefined || field.sourceInputs !== undefined)) {
-      throw new Error(`字段 ${name} 没有选项源，只有声明了 editor 时才能使用 sourceBy / sourceInputs`)
+    if (!formKinds.has(kind) && field.form !== undefined) misplaced('form')
+    if (formKinds.has(kind) && (typeof field.form !== 'string' || !field.form)) throw new Error(`字段 ${name} 的种类是 ${kind}，但没有声明 form`)
+    if (field.actions !== undefined && (!Array.isArray(field.actions) || field.actions.some(action => typeof action?.id !== 'string' || !action.id
+      || typeof action.label !== 'string' || !action.label))) throw new Error(`字段 ${name} 的 actions 无效`)
+    // Without a source, sourceBy / sourceInputs hand inputs to a form source or the field's actions.
+    if (field.source === undefined && field.form === undefined && field.actions === undefined && (field.sourceBy !== undefined || field.sourceInputs !== undefined)) {
+      throw new Error(`字段 ${name} 没有选项源，只有声明了 form 或 actions 时才能使用 sourceBy / sourceInputs`)
     }
     if (kind !== 'upload' && field.upload !== undefined) misplaced('upload')
     if (!byteKinds.has(kind) && field.maxBytes !== undefined) misplaced('maxBytes')
     if (kind !== 'hostpath' && field.directory !== undefined) misplaced('directory')
     if (kind === 'upload' && !field.upload) throw new Error(`字段 ${name} 是上传字段，但没有声明 upload 动作`)
-    if (field.editor !== undefined && (typeof field.editor !== 'string' || !field.editor)) throw new Error(`字段 ${name} 的编辑器名无效`)
-    if (field.editor !== undefined && !editorKinds.has(kind)) misplaced('editor')
     if (field.inherit !== undefined) {
       if (typeof field.inherit !== 'string' || !field.inherit.trim()) throw new Error(`字段 ${name} 的 inherit 必须是非空文本`)
       if (field.default !== undefined || field.required !== undefined) throw new Error(`字段 ${name} 是覆盖字段，不能设置 default / required`)

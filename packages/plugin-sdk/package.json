@@ -53,6 +53,10 @@
       "types": "./dist/types/packages/plugin-sdk/src/server/features.d.ts",
       "import": "./dist/server/features.js"
     },
+    "./server/field-forms": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/field-forms.d.ts",
+      "import": "./dist/server/field-forms.js"
+    },
     "./server/fields": {
       "types": "./dist/types/packages/plugin-sdk/src/server/fields.d.ts",
       "import": "./dist/server/fields.js"

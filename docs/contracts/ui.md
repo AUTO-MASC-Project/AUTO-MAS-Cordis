@@ -7,9 +7,11 @@
 
 ## 0. 一句话
 
-**专项用 `Field` 声明设置项，由宿主统一渲染、统一校验，浏览器和服务端用同一份规则。** 声明式模型确实表达不了的界面，才由插件自带字段编辑器，并且要声明为 `ui.editor` 例外。
+**专项用 `Field` 声明设置项，由宿主统一渲染、统一校验，浏览器和服务端用同一份规则。** 内容要到运行时才知道的子表单和任务队列也用声明式：插件登记表单源，宿主绘制（§2.6）。现有组件做不到又确实需要的，给宿主补一种通用的声明式组件，再由插件声明使用；插件不能自带字段编辑器，本契约也没有可声明的例外。
 
 ## 1. 现状与问题
+
+本节是契约实施前（2026-12-16）的审计记录，用来说明为什么这样定，不代表现在的代码。
 
 ### 1.1 三套字段系统
 
@@ -101,13 +103,17 @@
 // server/fields.ts（浏览器和服务端共用，不得引入 node:*）
 export type FieldScalar = string | number | boolean
 
-/** 宿主内置的字段种类。插件不能新增种类，只能用 `editor` 换编辑器。 */
+/** 宿主内置的字段种类，插件不能新增。 */
 export type FieldKind =
   | 'text' | 'textarea' | 'password' | 'number' | 'boolean'
   | 'select' | 'multiselect' | 'hostpath' | 'color'
   | 'file' | 'archive' | 'upload' | 'json-object' | 'json'
+  | 'form' | 'list'
 
 export type FieldOption = { label: string; value: FieldScalar }
+
+/** 字段下方的按钮，见 §2.6。 */
+export type FieldAction = { id: string; label: string; confirm?: string }
 
 export type FieldCondition =
   | { key: string; equals: FieldScalar }
@@ -121,8 +127,10 @@ export type Field = {
   label: string
   /** 值的形状和默认控件，缺省为 'text'。 */
   kind?: FieldKind
-  /** 已用 `ui.fieldEditor` 登记的编辑器名，见 §2.6。`kind` 仍然决定值的形状和基础校验。 */
-  editor?: string
+  /** form、list：已用 `ui.formSource` 登记的表单源名，见 §2.6。 */
+  form?: string
+  /** 字段下方的按钮：运行动作、显示它返回的 message、重读选项，不改字段的值。 */
+  actions?: FieldAction[]
   required?: boolean
   default?: unknown
   /** 覆盖字段：留空沿用脚本中的设置，值是留空时的占位文字；不能与 default、required 同用，见 isolation.md §7.2。 */
@@ -132,7 +140,7 @@ export type Field = {
   visibleWhen?: FieldCondition
   /** number */
   min?: number; max?: number; step?: number
-  /** text、textarea、password、hostpath */
+  /** text、textarea、password、hostpath、form、list */
   maxLength?: number
   /** text、textarea、password：整段匹配的正则源码（不带斜杠，按 'u' 标志编译）。 */
   pattern?: string
@@ -146,8 +154,7 @@ export type Field = {
   directory?: boolean
   /** upload；file、archive 也可用 maxBytes */
   upload?: string; accept?: string; maxBytes?: number
-  /** 以下由宿主填写，声明时不要写。 */
-  editorModule?: string
+  /** 由宿主填写，声明时不要写。 */
   saved?: boolean
 }
 ```
@@ -184,6 +191,8 @@ export const fieldKinds: Readonly<Record<FieldKind, KindRule>>
 | `upload` | 上传令牌 | 分块上传到 `upload` 动作 | 1–128 个 `[\w-]` 字符；声明时必须有 `upload` |
 | `json-object` | JSON 对象（宽） | 有 `source` 返回 `SchemaNode` 时为子表单，否则为 JSON 文本 | 对象，或能解析为对象的文本；存为格式化的 JSON 文本 |
 | `json` | 任意 JSON 值（宽） | JSON 文本 | 能解析为 JSON 的文本，或任意可序列化的值；存为 JSON 文本 |
+| `form` | JSON 对象文本（宽），只含改动过的项 | 表单源描述的子表单（§2.6） | 对象，或能解析为对象的文本；`maxLength`；存为 JSON 文本 |
+| `list` | JSON 数组文本（宽） | 表单源描述的列表，可添加、排序、逐项配置（§2.6） | 数组，或能解析为数组的文本；`maxLength`；存为 JSON 文本 |
 
 `json` 是新增的种类，用来取代宿主对 `nodeInput` 键名的硬编码。工作流的「运行托管」积木带输入时，宿主把输入编码为 JSON 文本，作为运行级覆盖写入该专项**唯一**一个可覆盖的 `json` 字段（`ScriptManager.jsonInputField`），和 `scripts.run` 的覆盖走同一套校验；没有或有多个 `json` 字段的专项不接受输入。「调用已发布节点」积木运行的是宿主内部合成的 node-module 托管，不经过此规则。
 
@@ -193,7 +202,8 @@ export const fieldKinds: Readonly<Record<FieldKind, KindRule>>
 
 - 未知 `kind`；同一列表里 `key` 重复。
 - 约束放错了种类，例如 `min` 写在 `text` 上、`pattern` 写在 `number` 上、`maxBytes` 不在 `upload` / `file` / `archive` 上、`directory` 不在 `hostpath` 上、`upload` 种类没有 `upload` 动作。
-- `editor` 写在值不是文本的种类上（只允许 `text`、`textarea`、`select`、`json`、`json-object`）。
+- `form` / `list` 种类没有写 `form`，或 `form` 写在其他种类上；`actions` 缺少 `id` 或 `label`。
+- 没有 `source`、`form`、`actions` 却写了 `sourceBy` / `sourceInputs`。
 - `pattern` 不是合法正则；`min > max`；`step <= 0`。
 - `visibleWhen` 在同一列表内形成环。条件引用列表外的键是允许的（见下文"上下文"）。
 
@@ -227,7 +237,7 @@ export function visibleFields(fields: readonly Field[], values: Readonly<Record<
 
 - 只校验**可见**字段。隐藏字段不检查必填和约束，保存时也不保留提交值，只在有 `default` 时存默认值。这与现在"前端不提交隐藏字段、服务端补默认值"的结果相同。
 - 空值（`undefined`、`null`、空白字符串、空数组）只检查 `required`；非空值交给种类注册表的 `check`。
-- 字段有 `editor` 时，先做 `kind` 的基础校验，再调用编辑器的 `parse`（§2.6）。
+- 字段有 `form` 时，先做 `kind` 的基础校验，再调用表单源的 `parse`（§2.6）。
 - 静态选项的成员检查只在字段**没有** `source` 时进行。来自选项源的取值、自定义输入和存量值失效的处理归 C6。
 
 #### 中文错误
@@ -265,19 +275,20 @@ export class FieldError extends Error {
 /**
  * 服务端：校验并整理一张表单的值，返回要保存的对象。取代 script-manager 的 pickFields 和 overrideValue。
  * - 已密封的密码值原样保留；
- * - 可见字段：空值取 default，非空值经 check / normalize，有 editor 的再经 editor.parse；
+ * - 可见字段：空值取 default，非空值经 check / normalize，有表单源的再经它的 parse；
  * - 隐藏字段：只保存 default。
  * 第一处错误抛 FieldError。
  */
 export function parseFields(fields: readonly Field[], input: Readonly<Record<string, unknown>>, options?: {
   context?: Readonly<Record<string, unknown>>
-  editor?: (name: string) => Pick<FieldEditorSpec, 'parse'> | undefined
+  /** 宿主传 `field => ui.hooksFor(field)`。 */
+  hooks?: (field: Field) => Pick<FieldHooks, 'parse'> | undefined
 }): Record<string, unknown>
 ```
 
 - 宿主在自己管存储的地方自动调用 `parseFields`：托管、账号保存，运行级覆盖，队列扩展。
 - 运行级覆盖：覆盖值先过 `fieldIssue`，再把「已保存配置 + 覆盖」整体交给 `parseFields`；覆盖了按合并结果隐藏的字段时抛 `FieldError`（`临时覆盖配置项当前不适用：{key}`），不会被默默换成默认值。
-- 按等级保存：宿主先用 `mergeFields` 把提交值与存储值合并，越级字段报 `FieldError`，未提交的隐藏字段保留原值；实现了 `level` 的编辑器字段再经 `level.merge` 合并；合并后的完整值一起进入上面的流程。管理员与用户走同一个入口（见 [access.md](access.md) §2.3）。
+- 按等级保存：宿主先用 `mergeFields` 把提交值与存储值合并，越级字段报 `FieldError`，未提交的隐藏字段保留原值；表单源实现了 `level` 的字段再经 `level.merge` 合并；合并后的完整值一起进入上面的流程。管理员与用户走同一个入口（见 [access.md](access.md) §2.3）。
 - 已保存的值会在下次保存时再次经过 `parse`（表单把存储值原样带回提交），所以 `parse` 必须幂等：对自己的输出再调用一次，结果不变。
 - 插件自己处理的表单动作（设置页、面板、详情页表单）应在动作里调用 `parseFields(fields, input)`，用和声明同一份 `Field[]`。
 - API 层（`server/app.ts:1600`）遇到 `FieldError` 时在响应里附带 `field`。前端 `ApiError` 带上 `field`，`WidgetSection` 把错误显示在对应字段下，不再只显示在表单底部。遇到 `StaleFormError`（打开表单后内容被别人改过）时返回 409，控制台随即刷新页面数据并保留本人改动的项。
@@ -288,7 +299,7 @@ export function parseFields(fields: readonly Field[], input: Readonly<Record<str
 - 前端或服务端把错误标到字段上时，表单顶部的提示（`role=alert`）同时显示"请检查标红的字段"，并把第一个出错的字段滚动到视野内、移入焦点。
 - 数字框传 `min` / `max` / `step`；文本框传 `maxlength`；`select` 的必填沿用现有"不可清空"。
 - `RowActionButtons.vue`、`QueueEditorPage.vue` 改用同一个 `evaluateCondition` / `visibleFields`；队列编辑页用 `formIssues` 检查扩展字段（含必填），错误显示在字段下，有错误时不能保存。
-- 宽字段由种类注册表的 `wide` 和 `editorModule` 决定，不再写死种类名单（`WidgetSection.vue:604`）。
+- 宽字段由种类注册表的 `wide` 决定，不再写死种类名单（`WidgetSection.vue:604`）。
 
 ### 2.5 共享控件：原生配置与档案选项
 
@@ -333,29 +344,22 @@ export function archiveNativeConfiguration(adapter: string, config: Input, input
 
 档案选项已并入选项源契约，见 [options.md](options.md) §2.3：`profileOption`、`profilesIn` 签名不变，`scopedProfileOptions` 删除，改用 `profileSource` 登记选项源，按托管取配置、核对归属由宿主的 `OptionContext` 完成；权限由选项源的 `access` 决定，缺省值见 [options.md](options.md) §2.9。
 
-#### 任务队列控件
+#### 任务队列
 
-本分册**不**提供宿主任务队列控件。三种做法维持现状：
+宿主提供两种任务队列，都由表单源描述（§2.6），插件不带浏览器代码：
 
-- BetterGI 一条龙：插件编辑器 + 宿主 `context.render` 的 `task-list` 块，已经由宿主绘制；
-- MaaFramework 系（maafw、m9a、mss）：插件编辑器自绘，含每项的星期和 ProjectInterface 选项，`task-list` 块表达不了；
-- MAA：按任务分组的覆盖项，见 §2.6。
+- 脚本里已有一份固定的任务清单，只排序和开关：`form` 字段的 `tasks` 块。BetterGI 一条龙、OK-NTE 用它。
+- 任务可以重复添加，每项有自己的设置：`list` 字段。MaaFramework 系（maafw、m9a、mss）用它，每项带 ProjectInterface 选项。
 
-这三处都声明为 `ui.editor` 例外。
+### 2.6 表单源
 
-### 2.6 插件字段编辑器
-
-字段编辑器从"按 `kind` 隐式匹配"改为显式登记：
+字段写死不了内容时（配置项随脚本版本、所选档案或项目变化），用种类 `form` 或 `list`，由插件在服务端描述内容，宿主绘制、即时校验、处理手机布局和只读：
 
 ```ts
 // server/ui.ts
-export type FieldEditorSpec = {
-  /** 浏览器模块所在目录和入口，模块导出 mount(element, context)，见 web/PluginFieldEditor.vue。 */
-  root: string
-  entry: string
-  /** 谁能加载这个编辑器，缺省 2 级；字段本身的等级另行判断。 */
-  access?: UiRule
-  /** 服务端在基础校验之后调用：不合法时抛中文错误，否则返回要保存的值。 */
+/** 字段值的服务端钩子。 */
+export type FieldHooks = {
+  /** 在种类的基础校验之后调用：不合法时抛中文错误，否则返回要保存的值。 */
   parse?(value: unknown, field: Field): unknown
   /** 值里混有不同等级的内容时实现，例如 JSON 文本里夹着设备设置。不实现时整个值按字段的 level 处理。 */
   level?: {
@@ -366,86 +370,125 @@ export type FieldEditorSpec = {
   }
 }
 
+export type FormSourceSpec = FieldHooks & { access?: UiGuard<Input> } & (
+  | { kind: 'form'; load(values: Input, actor?: AccessPrincipal, isCurrent?: () => boolean): FieldForm | Promise<FieldForm> }
+  | { kind: 'list'; load(values: Input, actor?: AccessPrincipal, isCurrent?: () => boolean): FieldList | Promise<FieldList> })
+
 class UiRegistry {
-  /** 登记编辑器 `name`：浏览器模块以 `builtin:field.<name>` 发布，名字重复时抛错，作用域释放时注销。 */
-  fieldEditor(ctx: Context, name: string, spec: FieldEditorSpec): void
-  /** 已登记的编辑器（服务端钩子），供 ScriptManager 使用。 */
-  editorFor(name: string): FieldEditorSpec | undefined
+  /** 登记表单源 `name`，同时是同名查询；名字重复时抛错，作用域释放时注销。 */
+  formSource(ctx: Context, name: string, spec: FormSourceSpec): void
+  /** 字段的服务端钩子，来自它的表单源。 */
+  hooksFor(field: Field): FieldHooks | undefined
 }
 ```
 
-规则：
-
-1. 编辑器名以插件 id 开头，例如 `maa-task-settings`、`bettergi-queue`、`maafw-task-queue`。浏览器模块 id 仍是 `builtin:field.<name>`，现有模块从 URL 推断专项名的写法（`client/task-queue.js:1`）不受影响。
-2. 字段写 `kind`（值的形状）加 `editor`（编辑器名），例如 `{ key: 'taskSettings', kind: 'textarea', editor: 'maa-task-settings' }`。编辑器与表单之间交换的是文本，所以 `kind` 只能是 `text`、`textarea`、`select`、`json`、`json-object`（`checkFields` 检查）。宿主在 `describePage` 里按 `editor` 填 `editorModule`，有 `editorModule` 时编辑器优先于任何种类的默认控件；编辑器没有登记或当前用户无权加载时，按 `kind` 渲染默认控件。
-3. 编辑器的值必须符合 `kind`，宿主照常做基础校验，再调用 `parse`。`parse` 必须幂等（见 §2.4）。
-4. 专项的 `scriptFields` / `accountFields` 里用了 `editor` 的字段，必须在 `AdapterSpec.exceptions` 里有一条 `ui.editor`，且 `scope` 含该字段键，否则 `AdapterCatalog.register` 拒绝登记。详情页表单里的编辑器字段不经过登记检查，但同样要声明。
-5. 字段等级决定编辑器是否出现、能否修改（见 [access.md](access.md) §2.4）。只读时宿主忽略 `onChange`，编辑器应按 `context.readonly` 把控件禁用。
-6. 宿主里不再出现任何专项的编辑器名、插件 id 或专项值格式：删除 `builtin-loader.ts` 的 MAA 分支、`web/plugin-pages/MaaTaskOverrides.vue`、`server/game-plugins/maa-managed-tasks.ts`、`server/game-plugins/okww-settings.ts` 和迁移里的 OK-WW / OK-NTE 账号分支（改由插件的 `fromLegacy` 转换）。托管编辑页的附加链接由 `AdapterSpec.links` 声明（maafw、m9a、mss 用它链到 maafw-projects 的项目预览），宿主不再按专项 id 写死。
-
-#### 编辑器上下文
-
-`mount(element, context)` 的 `context`（`web/PluginFieldEditor.vue:17`）在现有 `scriptId`、`accountId`、`level`（调用者等级）、`readonly`、`modelValue`、`inputs`、`onChange`、`render` 之外新增：
-
 ```ts
-query(id: string, input?: unknown, signal?: AbortSignal): Promise<unknown>  // 同 web/api.ts 的 query，带登录失效处理
-act(id: string, input?: unknown): Promise<unknown>
+// server/field-forms.ts → @auto-mas/plugin-sdk/server/field-forms（浏览器和服务端共用）
+export type FieldForm = {
+  /** 随改动一起提交。重新读取后不同，说明未保存的改动已经对不上，宿主丢弃它们。 */
+  revision?: string
+  /** 「重新读取」按钮的文字；不写就没有这个按钮。 */
+  reload?: string
+  blocks: FormBlock[]
+}
+export type FormBlock =
+  | { type: 'fields'; key: string; title?: string; description?: string; collapsed?: boolean
+      fields: Field[]; values?: Record<string, unknown>
+      status?: string                              // 整块总开关的字段键，标题旁显示它的状态
+      overrides?: { hint: string; reset: string } } // 覆盖模板时：改动过的字段的标注、整块还原按钮的文字
+  | { type: 'tasks'; key: string; title?: string; description?: string; empty?: string
+      items: { id: string; label: string; enabled: boolean; description?: string }[] }
+  | { type: 'notice'; text: string; tone?: 'info' | 'success' | 'warning' | 'error' }
+  | { type: 'actions'; items: FormAction[] }
+export type FormAction = {
+  id: string; label: string; input?: Record<string, unknown>
+  fields?: Field[]                                 // 显示在按钮旁，必填项填好才能点
+  confirm?: string; primary?: boolean; disabled?: boolean
+}
+
+export type FieldList = {
+  types: { name: string; label: string; description?: string; copies?: number; fields?: ListItemField[] }[]
+  notice?: { text: string; tone?: 'info' | 'success' | 'warning' | 'error' }
+  max?: number        // 最多几项
+  rename?: number     // 可改名，值是名称的最大长度
+  toggle?: boolean    // 每项可单独停用
+  empty?: string
+  fills?: { label: string; items: ListItem[] }[]   // 列表为空时的一键填入
+}
+/** 可以同时写 `inherit` 和 `default`：留空沿用，条件按 default 求值。 */
+export type ListItemField = Field & {
+  path?: string[]        // 值在该项 options 里的位置，缺省为字段键
+  allowEmpty?: boolean   // text、multiselect：可以特意存空值，与留空沿用不同
+}
 ```
 
-`render` 的块（`web/plugin-field-kit.ts`）新增：`actions` 的按钮可带 `confirm?: string`，宿主先弹确认框再调用 `onClick`；`fields` 块可带 `disabled?: boolean`。带标题的 `fields` 块可以折叠，折叠状态按标题在重绘之间保留，`collapsed` 只决定第一次出现时的状态。插件编辑器优先用 `render` 让宿主绘制，避免各自打包 UI 库。`render`、`query`、`act` 是宿主契约的一部分，编辑器不需要为缺少它们的旧宿主保留后备分支，靠插件的 SDK 版本范围拦住旧宿主。
+存的值：
 
-### 2.7 可声明的例外
+- `form`：`{ revision?, [块的 key]: { [字段键]: 值 } | [{ id, enabled }] }`，只含与读到的 `values` / `items` 不同的项。从没改过时是空文本，已保存的改动全部撤回后是 `{}`。
+- `list`：`[{ name, enabled?, label?, options? }]`，`name` 是 `types` 里的名字，没有项时是空文本。
 
-| kind | 含义 | 要求 |
-|---|---|---|
-| `ui.editor` | 字段由插件自带的浏览器模块编辑 | 只用于声明式字段确实表达不了的界面；`scope` 列出字段键；值仍须符合字段的 `kind` 并经宿主基础校验；值里混有不同等级的内容时实现 `level` |
+规则：
+
+1. 表单源名以插件 id 开头，例如 `maa.task.settings`、`bettergi.queue`、`maafw.task-queue`。它就是一个查询，`access` 与查询同规则（缺省 4 级）；字段给 2 级用户看时，表单源也要放开到 2 级。
+2. `load` 收到字段 `sourceBy` / `sourceInputs` 指定的本表单的值，以及表单的 `scriptId` / `accountId`。`sourceBy` 指向的值为空时不读取；这些值变化后自动重读。
+3. 宿主检查 `load` 返回的内容，写错时该查询直接报错。块的 `key` 不能重复，也不能叫 `revision`。
+4. 子表单里只能用 `text`、`textarea`、`number`、`boolean`、`select`、`multiselect`、`color`、`json`，`list` 里还能用 `password`；不能再嵌套 `form` / `list`，也不能用 `actions`。
+5. `list` 里的密码由插件在保存时（`prepare` / `prepareAccount`）密封，值里只留引用；`load` 和存储值都不得带明文。
+6. **浏览器的检查只是即时反馈。** 提交的值可能是任何符合种类的 JSON，插件必须在 `parse`、`prepareAccount` 或动作里按自己的格式再校验一次。`parse` 必须幂等（§2.4）。
+7. 读写脚本配置格式的代码留在插件服务端，宿主不认识任何专项的格式。直接改脚本文件的表单用文件内容的摘要作 `revision`，保存时核对，对不上就报错，不覆盖别人刚保存的内容。
+8. 服务端需要读懂或改写这些值时，用 `field-forms` 导出的 `formChanges`、`changesRevision`、`blockTasks`、`listItems`、`listText`、`itemValue`、`setItemValue` 等函数，不要自己再写一份。
+
+`FormAction` 和字段的 `actions` 都运行普通动作，权限由动作自己的 `access` 决定，调用者无权运行的字段按钮不下发。字段按钮收到该字段 `sourceBy` / `sourceInputs` 的值和表单的 `scriptId` / `accountId`，完成后重读选项但不改字段的值，例如 BAAH 的「生成推荐配置」生成档案后，由用户自己选中。表单按钮另外收到 `input` 和 `fields` 的值，完成后重读表单。
 
 当前用例：
 
-| 专项 | 字段 | 编辑器 | 为什么声明式表达不了 |
-|---|---|---|---|
-| maa | `taskSettings`（账号） | `maa-task-settings` | 按任务分组的覆盖项，连战次数上限随客户端变化；原生模式下要在后端打开 MAA、按时间恢复备份 |
-| bettergi | `queue`（详情页"编辑一条龙队列"） | `bettergi-queue` | 读取原生一条龙配置，任务可拖动排序和开关 |
-| baah | `profile`（账号） | `baah-account-profile` | 选择 BAAH 档案，并能一键生成推荐配置后立刻选中 |
-| oknte | `configPatch`（详情页"编辑任务配置"） | `oknte-config-editor` | 配置项按所选原生配置文件动态生成 |
-| maafw、m9a、mss | `taskQueue`（托管、账号） | `<id>-task-queue` | 可重复添加的任务实例，每项带运行星期和 ProjectInterface 选项 |
+| 专项 | 字段 | 声明 |
+|---|---|---|
+| maa | 账号 `taskSettings` | `form`，按任务分组的 `fields` 块；以脚本配置为模板时带 `overrides`，原生模式另有「用 MAA 编辑」和恢复备份按钮 |
+| bettergi | 详情页 `queue` | `form`，`tasks` 块加各设置块 |
+| oknte | 详情页 `configPatch`、共享配置表单 | `form`，字段按所选配置文件生成 |
+| maafw、m9a、mss | 托管和账号 `taskQueue` | `list`，每项的字段来自 ProjectInterface |
+| baah | 账号 `profile` | 普通 `select` 加 `source`，生成推荐配置用字段的 `actions` |
+
+宿主里不出现任何专项的插件 id 或专项值格式。托管编辑页的附加链接由 `AdapterSpec.links` 声明（maafw、m9a、mss 用它链到 maafw-projects 的项目预览）。
 
 ## 3. 迁移计划
 
-不做数据迁移，也不留兼容层。所有字段的存储形状不变（编辑器字段原来存什么，换成 `kind + editor` 后还存什么），所以用户数据不受影响。
+不做数据迁移，也不留兼容层。普通字段的存储形状不变。原来由插件编辑器编辑的字段改用表单源后，`form` / `list` 的值是 §2.6 的统一形状，旧值不做迁移。
 
 ### 3.1 宿主
 
 | 范围 | 改动 |
 |---|---|
 | `server/fields.ts`（新） | 字段类型、种类注册表、条件求值、`visibleFields`、`fieldIssue`、`formIssues`、`parseFields`、`checkFields`、`FieldError` |
-| `server/ui.ts` | `Field` 等类型改为从 `fields.ts` 转出；`rowActions[].visibleWhen` 用 `FieldCondition`；新增 `fieldEditor` / `editorFor`；`describePage` 按 `editor` 填 `editorModule` |
-| `server/script-manager.ts` | `pickFields`、`overrideValue` 换成 `parseFields`；删除 `nodeInput`、`projectOptions` 键名特例；业务参数编辑改走 `FieldEditorSpec.hosted`；删除对 `maa-managed-tasks.ts` 的引用 |
-| `server/adapters.ts` | `AdapterCatalog.register` 调用 `checkFields`，并检查编辑器字段的 `ui.editor` 声明 |
-| `server/hosted-access.ts` | 去掉 `maa-task-settings`，按 §2.6 规则 5 判断 |
+| `server/ui.ts` | `Field` 等类型改为从 `fields.ts` 转出；`rowActions[].visibleWhen` 用 `FieldCondition`；新增 `formSource`、`hooksFor` |
+| `server/field-forms.ts`（新） | 子表单和列表的类型、检查和取值函数（§2.6） |
+| `server/script-manager.ts` | `pickFields`、`overrideValue` 换成 `parseFields`；删除 `nodeInput`、`projectOptions` 键名特例；按等级拆分的值走 `hooksFor(field).level`；删除对 `maa-managed-tasks.ts` 的引用 |
+| `server/adapters.ts` | `AdapterCatalog.register` 调用 `checkFields` |
+| `server/hosted-access.ts` | 去掉 `maa-task-settings`，按字段等级判断 |
 | `server/queue-extensions.ts` | `QueueExtensionField` 改为限定四种 `kind` 的 `Field`，`group` 改为 `section`，校验用 `parseFields` |
 | `server/builtin-loader.ts` | 删除 MAA 分支 |
 | `server/native-config.ts`、`server/profile-options.ts`（新） | 见 §2.5 |
 | `server/app.ts` | 错误响应附带 `FieldError.field` |
-| SDK | 新入口 `server/fields`、`server/native-config`、`server/profile-options`；`build.mjs` 的浏览器源码改写同时处理 `../server/fields`；版本升至 0.1.4 |
+| SDK | 新入口 `server/fields`、`server/field-forms`、`server/native-config`、`server/profile-options`；`build.mjs` 的浏览器源码改写同时处理 `../server/fields`；版本升至 0.1.4 |
 | `server/adapters.ts`、`server/workspace.ts` | `AdapterSpec.links` 声明托管编辑页的附加链接，删除按 maafw、m9a、mss 写死的「预览项目」 |
 | `server/workflow-engine.ts` | 「运行托管」的 JSON 输入改为写入专项唯一的 `json` 字段，走运行级覆盖（§2.2） |
-| 前端 | `web/api.ts` 转出共享类型；`WidgetSection.vue` 改用共享的可见性与校验，删除 MAA 分支，新增 `json` 控件；`RowActionButtons.vue`、`QueueEditorPage.vue` 改用共享条件求值；`PluginFieldEditor.vue` 的上下文加 `query` / `act`；`plugin-field-kit.ts` / `PluginFieldKit.vue` 加 `confirm`、`disabled` |
+| 前端 | `web/api.ts` 转出共享类型；`WidgetSection.vue` 改用共享的可见性与校验，删除 MAA 分支，新增 `json` 控件；`RowActionButtons.vue`、`QueueEditorPage.vue` 改用共享条件求值；删除插件编辑器的加载和绘制；新增 `DeclaredForm.vue`、`DeclaredList.vue`、`DeclaredFields.vue`、`OrderedRows.vue` 绘制 `form` / `list` |
 | `server/migration/index.ts` | 删除导入原版 MAA 账号时生成 `taskSettings` 的分支（依赖 `maa-managed-tasks.ts`），以及 OK-WW（依赖 `okww-settings.ts`）、OK-NTE 的账号分支；改由 plugin-maa、plugin-okww、plugin-oknte 的 `fromLegacy` 转换，它们已有同样的逻辑 |
 | `server/node-module.ts` | 宿主内的 node-module 专项：`nodeInput` 改为 `kind: 'json'` |
 | 宿主表单 | 服务端已强制的范围和长度写到字段上：超时、运行次数、日志超时、代理次数、剩余天数、队列间隔、端口、就绪超时、历史清理天数、备注和通知字段长度等 |
 | 删除 | `web/plugin-pages/MaaTaskOverrides.vue`、`server/game-plugins/maa-managed-tasks.ts`、`server/game-plugins/okww-settings.ts` |
-| 文档 | 本文；`README.md` 的 C2 行；`docs/adapter-contract.md` §9 的编辑器说明；`docs/development.md` 的队列扩展说明 |
+| 文档 | 本文；`README.md` 的 C2 行；`docs/adapter-contract.md` §9 的表单说明；`docs/development.md` 的队列扩展说明 |
 
 ### 3.2 各插件
 
 | 插件 | 改动 |
 |---|---|
-| maa | 自己用 `ui.fieldEditor` 登记 `maa-task-settings`（含 `hosted`，用插件里的 `readHostedMaaSettings` / `mergeHostedMaaSettings`）；字段改为 `kind: 'textarea', editor: 'maa-task-settings'`；声明 `ui.editor`；编辑器改写为不需要构建的原生 ES 模块，用 `context.render` 绘制，删除 `client/` 下的 Vue 源码和 `build.mjs` 里的 Vite 构建；改用宿主 `profile-options` |
-| bettergi | `queue` 字段改为 `editor`，用 `ui.fieldEditor` 登记；声明 `ui.editor`；改用宿主 `native-config`、`profile-options` |
-| baah | `profile` 字段改为 `editor`，用 `ui.fieldEditor` 登记；声明 `ui.editor`；改用宿主 `native-config`（本仓库的超集版本即宿主版本）、`profile-options`。更新相关字段不需要组合条件：BAAH 两个更新通道都走 Mirror 酱，`mirrorCdk` 只跟着"接管更新"显示即可 |
-| oknte | `configPatch` 字段改为 `editor`，用 `ui.fieldEditor` 登记；声明 `ui.editor`；改用宿主 `native-config` |
-| maafw、m9a、mss | `taskQueue` 字段改为 `kind: 'textarea', editor: '<id>-task-queue'`，用 `ui.fieldEditor` 登记；声明 `ui.editor`；自动更新的 `mirrorCdk` 用组合条件；用 `links` 声明「预览项目」 |
+| maa | `taskSettings` 改为 `kind: 'form'`，用 `ui.formSource` 登记 `maa.task.settings`；删除 `client/` 和 `build.mjs` 里的 Vite 构建；改用宿主 `profile-options` |
+| bettergi | `queue` 改为 `kind: 'form'`，登记 `bettergi.queue`；改用宿主 `native-config`、`profile-options` |
+| baah | `profile` 改为 `select` 加选项源，「生成推荐配置」用字段的 `actions`；改用宿主 `native-config`（本仓库的超集版本即宿主版本）、`profile-options`。更新相关字段不需要组合条件：BAAH 两个更新通道都走 Mirror 酱，`mirrorCdk` 只跟着"接管更新"显示即可 |
+| oknte | 任务配置改为 `kind: 'form'`，登记 `oknte.native.task-form`、`oknte.config.task-form`；改用宿主 `native-config` |
+| maafw、m9a、mss | `taskQueue` 改为 `kind: 'list'`，登记 `<id>.task-queue`，删除 `client/task-queue.js`；自动更新的 `mirrorCdk` 用组合条件；用 `links` 声明「预览项目」 |
 | okww、src、whimbox | 改用宿主 `native-config` |
 | maaend | 改用宿主 `native-config`、`profile-options`；`gated` 改为与字段自身条件 `and` 组合 |
 | hsr、zenless | 改用宿主 `profile-options` |
@@ -460,7 +503,6 @@ act(id: string, input?: unknown): Promise<unknown>
 
 1. **选项源**（C6）：选项的来源、过期、分组、`allowCustom`、`onMissing`、存量值失效提示。本分册只做静态选项的成员检查。
 2. **凭据引用**：`credential-ref` 种类，账号字段引用 plugin-community 等提供方保存的凭据，等 C5 §4 细化。
-3. **MaaFramework 任务队列控件进宿主**：需要 `task-list` 块支持"可重复添加 + 每项子表单"，届时 maafw 系的编辑器可以去掉自绘代码。`shared/maa/*` 的整体复制属于 MaaFramework 运行时，不在本分册。
-4. **`native.ts` 合并**：13 份进程启动、日志跟随、空闲检查的副本归 C3 启动目标处理。
-5. **按种类区分的判别联合类型**：现在 `Field` 是一个扁平类型，约束放错种类靠 `checkFields` 在登记时发现。将来可以改为按 `kind` 区分的联合类型，让编辑器直接报错，但要先收掉各处 `Partial<Field>` 的写法。
-6. **插件自管表单的自动校验**：现在要靠插件在动作里调用 `parseFields`。将来可以让 `UiRegistry` 按"表单 → 动作"的对应关系自动校验，前提是动作和表单一一对应。
+3. **`native.ts` 合并**：13 份进程启动、日志跟随、空闲检查的副本归 C3 启动目标处理。
+4. **按种类区分的判别联合类型**：现在 `Field` 是一个扁平类型，约束放错种类靠 `checkFields` 在登记时发现。将来可以改为按 `kind` 区分的联合类型，让编辑器直接报错，但要先收掉各处 `Partial<Field>` 的写法。
+5. **插件自管表单的自动校验**：现在要靠插件在动作里调用 `parseFields`。将来可以让 `UiRegistry` 按"表单 → 动作"的对应关系自动校验，前提是动作和表单一一对应。

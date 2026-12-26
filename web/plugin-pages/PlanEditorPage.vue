@@ -20,6 +20,7 @@ import { tr, trf } from '../locale'
 import { registerLeaveGuard } from '../navigation'
 import { dateOrdinal, ordinalDate, type GameDay } from '../../server/game-clock'
 import { fieldIssue } from '../../server/fields'
+import { listItems } from '../../server/field-forms'
 
 type Input = Record<string, unknown>
 type Slot = { script?: Input; account?: Input; run?: boolean; note?: string }
@@ -175,6 +176,8 @@ function label(row: Row, value: unknown, column?: Column) {
     const values = currentValues(value)
     return values.map(item => options.find(option => option.value === item)?.label ?? String(item)).join('、')
   }
+  if (field.kind === 'list') return trf('{count} 项', { count: String(listItems(value)?.length ?? 0) })
+  if (field.kind === 'form') return tr('已设置')
   if (typeof value === 'boolean') return value ? '是' : '否'
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
@@ -194,7 +197,9 @@ function runCell(column: Column) {
 // The cell being edited, shown in one popover anchored to the clicked cell.
 type Editing = { anchor: HTMLElement; column: Column; row?: Row; kind: 'field' | 'run' | 'note'; value: FormValue; run?: boolean | ''; error?: string
   /** The option source key and the source inputs of the edited column. */
-  source?: string; inputs?: Input }
+  source?: string; inputs?: Input
+  /** A sub form or list holds something that cannot be saved. */
+  invalid?: boolean }
 const editing = ref<Editing>()
 const popover = ref<HTMLElement>()
 
@@ -225,6 +230,14 @@ function editorValue(field: Field | undefined, value: unknown): FormValue {
   if (value === undefined || value === null) return field?.kind === 'boolean' && field.inherit === undefined ? false : undefined
   if (typeof value === 'object' && !Array.isArray(value)) return JSON.stringify(value, null, 2)
   return value as FormValue
+}
+
+/** One of the field's own actions may have changed what it offers. */
+function refreshEdited() {
+  const current = editing.value
+  if (!current?.row?.field.source || !current.source) return
+  void sources.load(current.source, current.row.field.source, sourceQuery(current.row.field, current.inputs ?? context.value.values),
+    currentValues(current.value), { refresh: true })
 }
 
 function closeEditor() {
@@ -287,6 +300,8 @@ function clearEdit() {
 }
 
 const editingField = computed(() => editing.value?.row?.field)
+/** Sub forms and lists need room for their own fields. */
+const popoverWidth = computed(() => ['form', 'list'].includes(editingField.value?.kind ?? 'text') ? 'min(680px, 92vw)' : 360)
 
 // Dates
 const newDate = ref('')
@@ -626,7 +641,7 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
       </aside>
     </div>
 
-    <el-popover v-if="editing" :visible="true" :virtual-ref="editing.anchor" virtual-triggering placement="bottom" :width="360" trigger="click">
+    <el-popover v-if="editing" :visible="true" :virtual-ref="editing.anchor" virtual-triggering placement="bottom" :width="popoverWidth" trigger="click">
       <div ref="popover" class="plan-popover" role="dialog" :aria-label="editing.kind === 'run' ? tr('当天运行') : editing.kind === 'note' ? tr('说明') : editingField?.label"
         @keydown.esc="closeEditor">
         <strong>{{ editing.kind === 'run' ? tr('当天运行') : editing.kind === 'note' ? tr('说明') : editingField?.label }} · {{ editing.column.label }}</strong>
@@ -640,12 +655,12 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
           <FieldInput v-model="editing.value" :field="editing.row.field" :result="sources.results[editing.source ?? sourceKey(editing.row.part, editing.row.field.key)]"
             :loading="Boolean(sources.loading[editing.source ?? sourceKey(editing.row.part, editing.row.field.key)])" :clearable="true"
             :script-id="context.scriptId ?? undefined" :account-id="context.accountId" :inputs="dependencies(editing.row.field, editing.inputs ?? context.values)"
-            @error="message => { if (editing) editing.error = message }" />
+            @error="message => { if (editing) editing.error = message }" @validity="valid => { if (editing) editing.invalid = !valid }" @refresh-options="refreshEdited" />
           <p v-if="editing.row.field.hint" class="plan-hint">{{ editing.row.field.hint }}</p>
         </template>
         <p v-if="editing.error" class="plan-error" role="alert">{{ editing.error }}</p>
         <div class="plan-popover-actions">
-          <el-button v-if="detail?.editable !== false" size="small" type="primary" @click="applyEdit">{{ tr('确定') }}</el-button>
+          <el-button v-if="detail?.editable !== false" size="small" type="primary" :disabled="editing.invalid === true" @click="applyEdit">{{ tr('确定') }}</el-button>
           <el-button v-if="detail?.editable !== false" size="small" @click="clearEdit">{{ tr('清除覆盖') }}</el-button>
           <el-button size="small" @click="closeEditor">{{ tr('取消') }}</el-button>
         </div>
@@ -716,7 +731,7 @@ const sections = reactive({ basic: true, reference: false, bindings: true, previ
 .plan-preview ul { margin: 2px 0 0; padding-left: 16px; }
 .plan-preview small { color: var(--muted); }
 .plan-importer { display: grid; gap: 4px; justify-items: start; margin: 8px 0; }
-.plan-popover { display: grid; gap: 8px; }
+.plan-popover { display: grid; gap: 8px; max-height: 70vh; overflow: auto; }
 .plan-popover-actions { display: flex; gap: 6px; }
 .plan-popover-actions .el-button { margin: 0; }
 @media (max-width: 900px) {

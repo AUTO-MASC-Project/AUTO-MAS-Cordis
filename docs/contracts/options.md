@@ -111,7 +111,7 @@ export type Field = {
   allowCustom?: boolean
 }
 
-/** 前端和插件编辑器查询选项源时提交的内容。 */
+/** 前端查询选项源时提交的内容。 */
 export type OptionQuery = {
   /** 字段的 sourceBy、sourceInputs 对应的当前值，以及表单的 scriptId / accountId。 */
   values?: Record<string, unknown>
@@ -141,7 +141,7 @@ export type OptionResult = {
 }
 ```
 
-`checkFields` 增加：`allowCustom` 只能用在 `select` / `multiselect` 上；`source` 只能用在 `select`、`multiselect`、`json-object` 上；没有 `source` 的字段只有声明了 `editor` 时才能写 `sourceBy` / `sourceInputs`（编辑器用它们拿输入，如 bettergi 的 `queue`）。
+`checkFields` 增加：`allowCustom` 只能用在 `select` / `multiselect` 上；`source` 只能用在 `select`、`multiselect`、`json-object` 上；没有 `source` 的字段只有声明了 `form` 或 `actions` 时才能写 `sourceBy` / `sourceInputs`（表单源和字段按钮用它们拿输入，如 bettergi 的 `queue`）。
 
 静态 `options` 和 `source` 可以同时写：静态选项排在最前面，始终有效，不随选项源失效。哨兵项（"沿用原生配置"、"不绑定计划表"、"新建计划表"）一律这样写，选项源只返回真正的数据。
 
@@ -249,7 +249,7 @@ export function profileSource(directory: (context: OptionContext) => Promise<str
 
 ### 2.4 查询与输入
 
-- 前端和插件编辑器用 `options(source, query)` 查询（web/api.ts 新增，内部就是 `query(source, OptionQuery)`）。字段的 `sourceBy`、`sourceInputs` 指向的值放进 `values`；表单 `fixed` 里的 `scriptId`、`accountId` 也放进去。
+- 前端用 `options(source, query)` 查询（web/api.ts 新增，内部就是 `query(source, OptionQuery)`）。字段的 `sourceBy`、`sourceInputs` 指向的值放进 `values`；表单 `fixed` 里的 `scriptId`、`accountId` 也放进去。
 - `sourceBy` 的值为空时字段隐藏，不查询（沿用 C2 §2.3）。
 - 宿主解析 `values.scriptId` / `values.accountId`：找不到时结果为 failed（"未找到对应托管" / "账号不属于该托管"）；带 `adapter` 的选项源遇到别的专项的托管同样 failed。
 - `config` 的叠加规则只有一条：`values` 里的非空值覆盖已保存的托管配置。因此一个选项源同时服务托管表单（输入是未保存的 `command` / `projectPath`）和账号表单（输入是 `scriptId` 加账号上的覆盖，如 maafw 的 `controller`），不再需要 `.account.*` 副本。
@@ -317,7 +317,6 @@ export type CloudFetch = {
 
 - `json-object` 字段用 `OptionResult.schema` 渲染子表单，其余行为同上。
 - 只有 `widget.query` 本身出错才显示表单顶部的横幅。
-- 插件编辑器的上下文（web/PluginFieldEditor.vue）新增 `options(source: string, query?: OptionQuery, signal?: AbortSignal): Promise<OptionResult>`。`context.render` 的 `fields` 块里，字段可以写 `source`、`sourceValues`（即 `OptionQuery.values`）、`allowCustom` 和 `clearable`（可清空；单选清空后报告 `''`），宿主按本节规则绘制下拉框和提示（"已保存的值"取块的 `values`）。含来源字段的块自带一个「刷新选项」按钮，对本块的来源字段带 `refresh: true` 重查；表单的「刷新选项」不影响编辑器。
 - `options()` 收到的不是 `OptionResult`（`source` 指向普通查询或未登记）时按 `failed` 显示：`无法读取选项：{source} 不是登记过的选项源`。
 - QueueEditorPage.vue 的托管列表改用 `options('queues.scripts')`。
 
@@ -379,7 +378,7 @@ export type CloudFetch = {
 | server/targets.ts | `emulators.options`、`games.options` 改为 `cache: false` 选项源，失效的存量值改用 `context.selected` 列出并标 `disabled`、在 `description` 写原因；`emulators.instances` 缓存 30 秒（key 为模拟器 id） |
 | server/workspace.ts | 删除 `selectedEmulatorId` / `selectedGameId`；`accounts.plans` 改为选项源；删除无人使用的 `scripts.options`、`scripts.adapters`；托管详情页列出 `option.cloud` 例外 |
 | server/run-pages.ts、access-pages.ts、builtin-plugins/history.ts、native-config.ts | 各自的选项查询改为 `cache: false` 选项源，沿用原守卫 |
-| 前端 | web/api.ts 新增 `options()`（校验返回格式）并转出新类型；WidgetSection.vue 按 §2.7 改；PluginFieldEditor.vue 上下文加 `options`；plugin-field-kit.ts / PluginFieldKit.vue 的字段支持 `source` / `sourceValues` / `allowCustom` / `clearable` 和块内「刷新选项」；QueueEditorPage.vue 改用 `options()`；新文案进 locale.ts |
+| 前端 | web/api.ts 新增 `options()`（校验返回格式）并转出新类型；WidgetSection.vue 按 §2.7 改；QueueEditorPage.vue 改用 `options()`；新文案进 locale.ts |
 | SDK | 新入口 `server/option-sources`；`profile-options` 转出改为 `profileOption, profilesIn, profileSource`；版本升至 0.1.5 |
 | 文档 | 本文；README.md 的 C6 行；ui.md §2.5 档案选项一节改指向本文 |
 
@@ -400,7 +399,7 @@ export type CloudFetch = {
 | maafw、m9a、mss | `<id>.controllers` / `.resources` / `.presets` / `.tasks` / `.options`（schema），key 为项目目录 + 控制器 + 资源，watch 项目读取的全部文件（托管副本记录、`interface.json`、它 `import` 的片段和翻译文件）；mss 另有 `mss.tribulation-stages`（`localFormat`） | 三个插件的 shared/maa 保持一致：`maaOptionSources(id, supportsTask)` 写进 `AdapterSpec.optionSources`，`registerMaaTaskQueue` 只登记编辑器和唯一的 `<id>.task-queue.catalog`（输入按 `OptionContext.config` 的规则叠加）；删除全部 `<id>.account.*` 副本，账号字段直接用同名选项源（`sourceBy: 'scriptId'`，账号上的控制器、资源作为 `sourceInputs`）；mss 在自己的 spec 里加 `mss.tribulation-stages` 并声明 `option.local-format` |
 | maafw-projects | `maafw.managed.options`、`.revisions`（`cache: false`）；`.release-assets`（即时型云端） | `ui.optionSource` 登记，`release-assets` 带 `option.cloud` 例外 |
 | whimbox | `whimbox.native.steps`（watch 原生配置文件）；`whimbox.account.settings`（`output: 'schema'`，watch 三个资源文件，`localFormat`） | 声明 `option.local-format` |
-| baah | `baah.profiles`（`profileSource`，守卫带 `scriptId`）；`baah.pipelines`（`localFormat`） | 删除 `baah.account.profiles`，编辑器改用 `context.options('baah.profiles')`；`baahPipelines` 不再吞掉错误；声明 `option.local-format` |
+| baah | `baah.profiles`（`profileSource`，守卫带 `scriptId`）；`baah.pipelines`（`localFormat`） | 删除 `baah.account.profiles`，账号 `profile` 改为 `select` 加 `source: 'baah.profiles'`；`baahPipelines` 不再吞掉错误；声明 `option.local-format` |
 | appearance | `theme.options`（`cache: false`） | 改为 `ui.optionSource` |
 | 用到新 API 的插件 | — | `@auto-mas/plugin-sdk` 升至 `~0.1.5`，`@auto-mas/runtime` 升至 `^0.11.6` |
 

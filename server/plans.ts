@@ -158,7 +158,7 @@ export type PlanResolution = {
 export type ClockTarget = { adapter: string; adapterConfig?: unknown; accountConfig?: unknown; [key: string]: unknown }
 
 type ResolverOptions = {
-  ui?: () => Pick<UiRegistry, 'editorFor' | 'checkSourcedValues'> | undefined
+  ui?: () => Pick<UiRegistry, 'hooksFor' | 'checkSourcedValues'> | undefined
 }
 
 /** The collections plans are resolved against. They are read while a run snapshot is taken, so they are kept in memory. */
@@ -462,7 +462,7 @@ export class PlanService {
       if (issue) throw new Error(`${label}的「${field.label}」无效：${issue}`)
       const rule = fieldKinds[field.kind ?? 'text']
       let stored = rule.normalize ? rule.normalize(raw) : raw
-      const parse = field.editor ? this.options.ui?.()?.editorFor(field.editor)?.parse : undefined
+      const parse = this.options.ui?.()?.hooksFor(field)?.parse
       if (parse) {
         try { stored = parse(stored, field) } catch (error) { throw new Error(`${label}的「${field.label}」无效：${error instanceof Error ? error.message : String(error)}`) }
       }

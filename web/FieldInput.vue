@@ -4,16 +4,22 @@
  * The parent owns the value, the option source result and the error; this component owns file reading and JSON mode.
  */
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue'
+import { ElMessageBox, ElRadio, ElRadioGroup } from 'element-plus'
+import 'element-plus/es/components/message-box/style/css'
+import 'element-plus/es/components/radio/style/css'
+import 'element-plus/es/components/radio-group/style/css'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import type { FieldAction } from '../server/fields'
 import { act, errorMessage } from './api'
 import type { Field, FieldValue, OptionResult } from './api'
 import { displayOptions, optionHints, type FormValue } from './field-options'
 import FieldOptionSelect from './FieldOptionSelect.vue'
 import PathPicker from './PathPicker.vue'
-import PluginFieldEditor from './PluginFieldEditor.vue'
 import { tr } from './locale'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
-
+// Their fields are drawn by this component again, so they are loaded on demand.
+const DeclaredForm = defineAsyncComponent(() => import('./DeclaredForm.vue'))
+const DeclaredList = defineAsyncComponent(() => import('./DeclaredList.vue'))
 
 const props = defineProps<{
   field: Field
@@ -25,8 +31,10 @@ const props = defineProps<{
   clearable?: boolean
   scriptId?: string
   accountId?: string
-  /** Values of the field's sourceBy / sourceInputs, handed to a plugin field editor. */
+  /** Values of the field's sourceBy / sourceInputs, handed to a form source or the field's actions. */
   inputs?: Record<string, unknown>
+  /** Changes when the page was refreshed, so sub forms are read again. */
+  refresh?: number
   /** A saved password the user asked to clear on the next save. */
   clearing?: boolean
 }>()
@@ -36,9 +44,11 @@ const emit = defineEmits<{
   error: [message: string | undefined]
   /** Reading or uploading a file is in progress. */
   busy: [busy: boolean]
-  /** Whether a json-object sub form is valid. */
+  /** Whether a sub form or list is valid. */
   validity: [valid: boolean]
   clearing: [clearing: boolean]
+  /** One of the field's actions ran, so its options may have changed. */
+  refreshOptions: []
 }>()
 
 const jsonMode = ref(false)
@@ -163,15 +173,36 @@ async function readFile(event: Event) {
   }
 }
 
+const running = ref<string>()
+const actionNote = ref<{ text: string; failed: boolean }>()
+async function runAction(action: FieldAction) {
+  if (running.value) return
+  if (action.confirm) {
+    try { await ElMessageBox.confirm(tr(action.confirm), tr(action.label), { type: 'warning', confirmButtonText: tr('确定'), cancelButtonText: tr('取消') }) } catch { return }
+  }
+  running.value = action.id
+  actionNote.value = undefined
+  try {
+    const result = await act(action.id, { ...props.inputs, scriptId: props.scriptId, accountId: props.accountId })
+    actionNote.value = { text: isRecord(result) && typeof result.message === 'string' ? result.message : tr('操作已完成'), failed: false }
+    emit('refreshOptions')
+  } catch (cause) {
+    actionNote.value = { text: errorMessage(cause), failed: true }
+  } finally {
+    running.value = undefined
+  }
+}
+
 function schemaValidity(valid: boolean) {
   emit('validity', valid)
 }
 </script>
 
 <template>
-  <PluginFieldEditor v-if="field.editorModule" :key="field.editorModule" :entry="field.editorModule"
-    :script-id="scriptId" :account-id="accountId" :readonly="readonly" :model-value="text" :inputs="inputs ?? {}"
-    @change="set($event)" />
+  <DeclaredForm v-if="field.kind === 'form'" :field="field" :model-value="text" :stored="stored" :inputs="inputs" :script-id="scriptId" :account-id="accountId"
+    :readonly="readonly" :refresh="refresh" @update:model-value="set($event)" @validity="emit('validity', $event)" />
+  <DeclaredList v-else-if="field.kind === 'list'" :field="field" :model-value="text" :stored="stored" :inputs="inputs" :script-id="scriptId" :account-id="accountId"
+    :readonly="readonly" :refresh="refresh" @update:model-value="set($event)" @validity="emit('validity', $event)" />
   <template v-else-if="field.kind === 'select' || field.kind === 'multiselect'">
     <FieldOptionSelect :field="field" :model-value="selectValue" :stored="stored" :result="result" :clearable="canClear" :placeholder="inherit" :disabled="readonly"
       :loading="Boolean(field.source && loading)" @update:model-value="set($event)" />
@@ -222,4 +253,9 @@ function schemaValidity(valid: boolean) {
   <el-input v-else :model-value="text" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
     :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" :maxlength="field.maxLength"
     :placeholder="inherit" :clearable="inherit !== undefined && field.kind !== 'textarea'" :disabled="readonly" @update:model-value="set($event)" />
+  <div v-if="field.actions?.length && !readonly" class="field-actions">
+    <el-button v-for="action in field.actions" :key="action.id" size="small" :loading="running === action.id" :disabled="running !== undefined"
+      @click="runAction(action)">{{ tr(action.label) }}</el-button>
+    <span v-if="actionNote" class="field-hint" :class="{ 'field-option-hint': actionNote.failed }" role="status">{{ actionNote.text }}</span>
+  </div>
 </template>

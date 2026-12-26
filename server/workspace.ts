@@ -307,7 +307,7 @@ export function workspace(ctx: Context) {
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
       links: [{ label: '返回', href: parent }, ...script?.planId ? [{ label: '编辑计划', href: `/plans/${script.planId}` }] : [], ...spec.links ?? []],
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
-        type: 'form' as const, title: '托管配置', action: 'scripts.create', ...formValues(fields, stored, actor?.level ?? 5, name => ui.editorFor(name)),
+        type: 'form' as const, title: '托管配置', action: 'scripts.create', ...formValues(fields, stored, actor?.level ?? 5, field => ui.hooksFor(field)),
         sections: [...spec.scriptSections ?? [], ...scriptSections], fixed: { adapter, ...targetPlatforms(spec), ...(script ? { id: script.id } : {}) },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
       }])],

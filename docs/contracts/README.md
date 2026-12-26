@@ -76,7 +76,7 @@ export type AdapterSpec = {
 - 有三套字段系统：`Field`、Schemastery（插件配置、工作流节点）、队列扩展字段。`kind` 是无类型字符串，前端联合类型也不完整。
 - 校验只在服务端做，只有必填和基本类型检查，没有范围、正则、选项成员检查。`visibleWhen` 只支持单个等值判断。
 - 宿主为 MAA 硬编码了 `maa-task-settings` 字段和一份过时的 Vue 副本。
-- 各插件仓库间大量复制代码：`native-config.ts` 7 份、`profile-options.ts` 7 份、`shared/maa/*` 3 份。任务队列控件有三种做法。
+- 各插件仓库间大量复制代码：`native-config.ts` 7 份、`profile-options.ts` 7 份、`shared/maa/*` 3 份。任务队列控件有三种做法（已统一为宿主的 `form` / `list` 字段，见 [ui.md](ui.md) §2.6）。
 - `password` 字段在托管和账号表里是明文存的，要靠专项自己密封（这部分归 C5）。
 
 方案方向：
@@ -84,7 +84,7 @@ export type AdapterSpec = {
 - 统一字段模型，`kind` 变成有类型的注册表。补齐校验（min/max/pattern/options）和条件表达式（与 / 或 / 非 / 包含）。
 - 明确五个设置层级及其存储：用户级（插件配置）、托管级、账号级、运行级、队列 / 工作流级。
 - 把重复控件收进宿主或 SDK：任务队列、实例选择、原生配置备份 / 还原、镜像 CDK。去掉宿主里对 MAA 的硬编码。
-- 可声明的例外：`ui.editor`，即自定义字段编辑器（`editorModule`），用于声明式模型确实表达不了的界面。
+- 没有可声明的例外：现有组件做不到又确实需要的，给宿主补一种通用的声明式组件。
 
 ### C3 启动目标
 

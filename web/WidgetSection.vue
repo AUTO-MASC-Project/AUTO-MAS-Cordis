@@ -50,7 +50,7 @@ const fieldErrors = reactive<Record<string, string>>({})
 const readingFiles = reactive<Record<string, true>>({})
 // Only shown fields count: a field hidden while it reads a file can no longer report that it finished.
 const canSubmit = computed(() => !visibleFields.value.some(field => readingFiles[field.key]) && dependentSourcesReady.value && editableFields.value.every(field =>
-  field.kind !== 'json-object' || objectValid[field.key] !== false))
+  !['json-object', 'form', 'list'].includes(field.kind ?? 'text') || objectValid[field.key] !== false))
 const schemaDraft = ref(props.widget.initialValue)
 const schemaEdited = ref(false)
 const schemaValid = ref(true)
@@ -302,6 +302,10 @@ function loadSources(options: { force?: boolean; refresh?: boolean } = {}) {
     sources.load(field.key, field.source!, optionValues(field), selectedScalars(fieldValue(field)), options))).then(() => {})
 }
 
+async function refreshField(field: Field) {
+  if (field.source) await sources.load(field.key, field.source, optionValues(field), selectedScalars(fieldValue(field)), { refresh: true })
+}
+
 async function refreshOptions() {
   if (refreshingOptions.value) return
   refreshingOptions.value = true
@@ -546,14 +550,14 @@ onUnmounted(() => {
         </button>
       <div v-show="sectionOpen(group)" class="form-fields">
         <el-form-item v-for="field in group.fields" :key="field.key" :label="tr(field.label)" :required="field.required" :error="fieldErrors[field.key]"
-          :class="{ 'form-field-wide': field.editorModule || fieldKinds[field.kind ?? 'text']?.wide }">
+          :class="{ 'form-field-wide': fieldKinds[field.kind ?? 'text']?.wide }">
           <FieldInput :field="widget.readonly && !field.readonly ? { ...field, readonly: true } : field" :model-value="fieldValue(field)" :stored="storedValue(field)" :result="sources.results[field.key]"
             :loading="Boolean(sources.loading[field.key])" :clearable="!field.required"
             :script-id="sourceText('scriptId') ?? (widget.action === 'scripts.create' ? sourceText('id') : undefined)"
             :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
-            :inputs="editorInputs(field)" :clearing="clearingSecrets.has(field.key)"
+            :inputs="editorInputs(field)" :refresh="refresh" :clearing="clearingSecrets.has(field.key)"
             @update:model-value="setField(field, $event)" @error="setFieldError(field, $event)" @busy="setBusy(field, $event)"
-            @validity="objectValid[field.key] = $event" @clearing="setClearing(field, $event)" />
+            @validity="objectValid[field.key] = $event" @clearing="setClearing(field, $event)" @refresh-options="refreshField(field)" />
           <p v-if="field.hint" class="field-hint">{{ tr(field.hint) }}</p>
         </el-form-item>
       </div>

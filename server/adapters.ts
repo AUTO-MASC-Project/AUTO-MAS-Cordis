@@ -190,9 +190,6 @@ export class AdapterCatalog {
         if (hostKeys.has(field.key) && level < adminLevel) {
           throw new Error(`专项 ${spec.id} 的字段 ${field.key} 决定宿主上运行的程序，level 不能低于 ${adminLevel}`)
         }
-        if (field.editor && !spec.exceptions?.some(exception => exception.kind === 'ui.editor' && exception.scope?.includes(field.key))) {
-          throw new Error(`专项 ${spec.id} 的字段 ${field.key} 使用自定义编辑器，但没有声明 ui.editor 例外`)
-        }
       }
     }
     for (const field of [...spec.scriptFields, ...spec.accountFields ?? []]) {

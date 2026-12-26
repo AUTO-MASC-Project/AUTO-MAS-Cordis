@@ -1,4 +1,4 @@
 export {
   checkFields, emptyValue, evaluateCondition, FieldError, fieldIssue, fieldKinds, formIssues, mergeOptions, parseFields, selectedValues, visibleFields,
-  type Field, type FieldCondition, type FieldIssue, type FieldKind, type FieldOption, type FieldScalar, type OptionQuery, type OptionResult,
+  type Field, type FieldAction, type FieldCondition, type FieldIssue, type FieldKind, type FieldOption, type FieldScalar, type OptionQuery, type OptionResult,
 } from '../../../../server/fields.ts'

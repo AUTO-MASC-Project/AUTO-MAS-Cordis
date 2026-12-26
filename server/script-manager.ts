@@ -28,8 +28,8 @@ type InstallationReader = AssociationReader<Installation> & { snapshot(installat
 type EnvironmentReader = { emulators: AssociationReader<EmulatorProfile>; games: GameReader; installations?: InstallationReader }
 type Associations = {
   environment?: () => EnvironmentReader | undefined
-  /** The UI registry, for field editors' `parse` and `level` hooks and the option source checks before saving. */
-  editors?: () => Pick<UiRegistry, 'editorFor' | 'checkSourcedValues'> | undefined
+  /** The UI registry, for form sources' `parse` and `level` hooks and the option source checks before saving. */
+  ui?: () => Pick<UiRegistry, 'hooksFor' | 'checkSourcedValues'> | undefined
   /** The notification center, for the account's own recipients and the 托管's per-kind switches. */
   notifications?: () => Pick<NotificationService, 'accountFields'> | undefined
 }
@@ -217,7 +217,7 @@ export class ScriptManager {
         return mirror
       }
       const mirrors: Mirrors = { scripts: await open('scripts'), accounts: await open('accounts'), games: await open('games') }
-      const owned = plans ? undefined : await PlanService.create(database, adapters, { ui: () => associations.editors?.() })
+      const owned = plans ? undefined : await PlanService.create(database, adapters, { ui: () => associations.ui?.() })
       if (owned) opened.push(owned)
       return new ScriptManager(database, mirrors, adapters, associations, secrets, plans ?? owned!, owned)
     } catch (error) {
@@ -262,11 +262,11 @@ export class ScriptManager {
     return installation && installation.enabled !== false ? installations!.snapshot(installation as Installation) : undefined
   }
 
-  private readonly editor = (name: string) => this.associations.editors?.()?.editorFor(name)
+  private readonly hooks = (field: Field) => this.associations.ui?.()?.hooksFor(field)
 
   /** New values of sourced fields must be in their option source (docs/contracts/options.md §2.8). Skipped without a UI registry. */
   private async checkSourced(fields: readonly Field[], input: Input, context: Input, previous: unknown, keys?: readonly string[]) {
-    await this.associations.editors?.()?.checkSourcedValues(fields, input, { context, previous: record(previous) ? previous : undefined, keys })
+    await this.associations.ui?.()?.checkSourcedValues(fields, input, { context, previous: record(previous) ? previous : undefined, keys })
   }
 
   /**
@@ -383,9 +383,9 @@ export class ScriptManager {
     const id = existing?.id ?? randomUUID()
     const previousConfig = existing?.adapter === adapter ? existing.adapterConfig : undefined
     input = mergeForLevel(levelled(spec.scriptFields, spec.scriptSections), input,
-      { ...existing ? legacyValues(spec, existing, 'script') : {}, ...previousConfig }, caller.level ?? 5, this.editor)
+      { ...existing ? legacyValues(spec, existing, 'script') : {}, ...previousConfig }, caller.level ?? 5, this.hooks)
     await this.checkSourced(spec.scriptFields, input, input, previousConfig)
-    const values = await this.sealFields(spec.scriptFields, parseFields(spec.scriptFields, input, { context: input, editor: this.editor }),
+    const values = await this.sealFields(spec.scriptFields, parseFields(spec.scriptFields, input, { context: input, hooks: this.hooks }),
       previousConfig, { kind: 'script', id }, input)
     const installationId = spec.installation ? this.linkedId(input, 'installationId', existing?.installationId, this.installations(), '脚本程序') : undefined
     if (installationId && installationId !== existing?.installationId) {
@@ -431,7 +431,7 @@ export class ScriptManager {
   /** What the account form of a caller of `level` sends back, see `formRevision`. */
   accountRevision(account: Account, level: AccessLevel): string {
     const script = this.requireScript(account.scriptId)
-    return formRevision(this.accountRules(script), accountValues(this.adapters.get(script.adapter), account), level, this.editor)
+    return formRevision(this.accountRules(script), accountValues(this.adapters.get(script.adapter), account), level, this.hooks)
   }
 
   /** Saves an account. The form of the administrator and the one of its user both end here (docs/contracts/access.md). */
@@ -449,7 +449,7 @@ export class ScriptManager {
       throw new StaleFormError('这个账号的设置刚被修改过。已载入最新内容并保留你改动的项，请核对后再次保存')
     }
     const before = account ? accountValues(spec, account) : {}
-    const input = mergeForLevel(rules, submitted, before, caller.level ?? 5, this.editor)
+    const input = mergeForLevel(rules, submitted, before, caller.level ?? 5, this.hooks)
     const name = required(input.name, '账号备注')
     if (input.loginAccount !== undefined && typeof input.loginAccount !== 'string') throw new Error('登录账号必须是文本')
     const loginAccount = input.loginAccount === undefined ? account?.loginAccount : optionalText(input.loginAccount) || undefined
@@ -482,7 +482,7 @@ export class ScriptManager {
     if (!spec) return persist({ ...shared, planId })
     const accountFields = spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? []
     await this.checkSourced(accountFields, input, { ...input, scriptId, ...account ? { accountId: id } : {} }, account?.accountConfig)
-    const accountConfig = await this.sealFields(accountFields, parseFields(accountFields, input, { context: { ...input, scriptId }, editor: this.editor }),
+    const accountConfig = await this.sealFields(accountFields, parseFields(accountFields, input, { context: { ...input, scriptId }, hooks: this.hooks }),
       record(account?.accountConfig) ? account.accountConfig : undefined,
       { kind: 'account', id }, input)
     const perAccount = !!spec.targets && spec.targets.perAccount !== false
@@ -537,9 +537,9 @@ export class ScriptManager {
       for (const key of sourceBy ? [sourceBy, ...sourceInputs] : sourceInputs) {
         const open = forms.some(form => form.some(field => field.key === key && fieldAccess(field, level) === 'edit'))
         let value = open && submitted[key] !== undefined ? submitted[key] : stored[key]
-        // The browser only holds the caller's part of a value an editor splits by level.
-        const editor = value === submitted[key] ? forms.flat().find(field => field.key === key)?.editor : undefined
-        const hooks = editor ? this.editor(editor)?.level : undefined
+        // The browser only holds the caller's part of a value a form source splits by level.
+        const field = value === submitted[key] ? forms.flat().find(field => field.key === key) : undefined
+        const hooks = field ? this.hooks(field)?.level : undefined
         if (hooks) try { value = hooks.merge(value, stored[key], level) } catch { value = stored[key] }
         if (value !== undefined && !isSealed(value)) result[key] = value
       }
@@ -694,7 +694,7 @@ export class ScriptManager {
       if (hidden) throw new FieldError(hidden, `临时覆盖配置项当前不适用：${hidden}`)
       // Visibility comes from the whole field list (defaults included); only the patched fields are checked.
       await this.checkSourced(spec.scriptFields, merged, merged, script.adapterConfig, Object.keys(patch))
-      const values = parseFields(spec.scriptFields, merged, { context: merged, editor: this.editor })
+      const values = parseFields(spec.scriptFields, merged, { context: merged, hooks: this.hooks })
       const adapterConfig = spec.prepare ? await spec.prepare(values, script.adapterConfig, { installation: this.withInstallation(script).installation }) : values
       const runtime = Object.fromEntries(Object.entries(runtimeFields(script.adapter, adapterConfig))
         .filter(([key]) => !protectedFields.has(key)))
@@ -832,13 +832,13 @@ export function createHostingFeature(): Feature {
     async apply(ctx: Context) {
       const adapters = new AdapterCatalog()
       const database = ctx.get('mas.database') as MasDatabase
-      const editors = () => ctx.get('mas.ui') as UiRegistry | undefined
-      const plans = await PlanService.create(database, adapters, { ui: editors })
+      const ui = () => ctx.get('mas.ui') as UiRegistry | undefined
+      const plans = await PlanService.create(database, adapters, { ui })
       let scripts: ScriptManager
       try {
         scripts = await ScriptManager.create(database, adapters, {
           environment: () => ctx.get('mas.environment') as EnvironmentReader | undefined,
-          editors,
+          ui,
           notifications: () => ctx.get('mas.notifications') as NotificationService | undefined,
         }, ctx.get('mas.field-secrets') as FieldSecrets, plans)
       } catch (error) {

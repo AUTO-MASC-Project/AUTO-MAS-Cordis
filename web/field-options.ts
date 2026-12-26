@@ -1,7 +1,7 @@
 /**
  * Option sources in the console (docs/contracts/options.md §2.7): per-field results and loading state, the options a
  * select shows (static options first, groups, values that are no longer offered) and the hints below the field.
- * Used by WidgetSection.vue and PluginFieldKit.vue.
+ * Used by WidgetSection.vue and the declared sub forms.
  */
 import { onBeforeUnmount, reactive } from 'vue'
 import { errorMessage, options as queryOptions } from './api'
