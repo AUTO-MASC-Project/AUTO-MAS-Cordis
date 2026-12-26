@@ -249,6 +249,7 @@ export default function createFeature(): Feature {
             if (!account || account.scriptId !== scriptId) throw new Error('账号不存在')
             const bound = account.planId ? await tx.get('plans', account.planId) : undefined
             if (bound?.accountId === account.id) return { id: bound.id }
+            await scripts.assertEditable(scriptId, account.id, tx)
             const found = plans.own(account.id)
             const own = found && await tx.get('plans', found.id)
             const { id: _id, ...content } = structuredClone(bound?.adapter === script.adapter ? bound
@@ -316,6 +317,7 @@ export default function createFeature(): Feature {
             const current = await tx.get('plans', id)
             if (existing && JSON.stringify(current) !== JSON.stringify(existing)) throw new Error('计划已被修改，请重新加载后导入')
             await tx.put('plans', { id, ...normalized })
+            if (bind) await scripts.assertEditable(script.id, bind === 'account' ? account?.id : undefined, tx)
             if (bind === 'script') {
               const row = await tx.get('scripts', script.id)
               if (row) await tx.put('scripts', { ...row, planId: id })

@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from 'cordis'
 import { AdapterCatalog, adapterTargets, optionalText, targetSupport, textList, type AdapterSpec, type AdapterTargets, type TargetClose, type TargetKind } from './adapters.ts'
-import type { DatabaseMirror, MasDatabase } from './database.ts'
+import type { DatabaseMirror, DatabaseTransaction, MasDatabase } from './database.ts'
 import type { ManagedScript } from './core-models.ts'
 import { accountTarget, forAccount, targetsFor, type Account, type AccountNotify, type Script, type ScriptNotify } from './execution.ts'
 import type { Feature } from './features.ts'
@@ -378,6 +378,8 @@ export class ScriptManager {
     const adapter = optionalText(input.adapter) || existing?.adapter || 'general'
     if (existing && existing.adapter !== 'legacy' && existing.adapter !== adapter) throw new Error('已配置托管的专项类型不可更改')
     if (existing && existing.adapter !== adapter && (caller.level ?? 5) < adminLevel) throw new Error('只有管理员可以为托管选择专项')
+    // Checked before the adapter's own preparation, and again in the writing transaction.
+    if (existing) await this.assertEditable(existing.id)
     const spec = this.requireAdapter(adapter)
     const name = required(input.name, '托管名称')
     const id = existing?.id ?? randomUUID()
@@ -414,6 +416,7 @@ export class ScriptManager {
       if (existing && JSON.stringify(await tx.get('scripts', id)) !== JSON.stringify(existing)) {
         throw new Error('托管配置已变化，请重新加载后保存')
       }
+      if (existing) await this.assertEditable(id, undefined, tx)
       const saved = await tx.put('scripts', script)
       if (!existing) await tx.put('accounts', { id: randomUUID(), name: '默认账号', scriptId: id, enabled: true })
       return saved
@@ -442,6 +445,7 @@ export class ScriptManager {
     const id = optionalText(submitted.id) || randomUUID()
     const account = this.getAccount(id)
     if (submitted.id && (!account || account.scriptId !== scriptId)) throw new Error('账号不属于该托管')
+    if (account) await this.assertEditable(scriptId, id)
     const spec = this.adapters.get(script.adapter)
     const rules = this.accountRules(script)
     const revision = submitted[revisionKey]
@@ -475,6 +479,7 @@ export class ScriptManager {
           JSON.stringify(await tx.get('accounts', id)) !== JSON.stringify(account)) {
         throw new StaleFormError('托管或账号刚被修改过。已载入最新内容并保留你改动的项，请核对后再次保存')
       }
+      if (account) await this.assertEditable(scriptId, id, tx)
       const fields = account && caller.actor ? changedFields(rules, before, accountValues(spec, row)) : []
       return tx.put('accounts', !fields.length ? row
         : { ...row, edits: [{ at: new Date().toISOString(), by: caller.actor!, fields }, ...account?.edits ?? []].slice(0, editLimit) })
@@ -545,6 +550,19 @@ export class ScriptManager {
       }
     }
     return result
+  }
+
+  /**
+   * Refuses a change to configuration a run is using (docs/contracts/isolation.md §2.6): the script's own settings while
+   * any of its runs is active, an account's while that account runs. Pass `tx` to check inside the writing transaction.
+   */
+  async assertEditable(scriptId: string, accountId?: string, tx: Pick<DatabaseTransaction, 'list'> = this.database) {
+    const running = await tx.list('runs', { where: { status: 'running', scriptId } })
+    if (accountId === undefined) {
+      if (running.length) throw new Error(`托管「${this.get(scriptId)?.name ?? scriptId}」正在运行，运行结束后才能修改`)
+    } else if (running.some(run => run.accountId === accountId)) {
+      throw new Error(`账号「${this.getAccount(accountId)?.name ?? accountId}」正在运行，运行结束后才能修改`)
+    }
   }
 
   private async requireIdle(scriptId: string, what: string) {
