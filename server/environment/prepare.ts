@@ -250,7 +250,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
           gameProcess = { pid: running.pid, windowHandle: waitWindow ? running.windowHandle || await windowOf(running.pid) : running.windowHandle || undefined, started: false }
           return
         }
-        await targets.beforeLaunch?.(plan, { ...options, signal })
+        await targets.beforeLaunch?.(plan, { ...options, signal, executionTarget: script.executionTarget })
         desktop.before = new Set()
         await runtime.openStarward(starwardLaunchUri(game.gameBiz, game.installPath), signal)
         options.log(`已请求 Starward 启动游戏 · ${game.name}`)
@@ -274,7 +274,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
         gameProcess = { pid: existing.pid, windowHandle: waitWindow && !existing.windowHandle ? await windowOf(existing.pid) : existing.windowHandle || undefined, started: false }
         return
       }
-      const prepared = await targets.beforeLaunch?.(plan, { ...options, signal })
+      const prepared = await targets.beforeLaunch?.(plan, { ...options, signal, executionTarget: script.executionTarget })
       if (prepared?.args) args = textList(prepared.args)
       const launcher = !!game.windowExecutable && desktopKey(game.windowExecutable) !== desktopKey(game.command)
       const process = await runtime.start(game.command, args, await workingDirectory(parts, 'games', game), signal)

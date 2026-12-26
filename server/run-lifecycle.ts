@@ -80,7 +80,11 @@ export type RunTarget =
       process?: TargetProcess; session?: Record<string, unknown> }
 
 export type PreparedTargets = { script: Script; target: RunTarget; close: (outcome: RunOutcome) => Promise<void> }
-export type TargetRunOptions = Pick<RunOptions, 'signal' | 'log' | 'report'> & { claimAdb?: (address: string, serverPort?: number) => void }
+export type TargetRunOptions = Pick<RunOptions, 'signal' | 'log' | 'report'> & {
+  claimAdb?: (address: string, serverPort?: number) => void
+  /** Set for `beforeLaunch` when the game starts inside the Windows desktop session. */
+  executionTarget?: 'desktop-session'
+}
 
 export type RunnerLifecycle = {
   taskLogParser?: (adapter: string) => TaskLogParser | undefined

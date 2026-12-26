@@ -94,7 +94,8 @@ export type AdapterTargets = {
   close?: TargetClose | ((script: Readonly<Script>) => TargetClose)
   /** 成功结束后，先等游戏自己退出的最长秒数（0 至 3600；脚本会自行退出游戏时填写，可按托管和账号返回），再按关闭策略收尾。 */
   exitGraceSeconds?: number | ((script: Readonly<Script>) => number)
-  /** 宿主即将启动 pc 游戏（不是借用已运行的进程）之前调用。可以清理冲突进程、补充启动参数。 */
+  /** 宿主即将启动 pc 游戏（不是借用已运行的进程）之前调用。可以清理冲突进程、补充启动参数。
+   *  游戏将在分身中启动时 options.executionTarget 为 'desktop-session'，只应清理分身内的进程。 */
   beforeLaunch?: (plan: TargetPlan, options: TargetRunOptions) => Promise<{ args?: string[] } | void>
 }
 
@@ -254,6 +255,8 @@ export class Games {
 - 插件的 `ready()` 只检查会话本身（在 Windows 上，已连接或有保存的密码），不认识专项 id。运行准备随后调用 `open(signal)`，未连接时自动连接。
 - `host(base)` 返回在分身中启动、查找和打开程序的 `EnvironmentHost`，其余能力沿用 `base`。宿主把它交给 `Environment.prepare` 的 `place` 参数，借用、等待窗口、就绪后等待和关闭策略与主桌面相同。`options.target.process` 中的窗口句柄只在分身内有效，专项须把使用它的程序交给 `options.launchProcess`。
 - 宿主默认的 `desktop()` 只返回本会话的进程，主桌面与分身互不借用、互不关闭对方的游戏。互斥键不区分会话，同一游戏不会在两边同时运行。
+- `beforeLaunch` 的 `options.executionTarget` 表示游戏将在哪里启动。专项自己结束进程时只处理运行所在会话的进程，主桌面和分身中的同名程序互不影响。
+- 分身由桌面分身插件创建和注销，专项和它运行的脚本只在其中运行。插件只接管和注销自己创建的分身；其他程序（例如 BetterGI）创建的分身存在时运行报错，不借用。
 - 分身中的运行不触发 `mas/before-targets`，虚拟显示器等针对主桌面的准备不适用于分身。
 - 宿主删除 server/desktop-session.ts 中未使用的 `WindowsDesktopSession` 和 server/desktop-session-native.ts，只保留 `DesktopSession` 接口。
 
@@ -303,7 +306,7 @@ export class Games {
 | maaend | emulator、pc（script）、other；`target.self-launch`；`desktopSession: true` | 只加声明。MaaEnd 没有接收设备和游戏路径的接口，说明与例外中写明所选模拟器 / 游戏配置须与 MaaEnd 实例指向同一设备 / 游戏 |
 | okww | pc（host）、other；`window: () => true`；`beforeLaunch` 追加 `-krqlv=hd`；`exitGraceSeconds: 90`；`desktopSession: true` | 删除 `gameEnabled` 等四个字段与 `startGame` / 收尾逻辑；`validateRun` 检查所选游戏是 `Client-Win64-Shipping.exe`；说明建议「就绪后等待」60 秒（原 `gameWait` 默认值） |
 | oknte | pc（host）、other；`window: () => true`；`beforeLaunch` 关掉常驻启动器、追加 `/autoplay`；`exitGraceSeconds` 在账号带 `-e`（exitOnFinish）时为 90，否则为 0；`desktopSession: true` | 删除六个游戏字段和 `launchGame` / `settleGame`；用户建游戏配置：启动程序选启动器，游戏进程填 `HTGame.exe`，「就绪后等待」建议 60 秒；`other` 目标且带 `-e` 时插件自己等游戏退出 |
-| bettergi | pc（host）、other；`close: 'always'`；`beforeLaunch` 关掉路径不同的原神客户端；`desktopSession: true` | 删除账号 `gamePath`、托管 `closeGame` 字段和 `ensureGame`；混服账号改为账号单独选游戏配置；`other` 目标结束后插件自己关闭原神客户端 |
+| bettergi | pc（host）、other；`close: 'always'`；`beforeLaunch` 关掉同一会话中路径不同的原神客户端，在分身中补充无边框 1920×1080 参数；`desktopSession: true`，分身中以 `--instance childSession` 启动（BetterGI 0.63 以上） | 删除账号 `gamePath`、托管 `closeGame` 字段和 `ensureGame`；混服账号改为账号单独选游戏配置；`other` 目标结束后插件自己关闭原神客户端 |
 | zenless | pc（script）、other；`close` 随 `afterDone`；`target.self-launch`；`desktopSession: true` | 删除账号 `gamePath`，`game_path` 改写 `options.target.game.executable`；`validateRun` 检查所选游戏配置指向 `ZenlessZoneZero.exe`，原生配置模式拒绝选择游戏配置；兜底 taskkill 只在 `other` 目标时保留 |
 | hsr | pc（script）、cloud（script）、other；`perAccount: false`；`target.self-launch`；`desktopSession: true` | 加声明；三月七在分身中经 `options.launchProcess` 执行，且要求 MASC 以管理员身份运行（非管理员时三月七经自己的计划任务启动工作进程，会落在主桌面） |
 | whimbox | pc（script）、other；`perAccount: false`；`target.self-launch` | 只加声明 |
