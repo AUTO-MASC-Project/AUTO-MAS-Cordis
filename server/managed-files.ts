@@ -16,7 +16,7 @@ export type ManagedFormat = 'json' | 'jsonc' | 'yaml'
 
 /** A deviation from a contract that a script's own limits force on an adapter. Shown to users; tests allow only `scope`. */
 export type ContractException = {
-  kind: `${'isolation' | 'ui' | 'target' | 'notice' | 'credential' | 'option' | 'plan'}.${string}`
+  kind: `${'isolation' | 'target' | 'notice' | 'credential' | 'option' | 'plan'}.${string}`
   /** What is done and what it affects, in words a user understands. */
   summary: string
   /** Why the contract cannot be followed, usually a limit of the downstream script. */

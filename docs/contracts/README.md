@@ -22,7 +22,7 @@
 // server/adapters.ts
 export type ContractException = {
   /** 属于哪个分册、哪类例外，见各分册的"可声明的例外"一节。 */
-  kind: `${'isolation' | 'ui' | 'target' | 'notice' | 'credential' | 'option' | 'plan'}.${string}`
+  kind: `${'isolation' | 'target' | 'notice' | 'credential' | 'option' | 'plan'}.${string}`
   /** 用户能看懂的说明：改了什么、影响什么。 */
   summary: string
   /** 为什么做不到契约要求，通常是下游脚本的限制。 */
