@@ -148,14 +148,14 @@ async function pluginFiles({ packageName, id, title, description, author }, runt
       devDependencies: { '@types/node': '^24.0.0', typescript: '^6.0.2' },
       mas: {
         hidden: false, status: 'developing', category: '', description: description && { zh: description }, locales: description ? ['zh'] : [],
-      },
-    }, null, 2) + '\n',
         services: { required: ['mas.ui'] },
         levels: [
           { kind: 'page', label: title, detail: `/${id}`, level: 4 },
           { kind: 'operation', label: `${id}.count`, level: 4 },
           { kind: 'operation', label: `${id}.increment`, level: 4 },
         ],
+      },
+    }, null, 2) + '\n',
     'tsconfig.json': json({
       compilerOptions: {
         target: 'ES2024', module: 'NodeNext', lib: ['ES2024', 'DOM'], types: ['node'],
