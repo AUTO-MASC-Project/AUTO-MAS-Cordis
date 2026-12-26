@@ -148,14 +148,33 @@ export class Scheduler {
     return gameDay(script ? this.scripts.plans.adapterClock(script.adapter, script) : defaultGameClock, now)
   }
 
-  /** Runs the user picked by hand are not held to daily limits or plans' rest days, only whole-queue runs are. */
+  /**
+   * Plans' rest days only skip whole-queue runs, timed or clicked: narrowing the queue to items or accounts, or running a
+   * script or a selection, is a manual run that still executes (docs/contracts/plans.md §2.7).
+   */
+  private wholeQueue(queue: Queue, scope: RunScope) {
+    if (sourceQueueId(queue.id) !== queue.id || scope.scriptIds || scope.startAt || scope.startAtItemId) return false
+    if (scope.accounts?.size || scope.accountsByItem?.size) return false
+    const listed = scope.itemIds
+    // The scheduler page always lists the items it runs and leaves out those that cannot run at all.
+    return !listed || queueItems(queue).every(item => listed.includes(item.id) || !this.selectable(item.scriptId))
+  }
+
+  private selectable(scriptId: string) {
+    const script = this.scripts.get(scriptId)
+    if (!script || script.enabled === false) return false
+    const accounts = this.scripts.listAccounts(scriptId)
+    return !accounts.length || accounts.some(account => account.enabled !== false)
+  }
+
+  /** Runs with a picked scope are not held to daily limits. */
   private static picked(scope: RunScope) {
     return !!(scope.scriptIds || scope.itemIds || scope.accounts || scope.accountsByItem)
   }
 
   private plan(queue: Queue, scope: RunScope, now: Date): PlannedScript[] {
     const queueId = sourceQueueId(queue.id)
-    const picked = Scheduler.picked(scope)
+    const wholeQueue = this.wholeQueue(queue, scope)
     const items = queueItems(queue)
     const start = scope.startAtItemId ? items.findIndex(item => item.id === scope.startAtItemId)
       : scope.startAt ? items.findIndex(item => item.scriptId === scope.startAt) : 0
@@ -197,7 +216,7 @@ export class Scheduler {
         entry.targets.forEach((target, index) => { if (!kept.includes(target)) resting.push({ target, reason: offDay(days[index]) }) })
         entry.targets = kept
       }
-      if (!picked) {
+      if (wholeQueue) {
         entry.targets = entry.targets.filter(target => {
           let resolution
           // A missing plan or a broken clock is reported by the preflight of the target itself.
