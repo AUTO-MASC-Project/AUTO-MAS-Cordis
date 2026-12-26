@@ -1,6 +1,6 @@
 import { normalizeTaskEvent } from './adapter-contract.ts'
-import type { Run, Script } from './execution.ts'
-import type { AdapterTaskEvent, RunStageEvent, TaskLogParser } from './run-lifecycle.ts'
+import type { Script } from './execution.ts'
+import type { AdapterTaskEvent, TaskLogParser } from './run-lifecycle.ts'
 
 export type RecordedTask = AdapterTaskEvent & { id: string }
 type RecordTask = (event: RecordedTask) => void
@@ -17,9 +17,9 @@ export class AdapterProgress {
 
   private readonly parse?: TaskLogParser
   private readonly record: RecordTask
-  private readonly script?: Readonly<Script>
+  private readonly script: Readonly<Script>
 
-  constructor(parse: TaskLogParser | undefined, record: RecordTask, script?: Readonly<Script>) {
+  constructor(parse: TaskLogParser | undefined, record: RecordTask, script: Readonly<Script>) {
     this.parse = parse
     this.record = record
     this.script = script
@@ -28,7 +28,7 @@ export class AdapterProgress {
   line(line: string) {
     if (!this.parse) return
     let events: AdapterTaskEvent | AdapterTaskEvent[] | undefined
-    try { events = this.parse(line, this.script && { script: this.script }) } catch { return } // A display parser must not interrupt the child process.
+    try { events = this.parse(line, { script: this.script }) } catch { return } // A display parser must not interrupt the child process.
     for (const event of events === undefined ? [] : Array.isArray(events) ? events : [events]) {
       try { this.push(event) } catch { /* a bad marker is dropped, the run goes on */ }
     }
@@ -53,26 +53,4 @@ export class AdapterProgress {
     if (this.active) this.record({ ...this.active, status, at, message })
     return label ? `${label}：${message}` : message
   }
-}
-
-export function restoreTaskProgress(run: Run, parse: TaskLogParser): Run {
-  const stages = run.stages ?? []
-  const start = stages.findIndex(event => event.stage === 'complete-script' && event.status === 'started')
-  const end = stages.findIndex(event => event.stage === 'complete-script' && event.status !== 'started')
-  if (start < 0 || end <= start || run.status === 'running' || stages.some(event => event.stage === 'adapter-task')) return run
-  const steps: RunStageEvent[] = []
-  const terminal = stages[end]
-  const tracker = new AdapterProgress(parse, ({ id, label, status, at, message, progress, detail }) => {
-    steps.push({ ...stages[start], stage: 'adapter-task', taskLabel: label, taskId: id, status, at: at ?? '', message, progress, detail })
-  })
-  for (const line of run.logs ?? []) tracker.line(line)
-  if (!steps.length) return run
-  let message = terminal.message
-  if (terminal.status === 'failed' || terminal.status === 'cancelled') {
-    message = tracker.interrupt(terminal.status, terminal.message ?? run.error ?? '脚本已中断', terminal.at)
-  }
-  const timeline = [...stages.slice(0, start), ...steps, ...stages.slice(start + 1, end),
-    { ...stages[start], at: terminal.at }, { ...terminal, message }, ...stages.slice(end + 1)]
-  return { ...run, error: run.error && run.error === terminal.message ? message : run.error,
-    stages: timeline.map((event, index) => ({ ...event, sequence: index + 1 })) }
 }

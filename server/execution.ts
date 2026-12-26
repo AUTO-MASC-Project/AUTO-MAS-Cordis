@@ -6,7 +6,7 @@ import { realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { contractLimits, normalizeNotice, normalizeRunResult } from './adapter-contract.ts'
-import { AdapterProgress, restoreTaskProgress } from './adapter-progress.ts'
+import { AdapterProgress } from './adapter-progress.ts'
 import { accountActive, runPolicy } from './run-policy.ts'
 import type { GameDay } from './game-clock.ts'
 import type { PlanTrace } from './plans.ts'
@@ -591,12 +591,6 @@ export class Runner {
     }
   }
 
-  private withTaskHistory(run: Run | undefined) {
-    const adapter = run?.stages?.[0]?.adapter
-    const parse = adapter && this.lifecycle.taskLogParser?.(adapter)
-    return run && parse ? restoreTaskProgress(run, parse) : run
-  }
-
   /** A run of this process that has not finished yet. Finished and earlier runs are read with `getAsync`. */
   activeRun(id: string): Run | undefined { return this.active.get(id)?.snapshot }
 
@@ -604,7 +598,7 @@ export class Runner {
   activeRuns(): Run[] { return [...this.active.values()].map(task => task.snapshot) }
 
   async getAsync(id: string): Promise<Run | undefined> {
-    return this.active.get(id)?.snapshot ?? this.withTaskHistory(await this.database.get('runs', id))
+    return this.active.get(id)?.snapshot ?? await this.database.get('runs', id)
   }
 
   async listAsync(): Promise<Run[]> {

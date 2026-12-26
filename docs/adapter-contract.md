@@ -165,7 +165,7 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 
 ## 兼容性
 
-- 新字段全部可选。旧的 `parseTaskLog(line)` 单参数签名继续有效。
+- 新字段全部可选。`parseTaskLog` 只有 `parseTaskLog(line, { script })` 一种签名，不用 `script` 时可以不写第二个参数。
 - 没有 `taskId` 的历史记录按 `taskLabel` 显示。
-- 只有 `parseTaskLog` 的适配器，历史里缺少动作事件的旧记录仍会按日志重放。
+- 动作事件只在运行时产生。缺少动作事件的旧记录按原样显示，不会再用日志补出时间线。
 - 适配器仓依赖 `@auto-mas/plugin-sdk` 的 `~0.1.0`。使用 `options.task` 与 `options.result` 前，请确认运行的宿主版本已包含它们。旧宿主上这两个选项是 `undefined`，用 `?.` 调用即可平稳降级。

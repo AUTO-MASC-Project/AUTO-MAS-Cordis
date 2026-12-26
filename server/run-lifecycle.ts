@@ -118,7 +118,7 @@ export type AdapterTaskEvent = {
 }
 
 /** Pure line parser. Return nothing for lines that are not task markers. */
-export type TaskLogParser = (line: string, context?: { script: Readonly<Script> }) => AdapterTaskEvent | AdapterTaskEvent[] | undefined
+export type TaskLogParser = (line: string, context: { script: Readonly<Script> }) => AdapterTaskEvent | AdapterTaskEvent[] | undefined
 
 /**
  * Outcome as the adapter understands it. It never changes `Run.status`: throw to fail a run.
