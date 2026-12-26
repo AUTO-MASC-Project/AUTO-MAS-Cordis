@@ -51,7 +51,7 @@ declare module './database.ts' {
 }
 const maxFiles = 256
 const maxBytes = 8 * 1024 * 1024
-const retainedSnapshots = 30
+const retainedSnapshots = 10
 const windowsOnly = () => process.platform === 'win32' ? undefined : '此执行器需要 Windows 桌面会话'
 
 async function assertWindowsProgramIdle(command: string, signal: AbortSignal) {

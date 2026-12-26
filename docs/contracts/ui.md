@@ -63,7 +63,7 @@
 
 | 文件 | 份数 | 说明 |
 |---|---|---|
-| `shared/game-plugins/native-config.ts` | 7 | bettergi、maaend、oknte、okww、src、whimbox 六份相同；baah 是超集（`extras` 额外目录、`archiveNativeConfiguration` 运行前归档、`describe` 备份预览、只保留最近 30 份、内容相同不重复备份、按时间排序） |
+| `shared/game-plugins/native-config.ts` | 7 | bettergi、maaend、oknte、okww、src、whimbox 六份相同；baah 是超集（`extras` 额外目录、`archiveNativeConfiguration` 运行前归档、`describe` 备份预览、只保留最近 10 份、内容相同不重复备份、按时间排序） |
 | `shared/game-plugins/profile-options.ts` | 7 | baah、bettergi、hsr、maa、maaend、zenless、maa-updates 完全相同；maa-updates 里那份没人引用（maa-updates 已于 0.12.0 删除） |
 | `client/task-queue.js` | 3 | maafw、m9a、mss 完全相同，随 `shared/maa/*` 一起复制，属于 MaaFramework 运行时的整体复制 |
 
@@ -337,7 +337,7 @@ export function archiveNativeConfiguration(adapter: string, config: Input, input
 - 以 baah 的超集版本为准，签名与现有副本相同，迁移只需改引入路径。
 - 注册的查询和动作不变：`<adapter>.native.info`、`.snapshots`（C6 起为 `cache: false` 选项源）、`.open`、`.backup`、`.restore`，传了 `edit` 时有 `.edit`，传了 `describe` 时有 `.preview`。
 - 备份仍存在 `native-config-backups` 集合、用 `CredentialVault('plugin')` 加密，归属哈希算法不变，**现有备份照常可读，不需要迁移**。
-- 对原来六份旧版副本的使用者，行为有三处变化：内容与最近一份相同时不重复备份（手动备份会提示"未重复保存"）；每个配置目录只保留最近 30 份；列表按时间倒序。
+- 对原来六份旧版副本的使用者，行为有三处变化：内容与最近一份相同时不重复备份（手动备份会提示"未重复保存"）；每个配置目录只保留最近 10 份；列表按时间倒序。
 - 宿主模块内部自带 Windows 进程空闲检查，不依赖插件的 `native.ts`。
 
 #### 档案选项
