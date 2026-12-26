@@ -131,7 +131,7 @@ export type AdapterSpec = {
 方案方向：
 
 - 由宿主统一密封 `secret` 类字段（按插件 + 账号 + 字段绑定）。运行时通过 `options.credentials.reveal(key)` 取用，取出的值自动登记到本次运行的日志脱敏表。
-- 预留"凭据引用"：账号字段可以引用 plugin-community 等提供方保存的凭据，而不是再存一份。
+- 预留"凭据引用"（`credential-ref`，未实现）：账号字段引用其他插件保存的同类型凭据。社区登录凭据不一定能登录游戏，不能直接当作游戏账号使用（C5 §4）。
 - 可声明的例外：`credential.handoff`，把明文交给脚本（命令行、配置文件）。和 C1 的 `isolation.plaintext` 配套，要求运行后清除。
 
 ### C6 选项源
