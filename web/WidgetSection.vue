@@ -14,6 +14,7 @@ import { metricIcon } from './icons'
 import { expandHref, internalHref } from './navigation'
 import RowActionButtons from './RowActionButtons.vue'
 import LogViewer from './LogViewer.vue'
+import { formatRunDate, runStatuses, type RunStatus } from './plugin-pages/historyPresentation'
 import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
 const SettingsPluginConfig = defineAsyncComponent(() => import('./SettingsPluginConfig.vue'))
@@ -167,7 +168,14 @@ function display(value: unknown): string {
   if (typeof value === 'boolean') return value ? '是' : '否'
   if (Array.isArray(value)) return value.map(display).join('、') || '—'
   if (isRecord(value)) return JSON.stringify(value)
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value)) return formatRunDate(value)
   return String(value)
+}
+
+/** 表格单元格：状态列里的运行状态值换成界面文案。 */
+function cellText(key: string, value: unknown) {
+  return key === 'status' && typeof value === 'string' && Object.hasOwn(runStatuses, value)
+    ? tr(runStatuses[value as RunStatus].label) : display(value)
 }
 
 function statusColor(key: string, value: unknown) {
@@ -596,8 +604,8 @@ onUnmounted(() => {
               <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
                 :loading="busyAction($index) === column.toggle" :disabled="Boolean(activeRowAction)"
                 @update:model-value="toggleRow(column, row, $index, $event)" />
-              <el-tag v-else-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ display(row[column.key]) }}</el-tag>
-              <span v-else>{{ display(row[column.key]) }}</span>
+              <el-tag v-else-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ cellText(column.key, row[column.key]) }}</el-tag>
+              <span v-else>{{ cellText(column.key, row[column.key]) }}</span>
             </template>
           </el-table-column>
           <el-table-column v-if="rowActionCount" label="操作" :min-width="Math.max(108, rowActionCount * 76)">
@@ -617,8 +625,8 @@ onUnmounted(() => {
                   <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
                     :loading="busyAction(index) === column.toggle" :disabled="Boolean(activeRowAction)"
                     @update:model-value="toggleRow(column, row, index, $event)" />
-                  <el-tag v-else-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ display(row[column.key]) }}</el-tag>
-                  <span v-else>{{ display(row[column.key]) }}</span>
+                  <el-tag v-else-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ cellText(column.key, row[column.key]) }}</el-tag>
+                  <span v-else>{{ cellText(column.key, row[column.key]) }}</span>
                 </dd>
               </div>
             </dl>
