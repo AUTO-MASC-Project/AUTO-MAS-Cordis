@@ -276,26 +276,26 @@ export class PlanService {
   }
 
   /**
-   * Planned values of a run snapshot that their option source no longer offers, such as a finished activity stage.
-   * Only warnings: the adapter's own fallback applies (docs/contracts/plans.md §2.6).
+   * Values of a run snapshot that their option source no longer offers, such as a finished activity stage; from plans or
+   * saved on the script or account. Only warnings: the adapter's own fallback applies (docs/contracts/options.md §2.8).
    */
   async expired(snapshot: Script): Promise<string[]> {
     const ui = this.options.ui?.()
     const spec = this.adapters.get(snapshot.adapter)
-    const plan = snapshot.plan
-    if (!ui || !spec || !plan) return []
+    if (!ui || !spec) return []
     const input: Input = { ...record(snapshot.adapterConfig) ? snapshot.adapterConfig : {},
       ...record(snapshot.accountConfig) ? snapshot.accountConfig : {} }
     const context: Input = { ...input, scriptId: snapshot.id, ...snapshot.accountId ? { accountId: snapshot.accountId } : {} }
-    const checks = ([[spec.scriptFields, plan.script], [spec.accountFields ?? [], plan.account]] as const)
-      .flatMap(([fields, keys]) => keys.map(async key => {
-        try {
-          await ui.checkSourcedValues(fields, input, { context, keys: [key] })
-        } catch (error) {
-          const name = plan.sources.find(source => source.keys.includes(key))?.name ?? ''
-          return `计划「${name}」的值可能已失效：${error instanceof Error ? error.message : String(error)}`
-        }
-      }))
+    const plan = snapshot.plan
+    const scopes = [[spec.scriptFields, plan?.script, '托管'], ...snapshot.accountId ? [[spec.accountFields ?? [], plan?.account, '账号'] as const] : []] as const
+    const checks = scopes.flatMap(([fields, planned, owner]) => fields.filter(field => field.source).map(async ({ key }) => {
+      try {
+        await ui.checkSourcedValues(fields, input, { context, keys: [key], unread: 'ignore' })
+      } catch (error) {
+        const name = planned?.includes(key) ? `计划「${plan!.sources.find(source => source.keys.includes(key))?.name ?? ''}」` : owner
+        return `${name}的值可能已失效：${error instanceof Error ? error.message : String(error)}`
+      }
+    }))
     return (await Promise.all(checks)).filter(warning => warning !== undefined)
   }
 

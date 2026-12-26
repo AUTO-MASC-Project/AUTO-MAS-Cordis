@@ -209,7 +209,7 @@ export function anchorFromOrdinal(length: number, day: GameDay): string
 5. 合并后按完整字段表重算可见性：计划写了、但当前不可见的键还原为原值，记入 `ignored`。对计划写入的每个键做 `fieldIssue` 检查，不合法时运行失败（`NonRetryableError`）："计划「X」{槽位}的「{字段}」无效：{原因}"。
 6. 写入 `snapshot.plan`：
 
-7. **运行前检查过期的计划值**（`PlanService.expired`）：预检和运行开始时，把本次计划写入的、有选项源的下拉值对照选项源。值已经不在选项里或当前不可用（活动关卡结束、脚本本地资源变化）时**只警告**："计划「X」的值可能已失效：关卡的选项无效：CE-6"，写进预检结果和运行日志，运行照常，由专项按自己的兜底处理。`allowCustom` 字段不检查；账号、托管上直接保存的值不在这一步检查（C6 §4）。
+7. **运行前检查失效的值**（`PlanService.expired`）：计划写入的值和托管、账号上直接保存的值一起检查，只警告，规则见 C6 §2.8「运行前的检查」。计划写入的值提示为「计划「X」的值可能已失效：关卡的选项无效：CE-6」。
 
 ```ts
 // server/execution.ts

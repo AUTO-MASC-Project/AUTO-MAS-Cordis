@@ -352,9 +352,10 @@ export class OptionSources {
   /**
    * Checks sourced values before they are saved (docs/contracts/options.md §2.8). Only visible select / multiselect fields
    * with a source are checked; stored values, static options and custom values pass without asking the source.
+   * `unread: 'ignore'` lets values pass while their source cannot be read, for checks before a run.
    */
   async checkSourcedValues(fields: readonly Field[], input: Readonly<Input>,
-    options: { context?: Readonly<Input>; previous?: Readonly<Input>; keys?: readonly string[] } = {}): Promise<void> {
+    options: { context?: Readonly<Input>; previous?: Readonly<Input>; keys?: readonly string[]; unread?: 'ignore' } = {}): Promise<void> {
     const context = options.context ?? input
     for (const field of visibleFields(fields, input, context)) {
       const kind = field.kind ?? 'text'
@@ -376,6 +377,7 @@ export class OptionSources {
       }
       for (const key of ['scriptId', 'accountId']) if (!isEmpty(context[key])) values[key] = context[key]
       const result = await this.resolve(field.source, { values })
+      if (result.state === 'failed' && options.unread === 'ignore') continue
       if (result.state === 'failed') throw new FieldError(field.key, `暂时无法读取${field.label}的选项（${result.message ?? '未知错误'}），请刷新选项后重试`)
       if (!result.applicable) throw new FieldError(field.key, `${field.label}当前不适用`)
       for (const value of fresh) {

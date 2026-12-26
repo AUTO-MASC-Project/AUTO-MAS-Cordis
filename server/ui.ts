@@ -237,7 +237,7 @@ export class UiRegistry {
 
   /** Checks sourced values before they are saved (docs/contracts/options.md §2.8). Throws FieldError when one is not allowed. */
   checkSourcedValues(fields: readonly Field[], input: Readonly<Input>,
-    options: { context?: Readonly<Input>; previous?: Readonly<Input>; keys?: readonly string[] } = {}) {
+    options: { context?: Readonly<Input>; previous?: Readonly<Input>; keys?: readonly string[]; unread?: 'ignore' } = {}) {
     return this.optionSources.checkSourcedValues(fields, input, options)
   }
 

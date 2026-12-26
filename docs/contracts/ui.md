@@ -538,5 +538,5 @@ export type ListItemField = Field & {
 
 ## 4. 将来 / 待定
 
-1. **选项源**（C6）：选项的来源、过期、分组、`allowCustom`、`onMissing`、存量值失效提示。本分册只做静态选项的成员检查。
+1. **选项源**（C6）：选项的来源、过期、分组、`allowCustom`、存量值失效提示。本分册只做静态选项的成员检查。
 2. **凭据引用**：`credential-ref` 种类，账号字段引用 plugin-community 等提供方保存的凭据，等 C5 §4 细化。
