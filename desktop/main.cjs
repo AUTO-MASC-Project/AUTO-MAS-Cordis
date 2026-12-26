@@ -90,6 +90,9 @@ function startBackend() {
   })
 }
 
+/** Notifications still on screen or in the action center. Without a reference they are collected and clicks are lost. */
+const toasts = new Set()
+
 function notifyWindows(content) {
   if (quitting || process.platform !== 'win32' || !Notification.isSupported()
     || typeof content?.title !== 'string' || !content.title.trim() || typeof content.body !== 'string') return Promise.resolve(false)
@@ -105,9 +108,12 @@ function notifyWindows(content) {
     try {
       toast = new Notification({ title: content.title.slice(0, 160), body: content.body.slice(0, 1000), icon: iconPath })
       toast.once('show', () => finish(true))
-      toast.once('failed', () => finish(false))
+      toast.once('failed', () => { toasts.delete(toast); finish(false) })
+      toast.on('click', () => { toasts.delete(toast); openPath(content.path) })
+      toasts.add(toast)
+      if (toasts.size > 50) toasts.delete(toasts.values().next().value)
       toast.show()
-    } catch { finish(false) }
+    } catch { toasts.delete(toast); finish(false) }
   })
 }
 
@@ -143,7 +149,20 @@ function sameOrigin(value, websocket = false) {
   }
 }
 
-function showWindow() {
+/** Shows the window on a page of the console. An open page is asked to go there, so it can keep unsaved changes. */
+function openPath(path) {
+  const url = typeof path === 'string' && /^\/(?![/\\])/u.test(path) ? URL.parse(path, origin) : null
+  if (!url || url.origin !== origin) return showWindow()
+  const page = `${url.pathname}${url.search}${url.hash}`
+  const open = window && !window.isDestroyed() ? window : undefined
+  openWindow(page)
+  open?.webContents.send('mas-desktop:navigate', page)
+}
+
+function showWindow() { openWindow('/') }
+
+/** Shows the window. `path` is the page a new window starts on; an existing window stays on its page. */
+function openWindow(path) {
   if (!origin || quitting) return
   if (window && !window.isDestroyed()) {
     if (window.isMinimized()) window.restore()
@@ -199,7 +218,7 @@ function showWindow() {
     mainWindow.hide()
   })
   mainWindow.on('closed', () => { if (window === mainWindow) window = undefined })
-  const initialPage = new URL('/', origin).href
+  const initialPage = new URL(path, origin).href
   mainWindow.loadURL(initialPage).then(() => {
     if (!quitting && !mainWindow.isDestroyed()) mainWindow.show()
   }).catch(() => {

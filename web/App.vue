@@ -719,7 +719,10 @@ watch(topbar, element => {
   topbarSize.observe(element)
 })
 
+let stopDesktopLinks: (() => void) | undefined
 onMounted(() => {
+  // A clicked desktop notification opens its page here, asking first when the current page has unsaved changes.
+  stopDesktopLinks = desktop?.onNavigate?.(navigate)
   tableLayout.addEventListener('change', changeTableLayout)
   systemColor.addEventListener('change', changeSystemColor)
   window.addEventListener('hashchange', changeLocation)
@@ -734,6 +737,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
+  stopDesktopLinks?.()
   topbarSize?.disconnect()
   tableLayout.removeEventListener('change', changeTableLayout)
   systemColor.removeEventListener('change', changeSystemColor)

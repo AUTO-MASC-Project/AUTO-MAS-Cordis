@@ -1,5 +1,6 @@
 import { fieldLines, sectionLines } from '../adapter-contract.ts'
 import type { ResultSection } from '../run-lifecycle.ts'
+import { fillTemplate, templateValues, type NoticeTemplate } from './template.ts'
 import type { NoticeContext, NoticeLevel } from './types.ts'
 
 /** Per-channel rendering (docs/contracts/notifications.md §2.7). Pure: no channel, store or file knowledge. */
@@ -16,7 +17,11 @@ export type ChannelCapabilities = {
 
 export type OutgoingNotification = {
   id: string; kind: string; source: string; level: NoticeLevel
+  /** Names of the kind and the source for display, such as「运行结束」and「宿主」. */
+  kindTitle: string; sourceLabel: string
   title: string; text: string; markdown?: string
+  /** The notice's own body, without fields, sections and context, and before any template. */
+  body: string
   fields?: Record<string, string | number | boolean>
   sections?: ResultSection[]
   context: NoticeContext
@@ -26,12 +31,15 @@ export type OutgoingNotification = {
   /** Every attachment of the notice, described only; contents reach `images` and `texts` on channels that take them. */
   attachments: { name: string; kind: 'image' | 'text'; mime: string; bytes: number }[]
   time: string
+  /** Console address of this notice in the notification center, for administrators. Missing on tests and account recipients. */
+  path?: string
   /** A test send from the rules page. */
   test?: boolean
 }
 
 export type RenderSource = {
   id: string; kind: string; source: string; level: NoticeLevel
+  kindTitle?: string; sourceLabel?: string
   title: string; body: string
   fields?: Record<string, string | number | boolean>
   sections?: ResultSection[]
@@ -60,21 +68,42 @@ export function plainText(source: RenderSource): string {
   return [source.body, ...fieldLines(source.fields), ...sectionLines(source.sections), ...context ? [context] : []].filter(line => line !== '').join('\n')
 }
 
+const markdownFields = (source: RenderSource) => Object.entries(source.fields ?? {}).map(([key, value]) => `- ${key}：${value}`)
+const markdownSections = (source: RenderSource) =>
+  (source.sections ?? []).flatMap(({ title, rows }) => ['', `**${title}**`, ...rows.map(row => `- ${row.label}：${row.value}`)])
+
 export function markdownText(source: RenderSource): string {
   const context = contextLine(source.context)
-  const fields = Object.entries(source.fields ?? {}).map(([key, value]) => `- ${key}：${value}`)
-  const sections = (source.sections ?? []).flatMap(({ title, rows }) => ['', `**${title}**`, ...rows.map(row => `- ${row.label}：${row.value}`)])
+  const fields = markdownFields(source)
+  const sections = markdownSections(source)
   return [source.body, ...fields.length ? ['', ...fields] : [], ...sections, ...context ? ['', `> ${context}`] : []].join('\n')
+}
+
+/** The title, text and Markdown of a notice, through the channel's template when it has one. A part that comes out empty keeps its default. */
+function written(source: RenderSource, template: NoticeTemplate | undefined, markdown: boolean) {
+  const text = plainText(source)
+  const rich = markdown ? markdownText(source) : undefined
+  if (!template) return { title: source.title, text, markdown: rich }
+  const values = templateValues(source, text)
+  const fill = (part: string | undefined, from: typeof values) => part && fillTemplate(part, from).trim()
+  return {
+    title: fill(template.title, values)?.replace(/\s*\n\s*/gu, ' ') || source.title,
+    text: fill(template.body, values) || text,
+    markdown: rich === undefined ? undefined : fill(template.body, templateValues(source, rich, {
+      fields: markdownFields(source).join('\n'), sections: markdownSections(source).join('\n').trim() })) || rich,
+  }
 }
 
 /** What one channel receives. Attachment contents reach only channels that declare `images` or `texts`. */
 export function renderNotice(source: RenderSource, capabilities: ChannelCapabilities,
-  files: Partial<Pick<OutgoingNotification, 'images' | 'texts'>> = {}, test = false): OutgoingNotification {
-  const title = cut(source.title, capabilities.maxTitle, '…')
+  files: Partial<Pick<OutgoingNotification, 'images' | 'texts'>> = {}, test = false, template?: NoticeTemplate): OutgoingNotification {
+  const { title, text, markdown } = written(source, template, capabilities.format === 'markdown')
   return {
-    id: source.id, kind: source.kind, source: source.source, level: source.level, title,
-    text: cut(plainText(source), capabilities.maxBody),
-    ...capabilities.format === 'markdown' ? { markdown: cut(markdownText(source), capabilities.maxBody) } : {},
+    id: source.id, kind: source.kind, source: source.source, level: source.level,
+    kindTitle: source.kindTitle ?? source.kind, sourceLabel: source.sourceLabel ?? source.source,
+    title: cut(title, capabilities.maxTitle, '…'), text: cut(text, capabilities.maxBody),
+    ...markdown === undefined ? {} : { markdown: cut(markdown, capabilities.maxBody) },
+    body: cut(source.body, capabilities.maxBody),
     ...source.fields ? { fields: source.fields } : {}, ...source.sections ? { sections: source.sections } : {},
     context: source.context, images: capabilities.images && files.images || [], texts: capabilities.texts && files.texts || [],
     attachments: (source.attachments ?? []).map(({ name, kind, mime, bytes }) => ({ name, kind, mime, bytes })), time: source.time, ...test ? { test: true } : {},

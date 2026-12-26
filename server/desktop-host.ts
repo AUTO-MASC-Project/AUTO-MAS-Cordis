@@ -16,7 +16,8 @@ export interface DesktopHost {
   apply(owner: string, preferences: DesktopPreferences): Promise<DesktopStatus>
   release(owner: string): Promise<void>
   status(): Promise<DesktopStatus>
-  notify?(content: { title: string; body: string }): Promise<boolean>
+  /** `path` is the console page shown when the user clicks the notification, such as `/notification-center?id=…`. */
+  notify?(content: { title: string; body: string; path?: string }): Promise<boolean>
   setTrayActions?(owner: string, items: readonly DesktopTrayItem[]): Promise<void>
   onTrayAction?(owner: string, handler: (id: string) => void): () => void
   performNative?(owner: string, operation: DesktopNativeAction): Promise<void>

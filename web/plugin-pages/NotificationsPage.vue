@@ -23,7 +23,7 @@ import 'element-plus/es/components/dropdown-item/style/css'
 import 'element-plus/es/components/dropdown-menu/style/css'
 import 'element-plus/es/components/icon/style/css'
 import 'element-plus/es/components/message-box/style/css'
-import { computed, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { act, errorMessage, query, type Page } from '../api'
 import { tr, trf } from '../locale'
 
@@ -146,6 +146,34 @@ async function toggle(item: Summary) {
   }
 }
 
+/** The notice a link names with `?id=`, such as a clicked desktop notification. Shown above the list when the list lacks it. */
+const linkedId = ref('')
+const canvas = useTemplateRef<HTMLElement>('canvas')
+const linked = computed((): Summary | undefined => {
+  const detail = linkedId.value && !items.value.some(item => item.id === linkedId.value) ? details.value.get(linkedId.value) : undefined
+  if (!detail) return undefined
+  const { body, deliveries, fields: _fields, sections: _sections, ...rest } = detail
+  const counts: Counts = { pending: 0, sent: 0, submitted: 0, skipped: 0, failed: 0 }
+  for (const delivery of deliveries) counts[delivery.status]++
+  return { ...rest, excerpt: body.slice(0, 200), deliveries: counts }
+})
+
+async function openLinked(id: string) {
+  if (!items.value.some(item => item.id === id)) {
+    await loadDetail(id)
+    if (!details.value.has(id)) {
+      ElMessage.error(detailError.value)
+      return
+    }
+  }
+  linkedId.value = id
+  const item = items.value.find(entry => entry.id === id) ?? linked.value
+  if (!item) return
+  await toggle(item)
+  await nextTick()
+  canvas.value?.querySelector(`[data-notice="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' })
+}
+
 async function run(id: string, work: () => Promise<unknown>) {
   busy.value = id
   try {
@@ -171,6 +199,7 @@ async function clear(scope: 'read' | 'all') {
     const { removed } = await act('notification-center.clear', { scope, confirmed: true }) as { removed: number }
     ElMessage.success(trf('已删除 {count} 条通知', { count: String(removed) }))
     expanded.value = undefined
+    linkedId.value = ''
     await Promise.all([load(), loadFilters()])
   })
 }
@@ -178,6 +207,7 @@ async function clear(scope: 'read' | 'all') {
 const remove = (item: Summary) => run(`remove:${item.id}`, async () => {
   await act('notification-center.remove', { id: item.id })
   items.value = items.value.filter(entry => entry.id !== item.id)
+  if (linkedId.value === item.id) linkedId.value = ''
   if (expanded.value === item.id) expanded.value = undefined
 })
 
@@ -210,7 +240,7 @@ const clock = (time: string) => new Date(time).toLocaleTimeString([], { hour: '2
 const stamp = (time: string) => new Date(time).toLocaleString()
 
 const groups = computed(() => {
-  const result: { label: string; items: Summary[] }[] = []
+  const result: { label: string; items: Summary[] }[] = linked.value ? [{ label: tr('打开的通知'), items: [linked.value] }] : []
   for (const item of items.value) {
     const label = dayLabel(item.time)
     const last = result.at(-1)
@@ -247,7 +277,7 @@ function resetFilters() {
 let timer: number | undefined
 watch(() => JSON.stringify(filter), () => {
   window.clearTimeout(timer)
-  timer = window.setTimeout(() => { expanded.value = undefined; void load() }, 300)
+  timer = window.setTimeout(() => { expanded.value = undefined; linkedId.value = ''; void load() }, 300)
 })
 watch(() => filter.scriptId, () => {
   if (filter.accountId && !scriptAccounts.value.some(account => account.id === filter.accountId)) filter.accountId = ''
@@ -257,7 +287,11 @@ watch(() => props.refresh, () => {
   void loadFilters()
   if (expanded.value) void loadDetail(expanded.value)
 })
-void load()
+void load().then(() => {
+  // The console builds this page again for every address, so reading it once is enough.
+  const id = new URLSearchParams(window.location.search).get('id')
+  if (id) return openLinked(id)
+})
 void loadFilters()
 </script>
 
@@ -290,13 +324,13 @@ void loadFilters()
       <el-alert v-if="loadError" class="inbox-alert" :title="loadError" type="error" :closable="false" show-icon />
 
       <div class="inbox-body">
-        <div class="inbox-canvas">
+        <div ref="canvas" class="inbox-canvas">
           <el-skeleton v-if="loading && !items.length" class="inbox-loading" :rows="6" animated />
-          <el-empty v-else-if="!items.length && !loadError" :image-size="88"
+          <el-empty v-else-if="!items.length && !linked && !loadError" :image-size="88"
             :description="tr(activeFilters || filter.unread ? '没有符合条件的通知。' : '还没有通知。')" />
           <section v-for="group in groups" :key="group.label" class="inbox-day">
             <h2><span>{{ group.label }}</span><small>{{ group.items.length }}</small></h2>
-            <article v-for="item in group.items" :key="item.id" class="inbox-item" :class="[`level-${item.level}`, { unread: !item.read, open: expanded === item.id }]">
+            <article v-for="item in group.items" :key="item.id" :data-notice="item.id" class="inbox-item" :class="[`level-${item.level}`, { unread: !item.read, open: expanded === item.id }]">
               <button type="button" class="inbox-row" :aria-expanded="expanded === item.id" @click="toggle(item)">
                 <el-icon class="inbox-level" :class="`tone-${levels[item.level].tone}`" :title="tr(levels[item.level].label)"><component :is="levels[item.level].icon" /></el-icon>
                 <span class="inbox-main">
@@ -429,7 +463,7 @@ void loadFilters()
   color: var(--mas-secondary-text); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
 .inbox-day h2 small { padding: 0 7px; border-radius: 9px; background: var(--mas-neutral-bg); color: var(--muted); font-weight: 500; letter-spacing: 0; }
 
-.inbox-item { border-bottom: 1px solid var(--line); }
+.inbox-item { border-bottom: 1px solid var(--line); scroll-margin-top: 34px; }
 .inbox-item.open { background: color-mix(in srgb, var(--mas-subtle) 70%, transparent); }
 .inbox-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; width: 100%; padding: 11px 18px; border: 0;
   background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }

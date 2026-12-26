@@ -8,7 +8,8 @@ import type { DatabaseMirror, MasDatabase } from '../database.ts'
 import type { Field } from '../ui.ts'
 import { entryFailed, type Delivery, type InboxEntry, type NotificationInbox } from './inbox.ts'
 import { renderNotice, type ChannelCapabilities, type OutgoingNotification, type RenderSource } from './render.ts'
-import { accountDefault, defaultRules, routeNotice, rulesCollection, rulesId, type NotificationRules } from './rules.ts'
+import { accountDefault, channelRoute, routeNotice, rulesCollection, rulesId, type NotificationRules } from './rules.ts'
+import type { NoticeTemplate } from './template.ts'
 import { checkNoticeSpecs, hostRunKeys, isNoticeKey, noticeKind, parseNoticeKind, type NoticeContext, type NoticeInput, type NoticeSpec, type RunNotice } from './types.ts'
 
 export type { ChannelCapabilities, OutgoingNotification } from './render.ts'
@@ -31,6 +32,8 @@ export interface NotificationChannel {
   label: string
   capabilities: ChannelCapabilities
   recipient?: ChannelRecipient
+  /** `false`: only sends to a named recipient or for a workflow. It has no column in the rules and takes no shared notices. */
+  shared?: boolean
   /** Why the channel cannot send now (missing settings, wrong platform). Shown on the rules page; deliveries fail with it. */
   unavailable?(): string | undefined
   /** Without `recipient` the channel sends to its own configured destination. */
@@ -38,7 +41,7 @@ export interface NotificationChannel {
 }
 
 export type ChannelInfo = {
-  id: string; label: string; capabilities: ChannelCapabilities; recipient?: ChannelRecipient; unavailable?: string
+  id: string; label: string; capabilities: ChannelCapabilities; recipient?: ChannelRecipient; shared?: false; unavailable?: string
   /** The last delivery through this channel. */
   last?: { time: string; status: string; error?: string }
 }
@@ -121,6 +124,8 @@ export class NotificationService {
   private readonly watchers = new Set<() => void>()
   /** When each source pushed its recent freeform messages. Outlives the catalog, so reloading a plugin does not reset it. */
   private readonly pushes = new Map<string, number[]>()
+  /** The last notice being stored per kind with a cooldown, so two equal notices at once cannot both miss each other. */
+  private readonly cooling = new Map<string, Promise<unknown>>()
   readonly inbox: NotificationInbox
 
   /** Reads the rules and channel status into memory. Call `dispose` when the service stops. */
@@ -151,11 +156,15 @@ export class NotificationService {
     this.lastDeliveries.dispose()
   }
 
+  /**
+   * Registers a channel in the plugin's scope. Returns a function that removes it earlier, for channels that follow the
+   * plugin's own data, such as one per webhook target.
+   */
   register(ctx: Context, channel: NotificationChannel) {
     if (typeof channel?.id !== 'string' || !channel.id || typeof channel.label !== 'string') throw new Error('通知渠道缺少 id 或名称')
     if (!channel.capabilities || !['text', 'markdown'].includes(channel.capabilities.format)) throw new Error(`通知渠道 ${channel.id} 未声明有效的 capabilities`)
     if (typeof channel.send !== 'function') throw new Error(`通知渠道 ${channel.id} 缺少 send`)
-    ctx.effect(() => {
+    return ctx.effect(() => {
       if (this.entries.has(channel.id)) throw new Error('该通知渠道已经注册')
       const entry: ChannelEntry = { channel, stopped: new AbortController(), pending: new Set() }
       this.entries.set(channel.id, entry)
@@ -218,14 +227,14 @@ export class NotificationService {
     return [...this.entries.values()].map(({ channel }) => {
       const last = this.lastDeliveries.get(channel.id)
       return { id: channel.id, label: channel.label, capabilities: channel.capabilities, ...channel.recipient ? { recipient: channel.recipient } : {},
-        ...this.unavailable(channel) ? { unavailable: this.unavailable(channel) } : {},
+        ...channel.shared === false ? { shared: false as const } : {}, ...this.unavailable(channel) ? { unavailable: this.unavailable(channel) } : {},
         ...last ? { last: { time: last.time, status: last.status, ...last.error ? { error: last.error } : {} } } : {} }
     })
   }
 
   rules(): NotificationRules {
     const saved = this.savedRules.get(rulesId)
-    return { kinds: saved?.kinds ?? {}, channels: saved?.channels ?? {} }
+    return { kinds: saved?.kinds ?? {}, channels: saved?.channels ?? {}, cooldowns: saved?.cooldowns ?? {} }
   }
 
   async saveRules(rules: NotificationRules) {
@@ -338,6 +347,26 @@ export class NotificationService {
     }
   }
 
+  /** Runs `work` after the earlier notices of the same kind have been stored. */
+  private afterKind<T>(kind: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.cooling.get(kind) ?? Promise.resolve()).then(work, work)
+    const settled = next.catch(() => undefined)
+    this.cooling.set(kind, settled)
+    void settled.then(() => { if (this.cooling.get(kind) === settled) this.cooling.delete(kind) })
+    return next
+  }
+
+  /** Marks the deliveries as skipped whose channel already pushed the same notice within the cooldown of its kind. */
+  private async cool(draft: Omit<InboxEntry, 'attachments'>, minutes: number): Promise<Delivery[]> {
+    const key = sameNotice(draft)
+    const recent = await this.inbox.entries({ kind: draft.kind, from: new Date(Date.now() - minutes * minuteMs).toISOString() })
+    const pushed = new Set(recent.filter(entry => entry.id !== draft.id && sameNotice(entry) === key).flatMap(entry => entry.deliveries)
+      .filter(delivery => delivery.status === 'pending' || delivery.status === 'sent' || delivery.status === 'submitted')
+      .map(delivery => `${delivery.route}:${delivery.channel}`))
+    return draft.deliveries.map(delivery => pushed.has(`${delivery.route}:${delivery.channel}`)
+      ? { ...delivery, status: 'skipped' as const, error: `冷却中：${minutes} 分钟内已推送过相同的通知` } : delivery)
+  }
+
   /** Stores, routes and delivers. Unknown kinds are refused. `deliver: false` stores it without pushing. Returns the inbox entry id. */
   private async emitNotice(input: NoticeInput, options: { deliver?: boolean } = {}, host: boolean): Promise<string> {
     const { kind, spec, notice } = this.prepare(input, host)
@@ -345,9 +374,10 @@ export class NotificationService {
     const context = notice.context ?? {}
     const script: Script | undefined = context.scriptId ? await this.database.get('scripts', context.scriptId) : undefined
     const account: Account | undefined = context.accountId ? await this.database.get('accounts', context.accountId) : undefined
+    const rules = this.rules()
     const routes = options.deliver === false ? { shared: [], account: [] } : routeNotice({ kind, level, context }, {
-      catalog: spec, rules: this.rules(), script, account,
-      channels: [...this.entries.values()].map(({ channel }) => ({ id: channel.id, recipient: !!channel.recipient })) })
+      catalog: spec, rules, script, account,
+      channels: [...this.entries.values()].map(({ channel }) => ({ id: channel.id, recipient: !!channel.recipient, shared: channel.shared !== false })) })
     const at = new Date().toISOString()
     const label = (id: string) => this.entries.get(id)?.channel.label ?? id
     const deliveries: Delivery[] = [
@@ -355,22 +385,30 @@ export class NotificationService {
       ...routes.account.map(channel => ({ channel, route: 'account' as const, status: 'pending' as const, attempts: 0, at,
         label: `${account?.name ?? '账号'} · ${this.entries.get(channel)?.channel.recipient?.label ?? label(channel)}` })),
     ]
-    // Only messages that would be pushed count. Over the limit the message is stored, with its deliveries marked as skipped.
-    const release = spec.freeform && deliveries.length ? this.takePush(notice.source) : undefined
-    const limited = !!spec.freeform && deliveries.length > 0 && !release
-    const draft = this.draft(notice, kind, spec, limited ? deliveries.map(delivery => ({ ...delivery, status: 'skipped' as const, error: limitReached })) : deliveries)
-    const entry = await this.inbox.insert(draft, notice.attachments).catch(error => {
-      release?.()
-      throw error
-    })
-    if (!entry) {
-      release?.()
-      return draft.id
+    const draft = this.draft(notice, kind, spec, deliveries)
+    const cooldown = deliveries.length ? rules.cooldowns[kind] ?? 0 : 0
+    const store = async () => {
+      if (cooldown) draft.deliveries = await this.cool(draft, cooldown)
+      // Only messages that would be pushed count. Over the limit the message is stored, with its deliveries marked as skipped.
+      const pushing = spec.freeform && draft.deliveries.some(isPending)
+      const release = pushing ? this.takePush(notice.source) : undefined
+      if (pushing && !release) {
+        draft.deliveries = draft.deliveries.map(delivery => isPending(delivery) ? { ...delivery, status: 'skipped' as const, error: limitReached } : delivery)
+      }
+      const stored = await this.inbox.insert(draft, notice.attachments).catch(error => {
+        release?.()
+        throw error
+      })
+      if (!stored) release?.()
+      return stored
     }
+    const entry = await (cooldown ? this.afterKind(kind, store) : store())
+    if (!entry) return draft.id
     const { scriptId, accountId } = entry.context
     // Owners read the notices of their accounts; how they were delivered only matters to administrators.
     this.changed(accountId ? { level: 2, ...scriptId ? { scriptId } : {}, accountId } : undefined)
-    if (deliveries.length && !limited) await this.deliverEntry(entry, deliveries.map((_, index) => index))
+    const waiting = entry.deliveries.flatMap((delivery, index) => isPending(delivery) ? [index] : [])
+    if (waiting.length) await this.deliverEntry(entry, waiting)
     return entry.id
   }
 
@@ -401,11 +439,33 @@ export class NotificationService {
     const value = recipient?.trim() || undefined
     if (value) this.checkRecipient(entry.channel, value)
     const time = new Date().toISOString()
-    const source: RenderSource = { id: `test:${randomUUID()}`, kind: 'host:test', source: 'host', level: 'info', title: 'AUTO-MASC 测试通知',
+    const source: RenderSource = { id: `test:${randomUUID()}`, kind: 'host:test', kindTitle: '测试通知', source: 'host', sourceLabel: '宿主', level: 'info', title: 'AUTO-MASC 测试通知',
       body: '这是一条测试通知。收到它说明这个通知渠道可以正常发送。', context: {}, time }
-    const result = await this.deliver(entry, renderNotice(source, entry.channel.capabilities, {}, true), value)
+    const result = await this.deliver(entry, renderNotice(source, entry.channel.capabilities, {}, true, this.template(entry.channel)), value)
     if (result === 'skipped') throw new NotificationError('没有可用的通知目标')
     return { 状态: result === 'sent' ? '已发送' : '已提交' }
+  }
+
+  /** The saved template of a channel. Channels outside the rules have none. */
+  private template(channel: NotificationChannel): NoticeTemplate | undefined {
+    return channel.shared === false ? undefined : channelRoute(this.rules(), channel.id).template
+  }
+
+  /** What a channel would send for a sample run result with this template. Nothing is stored or sent. */
+  preview(id: string, template?: NoticeTemplate): { title: string; text: string; markdown?: string } {
+    const entry = this.entries.get(id)
+    if (!entry) throw new NotificationError('通知渠道未启用')
+    const source: RenderSource = { id: 'preview', kind: 'host:run.finished', ...this.names('host:run.finished', 'host'), source: 'host', level: 'success',
+      title: '示例任务 执行完成', body: '全部任务已完成。', fields: { 用时: '12 分钟', 完成任务: 3 },
+      sections: [{ title: '掉落统计', rows: [{ label: '作战记录', value: 12 }] }],
+      context: { scriptName: '示例托管', accountName: '示例账号', queueName: '示例队列' }, time: new Date().toISOString() }
+    const { title, text, markdown } = renderNotice(source, entry.channel.capabilities, {}, false, template)
+    return { title, text, ...markdown === undefined ? {} : { markdown } }
+  }
+
+  /** Display names of a kind and its source; the ids once their plugin is gone. */
+  private names(kind: string, source: string) {
+    return { kindTitle: this.spec(kind)?.title ?? kind, sourceLabel: this.sources.get(source)?.label ?? source }
   }
 
   /** Sends the failed deliveries of an entry again: `index` alone, or every failed one. */
@@ -452,7 +512,7 @@ export class NotificationService {
       images: stored.filter(item => item.ref.kind === 'image').map(item => ({ name: item.ref.name, mime: item.ref.mime, data: new Uint8Array(item.data) })),
       texts: stored.filter(item => item.ref.kind === 'text').map(item => ({ name: item.ref.name, text: item.data.toString('utf8') })),
     }
-    const source: RenderSource = entry
+    const source: RenderSource = { ...entry, ...this.names(entry.kind, entry.source) }
     return Promise.allSettled(indexes.map(async index => {
       const delivery = entry.deliveries[index]
       let outcome: DeliveryOutcome | undefined
@@ -463,7 +523,10 @@ export class NotificationService {
         const recipient = delivery.route === 'account' ? await this.accountRecipient(entry, delivery.channel)
           : { value: delivery.route === 'direct' ? delivery.recipient : undefined }
         if (recipient.error) throw new NotificationError(recipient.error)
-        outcome = await this.deliver(target, renderNotice(source, target.channel.capabilities, files), recipient.value)
+        // A workflow writes its own message, so templates leave direct sends alone. Account recipients cannot open the notification center.
+        const message = renderNotice(source, target.channel.capabilities, files, false, delivery.route === 'direct' ? undefined : this.template(target.channel))
+        if (delivery.route !== 'account') message.path = noticePath(entry.id)
+        outcome = await this.deliver(target, message, recipient.value)
         return outcome
       } catch (failure) {
         error = deliveryError(failure)
@@ -533,6 +596,19 @@ function noticeContext(value: unknown): NoticeContext {
 /** Matches the whole value, as form fields do. A broken pattern accepts everything rather than blocking sends. */
 function matches(pattern: string, value: string) {
   try { return new RegExp(`^(?:${pattern})$`, 'u').test(value) } catch { return true }
+}
+
+const isPending = (delivery: Delivery) => delivery.status === 'pending'
+
+/** Where the console shows one notice of the notification center. */
+const noticePath = (id: string) => `/notification-center?id=${encodeURIComponent(id)}`
+
+/**
+ * What makes two notices of one kind the same for its cooldown: level, 托管, account and instance. The queue counts only
+ * without a 托管, since one account may run in several queues. Freeform messages without an instance compare their text.
+ */
+function sameNotice({ level, instance, freeform, title, body, context }: Omit<InboxEntry, 'attachments'>) {
+  return JSON.stringify([level, context.scriptId, context.accountId, context.scriptId ? undefined : context.queueId, instance, freeform && !instance ? [title, body] : undefined])
 }
 
 function dropError(delivery: Delivery): Delivery {

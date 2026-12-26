@@ -286,10 +286,11 @@ export type InboxEntry = {
   - `notification-center.get { id }`：返回完整条目。
   - `notification-center.unread`：返回 `{ unread, failed }`。
   - `notification-center.filters`：返回出现过的来源、种类、托管、账号，加上目录里登记的来源和种类（附名称）。
-  - `notification-center.rules`：规则页的数据，返回 `{ rules, kinds, channels, defaultRoute, stale: { kinds, channels } }`。`kinds` 是 `kinds()` 的目录，`channels` 是 `channels()`，`stale` 列出规则里已经没有对应种类或渠道的键。
+  - `notification-center.rules`：规则页的数据，返回 `{ rules, kinds, channels, defaultRoute, cooldownMax, template: { limits, placeholders }, stale: { kinds, channels } }`。`kinds` 是 `kinds()` 的目录，`channels` 是 `channels()` 里参与共享分发的渠道（`shared` 不为 `false`），`cooldownMax` 是冷却时间上限（分钟），`template` 给出模板的长度上限和占位符（§2.7），`stale` 列出规则里已经没有对应种类或渠道的键。
+  - `notification-center.rules.preview { channel, template }`：用一条示例通知渲染还没有保存的模板，返回 `{ title, text, markdown? }`。模板无效时报错。不保存，也不发送。
 - **规则与测试动作**（规则页使用）：
-  - `notification-center.rules.save { rules }`：校验整份规则（种类必须是 `<来源>:<key>`、开关为布尔，渠道规则四项齐全、`overrides` 只能是 `always` / `never`）后保存。当前不存在的种类和渠道的旧键原样保留，提交里的同名键覆盖它们（§2.6 末尾）。返回保存后的规则。
-  - `notification-center.rules.prune`：删除不存在的种类和渠道的键，包括各渠道 `overrides` 里的失效种类。返回保存后的规则。
+  - `notification-center.rules.save { rules }`：校验整份规则（种类必须是 `<来源>:<key>`、开关为布尔，渠道规则四项齐全、`overrides` 只能是 `always` / `never`，`template` 可以省略，写了就按 §2.7 校验；冷却时间是 0 到 `cooldownMax` 的整数，0 等于不写）后保存。当前不存在的种类和渠道的旧键原样保留，提交里的同名键覆盖它们（§2.6 末尾）。返回保存后的规则。
+  - `notification-center.rules.prune`：删除不存在的种类和渠道的键，包括冷却时间和各渠道 `overrides` 里的失效种类。返回保存后的规则。
   - `notification-center.test { channel, recipient? }`：调用 `test(channel, recipient)`，返回 `{ 状态 }`。
 - **附件下载**：`ui.download(ctx, 'notification-attachment', …)`，参数是 `id` 和 `attachment`。
 - **权限**：本节的查询、动作和下载，以及通知中心、推送规则两个页面，都只对 4 级及以上开放。其他用户通过下面的「我的通知」查看自己账号的通知。
@@ -322,12 +323,16 @@ export type ChannelRoute = {
   overrides: Record<string, 'always' | 'never'>
   /** Within a queue, skip per-account `host:run.finished` and rely on `host:queue.finished`. */
   queueDigest: boolean
+  /** Title and body of everything this channel sends by the rules or to an account (§2.7). Missing means the default text. */
+  template?: { title?: string; body?: string }
 }
 export type NotificationRules = {
   /** Global switch per kind for shared channels (every route for freeform kinds). Missing means the catalog default. */
   kinds: Record<string, boolean>
   /** Missing means { enabled: true, minLevel: 'info', overrides: {}, queueDigest: false }. */
   channels: Record<string, ChannelRoute>
+  /** Minutes per kind in which the same notice is pushed once to each channel. Missing means no cooldown. */
+  cooldowns: Record<string, number>
 }
 
 // server/execution.ts
@@ -351,14 +356,22 @@ export type AccountNotify = {
 0. **通用消息的总开关**：种类声明了 `freeform`，且 `rules.kinds[kind] === false` 时，只进收件箱，不推送，后面几步都不再判断。
 1. **托管覆盖**：通知属于某个托管，且 `script.notify.kinds[kind] === false` 时，只进收件箱，不推送。为 `true` 时视为全局开启。
 2. **共享渠道**：该种类全局开启（`rules.kinds[kind] ?? spec.enabled ?? true`，或被托管强制开启）时，逐个渠道判断，全部满足才推送：
-   - 渠道已注册且 `route.enabled`；
+   - 渠道已注册、没有声明 `shared: false`（§2.8），且 `route.enabled`；
    - `overrides[kind] !== 'never'`；
    - `overrides[kind] === 'always'`，或者级别不低于 `minLevel`；
    - 如果 `queueDigest` 为真，这条通知不能是队列中某个账号的 `host:run.finished`（`context.queueId` 已设置；运行记录新增 `Run.queueId`，取自队列运行的快照）。
 3. **账号接收方**：通知带 `accountId`，账号 `notify.enabled` 为真，且种类在 `notify.kinds` 中（缺省时取 `spec.account ?? spec.enabled ?? true`，通用消息缺省为不发）。保存账号时，选中的种类恰好等于当前的默认集合就不写 `kinds`，这样以后新声明、默认发给账号的种类也会发给这个账号；清空选择则保存为空数组，表示什么都不发。满足这些条件时，对 `notify.to` 中每个已注册、声明了 `recipient` 的渠道，用解密后的接收方再发一次。这一步不受共享渠道的 `enabled`、`minLevel` 和 `overrides` 影响（与原版个人通知一致），但仍受第 1 步约束。
 4. **工作流节点**：只发到节点选定的那个渠道，忽略规则，在收件箱记为 `direct`。
 
-路由之后，通用消息还要过限频：同一来源在 60 秒内已经推送过 5 条时，这一条照常保存，各投递记为 `skipped` 并写明原因，不能重试。只有本来会推送到至少一个渠道的消息才计数，一条消息发到几个渠道都算一条；已经关闭、`deliver: false` 和 id 重复的不计数。计数保存在内存里，按来源累计：同一专项同时运行的多个账号共用额度，重新加载插件不会清零，重启宿主会清零。
+路由之后先判断**冷却**。`rules.cooldowns[kind]` 是这个种类的冷却时间，单位分钟，最长 7 天，缺省不限制。冷却时间内，相同的通知在每个渠道只推送一次，后面的照常保存，对应的投递记为 `skipped` 并写明原因，不能重试：
+
+- **相同**指种类、级别、托管、账号和 `instance` 都相同。没有托管的通知还要队列相同。通用消息没有 `instance` 时，标题和正文也要相同。所以同一个账号从失败变为成功时仍会推送。
+- 每个渠道分别判断，共享渠道和账号接收方也分别判断。上一次在某个渠道发送失败，不影响这个渠道再次推送。正在发送的算已经推送。
+- 从上一条实际推送的通知算起，被冷却的通知不会延长冷却时间。
+- 依据是收件箱里的条目，重启宿主后仍然有效。管理员删除或清空条目后，对应的冷却随之结束。
+- 工作流节点和测试发送不受冷却限制。
+
+然后，通用消息还要过限频：同一来源在 60 秒内已经推送过 5 条时，这一条照常保存，各投递记为 `skipped` 并写明原因，不能重试。只有本来会推送到至少一个渠道的消息才计数，一条消息发到几个渠道都算一条；已经关闭、`deliver: false`、id 重复和全部渠道都在冷却中的不计数。计数保存在内存里，按来源累计：同一专项同时运行的多个账号共用额度，重新加载插件不会清零，重启宿主会清零。
 
 对应原版的设置：
 
@@ -379,6 +392,16 @@ export type AccountNotify = {
 - `markdown`：只给 `format: 'markdown'` 的渠道。字段用列表，节标题加粗。
 - 超过 `maxTitle` / `maxBody` 时截断，正文末尾加「…（内容过长，完整内容见 AUTO-MASC 通知中心）」。
 - 图片附件只交给 `images: true` 的渠道，文本附件（如运行日志）的内容只交给 `texts: true` 的渠道，其余渠道只收到附件的名称和大小。文本附件在存入收件箱前已经脱敏。是否真正发出由渠道的配置决定。
+- `path` 是这条通知在通知中心的地址（`/notification-center?id=<条目 id>`），供桌面通知点击后打开。发给账号接收方的通知和测试通知没有 `path`：账号的主人不一定能打开通知中心。
+
+**模板**：每个参与共享分发的渠道可以在推送规则里设一份模板（`ChannelRoute.template`），改写标题和正文。它用于共享分发、账号接收方和测试通知。工作流节点的内容由用户自己写，不套模板。
+
+- 占位符：`{title}` 标题、`{content}` 不用模板时的完整内容、`{body}` 正文、`{fields}` 全部字段、`{sections}` 全部分节、`{field:名称}` 指定名称的字段、`{level}` 级别、`{kind}` 种类、`{source}` 来源、`{script}` 托管、`{account}` 账号、`{queue}` 队列、`{datetime}` 日期和时间、`{date}` 日期、`{time}` 时间。清单只有 `templatePlaceholders`（server/notifications/template.ts）一份，规则页从接口取得。
+- 只做一次替换，不执行表达式，替换进来的内容不会再当作占位符。通知没有对应内容时替换为空；一行只由占位符组成且全部为空时，去掉这一行。
+- 标题模板最长 200 字，正文模板最长 4000 字。不存在的占位符在保存时报错。不符合占位符格式的花括号原样保留。
+- 标题或正文留空，或者替换后为空时，使用默认内容。
+- `markdown` 渠道的 `{content}`、`{fields}`、`{sections}` 使用 Markdown 格式。
+- 先套模板再截断。`body`、`fields` 和 `sections` 仍是通知原来的内容。
 
 ### 2.8 渠道接口（server/notifications/service.ts、channel.ts）
 
@@ -404,7 +427,12 @@ export type ChannelRecipient = {
 }
 export type OutgoingNotification = {
   id: string; kind: string; source: string; level: NoticeLevel
+  /** Names of the kind and the source for display. */
+  kindTitle: string; sourceLabel: string
+  /** After the channel's template (§2.7). */
   title: string; text: string; markdown?: string
+  /** The notice's own body, without fields, sections and context, and before any template. */
+  body: string
   fields?: Record<string, string | number | boolean>
   sections?: ResultSection[]
   context: NoticeContext
@@ -414,6 +442,8 @@ export type OutgoingNotification = {
   /** Every attachment of the notice, described only; contents reach `images` and `texts` on channels that take them. */
   attachments: { name: string; kind: 'image' | 'text'; mime: string; bytes: number }[]
   time: string
+  /** Console address of this notice in the notification center. Missing on tests and account recipients. */
+  path?: string
   /** A test send from the rules page. */
   test?: boolean
 }
@@ -422,6 +452,8 @@ export interface NotificationChannel {
   label: string
   capabilities: ChannelCapabilities
   recipient?: ChannelRecipient
+  /** `false`: only sends to a named recipient or for a workflow. It has no column in the rules and takes no shared notices. */
+  shared?: boolean
   /** Why the channel cannot send now (missing settings, wrong platform). Shown on the rules page; deliveries fail with it. */
   unavailable?(): string | undefined
   /** Without `recipient` the channel sends to its own configured destination. */
@@ -436,7 +468,8 @@ export type NoticeEmitter = {
 }
 
 export class NotificationService {
-  register(ctx: Context, channel: NotificationChannel): void
+  /** Registers in the plugin's scope. Returns a function that removes the channel earlier. */
+  register(ctx: Context, channel: NotificationChannel): () => Promise<void>
   /**
    * Notice kinds of a source that is not an adapter (adapters declare `AdapterSpec.notices`). `label` names the source on the
    * rules page and in the inbox filters. Returns the emitter of this source: only its cataloged kinds, only while registered.
@@ -447,7 +480,9 @@ export class NotificationService {
   test(channel: string, recipient?: string): Promise<{ 状态: string }>
   /** Sends the failed deliveries of an entry again: `index` alone, or every failed one. */
   retry(id: string, index?: number): Promise<{ retried: number; failed: number }>
-  channels(): ChannelInfo[]     // id, label, capabilities, recipient, unavailable, last delivery
+  channels(): ChannelInfo[]     // id, label, capabilities, recipient, shared, unavailable, last delivery
+  /** What a channel would send for a sample notice with this template. */
+  preview(channel: string, template?: NoticeTemplate): { title: string; text: string; markdown?: string }
   kinds(): CatalogEntry[]       // kind, source, NoticeSpec fields, source label
   /** Account form fields: enable switch, kinds, one recipient field per channel (key `notifyTo.<channel id>`). */
   accountFields(adapter: string): Field[]
@@ -471,6 +506,7 @@ export function hostNotices(service: NotificationService): {
 
 - `NotificationError`、`deliveryError` 保留。渠道抛出 `NotificationError` 时，错误信息原样进入收件箱。
 - 发送超时仍是 30 秒。渠道注销时会中止正在进行的发送：`send` 因此失败的投递记为 `failed`（「通知渠道已停用」）；`send` 已经成功返回的投递按实际结果记录，即使渠道随即停用，以免重试时重复发送。
+- **一个插件多个渠道**：插件按用户的配置提供多个目标，而且各目标应该有自己的推送规则时，为每个目标注册一个渠道，id 写成 `<插件渠道 id>.<目标 id>`，随目标增删和启停调用 `register` 及其返回的注销函数。账号接收方、工作流和测试仍共用一个声明了 `recipient` 的渠道，它设 `shared: false`，避免同一条通知发两次。`label` 可以是 getter，改名不必重新注册。参考实现是 Webhook 插件（§2.10）。
 - `unavailable()` 只在渠道完全无法发送时返回原因（缺少配置、平台不支持）。每次发送前都会检查，包括账号接收方、工作流和测试，所以它不能依赖只影响共享分发的设置；"共享分发没有可用目标"应由 `send` 在没有 `recipient` 时返回 `'skipped'`。
 - **SDK 帮助函数**（server/notifications/channel.ts，SDK 入口 `@auto-mas/plugin-sdk/server/notifications/channel`）：
   - `channelFeature`：创建只有一个渠道的插件。它会：
@@ -479,6 +515,7 @@ export function hostNotices(service: NotificationService): {
     - 不再登记测试动作，测试统一在规则页进行。
   - 原 `channel.ts` 里的 `httpAddress`、`postJson`、`NotificationHttpError`、`notificationJson`、`jsonObject`。
   - 新增 `splitText(text, limit)`，按换行优先分段。
+  - `templateValues(message, message.text)`、`parseJsonTemplate(text)`、`fillJsonTemplate(template, values)`：渠道自己的 JSON 模板，占位符与 §2.7 相同。只替换字符串值，替换后的内容不会改变 JSON 结构。
   - 删除 `eventFields` 和 `notificationText`，渠道改用 `message.text`。
 - **账号表单**：「单独通知」分组的字段由 `accountFields(adapter)` 生成：
   - `notifyEnabled`：布尔。
@@ -501,12 +538,14 @@ export function hostNotices(service: NotificationService): {
 - **通知中心**（`/notification-center`，页面 id `notification-inbox`，视图 `builtin:notifications`，`layout: 'full'`，导航图标 `notifications`）：
   - 画布铺满内容区：按天分组的通知列表，未读加粗，级别用色条和图标表示，并显示来源与托管、账号的标签和投递状态小结。
   - 点开一条展开详情：正文、字段、`sections` 表格、附件（文本附件可以预览和下载，图片显示缩略图）、逐渠道投递结果（失败的显示原因和「重试」按钮），以及跳到运行详情（`/history/run/<runId>`）的链接。展开即标为已读。
+  - 地址带 `?id=<条目 id>` 时展开并滚动到这一条。它不在当前列表里时，单独显示在列表顶部。条目已删除时提示「通知不存在」。
+  - 点击桌面通知会打开这个地址：桌面端让已经打开的窗口跳转，当前页面有未保存的修改时先询问；没有窗口时新开一个。桌面端只接受本控制台的站内地址。
   - 顶部操作：全部标为已读、只看未读、清空（下拉选"已读的 / 全部"，带确认）、切换右侧栏。
   - **右侧栏默认收起**：级别、来源、种类、托管、账号、时间范围、仅投递失败、文本搜索。
 - **我的通知**（`/my-notifications`，页面 id `my-notifications`，等级 2）：与通知中心共用视图 `builtin:notifications`，去掉清空、删除、重试、「仅投递失败」和推送规则。能打开通知中心的人访问这个地址时，直接显示通知中心，导航里也只列通知中心。
 - **推送规则**（`/notification-center/rules`，视图 `builtin:notification-rules`，两页用 `Page.tabs` 切换）：
-  - 画布是矩阵：行是种类（按来源分组，每行带全局开关），列是渠道。通用消息的行带「通用消息」标记，并说明关闭后任何渠道都不推送。
-  - 列头显示渠道名、可用状态、启用开关、最低级别、"队列内只发汇总"、「测试」按钮。测试按钮打开弹层，可以填一个临时接收方（不保存）。
+  - 画布是矩阵：行是种类（按来源分组，每行带全局开关和冷却时间），列是参与共享分发的渠道。通用消息的行带「通用消息」标记，并说明关闭后任何渠道都不推送。
+  - 列头显示渠道名、可用状态、启用开关、最低级别、"队列内只发汇总"、「测试」和「模板」按钮。「模板」打开弹层，可以插入占位符并预览示例通知，确定后随规则一起保存。测试按钮打开弹层，可以填一个临时接收方（不保存）。
   - 单元格三态：按级别 / 总是 / 从不。
   - 右侧栏默认收起：说明、清理失效项。
 - **铃铛**：`App.vue` 顶栏在 `connection` 状态点旁加一个铃铛按钮。页面列表里有 `notification-inbox` 时指向通知中心，徽标取 `notification-center.unread`；没有它但有 `my-notifications` 时指向「我的通知」，徽标取 `my-notifications.unread`；两者都没有时不显示。页面刷新时一并刷新：收到 `changed` 事件时，以及非管理员的定时刷新（[访问契约](access.md) §2.10）。账号的通知存入后，宿主通知能访问该账号的登录账号。
@@ -515,7 +554,9 @@ export function hostNotices(service: NotificationService): {
 
 ### 2.10 Webhook 载荷
 
-Webhook 渠道 POST 一份 JSON：
+每个启用的 Webhook 目标是一个独立的渠道 `notifications.<目标 id>`，在推送规则里有自己的一列，可以收不同级别和种类的通知。渠道 `notifications` 不参与共享分发，供账号接收方、工作流和测试使用，按目标 id 发送；工作流没有指定目标时发给全部启用的目标。
+
+默认 POST 一份 JSON：
 
 ```ts
 { version: 2, id, kind, source, level, title, text, fields?, sections?, context, time, test?: true,
@@ -525,6 +566,8 @@ Webhook 渠道 POST 一份 JSON：
 `attachments` 取自 `OutgoingNotification.attachments`，所以 Webhook 不需要声明 `images` 或 `texts`。
 
 旧的 `payload.type` 不再发送。
+
+目标可以填写自己的 JSON 模板代替这份内容，用来对接要求固定格式的服务。模板是一份 JSON 对象或数组，字符串里可以使用 §2.7 的占位符，保存时校验。`{title}` 和 `{content}` 是套用渠道模板之后的标题和内容。模板不加密保存，不能写入密钥。
 
 ### 2.11 可声明的例外
 
@@ -551,6 +594,7 @@ Webhook 渠道 POST 一份 JSON：
 |---|---|
 | server/notifications/types.ts（新） | §2.2 的类型；`noticeKey` 格式校验 |
 | server/notifications/rules.ts（新） | `ChannelRoute`、`NotificationRules`、`routeNotice` 纯函数（§2.6） |
+| server/notifications/template.ts（新） | §2.7 的模板：占位符、校验、替换，以及渠道用的 JSON 模板 |
 | server/notifications/inbox.ts（新） | `InboxEntry`、`Delivery`、存取、附件文件、启动时把 `pending` 改为 `failed` |
 | server/notifications/inbox-input.ts（新） | 通知中心和「我的通知」共用的请求参数校验 |
 | server/notifications/my-notices.ts（新） | §2.5.1 的页面、查询、动作和下载 |
@@ -569,6 +613,7 @@ Webhook 渠道 POST 一份 JSON：
 | server/builtin-plugins/scheduler.ts、server/workflow-host-nodes.ts | 删除对 `accountNotifyFields` 的引用；`maskRecord` 遇到任何 `isSealed` 的值一律打码；`unmaskRecord` 保留草稿省略的已密封值（如 `notify.to` 里的接收方），不只是凭据字段名 |
 | server/managed-files.ts | 不变（`ContractException.kind` 已包含 `notice`） |
 | SDK | 新入口 `server/notifications/channel`（在 package.json 的 `exports` 登记）；`server/notifications/service` 导出新类型（`NoticeEmitter`、`SourceNotice`、`NotificationChannel`、`ChannelCapabilities`、`ChannelRecipient`、`OutgoingNotification`、`NoticeLevel`、`NoticeSpec`、`NoticeInput`、`NoticeAttachment`、`RunNotice` 等）；`server/run-lifecycle` 导出新的 `RunNotice`；版本升到 0.1.7 |
+| server/desktop-host.ts、desktop/ | `DesktopHost.notify` 增加 `path`；主进程处理通知点击，经 `mas-desktop:navigate` 让控制台跳转（`window.masDesktop.onNavigate`） |
 | 前端 | 新增 `web/plugin-pages/NotificationsPage.vue`、`NotificationRulesPage.vue`，在 `plugin-views.ts` 登记；`App.vue` 加铃铛；新文案进 `locale.ts` |
 | 文档 | 本文；README.md 的 C4 行和 §4 第 3 条；`adapter-contract.md` 的 §4、§5 和"数据归属"改为指向本文 |
 
@@ -586,19 +631,17 @@ Webhook 渠道 POST 一份 JSON：
 | 插件 | 改动 |
 |---|---|
 | community | 用 `catalog(ctx, 'community', [{ key: 'sign.finished', title: '游戏社区签到汇总', level: 'success' }], { label: '游戏社区' })` 声明；签到汇总改为用返回的发射器 `emit`（不写 `source`），级别按结果计算（有失败为 `error`，需验证为 `warning`，否则为 `success`），`fields` 放各项计数；删除 `mas/community-signed` 和 `Notification` 的使用 |
-| notifications（Webhook） | 改为一个渠道 `notifications`：`capabilities: { format: 'text' }`，接收方为「Webhook 目标」（`source: 'notifications.targets'`，由插件注册选项源；指名的目标即使关闭了共享分发也照常发送）；`unavailable()` 只在一个目标都没有时报告，没有启用的目标时共享分发返回 `'skipped'`；载荷按 §2.10；删除目标上的 `failureOnly / community` 和旧版 URL 迁移；目标表的「测试」改为调用 `notifications.test('notifications', 目标 id)` |
+| notifications（Webhook） | 每个启用的目标注册一个渠道 `notifications.<目标 id>`，目标可以编辑、删除和填写 JSON 模板（§2.10）；另有渠道 `notifications`，`shared: false`：`capabilities: { format: 'text' }`，接收方为「Webhook 目标」（`source: 'notifications.targets'`，由插件注册选项源；指名的目标即使没有启用也照常发送）；`unavailable()` 只在一个目标都没有时报告，没有指名且没有启用的目标时返回 `'skipped'`；载荷按 §2.10；删除目标上的 `failureOnly / community` 和旧版 URL 迁移；目标表的「测试」改为调用 `notifications.test('notifications', 目标 id)` |
 | notification-smtp | `channelFeature`；`capabilities: { format: 'text', images: true, texts: true }`，按「发送附件」开关把图片和文本作为邮件附件发送，按「显示日志预览」开关把文本折叠显示在邮件里；接收方「收件邮箱」（带 `pattern`） |
 | notification-serverchan | `capabilities: { format: 'markdown', maxTitle: 32, maxBody: 30000 }`；接收方「接收方 SendKey」，`secret: true`；正文使用 `markdown ?? text` |
 | notification-satori | `capabilities: { format: 'text', maxBody: 4000 }`；接收方「频道 ID」 |
 | notification-qqbot | 直接 `register`（保留自己的扫码页）；`capabilities: { format: 'text', maxTitle: 100, maxBody: 1399 }`，删除自己的截断（发送的是「标题、换行、正文」，合计不超过 QQ 的 1500 字）；接收方「群 OpenID」（单聊写成 `user:<OpenID>`）；扫码页的测试改为调用 `notifications.test(id)` |
 | notification-cmcc | `capabilities: { format: 'text' }`，保留按 2000 字分段（改用 `splitText`，它不会把代理对拆到两段）；无接收方 |
-| notification-windows | `capabilities: { format: 'text', maxTitle: 64, maxBody: 200 }`；无接收方；配置 `Schema.object({})` |
+| notification-windows | `capabilities: { format: 'text', maxTitle: 64, maxBody: 200 }`；无接收方；配置 `Schema.object({})`；把 `message.path` 交给桌面端，点击通知打开对应条目 |
 
 所有渠道插件都删除 `src/shared/notifications/channel.ts`，从 SDK 导入，SDK 依赖升到 `~0.1.7`。
 
 ## 4. 将来 / 待定
 
-1. **冷却时间**：同一种类在多次运行之间反复出现（例如每次都提示"缺少战斗脚本"）时按时间合并。现在只在单次运行内去重，另外通用消息有每分钟的推送上限（§2.6）。
-2. **同一插件按目标拆分渠道**：Webhook 的不同目标收不同的通知。现在整个 Webhook 插件是一个渠道。
-3. **桌面通知点击跳转**：Windows 通知点击后打开通知中心的对应条目，需要 desktop 主进程配合。
-4. **通知模板**：原版允许自定义 Webhook 模板和图片化正文（app/core/notify/templates.py、image.py），MASC 暂不提供。
+1. **图片化正文**：原版可以把通知渲染成图片（app/core/notify/image.py），MASC 暂不提供。
+2. **Webhook 请求方式**：目前只支持 POST JSON，不支持 GET 和自定义请求头。

@@ -8,8 +8,9 @@ import { runEventNotice, runNotice, queueNotice, scriptFailureNotice } from '../
 import { listFilter, optionalText, readChange, requiredId } from '../notifications/inbox-input.ts'
 import { NotificationInbox } from '../notifications/inbox.ts'
 import { myNotices } from '../notifications/my-notices.ts'
-import { defaultRoute, type ChannelRoute, type NotificationRules } from '../notifications/rules.ts'
+import { cooldownMax, defaultRoute, type ChannelRoute, type NotificationRules } from '../notifications/rules.ts'
 import { NotificationService, hostNotices } from '../notifications/service.ts'
+import { checkTemplate, templateLimits, templatePlaceholders } from '../notifications/template.ts'
 import { isNoticeLevel, parseNoticeKind, type NoticeInput, type NoticeLevel, type NoticeSpec } from '../notifications/types.ts'
 import { contractLimits } from '../adapter-contract.ts'
 import { Schema } from '../schema.ts'
@@ -40,7 +41,8 @@ function checkRoute(value: unknown, channel: string): ChannelRoute {
     if (!parseNoticeKind(kind) || (mode !== 'always' && mode !== 'never')) throw new Error(`渠道 ${channel} 的种类规则无效`)
     overrides[kind] = mode
   }
-  return { enabled: route.enabled, minLevel: route.minLevel, overrides, queueDigest: route.queueDigest }
+  const template = checkTemplate(route.template)
+  return { enabled: route.enabled, minLevel: route.minLevel, overrides, queueDigest: route.queueDigest, ...template ? { template } : {} }
 }
 
 function checkRules(value: unknown): NotificationRules {
@@ -58,7 +60,12 @@ function checkRules(value: unknown): NotificationRules {
     if (!/^[\w.-]{1,100}$/u.test(channel)) throw new Error('渠道无效')
     channels[channel] = checkRoute(route, channel)
   }
-  return { kinds, channels }
+  const cooldowns: Record<string, number> = {}
+  for (const [kind, minutes] of Object.entries(rules.cooldowns ?? {})) {
+    if (!parseNoticeKind(kind) || !Number.isInteger(minutes) || minutes < 0 || minutes > cooldownMax) throw new Error(`冷却时间必须是 0 到 ${cooldownMax} 分钟的整数`)
+    if (minutes) cooldowns[kind] = minutes
+  }
+  return { kinds, channels, cooldowns }
 }
 
 const words = (value: unknown, fallback: string) => typeof value === 'string' ? value || fallback
@@ -132,6 +139,8 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
 
         ctx.inject(['mas.ui'], scope => {
           const registry = ui(scope)
+          // Channels that only serve named recipients have no rules.
+          const sharedChannels = () => service.channels().filter(channel => channel.shared !== false)
           const page: Page = { id: 'notification-inbox', path: '/notification-center', view: 'builtin:notifications', layout: 'full', title: '通知中心',
             icon: 'notifications', description: '所有通知都先存进收件箱，再按推送规则发到各渠道。', tabs, activeTab: 'inbox', components: [] }
           registry.scope(scope, page, {
@@ -157,10 +166,15 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
             'notification-center.rules': () => {
               const rules = service.rules()
               const kinds = service.kinds()
-              const channels = service.channels()
-              return { rules, kinds, channels, defaultRoute,
-                stale: { kinds: Object.keys(rules.kinds).filter(kind => !kinds.some(entry => entry.kind === kind)),
+              const channels = sharedChannels()
+              return { rules, kinds, channels, defaultRoute, cooldownMax, template: { limits: templateLimits, placeholders: templatePlaceholders },
+                stale: { kinds: [...new Set([...Object.keys(rules.kinds), ...Object.keys(rules.cooldowns)])].filter(kind => !kinds.some(entry => entry.kind === kind)),
                   channels: Object.keys(rules.channels).filter(id => !channels.some(channel => channel.id === id)) } }
+            },
+            'notification-center.rules.preview': input => {
+              const channel = optionalText(input, 'channel', 100)
+              if (!channel) throw new Error('请选择通知渠道')
+              return service.preview(channel, checkTemplate(input.template))
             },
           }, {
             'notification-center.read': input => {
@@ -183,19 +197,21 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
               const current = service.rules()
               // Keys of kinds and channels that are gone stay until the user prunes them: their plugin may only be disabled.
               const kinds = new Set(service.kinds().map(entry => entry.kind))
-              const channels = new Set(service.channels().map(channel => channel.id))
+              const channels = new Set(sharedChannels().map(channel => channel.id))
               await service.saveRules({
                 kinds: { ...Object.fromEntries(Object.entries(current.kinds).filter(([kind]) => !kinds.has(kind))), ...next.kinds },
                 channels: { ...Object.fromEntries(Object.entries(current.channels).filter(([id]) => !channels.has(id))), ...next.channels },
+                cooldowns: { ...Object.fromEntries(Object.entries(current.cooldowns).filter(([kind]) => !kinds.has(kind))), ...next.cooldowns },
               })
               return service.rules()
             },
             'notification-center.rules.prune': async () => {
               const current = service.rules()
               const kinds = new Set(service.kinds().map(entry => entry.kind))
-              const channels = new Set(service.channels().map(channel => channel.id))
+              const channels = new Set(sharedChannels().map(channel => channel.id))
               await service.saveRules({
                 kinds: Object.fromEntries(Object.entries(current.kinds).filter(([kind]) => kinds.has(kind))),
+                cooldowns: Object.fromEntries(Object.entries(current.cooldowns).filter(([kind]) => kinds.has(kind))),
                 channels: Object.fromEntries(Object.entries(current.channels).filter(([id]) => channels.has(id)).map(([id, route]) => [id,
                   { ...route, overrides: Object.fromEntries(Object.entries(route.overrides).filter(([kind]) => kinds.has(kind))) }])),
               })
