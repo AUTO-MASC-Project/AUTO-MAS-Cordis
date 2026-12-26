@@ -1,13 +1,13 @@
 # AUTO-MASC 插件开发约定
 
-给在插件仓里工作的开发者和 AI 助手。插件仓只通过 `@auto-mas/plugin-sdk` 和 Cordis 服务接入宿主，不引用宿主源码路径。
+给在插件仓里工作的开发者和 AI 助手。插件仓只通过 `@auto-mas/plugin-sdk` 和 Cordis 服务接入宿主，不引用宿主源码路径。本文件由 SDK 下发，升级 SDK 后用 `node_modules/@auto-mas/plugin-sdk/AGENTS.md` 覆盖更新。
 
 ## Cordis 范式
 
 - 一切即插件：一个插件做一件事，能扩展现有插件就不新建。
 - `apply(ctx, config)` 里的事件、服务、界面、路由、定时器、子进程和监听都绑定到作用域，停用和热重载时全部释放。模块顶层不做注册副作用、不存可变状态。
 - 依赖用 `inject` / `provide` 声明，可选依赖用 `ctx.inject`，缺少时照常工作。
-- 宿主或契约中心已经提供的能力（通知分发、计划表、脚本程序、账号通用设置、运行历史等）不要重复实现。
+- 宿主、SDK 或契约中心已经提供的能力（通知分发、计划表、脚本程序、程序启动与日志跟随、账号通用设置、运行历史等）不要重复实现。
 - 做不到契约要求时在代码里声明例外并写明原因。
 
 ## 代码与配置
@@ -25,9 +25,11 @@
 - `peerDependencies["@auto-mas/runtime"]` 声明兼容范围。SDK、Cordis、Schemastery 写 peer 和 dev 依赖。
 - 安装要能通过严格 peer 校验，不用 `--legacy-peer-deps`，不打包 `node_modules`。
 - 插件接口升级后按新接口适配，不做旧宿主回退。
+- 发布元数据：系统限制写 `engines.node`、`os`、`cpu`，用到的服务写 `mas.services`，权限等级清单写 `mas.levels`。
 
 ## 验证与提交
 
 - 至少运行类型检查和构建，并实际走一遍启用、功能、重新加载、停用和打包。
 - 提交信息用中文 Conventional Commits，只提交本次改动，不加 AI 署名行。
 - 推送和发版只在用户明确要求时做。
+- 发版是推送与 `package.json` 版本一致的 `v<版本>` 标签，由 `.github/workflows/publish.yml` 可信发布。npm 上还没有的新包先由用户手动发布一次并登记可信发布。
