@@ -311,7 +311,8 @@ export default function createFeature(): Feature {
           // The import dialog submits the importer's fields next to the fixed values; `input` is accepted as well.
           const raw = record(input.input) ? input.input : Object.fromEntries((importer.fields ?? []).flatMap(field => Object.hasOwn(input, field.key) ? [[field.key, input[field.key]]] : []))
           const values = parseFields(importer.fields ?? [], raw, { context: { scriptId: script.id, ...account ? { accountId: account.id } : {} } })
-          const body = await importer.read({ script, account, input: values, signal: AbortSignal.timeout(60_000) })
+          const installation = script.installationId ? scripts.installation(script.installationId) : undefined
+          const body = await importer.read({ script: installation ? { ...script, installation } : script, account, input: values, signal: AbortSignal.timeout(60_000) })
           if (!record(body)) throw new Error('导入器没有返回计划内容')
           const { body: cleaned, dropped } = sanitize(spec.id, body)
           const normalized = await plans.normalize({ name: existing?.name ?? body.name ?? importer.label, description: existing?.description ?? body.description,

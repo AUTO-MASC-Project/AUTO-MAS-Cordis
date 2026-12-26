@@ -68,7 +68,7 @@ export type PlanImporter = {
   description?: string
   /** Inputs of the import dialog (C2 fields; option sources get scriptId / accountId). */
   fields?: Field[]
-  /** Reads the script's own settings. Only plannable fields of this adapter may be used; the host validates as usual. */
+  /** Reads the script's own settings; `script.installation` is the selected program, as in runs. Only plannable fields of this adapter may be used; the host validates as usual. */
   read(context: { script: Readonly<Script>; account?: Readonly<Account>; input: Input; signal: AbortSignal }): Promise<PlanBody>
 }
 

@@ -3,8 +3,9 @@
  * follow MirrorChyan's `changes.json`. Either way the previous version is restored in full when anything fails, and the
  * provider's `preserve` paths (configuration, logs, user data) are never deleted or overwritten.
  */
+import { execFile } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -89,13 +90,62 @@ async function tarball(file: string, root: string) {
     filter(_path, entry) { if ('mode' in entry && entry.mode !== undefined) entry.mode &= 0o755; return true } })
 }
 
-/** Extracts a `.zip` or `.tar.gz` archive into `directory`, refusing unsafe paths, links and oversized content. */
+function systemTar(args: string[]) {
+  const program = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+  return new Promise<string>((resolve, reject) => execFile(program, args, { windowsHide: true, encoding: 'utf8', timeout: 30 * 60_000, maxBuffer: 64 * 1024 * 1024 },
+    (error, stdout, stderr) => error
+      ? reject(new Error(`无法解压 7z 更新包，当前 Windows 自带的 tar 可能不支持 7z${stderr ? `（${stderr.trim().split(/\r?\n/u)[0].slice(0, 200)}）` : ''}`, { cause: error }))
+      : resolve(stdout)))
+}
+
+/** Windows' bundled tar reads 7z. Names are checked before extraction, file types and size afterwards. */
+async function sevenZip(file: string, root: string) {
+  if (process.platform !== 'win32') throw new Error('.7z 更新包只能在 Windows 上解压')
+  const names = (await systemTar(['-tf', file])).split(/\r?\n/u).filter(Boolean)
+  if (names.length > maximumFiles) throw new Error('更新包文件数超出限制')
+  for (const name of names) safeEntry(root, name)
+  await systemTar(['-xf', file, '-C', root])
+  let size = 0
+  const walk = async (directory: string): Promise<void> => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) { await walk(path); continue }
+      if (!entry.isFile()) throw new Error('更新包含链接或特殊文件')
+      size += (await stat(path)).size
+      if (size > maximumExpansion) throw new Error('更新包解压后体积超出限制')
+    }
+  }
+  await walk(root)
+}
+
+/** Archive format by content; download links do not always carry a usable extension. */
+async function archiveFormat(file: string) {
+  const handle = await open(file, 'r')
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(6), 0, 6, 0)
+    const magic = buffer.toString('hex', 0, bytesRead)
+    if (/^504b(?:0304|0506)/u.test(magic)) return 'zip'
+    if (magic.startsWith('1f8b')) return 'tar.gz'
+    if (magic === '377abcaf271c') return '7z'
+  } finally { await handle.close() }
+}
+
+/** Extracts a zip, tar.gz or (on Windows) 7z archive into `directory`, refusing unsafe paths, links and oversized content. */
 export async function extractArchive(file: string, directory: string) {
   await mkdir(directory, { recursive: true })
-  if (/\.zip$/iu.test(file)) await zip(file, directory)
-  else if (/\.(?:tar\.gz|tgz)$/iu.test(file)) await tarball(file, directory)
-  else throw new Error('仅支持 .zip 或 .tar.gz 更新包')
+  const format = await archiveFormat(file)
+  if (format === 'zip') await zip(file, directory)
+  else if (format === 'tar.gz') await tarball(file, directory)
+  else if (format === '7z') await sevenZip(file, directory)
+  else throw new Error('仅支持 .zip、.tar.gz 或 .7z 更新包')
   return directory
+}
+
+/** Refuses a full package without the files the program is started from, such as a launcher-only package. */
+export async function requireEntries(content: string, required: readonly string[] | undefined) {
+  for (const path of required ?? []) {
+    if (!await exists(safeEntry(content, path))) throw new Error(`安装包布局不符，缺少 ${path}`)
+  }
 }
 
 /** The directory holding the package content: the archive root, or its only top-level folder when it has nothing else. */

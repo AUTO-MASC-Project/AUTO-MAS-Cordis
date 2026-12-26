@@ -8,7 +8,7 @@ import { cp, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { compareMirrorVersions, type MirrorChannel, type MirrorChyan, type MirrorResource } from '../mirrorchyan.ts'
 import { downloadVerified } from '../verified-download.ts'
-import { contentRoot, extractArchive, installArchive } from './archive.ts'
+import { contentRoot, extractArchive, installArchive, requireEntries } from './archive.ts'
 import { githubDownloadHosts, latestGithubRelease, type GithubResource } from './github.ts'
 import type { CatalogEntry, Installation } from './installations.ts'
 
@@ -77,7 +77,7 @@ export type InstallContext = {
   work: string
   /** Installs an archive the default way: extract, then replace or patch the installation directory with rollback. */
   installArchive(file: string, type: 'full' | 'incremental'): Promise<void>
-  /** Extracts a zip or tar.gz archive into a new directory under `work` and returns it, for programs that install selected files. */
+  /** Extracts a zip, tar.gz or (on Windows) 7z archive into a new directory under `work` and returns it, for programs that install selected files. */
   extract(file: string): Promise<string>
 }
 
@@ -91,6 +91,8 @@ export type ReleaseUpdaterOptions = {
   compareVersions?(remote: string, current: string): number
   /** Relative paths of user data that updates never delete or overwrite, such as configuration and logs. */
   preserve?: readonly string[]
+  /** Relative paths every full package must contain. Another layout is refused before anything is replaced. */
+  requires?: readonly string[]
   /** Replaces the default archive installation, for installers or special layouts. */
   install?(installation: Readonly<Installation>, artifact: InstallArtifact, context: InstallContext): Promise<void>
   /** Steps after the program itself is updated, such as resource updates. Also runs when the program is current. */
@@ -202,7 +204,9 @@ export function releaseUpdater(options: ReleaseUpdaterOptions): InstallationUpda
       const extract = (file: string) => extractArchive(file, join(work, `content-${randomUUID()}`))
       const archive = async (file: string, type: 'full' | 'incremental') => {
         const extracted = await extract(file)
-        await installArchive({ target: context.root, content: type === 'incremental' ? extracted : await contentRoot(extracted), type, preserve: options.preserve })
+        const content = type === 'incremental' ? extracted : await contentRoot(extracted)
+        if (type === 'full') await requireEntries(content, options.requires)
+        await installArchive({ target: context.root, content, type, preserve: options.preserve })
       }
       const apply = async (artifact: InstallArtifact) => {
         if (options.install) await options.install(installation, artifact, { signal, log, work, installArchive: archive, extract })
@@ -231,6 +235,7 @@ export function releaseUpdater(options: ReleaseUpdaterOptions): InstallationUpda
       }
       log('正在解压')
       const content = await contentRoot(await extractArchive(artifact.file, join(work, 'content')))
+      await requireEntries(content, options.requires)
       log('正在写入安装目录')
       // The host created the directory, so its entries are copied one by one; nothing in it is overwritten.
       for (const name of await readdir(content)) await cp(join(content, name), join(installation.path, name), { recursive: true, force: false, errorOnExist: true })

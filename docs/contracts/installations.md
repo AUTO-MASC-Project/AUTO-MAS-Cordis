@@ -94,12 +94,16 @@ releaseUpdater({
   defaultSource?: UpdateSource
   compareVersions?(remote, current): number                                // 默认按 Mirror酱 的语义化规则
   preserve?: readonly string[]                                             // 更新时不删除、不覆盖的相对路径
+  requires?: readonly string[]                                             // 完整包必须包含的相对路径，缺少时拒绝安装
   install?(installation, artifact, context): Promise<void>                 // 替代默认的解压覆盖
   afterUpdate?(installation, context): Promise<void>                       // 程序已最新时也会运行，如 MaaCore 资源更新
 })
 ```
 
 - `install` 收到 `context.installArchive(file, type)`（默认方式：解压后整体替换或增量打补丁，带回滚，遵守 `preserve`）和 `context.extract(file)`（只解压到工作目录，供只替换个别文件的提供者使用，如 maa-cli）。
+- 安装包按文件内容识别格式，支持 `.zip`、`.tar.gz` 和 `.7z`。`.7z` 只在 Windows 上可用，由系统自带的 `tar.exe` 解压；系统版本过旧、不支持 7z 时报错并保留旧版本。
+- 同一来源可能发布多种布局的安装包（如完整程序与启动器）。提供者应填写 `requires`，写明本专项启动所需的文件，避免把装不上的布局覆盖到用户的安装上。
+- 更新前需要确认程序已关闭的提供者，在 `install` 里先检查，再调用 `context.installArchive`。
 - 把更新交给脚本程序自己完成的专项使用 `program` 来源：`check` 尽量查询版本，`update` 启动程序的更新并等它结束。程序需要 CDK 时由专项写入，见 §2.8。
 - `CatalogEntry = { id, label, description?, mirrorchyan?: MirrorResource, github?: GithubResource }`。资源按平台拆分时 `mirrorchyan.platform` 填 `hostMirrorPlatform()`；MaaFramework 项目以 `interface.json` 的 `mirrorchyan_multiplatform` 为准，值为 `false` 时不带平台参数。只有 `pathKind: 'directory'` 的提供者可以声明 catalog。
 - 更新模块不得保存 CDK、另设 CDK 字段，或在日志和错误里输出 CDK 和带 CDK 的下载地址。自己实现的下载须校验 SHA-256，不降级，失败时保留旧版本。
@@ -190,15 +194,25 @@ CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契
 | kind | 插件 | 路径 | 更新 |
 | --- | --- | --- | --- |
 | `executable` | 宿主 | 可执行文件 | 不更新 |
-| `maafw-project` | maafw-projects | 含 `interface.json` 的项目目录 | Mirror酱（`mirrorchyan_rid`，按 `mirrorchyan_multiplatform` 决定平台参数）、GitHub（`interface.json` 的 `github`）；保留 `config`、`debug`、`cache`；操作：准备 Python / Node Agent；可安装 M9A |
+| `maafw-project` | maafw-projects | 含 `interface.json` 的项目目录 | Mirror酱（`mirrorchyan_rid`，按 `mirrorchyan_multiplatform` 决定平台参数）、GitHub（`interface.json` 的 `github`）；保留 `config`、`debug`、`cache`；操作：准备 Python / Node Agent；可安装 M9A、MSS |
 | `baah` | baah | BAAH 目录 | Mirror酱 `BAAH`（不分平台）、GitHub `BlueArchiveArisHelper/BAAH`；自定义安装，先确认 BAAH 未运行；可安装 BAAH（完整包不含配置，需先在 BAAH 中建立配置） |
 | `maaend` | maaend | MaaEnd 目录 | Mirror酱（按平台）、GitHub；先确认 MaaEnd 未运行；可安装 MaaEnd |
 | `maa-gui` | maa | 含 `MAA.exe` 的目录 | 版本读自 `MAA.exe`；Mirror酱 `MAA`（按平台）或 GitHub `MAA-*-win-x64.zip`，建议关闭 MAA 自身的自动更新；选「不更新」则完全交给 MAA；保留 `config`、`debug`、`cache`；可安装 |
 | `maa-cli` | maa | maa-cli 可执行文件 | GitHub `MaaAssistantArknights/maa-cli`，只替换该文件；`afterUpdate` 运行 `maa update --batch`。取代已删除的 `maa-updates` 插件 |
+| `okww` | okww | 含 `ok-ww.exe` 的打包版目录，或含 `main.py` 的源码目录 | 打包版：版本读自启动器的 `app.json`；GitHub `ok-oldking/ok-wuthering-waves` 完整包，按启动器当前配置选国内或国际版，国内版另有 Mirror酱 `okww`；先确认 OK-WW 未运行；保留 `configs`、`logs`、`screenshots`；可安装国内版、国际版。源码版不更新 |
+| `oknte` | oknte | 含 `ok-nte.exe` 和 `_internal` 的目录 | 版本读自 `pyappify-files.json`；Mirror酱 `ok-nte-zip` 或 GitHub `BnanZ0/ok-nte` 独立本体包（`-body.zip`）；保留 `configs`、`logs`、`screenshots`；可安装 |
+| `bettergi` | bettergi | 含 `BetterGI.exe` 的目录 | 版本读自主程序；Mirror酱 `BGI` 或 GitHub `babalae/better-genshin-impact`（`.7z`）；保留 `User`、`log`、`Cache`、`Repos`、`WebView2Data`；可安装 |
+| `m7a` | hsr | 含 `m7a.exe` 的目录；没有该文件的旧版认 `March7th Assistant.exe`，可登记和更新，更新后才能运行 | 版本读自 `assets/config/version.txt`；Mirror酱 `March7thAssistant` 或 GitHub `moesnow/March7thAssistant` 完整包；先确认三月七未运行；保留 `config.yaml`、`settings`、`logs`、`temp`、`userdata` 和 `3rdparty` 中模拟宇宙、锄大地的用户设置；可安装 |
+| `sra` | hsr | 含 `SRA-cli.exe` 的目录 | 版本读自 `SRACore/util/const.py`；Mirror酱 `StarRailAssistant` 或 GitHub `Shasnow/StarRailAssistant` 完整包；先确认 SRA 未运行；保留 `log`，用户配置在 `%APPDATA%\SRA`，不受更新影响；自行安装的扩展更新后需重新安装；可安装 |
+| `whimbox` | whimbox | 奇想盒安装目录 | 自定义更新：GitHub `nikkigallery/Whimbox` 的 wheel，校验 SHA-256 后用程序自带的 Python 安装 |
+| `src` | src | 含 `src.exe` 的目录 | 不更新。SRC 启动时自行用 git 更新，没有可校验的增量或完整包来源 |
+| `zenless` | zenless | 含 OneDragon 启动器的目录 | 不更新。一条龙启动器启动时自行更新代码 |
+
+双引擎托管（崩铁）的主程序用 `installationId`，第二个程序用专项自己的下拉框选择，值是脚本程序 ID。运行前更新只作用于主程序，第二个程序需要手动更新或由另一个以它为主程序的托管更新。
 
 ## 4. 将来 / 待定
 
-- okww、oknte、src、whimbox、bettergi、hsr、zenless 仍用各自的 `command` 字段，待逐个注册提供者。
-- 原版 AUTO-MAS 迁移暂不创建脚本程序，迁移后需要在「运行环境 → 脚本程序」登记并在托管中重新选择。
-- MSS 在 Mirror酱 上对所有平台参数都返回 8001，暂未列入 catalog。
+- 双引擎托管的第二个程序在运行前不自动更新，也不受 `installation:<id>` 互斥键保护，只登记目录键。
+- 原版 AUTO-MAS 迁移暂不创建脚本程序，程序路径不随托管导入，迁移后需要在「运行环境 → 脚本程序」登记并在托管中重新选择。
+- MSS 在 Mirror酱 上对所有平台参数都返回 8001，catalog 只提供 GitHub 来源。
 - 模拟器和游戏只读取版本，不由宿主更新。

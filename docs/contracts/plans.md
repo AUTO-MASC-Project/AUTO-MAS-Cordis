@@ -284,7 +284,7 @@ export type PlanImporter = {
   description?: string
   /** 导入对话框里的输入（C2 字段，可用选项源，表单带 scriptId / accountId）。 */
   fields?: Field[]
-  /** 读取脚本里的设置。返回的值只能使用本专项的可排期字段，宿主照常校验。 */
+  /** 读取脚本里的设置；`script.installation` 是托管所选的脚本程序，与运行时相同。返回的值只能使用本专项的可排期字段，宿主照常校验。 */
   read(context: { script: Readonly<Script>; account?: Readonly<Account>; input: Input; signal: AbortSignal }): Promise<PlanBody>
 }
 ```
