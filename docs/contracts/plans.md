@@ -369,13 +369,12 @@ export type PlanImporter = {
 | oknte | 北京时间 05:00 | 原计划表单的体力任务字段改成账号字段并 `plannable`，"补充覆写"改为账号字段 `routinePatch`（`plannable`） | 删除计划存储、`oknte.plans`、计划表单、`currentSlot` / `planPatch` 的换日；`每周开始运行日` 用 `script.day` 对齐并声明 `plan.script-calendar`；`OkNtePlanConfig` 走 `fromLegacy` |
 | maaend | 北京时间 04:00 | 理智、基质、采集等现有账号字段 `plannable`；`sanityTaskType` 增加"当天改刷基质"（总会运行基质刷取任务，`essenceMode` 为沿用实例时用实例自己的基质设置） | 删除 `lib/maaend/plans.ts`、`maaend-plans`、`maaend.plans`、`sanityPlan`；`essencePlan` 改为 `essenceMode`（固定 / 沿用实例）；删除 `constants.ts` 的 `gameClock` / `ordinal` / `weekdayName`；`MaaEndPlanConfig` 走 `fromLegacy` |
 | bettergi | 按账号 `server`：官服、B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00 | 队伍、策略、`od_*` 覆盖、`disabledTasks`、执行计划 `executionPlan`（`plan` 是宿主保留键，§2.3）；新增地脉花 `leyLineOutcropType`、`leyLineCountry` | 运行时在临时一条龙档案里关闭 `WeeklyDomainEnabled` 和 `LeyLineRun*`；删除 `od_WeeklyDomainEnabled`；执行计划去掉 `weeklyDomain` / `weeklyLeyLine`，`main.js` 删除 `runDayKey` 与全部按星期的逻辑；当天的执行计划仍在使用这些按星期的表时运行失败（`NonRetryableError`），提示用导入器转成计划；导入器：一条龙档案的每周秘境与地脉花、旧执行计划里的按星期设置；`fromLegacy(…, 'account')` 把原版账号执行计划里的按星期设置转成同样的计划 |
-| hsr | 北京时间 04:00 | 新增 M7A 副本类型、副本名（选项源读 `assets/config/instance_names.json`，按类型分组）、挑战次数；`sraProfile`、`task`、`sraTask`、`steps` | 写 M7A `config.yaml` 改为 C1 托管会话（隔离改为 `managed`），计划有副本值时临时清空 `power_plan`；周常进度改用游戏日的 `week`；各副本类型的挑战次数上限（凝滞虚影 8，侵蚀隧洞、饰品提取 6）在预检和运行时检查，不合法时不重试（`NonRetryableError`） |
+| hsr | 按账号 `server`：国服 / B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00；缺省国服。该字段只决定换日，不改三月七或 SRA 的设置 | 新增 M7A 副本类型、副本名（选项源读 `assets/config/instance_names.json`，按类型分组）、挑战次数；`sraProfile`、`task`、`sraTask`、`steps` | 写 M7A `config.yaml` 改为 C1 托管会话（隔离改为 `managed`），计划有副本值时临时清空 `power_plan`；周常进度改用游戏日的 `week`；各副本类型的挑战次数上限（凝滞虚影 8，侵蚀隧洞、饰品提取 6）在预检和运行时检查，不合法时不重试（`NonRetryableError`） |
 | src | 按账号 `server`：美服 UTC−5，欧服 UTC+1，其余 UTC+8，均 04:00 | `stageOverride` 与全部关卡覆写字段 | 运行时由合并后的字段求 `srcAccount` |
-| zenless | 北京时间 04:00 | `instance`、`apps`、`afterDone` | 无 |
+| zenless | 按账号区服 `gameRegion`：国服、B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00；留空按国服（不读实例里已有的区服） | `instance`、`apps`、`afterDone` | 无 |
 | whimbox | 北京时间 04:00 | `configSource`、`runAllAccounts`、`oneDragon` | 运行时读合并后的值 |
 | baah | 托管新增「游戏服务器」：国服 UTC+8，日服、国际服 UTC+9，均 04:00 | 账号 `profile`（每天换一份 BAAH 配置） | 无 |
 
 ## 4. 将来 / 待定
 
 1. **按活动日历自动生成指定日期**：例如从 MAA 云端活动数据生成"活动期间刷活动关卡"的指定日期。需要先有可靠的活动日期来源。
-2. **M7A、ZZZ 的国际服时钟**：hsr、zenless 插件目前没有服务器字段，统一按国服；插件暴露服务器选择后再按服务器给出时钟。
