@@ -86,7 +86,7 @@ export type AdapterTargets = {
   supports: TargetSupport[]
   /** 账号能否单独选择模拟器和游戏。默认 true。 */
   perAccount?: boolean
-  /** 能否在 Windows 桌面分身中运行（启动的进程必须走 options.launchProcess）。默认 false。 */
+  /** 能否在桌面分身中运行（启动的进程必须走 options.launchProcess）。默认 false。仅支持 Windows，其他系统上声明了也会被宿主拒绝。 */
   desktopSession?: boolean
   /** pc 由宿主启动时，是否必须等到游戏窗口才交给专项。游戏配置勾选了「等待主窗口」时总是等待。云游戏的就绪由提供方负责。 */
   window?: (script: Readonly<Script>) => boolean | Promise<boolean>
@@ -250,8 +250,18 @@ export class Games {
 
 ### 2.8 桌面分身
 
+> **仅支持 Windows。** 桌面分身是 Windows 的子会话，其他系统没有对应功能。
+
+非 Windows 上的行为：
+
+- 执行位置为桌面分身的运行和队列预检由 `desktopSessionIssue` 直接拒绝，原因写明仅支持 Windows 和当前系统，不要求先启用桌面分身插件，也不改到主桌面运行。
+- 桌面分身插件仍可启用（它还提供电源动作等功能），启用时在日志中告警。`DesktopSession` 中需要分身的方法抛出错误。`deferStartup` 返回 `undefined`，表示不等待。
+- 游戏配置的「在桌面分身中运行」不能打开。已打开的配置保留原值并显示该选项，用户可以关闭。保存其他字段不会改变它。
+
+各系统通用的规则：
+
 - 一次运行整体在主桌面或整体在分身中。队列的执行位置选了桌面分身，或所选桌面游戏勾选了「在桌面分身中运行」（`GameProfile.desktopSession`）时，运行进入分身。后者由 `prepareRun` 把快照的 `executionTarget` 置为 `desktop-session`，因此判断执行位置要看 `prepareRun` 的结果。
-- 宿主在调用 `DesktopSession.ready` 之前检查：专项声明了 `desktopSession: true`，目标为 `pc` 或 `other`。`emulator` 与 `cloud` 不能进入分身。检查由 `desktopSessionIssue`（server/adapters.ts）完成，运行准备和队列预检都调用它，预检按 `prepareRun` 得到的目标种类判断。
+- 宿主在调用 `DesktopSession.ready` 之前检查：当前系统是 Windows，专项声明了 `desktopSession: true`，目标为 `pc` 或 `other`。`emulator` 与 `cloud` 不能进入分身。检查由 `desktopSessionIssue`（server/adapters.ts）完成，运行准备和队列预检都调用它，预检按 `prepareRun` 得到的目标种类判断。
 - 插件的 `ready()` 只检查会话本身（在 Windows 上，已连接或有保存的密码），不认识专项 id。运行准备随后调用 `open(signal)`，未连接时自动连接。
 - `host(base)` 返回在分身中启动、查找和打开程序的 `EnvironmentHost`，其余能力沿用 `base`。宿主把它交给 `Environment.prepare` 的 `place` 参数，借用、等待窗口、就绪后等待和关闭策略与主桌面相同。`options.target.process` 中的窗口句柄只在分身内有效，专项须把使用它的程序交给 `options.launchProcess`。
 - 宿主默认的 `desktop()` 只返回本会话的进程，主桌面与分身互不借用、互不关闭对方的游戏。互斥键不区分会话，同一游戏不会在两边同时运行。

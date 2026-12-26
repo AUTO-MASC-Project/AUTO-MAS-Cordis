@@ -53,7 +53,10 @@ export type AdapterTargets = {
   supports: TargetSupport[]
   /** Whether accounts can pick their own emulator and game. Defaults to true. */
   perAccount?: boolean
-  /** Whether it can run in the Windows desktop session (every process must go through `options.launchProcess`). Defaults to false. */
+  /**
+   * Whether it can run in the desktop session (every process must go through `options.launchProcess`). Defaults to false.
+   * Windows only: elsewhere the host rejects such runs whatever is declared here.
+   */
   desktopSession?: boolean
   /** Whether a pc / cloud game the host launches must show its window before the adapter starts. Profiles with「等待主窗口」always wait. */
   window?: (script: Readonly<Script>) => boolean | Promise<boolean>
@@ -76,8 +79,9 @@ export function targetSupport(targets: AdapterTargets, kind: TargetKind) {
   return targets.supports.find(support => support.kind === kind)
 }
 
-/** Why a run cannot go to the Windows desktop session; checked before the session itself (docs/contracts/targets.md §2.8). */
+/** Why a run cannot go to the desktop session, which exists on Windows only; checked before the session itself (docs/contracts/targets.md §2.8). */
 export function desktopSessionIssue(spec: Pick<AdapterSpec, 'targets'> | undefined, kind: TargetKind | undefined) {
+  if (process.platform !== 'win32') return `桌面分身仅支持 Windows，当前系统为 ${process.platform}，请改为在主桌面运行`
   if (spec?.targets?.desktopSession !== true) return '该专项不支持在桌面分身中运行'
   if (kind === 'emulator' || kind === 'cloud') return '桌面分身中不能使用模拟器和云游戏，请改选桌面游戏或不关联启动目标'
   return undefined

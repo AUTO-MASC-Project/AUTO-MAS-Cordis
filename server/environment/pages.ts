@@ -170,7 +170,9 @@ function gameProfile(input: Input, current: TargetProfile | undefined, games: Ga
   if (input.platform !== 'pc') throw new Error('请选择游戏平台')
   const windowExecutable = gameExecutableName(input.windowExecutable)
   const waitForWindow = input.waitForWindow === true || undefined
-  const desktopSession = process.platform === 'win32' && input.desktopSession === true || undefined
+  // Windows only. Elsewhere the option can be turned off but not on, and a save that does not mention it keeps the stored value.
+  const stored = (current as GameProfile | undefined)?.desktopSession === true
+  const desktopSession = (process.platform === 'win32' ? input.desktopSession === true : stored && input.desktopSession !== false) || undefined
   if (input.launcher === 'starward') {
     if (process.platform !== 'win32') throw new Error('Starward 游戏启动仅适用于 Windows')
     return { ...base, platform: 'pc', launcher: 'starward', ...starwardSettings(input.gameBiz, input.installPath), windowExecutable, waitForWindow, desktopSession }
@@ -186,7 +188,7 @@ export function gameSection(games: GameRegistry): Section {
     id: 'games', name: '游戏', reference: 'gameId', profiles: games, description: '管理安卓应用、桌面游戏和云游戏的启动配置。',
     // Games can be narrowed to the platforms an adapter supports.
     optionFilter: 'platform',
-    fields: () => [...basics, makeField('platform', '平台', { kind: 'select', required: true, default: 'android', options: [
+    fields: current => [...basics, makeField('platform', '平台', { kind: 'select', required: true, default: 'android', options: [
       { label: '安卓', value: 'android' }, { label: '桌面', value: 'pc' }, { label: '云游戏', value: 'cloud' },
     ] }),
     { ...addressField, ...androidOnly }, { ...adbPathField, ...androidOnly },
@@ -207,7 +209,10 @@ export function gameSection(games: GameRegistry): Section {
       hint: '游戏本体与启动程序不同时填写（经启动器拉起、Starward）。填绝对路径，或只填文件名（如 HTGame.exe）按进程名匹配。' }),
     makeField('waitForWindow', '等待主窗口', { ...pcOnly, kind: 'boolean', hint: '游戏出现主窗口后才交给脚本，仅适用于 Windows。' }),
     ...process.platform === 'win32' ? [makeField('desktopSession', '在桌面分身中运行', { ...pcOnly, kind: 'boolean',
-      hint: '游戏和使用它的脚本都在桌面分身中运行，不占用主桌面的鼠标、键盘和焦点。需先在「桌面分身」插件中完成开通，且专项支持桌面分身。' })] : [],
+      hint: '游戏和使用它的脚本都在桌面分身中运行，不占用主桌面的鼠标、键盘和焦点。需先在「桌面分身」插件中完成开通，且专项支持桌面分身。' })]
+      // A profile set up on Windows keeps the option. It stays visible here, because runs fail until it is turned off.
+      : (current as GameProfile | undefined)?.desktopSession === true ? [makeField('desktopSession', '在桌面分身中运行', { ...pcOnly, kind: 'boolean',
+        hint: '桌面分身仅支持 Windows，在当前系统上运行会报错。关闭并保存后在主桌面运行，且只能在 Windows 上重新打开。' })] : [],
     makeField('service', '云游戏服务', { ...cloudOnly, kind: 'select', required: true, options: games.cloudOptions() }),
     makeField('settleSeconds', '就绪后等待（秒）', { kind: 'number', min: 0, max: 300, step: 1, default: 0, hint: '宿主启动游戏后再等待的时间。' }),
     timeoutField],
