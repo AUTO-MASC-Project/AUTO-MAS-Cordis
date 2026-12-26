@@ -249,7 +249,7 @@ export function registerHostDataNodes(nodes: WorkflowNodeRegistry, host: HostDat
         if (input === undefined) throw new Error('请接入新的值')
         const current = await pluginConfig(config)
         // Saving reloads the plugin. Reloading the scheduler would cut off the very run that asked for it.
-        if (current.plugin === 'scheduler') throw new Error('调度中心的配置不能由工作流修改，重新加载会打断正在运行的工作流')
+        if (current.plugin === 'workflow') throw new Error('工作流插件的配置不能由工作流修改，重新加载会打断正在运行的工作流')
         const next = structuredClone(current.config) as Record<string, unknown>
         let cursor = next
         for (const part of parts.slice(0, -1)) {

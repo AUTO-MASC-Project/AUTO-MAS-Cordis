@@ -41,9 +41,8 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, database
     type: 'table', title: '关联工作流', query: 'shared-access.workflows', columns: [
       { key: 'name', label: '名称' }, { key: 'nodes', label: '节点数' }, { key: 'timed', label: '定时调度' },
     ],
-  }])
-  ui.standIn(ctx, 'blockly', [{
-    type: 'table', title: '已发布节点', query: 'shared-access.blockly', columns: [
+  }, {
+    type: 'table', title: '已发布节点', query: 'shared-access.workflow-nodes', columns: [
       { key: 'name', label: '节点名称' }, { key: 'version', label: '版本' },
     ],
   }])
@@ -98,7 +97,7 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, database
         return [{ id: workflow.id, name: workflow.name, nodes: statements.length, timed: !timed ? '无' : workflow.enabled ? '已启用' : '未启用' }]
       })
     },
-    'shared-access.blockly': async () => (await database.list(publishedNodeCollection))
+    'shared-access.workflow-nodes': async () => (await database.list(publishedNodeCollection))
       .map(({ id, name, version }) => ({ id, name, version })),
     'shared-access.market': async input => {
       const result = await ui.queries.get('market.search')?.({ search: input.search }) as { items: Array<{ name: string; version: string; description?: string }> } | undefined
@@ -116,7 +115,7 @@ export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, database
       'shared-access.runtime': { routeId: pageGrantId('settings') },
       'shared-access.community': { routeId: pageGrantId('community') },
       'shared-access.workflows': { routeId: pageGrantId('workflows') },
-      'shared-access.blockly': { routeId: pageGrantId('blockly') },
+      'shared-access.workflow-nodes': { routeId: pageGrantId('workflows') },
       'shared-access.market': { routeId: pageGrantId('market') },
       'shared-access.plugins': { routeId: pageGrantId('plugins') },
     },

@@ -31,7 +31,8 @@ async function clearOutput(path) {
 }
 
 const clients = {
-  scheduler: { scheduler: 'SchedulerPage', workflows: 'WorkflowPage', 'queue-editor': 'QueueEditorPage' },
+  scheduler: { scheduler: 'SchedulerPage', 'queue-editor': 'QueueEditorPage' },
+  workflow: { workflows: 'WorkflowPage', 'workflow-editor': 'WorkflowEditorPage', 'workflow-nodes': 'WorkflowNodesPage' },
   scripts: { scripts: 'ScriptsPage' },
   environment: { environment: 'EnvironmentWorkbench' },
   plans: { plans: 'PlansPage' },
@@ -132,6 +133,8 @@ async function buildPlugin(id, source) {
   if (icon) await write(join(server, iconPath), icon)
   if (id === 'webui') await cp(join(root, 'dist', 'web'), join(dist, 'web'), { recursive: true })
   if (clients[id]) await buildClient(id, clients[id], join(dist, 'client'))
+  // The workspaces load cursors and sounds next to their own module.
+  if (id === 'workflow') await cp(join(root, 'dist', 'web', 'blockly-media'), join(dist, 'client', 'media'), { recursive: true })
   await cp(license, join(dist, 'LICENSE'))
   return { id, name: metadata.name, version: metadata.version, directory }
 }

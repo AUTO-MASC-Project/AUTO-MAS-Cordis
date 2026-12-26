@@ -1,0 +1,57 @@
+{
+  "name": "@auto-mas/auto-mas-plugin-workflow",
+  "version": "0.1.0",
+  "author": {
+    "name": "Alirea",
+    "url": "https://github.com/Alirea10"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
+    "directory": "packages/plugins/workflow"
+  },
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "auto-mas-plugin"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "AUTO-MAS workflow Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "用积木编排工作流，并编写可复用的自定义节点",
+      "en": "Build workflows and reusable custom nodes with blocks"
+    }
+  },
+  "autoMas": {
+    "id": "workflow",
+    "abi": 1,
+    "views": [
+      "workflows",
+      "workflow-editor",
+      "workflow-nodes"
+    ]
+  },
+  "peerDependencies": {
+    "@auto-mas/runtime": "^0.14.0",
+    "cordis": "4.0.0-rc.13",
+    "schemastery": "~3.18.0"
+  },
+  "peerDependenciesMeta": {
+    "@auto-mas/runtime": {
+      "optional": true
+    }
+  }
+}

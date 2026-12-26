@@ -23,7 +23,7 @@ const pluginRepositories: Record<string, string> = {
   'notification-qqbot': notifications, 'notification-serverchan': notifications, 'notification-cmcc': notifications, 'obs-replay': devices,
   'virtual-display': devices, mcp, home: consolePlugins, scripts: host,
   plans: host, desktop: host, 'desktop-session': devices, scheduler: host,
-  blockly: workflows, history: host, plugins: host, market: consolePlugins,
+  workflow: host, history: host, plugins: host, market: consolePlugins,
   community, updates: host, 'data-management': host, auth: host,
   hmr: host,
 }
@@ -46,6 +46,7 @@ export const builtinSources: Record<string, string> = {
   plans: './builtin-plugins/plans.ts',
   desktop: './builtin-plugins/desktop.ts',
   scheduler: './builtin-plugins/scheduler.ts',
+  workflow: './builtin-plugins/workflow.ts',
   history: './builtin-plugins/history.ts',
   plugins: './builtin-plugins/plugins.ts',
   updates: './builtin-plugins/updates.ts',
@@ -56,7 +57,7 @@ export const builtinSources: Record<string, string> = {
 const specialtyAdapters = new Set(['maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src'])
 const generalAdapters = new Set(['general', 'maafw', 'node-module'])
 const corePlugins = new Set(['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'hosting', 'environment', 'mirrorchyan'])
-const workspacePlugins = new Set(['home', 'scripts', 'plans', 'scheduler', 'history', 'blockly'])
+const workspacePlugins = new Set(['home', 'scripts', 'plans', 'scheduler', 'workflow', 'history'])
 
 export function builtinPluginGroup(id: string) {
   if (id === 'notifications' || id.startsWith('notification-')) return 'notification'
@@ -69,7 +70,7 @@ export function builtinPluginGroup(id: string) {
 
 export const defaultPluginIds = new Set([
   'storage', 'webui', 'logger', 'hosting', 'environment', 'mirrorchyan', 'execution', 'general', 'devices',
-  'settings', 'appearance', 'home', 'scripts', 'plans', 'scheduler', 'history', 'plugins', 'market',
+  'settings', 'appearance', 'home', 'scripts', 'plans', 'scheduler', 'workflow', 'history', 'plugins', 'market',
   'data-management', 'auth', 'notification-center', 'hmr', 'updates',
 ])
 

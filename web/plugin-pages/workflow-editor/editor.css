@@ -1,0 +1,182 @@
+/* A workspace is one toolbar row, the canvas, and a rail on the right. The host hands the page everything below its top bar.
+   A host that does not know full pages gives no height, so the minimum keeps the canvas usable there. */
+.blockly-shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: max(460px, calc(100dvh - 150px));
+  background: var(--mas-surface);
+}
+.blockly-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--mas-border);
+}
+.blockly-bar-name.el-input { flex: 0 1 280px; width: auto; min-width: 130px; }
+.blockly-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.blockly-actions .el-button { margin-inline-start: 0; }
+.blockly-notice { color: var(--mas-success); font-size: 12px; overflow-wrap: anywhere; }
+.blockly-switch { display: flex; flex: none; padding: 2px; border: 1px solid var(--mas-border); border-radius: 8px; background: var(--mas-neutral-bg, transparent); }
+.blockly-switch > * { padding: 4px 11px; border-radius: 6px; color: var(--mas-secondary-text, var(--mas-muted)); font-size: 13px; line-height: 1.4; text-decoration: none; white-space: nowrap; }
+.blockly-switch > a:hover { color: var(--mas-primary); }
+.blockly-switch > [aria-current='page'] { background: var(--mas-surface); color: var(--mas-primary); font-weight: 600; box-shadow: 0 0 0 1px var(--mas-accent-border); }
+.blockly-switch > [aria-disabled='true'] { opacity: .55; }
+
+.blockly-stage { position: relative; display: flex; min-width: 0; min-height: 0; }
+.blockly-stage-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+/* Blockly stacks its toolbox and scrollbars with large z-indexes. Keeping them in one layer lets panels and messages lie on top. */
+.blockly-canvas { position: absolute; inset: 0; z-index: 0; }
+.blockly-canvas svg { width: revert; height: revert; }
+/* Messages and the status dock float over the canvas, so that nothing pushes it around. */
+.blockly-float {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+  width: min(560px, calc(100% - 24px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.blockly-float > * { pointer-events: auto; }
+.blockly-float-warning {
+  justify-self: center;
+  margin: 0;
+  padding: 4px 11px;
+  border: 1px solid var(--mas-warning);
+  border-radius: 999px;
+  background: var(--mas-warning-bg, var(--mas-surface));
+  color: var(--mas-warning);
+  font-size: 12px;
+}
+/* Bottom centre is the one edge that the toolbox, the scrollbars and the trash can all leave free. */
+.blockly-dock {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+  padding: 3px 4px 3px 11px;
+  border: 1px solid var(--mas-border);
+  border-radius: 9px;
+  background: var(--mas-surface);
+  color: var(--mas-muted);
+  font-size: 12px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+}
+.blockly-dock > span { white-space: nowrap; }
+.blockly-zoom { display: flex; }
+.blockly-zoom .el-button { margin: 0; padding-inline: 7px; }
+
+.blockly-side-host { display: flex; flex: none; min-height: 0; }
+.blockly-side {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--blockly-side-width, 300px), 46vw);
+  min-height: 0;
+  border-left: 1px solid var(--mas-border);
+  background: var(--mas-surface);
+}
+.blockly-side-heading { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--mas-border); }
+.blockly-side-heading h2 { margin: 0; font-size: 14px; }
+.blockly-side-body { flex: 1; min-height: 0; padding-top: 10px; overflow: auto; }
+.blockly-side-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 8px; }
+.blockly-side-link { color: var(--mas-primary); font-size: 13px; text-decoration: underline; }
+.blockly-rail { display: flex; flex: none; flex-direction: column; gap: 4px; width: 52px; padding: 6px 4px; border-left: 1px solid var(--mas-border); background: var(--mas-surface); }
+.blockly-rail-button {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 7px 0 5px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mas-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.blockly-rail-button .el-icon { font-size: 17px; }
+.blockly-rail-button:hover { background: var(--mas-hover); color: var(--mas-text); }
+.blockly-rail-button[aria-expanded='true'] { background: var(--mas-selected); color: var(--mas-primary); }
+.blockly-rail-button:focus-visible { outline: 2px solid var(--mas-focus, var(--mas-primary)); outline-offset: -2px; }
+.blockly-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--mas-primary);
+  color: var(--mas-on-primary, #fff);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 15px;
+  text-align: center;
+}
+
+.blockly-library-empty { margin: 0; padding: 8px 12px 14px; color: var(--mas-muted); font-size: 13px; line-height: 1.6; }
+.blockly-library-error { margin: 0 12px 10px; width: auto; }
+.blockly-project-list { margin: 0; padding: 0 6px 8px; list-style: none; }
+.blockly-project {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 46px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mas-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.blockly-project:hover:not(:disabled) { background: var(--mas-hover); border-color: var(--mas-accent-border); }
+.blockly-project[aria-pressed='true'], .blockly-project[aria-current='page'] { background: var(--mas-selected); border-color: var(--mas-accent-border); }
+.blockly-project span { color: var(--mas-muted); font-size: 11px; }
+.blockly-ports { display: grid; gap: 8px; padding: 0 12px 12px; }
+.blockly-ports h3 { margin: 0; font-size: 13px; }
+.blockly-port-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 86px auto; gap: 6px; align-items: center; }
+.blockly-ports-note { margin: 0; color: var(--mas-muted); font-size: 12px; line-height: 1.6; }
+.blockly-side-body > .blockly-source { min-height: 100%; max-height: none; margin-top: -10px; }
+
+.workflow-side-note { margin: 0; padding: 0 12px 10px; color: var(--mas-muted); font-size: 12px; line-height: 1.6; }
+.workflow-variable-list { display: grid; gap: 8px; margin: 0; padding: 0 12px 10px; list-style: none; }
+.workflow-variable-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.workflow-variable-name { display: grid; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.workflow-variable-name span { color: var(--mas-muted); font-size: 11px; }
+.workflow-variable-form { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 6px; padding: 0 12px 12px; }
+.workflow-variable-form .el-button { grid-column: 1 / -1; margin: 0; }
+.workflow-options { display: grid; gap: 8px; padding: 0 12px 12px; font-size: 13px; }
+.workflow-options .el-checkbox { height: auto; white-space: normal; }
+.workflow-select {
+  min-width: 0; min-height: 26px; padding: 2px 6px; border: 1px solid var(--mas-border); border-radius: 5px;
+  background: var(--mas-surface); color: var(--mas-text); font: inherit; font-size: 12px;
+}
+
+/* On a narrow window an open panel lies over the canvas instead of squeezing it. */
+@media (max-width: 900px) {
+  .blockly-side { position: absolute; top: 0; right: 52px; bottom: 0; z-index: 3; width: min(var(--blockly-side-width, 300px), calc(100% - 52px)); box-shadow: -6px 0 18px rgb(0 0 0 / 14%); }
+}
+@media (max-width: 480px) {
+  .blockly-bar { padding-inline: 8px; }
+  .blockly-bar-name.el-input { flex-basis: 150px; }
+  .blockly-rail { width: 44px; padding-inline: 2px; }
+  .blockly-side { right: 44px; width: calc(100% - 44px); }
+  .blockly-dock { padding-left: 4px; }
+  .blockly-dock > span { display: none; }
+}

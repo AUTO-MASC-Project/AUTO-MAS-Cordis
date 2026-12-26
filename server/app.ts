@@ -464,7 +464,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const execution = context.get('mas.runner') as Runner | undefined
     const scheduling = context.get('mas.scheduler') as Scheduler | undefined
     const workflow = context.get('mas.workflow') as WorkflowEngine | undefined
-    if ((execution?.busy() || scheduling?.busy() || workflow?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'execution', 'webui'].includes(id))) {
+    if ((execution?.busy() || scheduling?.busy() || workflow?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'workflow', 'execution', 'webui'].includes(id))) {
       throw new Error('仍有任务运行，请完成或停止任务后再更改该插件')
     }
   }
@@ -587,7 +587,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const declared: SchemaNode | undefined = schema ? describeSchema(schema) : pluginSchemas.get(id)?.schema
       const wire = declared && schemaForLevel(declared, level)
       const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', hosting: '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
-        market: '/market', settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', environment: '/environment', blockly: '/blockly' }
+        market: '/market', settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', environment: '/environment', workflow: '/workflows' }
       const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
       const credential = id === 'auth' ? auth.configuration() : undefined
       const profiles = schema && id !== 'auth' ? publicPluginProfiles(await readPluginProfiles(database, id)) : undefined

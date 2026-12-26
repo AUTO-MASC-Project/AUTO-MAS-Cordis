@@ -107,6 +107,7 @@
     "@auto-mas/auto-mas-plugin-storage": "^0.4.0",
     "@auto-mas/auto-mas-plugin-updates": "^0.4.0",
     "@auto-mas/auto-mas-plugin-webui": "^0.7.2",
+    "@auto-mas/auto-mas-plugin-workflow": "^0.1.0",
     "@auto-mas/plugin-sdk": "~0.4.0",
     "@cordisjs/hmr": "2.0.0-rc.0",
     "@cordisjs/loader": "1.0.0-rc.10",

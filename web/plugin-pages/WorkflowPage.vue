@@ -2,12 +2,12 @@
 import { ArrowRight, CirclePlus, Connection, VideoPlay } from '@element-plus/icons-vue'
 import { ElDialog } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { act, errorMessage, query, type Page } from '../api'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import { act, errorMessage, type Page } from '../api'
 import WorkflowRunPage from './WorkflowRunPage.vue'
 import { formatRunDate } from './historyPresentation'
 import { usePageList } from './usePageList'
-import { describeTrigger, threadName, triggerNames, workflowEditorHref, workflowEditorRoot, workflowRoot, workflowRunHref, workflowStates,
+import { describeTrigger, threadName, triggerNames, workflowEditorHref, workflowEditorRoot, workflowNodesHref, workflowRoot, workflowRunHref, workflowStates,
   type Workflow, type WorkflowRun } from './workflow-model'
 import './management.css'
 import './workflow.css'
@@ -19,23 +19,12 @@ const runId = computed(() => suffix.value[0] === 'runs' ? suffix.value[1] : unde
 const refresh = () => props.refresh
 const definitions = usePageList<Workflow>(() => runId.value ? undefined : 'workflows.list', refresh)
 const history = usePageList<WorkflowRun>(() => runId.value ? undefined : 'workflows.runs', refresh)
-const editor = shallowRef({ available: false })
 const failure = ref('')
 const busyId = ref('')
 const testing = shallowRef<Workflow>()
 const testThread = ref('')
 const testPayload = ref('{}')
 let disposed = false
-
-watch([runId, refresh], async ([open], _, onCleanup) => {
-  if (open) return
-  const request = new AbortController()
-  onCleanup(() => request.abort())
-  try {
-    const result = await query('workflows.editor', undefined, request.signal) as { available: boolean }
-    if (!request.signal.aborted) editor.value = result
-  } catch { /* The list stays usable without the editor. */ }
-}, { immediate: true })
 
 onScopeDispose(() => { disposed = true })
 
@@ -89,7 +78,7 @@ const summary = (item: Workflow) => [...new Set(item.program.threads.map(thread 
 </script>
 
 <template>
-  <WorkflowRunPage v-if="runId" :id="runId" :refresh="props.refresh" :editor="editor.available" @changed="emit('changed')" />
+  <WorkflowRunPage v-if="runId" :id="runId" :refresh="props.refresh" @changed="emit('changed')" />
   <div v-else class="workflow-page">
     <el-alert v-if="failure" :title="failure" type="error" :closable="false" show-icon />
     <section class="management-panel" aria-label="工作流列表">
@@ -98,15 +87,11 @@ const summary = (item: Workflow) => [...new Set(item.program.threads.map(thread 
           <h2>工作流列表</h2>
           <span v-if="definitions.rows.value.length" class="management-count">{{ definitions.rows.value.length }} 项</span>
         </div>
-        <div v-if="editor.available" class="management-actions">
-          <el-button tag="a" href="/blockly">节点工作区</el-button>
+        <div class="management-actions">
+          <el-button tag="a" :href="workflowNodesHref">节点工作区</el-button>
           <el-button tag="a" type="primary" :icon="CirclePlus" :href="`${workflowEditorRoot}/new`">新建工作流</el-button>
         </div>
       </header>
-      <div v-if="!editor.available" class="workflow-hint workflow-hint-action" role="note">
-        <p>新建和编辑工作流在「Blockly 节点编辑器」插件里进行，它现在没有启用。已有的工作流仍可运行、启停和查看。</p>
-        <el-button tag="a" type="primary" href="/plugins?plugin=blockly">去启用 Blockly 插件</el-button>
-      </div>
       <el-alert v-if="definitions.error.value" :title="definitions.error.value" type="error" :closable="false" class="management-error" />
       <ul v-if="definitions.rows.value.length" class="workflow-list">
         <li v-for="item in definitions.rows.value" :key="item.id">
@@ -114,7 +99,7 @@ const summary = (item: Workflow) => [...new Set(item.program.threads.map(thread 
             <span class="management-icon" aria-hidden="true"><Connection /></span>
             <div>
               <h3>
-                <a v-if="editor.available && item.editable" :href="workflowEditorHref(item.id)">{{ item.name }}</a>
+                <a v-if="item.editable" :href="workflowEditorHref(item.id)">{{ item.name }}</a>
                 <template v-else>{{ item.name }}</template>
               </h3>
               <p>{{ item.program.threads.length }} 个线程 · 版本 {{ item.revision }} · {{ summary(item) }}</p>
@@ -124,7 +109,7 @@ const summary = (item: Workflow) => [...new Set(item.program.threads.map(thread 
           <div class="management-actions">
             <el-switch :model-value="item.enabled" :disabled="busyId === item.id" active-text="待命" :aria-label="`${item.name} 的自动触发`"
               @update:model-value="toggle(item, $event === true)" />
-            <el-button v-if="editor.available && item.editable" tag="a" size="small" :href="workflowEditorHref(item.id)">编辑</el-button>
+            <el-button v-if="item.editable" tag="a" size="small" :href="workflowEditorHref(item.id)">编辑</el-button>
             <el-button size="small" :disabled="busyId === item.id" @click="openTest(item)">触发测试</el-button>
             <el-button size="small" type="primary" plain :icon="VideoPlay" :loading="busyId === item.id" :disabled="item.running || !hasManual(item)"
               :title="hasManual(item) ? undefined : '没有「手动启动」积木，可使用触发测试'" @click="startWorkflow(item)">
@@ -136,7 +121,7 @@ const summary = (item: Workflow) => [...new Set(item.program.threads.map(thread 
       </ul>
       <div v-else-if="!definitions.error.value" class="management-empty workflow-empty">
         <p>{{ definitions.loading.value ? '正在读取工作流…' : '暂无工作流。' }}</p>
-        <template v-if="editor.available && !definitions.loading.value">
+        <template v-if="!definitions.loading.value">
           <p>在工作流工作区里用积木把托管、节点和等待编排起来。</p>
           <el-button tag="a" type="primary" :icon="CirclePlus" :href="`${workflowEditorRoot}/new`">新建工作流</el-button>
         </template>

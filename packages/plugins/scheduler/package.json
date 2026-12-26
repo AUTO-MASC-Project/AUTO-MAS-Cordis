@@ -31,8 +31,8 @@
     "hidden": false,
     "category": "game-management",
     "description": {
-      "zh": "按计划运行单次任务、队列和工作流",
-      "en": "Schedule one-off tasks, queues, and workflows"
+      "zh": "按计划运行单次任务和队列",
+      "en": "Schedule one-off tasks and queues"
     }
   },
   "autoMas": {
@@ -40,7 +40,6 @@
     "abi": 1,
     "views": [
       "scheduler",
-      "workflows",
       "queue-editor"
     ]
   },

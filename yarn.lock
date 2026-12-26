@@ -254,6 +254,19 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@auto-mas/auto-mas-plugin-workflow@workspace:packages/plugins/workflow":
+  version: 0.0.0-use.local
+  resolution: "@auto-mas/auto-mas-plugin-workflow@workspace:packages/plugins/workflow"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.14.0
+    cordis: 4.0.0-rc.13
+    schemastery: ~3.18.0
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
+  languageName: unknown
+  linkType: soft
+
 "@auto-mas/plugin-sdk@workspace:packages/plugin-sdk":
   version: 0.0.0-use.local
   resolution: "@auto-mas/plugin-sdk@workspace:packages/plugin-sdk"

@@ -8,7 +8,7 @@ import { usePageList } from './usePageList'
 import { threadName, triggerNames, workflowEditorHref, workflowStates, type WorkflowRun, type WorkflowStep } from './workflow-model'
 import './management.css'
 
-const props = defineProps<{ id: string; refresh: number; editor?: boolean }>()
+const props = defineProps<{ id: string; refresh: number }>()
 const emit = defineEmits<{ changed: [] }>()
 const run = ref<WorkflowRun>()
 const loading = ref(true)
@@ -85,7 +85,7 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
             <el-tag :type="workflowStates[run.status].type">{{ workflowStates[run.status].label }}</el-tag>
           </div>
           <div class="management-actions">
-            <el-button v-if="props.editor" tag="a" size="small" :href="workflowEditorHref(run.workflowId)">打开工作流</el-button>
+            <el-button tag="a" size="small" :href="workflowEditorHref(run.workflowId)">打开工作流</el-button>
             <el-button v-if="paused" type="primary" plain :icon="VideoPlay" :loading="acting === 'confirm'" @click="perform('confirm')">确认并继续</el-button>
             <el-button v-if="run.status === 'interrupted'" type="primary" plain :icon="RefreshRight" :loading="acting === 'retry'" @click="perform('retry')">
               重新执行被中断的节点并继续

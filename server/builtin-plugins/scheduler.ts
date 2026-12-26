@@ -8,10 +8,6 @@ import { Scheduler } from '../scheduler.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
-import { WorkflowEngine, type WorkflowNodeLibrary } from '../workflow-engine.ts'
-import { bridgeWorkflowMethods, registerHostDataNodes } from '../workflow-host-nodes.ts'
-import { WorkflowNodeRegistry } from '../workflow-nodes.ts'
-import { workflowPages } from '../workflow-pages.ts'
 
 const schedulerConfig = Schema.intersect([
   Schema.object({
@@ -25,7 +21,7 @@ const schedulerConfig = Schema.intersect([
 ])
 
 export default function createFeature({ consumeSchedulerStartup, publish }: FeatureRuntime): Feature {
-  return { id: 'scheduler', name: '调度中心', description: '一次性任务、队列与工作流调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.database', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.workflow', 'mas.workflow-nodes', 'mas.queue-extensions'], async apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
+  return { id: 'scheduler', name: '调度中心', description: '一次性任务与队列调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.database', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.queue-extensions'], async apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const database = databaseOf(ctx)
     ctx.provide('mas.queue-extensions', new QueueExtensions(database))
@@ -46,36 +42,12 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
       }, deferStartup(queue, resume, fail) {
         return (ctx.get('mas.desktop-session') as DesktopSession | undefined)?.deferStartup(queue.id, resume, fail)
       } })
-    // Other plugins contribute nodes and triggers here from an optional scope, so neither side depends on the other.
-    let ready = false
-    const nodes = new WorkflowNodeRegistry(() => {
-      if (ready) workflow.rearmAll()
-      publish()
-    })
-    const workflow = new WorkflowEngine(database, runner(ctx), scripts, { changed: publish, warn, registry: nodes,
-      library: () => ctx.get('mas.published-nodes') as WorkflowNodeLibrary | undefined })
-    await workflow.initialize()
-    ready = true
     ctx.provide('mas.scheduler', engine)
-    ctx.provide('mas.workflow', workflow)
-    ctx.provide('mas.workflow-nodes', nodes)
-    // Operations that plugins opened to workflows, and the host's own records and plugin settings.
-    ctx.effect(() => bridgeWorkflowMethods(ui(ctx), nodes, warn))
-    ctx.effect(() => registerHostDataNodes(nodes, { database, ui: ui(ctx), changed: publish,
-      fields: () => [...(ctx.get('mas.adapters') as AdapterCatalog).list().flatMap(spec => [...spec.scriptFields, ...spec.accountFields ?? []])] }))
-    ctx.on('mas/run-finished', run => { workflow.emit('run-finished', run) })
-    ctx.on('mas/queue-finished', event => { workflow.emit('queue-finished', event) })
-    ctx.on('mas/scheduler-idle', event => { workflow.emit('scheduler-idle', event) })
     ctx.effect(() => {
-      const timer = setInterval(() => {
-        const now = new Date()
-        void engine.tick(now)?.catch(warn)
-        void workflow.tick(now)?.catch(warn)
-      }, config.checkIntervalMs)
+      const timer = setInterval(() => { void engine.tick(new Date())?.catch(warn) }, config.checkIntervalMs)
       timer.unref()
-      return async () => { clearInterval(timer); await Promise.all([engine.close(), workflow.close()]) }
+      return async () => { clearInterval(timer); await engine.close() }
     })
     runPages(ctx, engine)
-    workflowPages(ctx, workflow)
   } } }
 }

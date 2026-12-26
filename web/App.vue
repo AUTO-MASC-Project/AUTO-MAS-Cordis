@@ -78,7 +78,7 @@ function externalHttps(href: string) {
   }
 }
 const groups = computed(() => {
-  const workbench = ['my-hosted', 'my-notifications', 'dashboard', 'scripts', 'environment', 'queues', 'scheduler', 'plans', 'history']
+  const workbench = ['my-hosted', 'my-notifications', 'dashboard', 'scripts', 'environment', 'queues', 'scheduler', 'workflows', 'plans', 'history']
   const system = ['plugins', 'market', 'logger', 'settings', 'access']
   return [
     { title: '工作区', pages: workbench.flatMap(id => navigationPages.value.filter(page => page.id === id)) },

@@ -5,7 +5,7 @@ export type WorkflowTrigger = { kind: 'manual' | 'schedule' | 'http' | 'run-fini
 export type WorkflowThread = { id: string; label?: string; trigger: WorkflowTrigger; body: unknown[] }
 export type WorkflowVariable = { id: string; name: string; type: 'number' | 'string' | 'boolean' | 'json'; initial: Json }
 
-/** A row of `workflows.list`. The program is executed by the host; the editor lives in the Blockly plugin. */
+/** A row of `workflows.list`. The program is executed by the host; both live in the workflow plugin. */
 export type Workflow = {
   id: string
   name: string
@@ -65,8 +65,9 @@ export type WorkflowRun = {
   stepList?: WorkflowStep[]
 }
 
-export const workflowRoot = '/scheduler/workflows'
-export const workflowEditorRoot = '/blockly/workflows'
+export const workflowRoot = '/workflows'
+export const workflowEditorRoot = '/workflows/edit'
+export const workflowNodesHref = '/workflows/nodes'
 export const workflowEditorHref = (id: string) => `${workflowEditorRoot}/${encodeURIComponent(id)}`
 export const workflowRunHref = (id: string) => `${workflowRoot}/runs/${encodeURIComponent(id)}`
 

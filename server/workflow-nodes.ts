@@ -33,6 +33,14 @@ export type WorkflowNodeSpec = {
 
 export type WorkflowNodeVariant = { value: string; label: string; fields?: Schema }
 
+/** The level a block gives to a notification it sends. Same values as NoticeLevel of the notification contract. */
+export type WorkflowNoticeLevel = 'info' | 'success' | 'warning' | 'error'
+/** Which of those levels the user lets workflows send. Set in the workflow plugin's settings. */
+export type WorkflowNoticePolicy = 'all' | 'warning' | 'error' | 'off'
+const noticeFloor: Record<WorkflowNoticePolicy, readonly WorkflowNoticeLevel[]> = {
+  all: ['info', 'success', 'warning', 'error'], warning: ['warning', 'error'], error: ['error'], off: [],
+}
+
 export type WorkflowTriggerSpec = {
   /** Must start with "<plugin id>:". */
   id: string
@@ -62,6 +70,7 @@ export class WorkflowNodeRegistry {
   private readonly nodeSpecs = new Map<string, WorkflowNodeSpec>()
   private readonly triggerSpecs = new Map<string, WorkflowTriggerSpec>()
   private readonly changed: () => void
+  private noticePolicy: WorkflowNoticePolicy = 'all'
 
   constructor(changed: () => void = () => {}) { this.changed = changed }
 
@@ -91,6 +100,12 @@ export class WorkflowNodeRegistry {
 
   node(id: string) { return this.nodeSpecs.get(id) }
   trigger(id: string) { return this.triggerSpecs.get(id) }
+
+  /** Called by the workflow plugin with its setting. */
+  setNoticePolicy(policy: WorkflowNoticePolicy) { this.noticePolicy = Object.hasOwn(noticeFloor, policy) ? policy : 'all' }
+
+  /** Workflow notifications bypass the push rules, so a node that sends one asks here first. */
+  allowsNotice(level: WorkflowNoticeLevel) { return noticeFloor[this.noticePolicy].includes(level) }
 
   /** Tells the editor that a node's variants changed. */
   refresh() { this.changed() }
