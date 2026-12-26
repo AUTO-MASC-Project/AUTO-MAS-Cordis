@@ -57,6 +57,8 @@ export type PlanTrace = {
   /** Keys plans changed (keys only, no values). */
   script: string[]; account: string[]
   ignored?: { key: string; reason: string }[]
+  /** Skipped plan references, shown in the preflight result and the run log. */
+  warnings?: string[]
 }
 
 export type PlanImporter = {
@@ -152,6 +154,8 @@ export type PlanResolution = {
   sources: PlanTrace['sources']
   /** Planned keys that are not plannable fields (anymore) and were dropped. */
   ignored: { key: string; reason: string }[]
+  /** Plan references that could not be used and were skipped. */
+  warnings: string[]
 }
 
 /** What a game clock is computed from: the adapter and the configuration before plans apply. */
@@ -170,12 +174,14 @@ type PlanRecords = {
 }
 
 export class PlanService {
+  private readonly database: MasDatabase
   private readonly records: PlanRecords
   private readonly adapters: AdapterCatalog
   private readonly options: ResolverOptions
 
   /** Use `PlanService.create`. */
-  private constructor(records: PlanRecords, adapters: AdapterCatalog, options: ResolverOptions) {
+  private constructor(database: MasDatabase, records: PlanRecords, adapters: AdapterCatalog, options: ResolverOptions) {
+    this.database = database
     this.records = records
     this.adapters = adapters
     this.options = options
@@ -193,7 +199,7 @@ export class PlanService {
       for (const mirror of Object.values(mirrors)) mirror.dispose()
       throw error
     }
-    return new PlanService(mirrors as PlanRecords, adapters, options)
+    return new PlanService(database, mirrors as PlanRecords, adapters, options)
   }
 
   dispose() {
@@ -237,16 +243,25 @@ export class PlanService {
   /** The plan that belongs to an account. */
   own(accountId: string): Plan | undefined { return this.list().find(plan => plan.accountId === accountId) }
 
-  /** Plans a run target uses, lowest scope first. Missing plans or plans of another adapter throw. */
-  private bound(script: Script): { scope: PlanScope; plan: Plan }[] {
+  /**
+   * Plans a run target uses, lowest scope first. A reference to a missing plan or to a plan of another adapter never
+   * fails the run: that level is skipped with a warning (docs/contracts/plans.md §2.5).
+   */
+  private bound(script: Script): { found: { scope: PlanScope; plan: Plan }[]; warnings: string[] } {
     const found: { scope: PlanScope; plan: Plan }[] = []
-    const missing = (label: string) => new NonRetryableError(`${label}引用的计划不存在，请重新选择`)
+    const warnings: string[] = []
+    const use = (scope: PlanScope, id: string, label: string) => {
+      const plan = this.get(id)
+      if (plan?.adapter === script.adapter) found.push({ scope, plan })
+      else warnings.push(`${label}引用的计划${plan ? '不属于该专项' : '不存在'}，已忽略`)
+    }
     const queue = script.queueId ? this.records.queues.get(script.queueId) : undefined
     if (queue && Array.isArray(queue.planIds)) {
       for (const id of queue.planIds) {
         const plan = typeof id === 'string' ? this.get(id) : undefined
-        if (!plan) throw missing(`队列「${queue.name ?? queue.id}」`)
-        if (plan.adapter === script.adapter) {
+        // A queue lists one plan per adapter, so plans of other adapters are expected here.
+        if (!plan) warnings.push(`队列「${queue.name ?? queue.id}」引用的计划不存在，已忽略`)
+        else if (plan.adapter === script.adapter) {
           found.push({ scope: 'queue', plan })
           break
         }
@@ -254,18 +269,32 @@ export class PlanService {
     }
     const row = this.records.scripts.get(script.id)
     const scriptPlanId = row ? row.planId : script.planId
-    if (scriptPlanId) {
-      const plan = this.get(scriptPlanId)
-      if (!plan || plan.adapter !== script.adapter) throw missing(`托管「${row?.name ?? script.name}」`)
-      found.push({ scope: 'script', plan })
-    }
+    if (scriptPlanId) use('script', scriptPlanId, `托管「${row?.name ?? script.name}」`)
     const account = script.accountId ? this.records.accounts.get(script.accountId) : undefined
-    if (account?.planId) {
-      const plan = this.get(account.planId)
-      if (!plan || plan.adapter !== script.adapter) throw missing(`账号「${account.name}」`)
-      found.push({ scope: 'account', plan })
-    }
-    return found
+    if (account?.planId) use('account', account.planId, `账号「${account.name}」`)
+    return { found, warnings }
+  }
+
+  /** The warnings about plan references of a run target that are skipped. */
+  warnings(script: Script): string[] {
+    return this.bound(script).warnings
+  }
+
+  /** Turns off the references of a run target to plans that no longer exist. */
+  async releaseMissing(script: Script): Promise<void> {
+    await this.database.transaction(async tx => {
+      const gone = async (id: unknown) => typeof id === 'string' && !!id && !await tx.get('plans', id)
+      const account = script.accountId ? await tx.get('accounts', script.accountId) : undefined
+      if (account && await gone(account.planId)) await tx.put('accounts', { ...account, planId: undefined })
+      const row = await tx.get('scripts', script.id)
+      if (row && await gone(row.planId)) await tx.put('scripts', { ...row, planId: undefined })
+      const queue = script.queueId ? await tx.get('queues', script.queueId) : undefined
+      if (queue && Array.isArray(queue.planIds)) {
+        const kept: string[] = []
+        for (const id of queue.planIds) if (typeof id === 'string' && !await gone(id)) kept.push(id)
+        if (kept.length !== queue.planIds.length) await tx.put('queues', { ...queue, planIds: kept.length ? kept : undefined })
+      }
+    })
   }
 
   /** Merges the plans of a target for its game day (docs/contracts/plans.md §2.5). */
@@ -279,7 +308,7 @@ export class PlanService {
     const origins = new Map<string, { plan: Plan; label: string; source: number }>()
     let run: boolean | undefined
     let runSource: { plan: Plan; label: string; source: number } | undefined
-    const bound = this.bound(script)
+    const { found: bound, warnings } = this.bound(script)
     const sources: PlanTrace['sources'] = bound.map(({ scope, plan }) => ({ scope, planId: plan.id, name: plan.name, slots: [], keys: [] }))
     bound.forEach(({ plan }, source) => {
       for (const { label, slot } of planSlots(plan, day)) {
@@ -307,7 +336,7 @@ export class PlanService {
       }
     })
     for (const [path, origin] of origins) sources[origin.source].keys.push(path.slice(path.indexOf('.') + 1))
-    return { day, script: merged.script, account: merged.account, run: run ?? true, origins,
+    return { day, script: merged.script, account: merged.account, run: run ?? true, origins, warnings,
       ignored: [...ignored].map(([key, reason]) => ({ key, reason })),
       ...(runSource ? { runSource: { plan: runSource.plan, label: runSource.label } } : {}),
       sources: sources.filter(source => source.slots.length) }
@@ -364,7 +393,7 @@ export class PlanService {
     const kept = new Set([...scriptKeys, ...accountKeys])
     snapshot.plan = { run: resolution.run, script: scriptKeys, account: accountKeys,
       sources: resolution.sources.map(source => ({ ...source, keys: source.keys.filter(key => kept.has(key)) })),
-      ...(ignored.length ? { ignored } : {}) }
+      ...(ignored.length ? { ignored } : {}), ...(resolution.warnings.length ? { warnings: resolution.warnings } : {}) }
     return snapshot
   }
 

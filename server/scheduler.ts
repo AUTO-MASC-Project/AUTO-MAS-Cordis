@@ -233,7 +233,8 @@ export class Scheduler {
         try {
           this.validateTarget?.(target)
           await this.scripts.validateRun(target, signal)
-          rows.push(this.row(entry, 'ready', '', target))
+          // A plan reference that cannot be used only warns: the run goes on with the next level.
+          rows.push(this.row(entry, 'ready', this.scripts.plans.warnings(target).join('；'), target))
         } catch (error) {
           signal?.throwIfAborted()
           rows.push(this.row(entry, 'blocked', error instanceof Error ? error.message : '执行配置检查失败。', target))

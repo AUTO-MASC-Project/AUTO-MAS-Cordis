@@ -58,7 +58,12 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
       logObserver: id => adapters.get(id)?.observeLog,
       runDefaults: id => adapters.get(id)?.runDefaults,
       notice: event => { void ctx.parallel('mas/run-notice', event).catch(logEventFailure) },
-      snapshot: script => scripts.prepareRun(script),
+      snapshot(script) {
+        const snapshot = scripts.prepareRun(script)
+        // The run log keeps the warning; a reference to a plan that no longer exists is also turned off.
+        if (snapshot.plan?.warnings) void scripts.plans.releaseMissing(snapshot).catch(logEventFailure)
+        return snapshot
+      },
       resourceKeys(script) {
         const keys = new Set(environment.resourceKeys(script))
         ctx.emit('mas/script-resource-keys', structuredClone(script), keys)

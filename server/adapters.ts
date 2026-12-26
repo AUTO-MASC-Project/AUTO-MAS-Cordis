@@ -331,11 +331,12 @@ export function planLine(spec: Pick<AdapterSpec, 'scriptFields' | 'accountFields
   if (!day) return undefined
   const date = `游戏日 ${day.date} ${weekdayLabel(day.weekday)}`
   const notRun = plan?.run === false ? '。计划设为今天不运行，本次为手动或工作流运行，照常执行' : ''
-  if (!plan?.sources.length) return `${date}（${day.clock.label} 换日）${notRun}`
+  const warned = plan?.warnings?.length ? `。${plan.warnings.join('；')}` : ''
+  if (!plan?.sources.length) return `${date}（${day.clock.label} 换日）${notRun}${warned}`
   const label = (key: string) => [...spec.scriptFields, ...spec.accountFields ?? []].find(field => field.key === key)?.label ?? key
   const parts = plan.sources.map(source => `${scopeLabels[source.scope]}计划「${source.name}」· ${source.slots.join('、')}${source.keys.length
     ? ` → ${source.keys.map(label).join('、')}` : ''}`)
-  return `今日计划（${date}，${day.clock.label} 换日）：${parts.join('；')}${notRun}`
+  return `今日计划（${date}，${day.clock.label} 换日）：${parts.join('；')}${notRun}${warned}`
 }
 
 /**

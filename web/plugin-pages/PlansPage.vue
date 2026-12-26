@@ -64,14 +64,18 @@ async function copy(plan: PlanCard) {
 }
 
 async function remove(plan: PlanCard) {
+  const used = plan.accounts || plan.scripts || plan.queues
+  const message = used ? `计划「${plan.name}」正被 ${bindings(plan)}使用。仍然删除后，它们不再使用这个计划，按下一级的可用配置运行。此操作不能撤销。`
+    : `删除计划「${plan.name}」？此操作不能撤销。`
   try {
-    await ElMessageBox.confirm(`删除计划「${plan.name}」？此操作不能撤销。`, tr('删除计划'), { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+    await ElMessageBox.confirm(message, tr('删除计划'), { type: 'warning', confirmButtonText: used ? '仍然删除' : '删除', cancelButtonText: '取消' })
   } catch { return }
   try {
-    await act('plans.delete', { id: plan.id })
+    await act('plans.delete', { id: plan.id, ...used ? { force: true } : {} })
     emit('changed')
-    void load()
   } catch (cause) { ElMessage.error(errorMessage(cause)) }
+  // Also after a refusal: the plan may have been bound since the list was loaded.
+  void load()
 }
 
 const bindings = (plan: PlanCard) => [plan.accounts && `${plan.accounts} 个账号`, plan.scripts && `${plan.scripts} 个托管`, plan.queues && `${plan.queues} 个队列`]

@@ -34,21 +34,21 @@ declare module './database.ts' {
  */
 export const coreModels: Record<string, ModelDefinition> = {
   scripts: { label: '托管', references: [
-    { path: 'planId', target: 'plans' },
+    { path: 'planId', target: 'plans', onDelete: 'detach' },
     { path: 'emulatorId', target: 'emulators', onDelete: 'detach' },
     { path: 'gameId', target: 'games', onDelete: 'detach' },
     { path: 'installationId', target: 'installations', onDelete: 'detach' },
   ] },
   accounts: { label: '账号', references: [
     { path: 'scriptId', target: 'scripts', onDelete: 'cascade' },
-    { path: 'planId', target: 'plans' },
+    { path: 'planId', target: 'plans', onDelete: 'detach' },
     { path: 'emulatorId', target: 'emulators', onDelete: 'detach' },
     { path: 'gameId', target: 'games', onDelete: 'detach' },
   ] },
   queues: { label: '队列', references: [
     { path: 'items[].scriptId', fallbackPath: 'scriptIds[]', target: 'scripts' },
     /** Per adapter at most one plan, applied only while this queue runs (docs/contracts/plans.md §2.5). */
-    { path: 'planIds[]', target: 'plans' },
+    { path: 'planIds[]', target: 'plans', onDelete: 'detach' },
   ] },
   schedule: { label: '队列调度状态', references: [{ path: 'id', target: 'queues', onDelete: 'cascade' }] },
   plans: { label: '计划', references: [{ path: 'accountId', target: 'accounts', onDelete: 'cascade' }] },

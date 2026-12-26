@@ -280,11 +280,15 @@ export default function createFeature(): Feature {
         },
         'plans.delete': async input => {
           const plan = requirePlan(text(input, 'id', '计划'))
-          // The database refuses to remove a plan that an account, a script or a queue still uses.
+          if (input.force !== true) {
+            const { accounts, scripts: bound, queues } = bindingNames(plan.id)
+            const users = [['账号', accounts], ['托管', bound], ['队列', queues]] as const
+            const named = users.flatMap(([label, list]) => list.length ? [`${label}：${list.map(item => item.name).join('、')}`] : [])
+            if (named.length) throw new Error(`计划「${plan.name}」正在使用（${named.join('；')}），仍要删除请确认`)
+          }
+          // The database takes the plan off every account, script and queue that still uses it.
           await database.transaction(async tx => {
             if (!await tx.get('plans', plan.id)) throw new Error('计划不存在')
-            const owner = plan.accountId ? await tx.get('accounts', plan.accountId) : undefined
-            if (owner?.planId === plan.id) await tx.put('accounts', { ...owner, planId: undefined })
             await tx.remove('plans', plan.id)
           })
         },
