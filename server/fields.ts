@@ -27,7 +27,11 @@ export type FieldOption = {
   description?: string
   /** Shown but cannot be newly chosen; a stored value may stay (docs/contracts/options.md §2.8). */
   disabled?: boolean
+  /** Texts for other console languages by locale, e.g. `en`. `label`, `group` and `description` are always Simplified Chinese. */
+  translations?: Record<string, OptionText>
 }
+
+export type OptionText = { label?: string; group?: string; description?: string }
 
 /** What the console submits when it queries an option source. */
 export type OptionQuery = {

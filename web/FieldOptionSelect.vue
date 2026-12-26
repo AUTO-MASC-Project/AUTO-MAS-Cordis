@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { FieldOption, FieldScalar, OptionResult } from './api'
-import { displayOptions, optionGroups, optionHints, searchable, type OptionField } from './field-options'
+import { displayOptions, optionGroups, optionHints, optionText, searchable, type OptionField } from './field-options'
 import { tr } from './locale'
 
 const props = defineProps<{
@@ -31,18 +31,18 @@ const locked = (option: FieldOption) => option.disabled === true && !(multiple.v
     :allow-create="field.allowCustom === true" :default-first-option="field.allowCustom === true" popper-class="field-option-popper"
     @update:model-value="emit('update:modelValue', $event)">
     <template v-for="group in groups" :key="group.label ?? ''">
-      <el-option-group v-if="group.label" :label="tr(group.label)">
-        <el-option v-for="option in group.options" :key="`${typeof option.value}:${option.value}`" :label="tr(option.label)"
+      <el-option-group v-if="group.label" :label="group.label">
+        <el-option v-for="option in group.options" :key="`${typeof option.value}:${option.value}`" :label="optionText(option, 'label')"
           :value="option.value" :disabled="locked(option)" :class="{ 'field-option-described': option.description, 'field-option-unavailable': option.disabled }">
-          <span class="field-option-label">{{ tr(option.label) }}</span>
-          <small v-if="option.description" class="field-option-description">{{ tr(option.description) }}</small>
+          <span class="field-option-label">{{ optionText(option, 'label') }}</span>
+          <small v-if="option.description" class="field-option-description">{{ optionText(option, 'description') }}</small>
         </el-option>
       </el-option-group>
       <template v-else>
-        <el-option v-for="option in group.options" :key="`${typeof option.value}:${option.value}`" :label="tr(option.label)"
+        <el-option v-for="option in group.options" :key="`${typeof option.value}:${option.value}`" :label="optionText(option, 'label')"
           :value="option.value" :disabled="locked(option)" :class="{ 'field-option-described': option.description, 'field-option-unavailable': option.disabled }">
-          <span class="field-option-label">{{ tr(option.label) }}</span>
-          <small v-if="option.description" class="field-option-description">{{ tr(option.description) }}</small>
+          <span class="field-option-label">{{ optionText(option, 'label') }}</span>
+          <small v-if="option.description" class="field-option-description">{{ optionText(option, 'description') }}</small>
         </el-option>
       </template>
     </template>

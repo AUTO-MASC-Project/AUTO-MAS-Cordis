@@ -12,6 +12,7 @@ import { checkFieldForm, checkFieldList, type FieldForm, type FieldList } from '
 import { checkFields, checkForm, fieldsForLevel, type Field, type FieldCondition, type OptionQuery, type OptionResult } from './fields.ts'
 import { clearSecretsKey } from './field-secrets.ts'
 import type { ContractException } from './managed-files.ts'
+import type { MirrorChyan } from './mirrorchyan.ts'
 import { checkOptionSource, optionQuery, OptionSources, type OptionSourceSpec } from './option-sources.ts'
 import type { ScriptManager } from './script-manager.ts'
 
@@ -176,8 +177,8 @@ export class UiRegistry {
   /** Who registered what, for `levelsOf`. */
   private readonly declared = new Set<Declared>()
 
-  /** `cacheDir` holds the option cache; `scripts` resolves the scriptId / accountId option queries name. */
-  constructor(changed: () => void = () => {}, options: { cacheDir?: string; scripts?: () => ScriptManager | undefined } = {}) {
+  /** `cacheDir` holds the option cache; `scripts` resolves the scriptId / accountId option queries name; `proxy` holds the proxy setting cloud options follow. */
+  constructor(changed: () => void = () => {}, options: { cacheDir?: string; scripts?: () => ScriptManager | undefined; proxy?: () => Pick<MirrorChyan, 'network'> | undefined } = {}) {
     this.changed = changed
     this.scripts = options.scripts
     this.optionSources = new OptionSources({
@@ -185,6 +186,7 @@ export class UiRegistry {
       script: id => options.scripts?.()?.get(id),
       account: id => options.scripts?.()?.getAccount(id),
       installation: id => options.scripts?.()?.installation(id),
+      network: operation => options.proxy?.()?.network(operation) ?? operation(globalThis.fetch),
     })
   }
 

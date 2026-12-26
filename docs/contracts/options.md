@@ -100,6 +100,8 @@ export type FieldOption = {
   description?: string
   /** 显示但不能新选；已保存的值可以保留（§2.8）。 */
   disabled?: boolean
+  /** 其它界面语言的文字，键是控制台的界面语言（如 `en`）。`label` 等始终是简体中文。 */
+  translations?: Record<string, { label?: string; group?: string; description?: string }>
 }
 
 export type Field = {
@@ -144,6 +146,8 @@ export type OptionResult = {
 `checkFields` 增加：`allowCustom` 只能用在 `select` / `multiselect` 上；`source` 只能用在 `select`、`multiselect`、`json-object` 上；没有 `source` 的字段只有声明了 `form` 或 `actions` 时才能写 `sourceBy` / `sourceInputs`（表单源和字段按钮用它们拿输入，如 bettergi 的 `queue`）。
 
 静态 `options` 和 `source` 可以同时写：静态选项排在最前面，始终有效，不随选项源失效。哨兵项（"沿用原生配置"、"不绑定计划表"、"新建计划表"）一律这样写，选项源只返回真正的数据。
+
+**多语言标签**：脚本自带其它语言的名称时，选项源在同一次读取里把它们写进 `translations`，并把对应的翻译文件加进 `watch`。查询不带语言，各语言共用一份缓存，切换界面语言不用重查。控制台按界面语言取 `translations[语言]`，缺哪一项就用中文的 `label` / `group` / `description`；分组始终按中文 `group` 归类。宿主的提示和校验信息用中文 `label`。翻译文件读不到时不写 `translations`，不影响选项。
 
 ### 2.3 登记（server/option-sources.ts）
 
@@ -295,15 +299,16 @@ export type CloudFetch = {
 
 - 只允许 `https:`，主机名必须在选项源的 `cloud` 列表里（重定向后的最终地址同样检查）。没有声明 `cloud` 的选项源调用即抛错。
 - 响应按"选项源名 + URL + 请求头"缓存在内存和 `<dataDir>/option-cache/fetch/` 下，不同选项源、不同请求头之间不共用；带 `Authorization`、`Cookie`、`Proxy-Authorization` 请求头的响应只放内存，不落盘。`ttlMs` 内直接返回缓存；`refresh` 时重新请求，但同一 URL 10 秒内只请求一次。
+- 代理：Mirror酱插件的「代理」设置同时用于云端选项，留空或插件停用时直连。宿主只有这一处代理设置，选项源不自己处理代理。
 - 请求失败（网络、HTTP 状态、超时、超限）时：有上次成功的响应就返回它，并自动调用 `context.stale('云端数据暂不可用（原因），使用 {时间} 的缓存')`；没有就抛出 `云端数据获取失败：原因`，由选项源决定是否只用本地数据继续（这时应调用 `context.stale`）。
-- **缓存型**云端选项源必须走 `context.fetch`。**即时型**（`cache: false`，用于更新、安装等动作向导，列表必须和随后的动作用同一个客户端校验）可以复用插件已有的下载客户端，失败即 `failed`；同样要声明 `cloud` 和 `option.cloud`。
+- **缓存型**云端选项源必须走 `context.fetch`。**即时型**（`cache: false`，用于更新、安装等动作向导，列表必须和随后的动作用同一个客户端校验）可以复用插件已有的下载客户端（代理由该客户端自己负责），失败即 `failed`；同样要声明 `cloud` 和 `option.cloud`。
 
 ### 2.7 前端（web/WidgetSection.vue）
 
 - 每个来源字段单独记录 `OptionResult`、单独加载状态。只有某个字段自己的 `source` / `sourceBy` / `sourceInputs` 的值变化时才重查这个字段（按文本比较），其它字段不动。
 - 表单有来源字段时，在表单操作区显示 **「刷新选项」** 按钮：对所有可见的来源字段带 `refresh: true` 重查，进行中显示"正在刷新选项…"。按钮文字和下表的提示按控制台界面语言翻译（插值的值和原因不翻译）。
 - 选项显示：
-  - 有 `group` 时用 `el-option-group` 分组；`description` 显示在选项标签下方；`disabled` 的选项灰显不可选。`multiselect` 里已选中的 `disabled` 项只灰显，仍可取消选择（否则 Element Plus 会锁住它的标签）。
+  - 有 `group` 时用 `el-option-group` 分组；`description` 显示在选项标签下方；`disabled` 的选项灰显不可选；文字按界面语言取 `translations`（§2.2）。`multiselect` 里已选中的 `disabled` 项只灰显，仍可取消选择（否则 Element Plus 会锁住它的标签）。
   - 选项超过 10 个，或字段 `allowCustom` 时可搜索；`allowCustom` 时还可以直接输入新值。
 - 字段下方的提示（不再用整张表单的横幅）：
 
@@ -356,7 +361,7 @@ export type CloudFetch = {
 | kind | 含义 | 宿主怎么处理 | 当前用例 |
 |---|---|---|---|
 | `option.cloud` | 选项来自网络 | 登记检查：选项源写了 `cloud` 就必须有此例外且 `scope` 含选项源名；`context.fetch` 只放行 `cloud` 列出的主机；托管详情页的「选项来自网络」说明列出每条例外的 `summary` 和所访问的主机 | maa `maa.stages`（`api.maa.plus`）；maafw-projects `maafw.managed.release-assets`（即时型，GitHub） |
-| `option.local-format` | 解析脚本的私有文件格式，脚本更新可能读不出来 | 登记检查同上（对应 `localFormat: true`）；读取失败时按 §2.5 用上次成功的结果并标为过期 | bettergi `tp.json`；src `args.json`；zenless Python 常量声明；maaend 专有选项名；mss "悬赏试炼关卡"；whimbox 包内资源；baah 流程键 |
+| `option.local-format` | 解析脚本的私有文件格式，脚本更新可能读不出来 | 登记检查同上（对应 `localFormat: true`）；读取失败时按 §2.5 用上次成功的结果并标为过期 | bettergi `tp.json`、首领路线文件名；src `args.json`；zenless Python 常量声明；maaend 专有选项名；mss "悬赏试炼关卡"；whimbox 包内资源；baah 流程键 |
 | `option.hardcoded` | 脚本没有可读数据，列表写死在插件里 | 有 `fallback` 的选项源必须声明，`scope` 含选项源名；写死的静态 `options`（游戏内容，而非 MASC 自己的模式）也要声明，`scope` 写字段键 | maa 常驻关卡（兜底）；src 旧版关卡表（兜底）；okww 首领名 `echoBoss`；bettergi 合成台 / 冒险家协会地区（账号覆盖 `od_CraftingBenchCountry`、`od_AdventurersGuildCountry` 与队列编辑器） |
 
 ## 3. 迁移计划
@@ -389,14 +394,14 @@ export type CloudFetch = {
 | 插件 | 选项源 | 改动 |
 |---|---|---|
 | maa | `maa.profiles`（`profileSource`）；`maa.stages`（输入 `server`，`cloud: ['api.maa.plus']`，`fallback` 为常驻关卡，按"活动关卡 / 常驻关卡"分组，常驻关卡的开放日写进 `description`） | 删除 stage-options.ts 的自建请求和缓存及 `maa.stage.options`；编辑器用 `context.render` 的 `source: 'maa.stages'` + `allowCustom` 字段取代 `$stage` 伪字段，「剩余理智关卡」同样接入；声明 `option.cloud`、`option.hardcoded` |
-| bettergi | `bettergi.profiles`、`bettergi.groups`（watch 对应目录）；新增 `bettergi.domains`（`tp.json`，按国家分组，`localFormat`）、`bettergi.strategies`（`User/AutoFight/` 文件名） | 账号覆盖「秘境名称」`od_DomainName` 改为 `select` + `bettergi.domains` + `allowCustom`；「通用战斗策略」`autoBossStrategyName` 改为 `select` + `bettergi.strategies` + `allowCustom`；队列编辑器的「秘境名称」「首领讨伐策略」同样用这两个选项源（`clearable`）；声明 `option.local-format`，地区列表声明 `option.hardcoded` |
+| bettergi | `bettergi.profiles`、`bettergi.groups`（watch 对应目录）；新增 `bettergi.domains`（`tp.json`，按国家分组，`localFormat`）、`bettergi.strategies`（`User/AutoFight/` 文件名）、`bettergi.bosses`（`GameTask/AutoBoss/Assets/Pathing/` 的「<首领>前往.json」「<首领>键鼠前往.json」，watch 该目录，`localFormat`） | 账号覆盖「秘境名称」`od_DomainName` 改为 `select` + `bettergi.domains` + `allowCustom`；「通用战斗策略」`autoBossStrategyName` 改为 `select` + `bettergi.strategies` + `allowCustom`；队列编辑器的「秘境名称」「首领讨伐策略」同样用这两个选项源（`clearable`）；账号覆盖和队列编辑器的「首领名称」用 `bettergi.bosses` + `allowCustom`；声明 `option.local-format`，地区列表声明 `option.hardcoded` |
 | hsr | `hsr.sra-profiles`（watch SRA 配置目录，引擎为 m7a 时不适用）；`hsr.m7a-accounts`（key 为 M7A 程序路径，ttl 5 分钟）；`hsr.account.{m7a,sra,combined}`、`hsr.accounts`（`cache: false`） | 删除 `scopedProfileOptions` 用法；任务列表是 MASC 的运行模式，保持静态 |
-| src | `src.profiles`（watch `config/`）；新增 `src.stages.<relic,materials,ornament,echo,universe>`（读 `module/config/argument/args.json` 中 `Dungeon.Dungeon.Name`、`Ornament.Ornament.Dungeon`、`Weekly.Weekly.Name`、`Rogue.RogueWorld.World` 的 `option`，标签取 `module/config/i18n/zh-CN.json`，按副本类型分组；`localFormat`；`fallback` 为现有 src-stages.ts 的对应部分） | 账号「关卡覆写」各字段和原生设置表单改为 `source` + 静态哨兵项，原生设置编辑以 `{ fields, apply }` 登记，由宿主校验关卡；声明 `option.local-format`、`option.hardcoded` |
-| okww | `okww.plans`（`cache: false`） | `okww.plans` 与 `okww.plan.options` 合并为一个选项源，"不绑定 / 新建"改为各字段的静态哨兵项；`echoBoss` 声明 `option.hardcoded`；序号字段保持数字（脚本只认序号） |
+| src | `src.profiles`（watch `config/`）；新增 `src.stages.<relic,materials,ornament,echo,universe>`（读 `module/config/argument/args.json` 中 `Dungeon.Dungeon.Name`、`Ornament.Ornament.Dungeon`、`Weekly.Weekly.Name`、`Rogue.RogueWorld.World` 的 `option`，标签取 `module/config/i18n/zh-CN.json`，英文标签取同目录的 `en-US.json`，按副本类型分组；`localFormat`；`fallback` 为现有 src-stages.ts 的对应部分） | 账号「关卡覆写」各字段和原生设置表单改为 `source` + 静态哨兵项，原生设置编辑以 `{ fields, apply }` 登记，由宿主校验关卡；声明 `option.local-format`、`option.hardcoded` |
+| okww | `okww.plans`（`cache: false`） | `okww.plans` 与 `okww.plan.options` 合并为一个选项源，"不绑定 / 新建"改为各字段的静态哨兵项；`echoBoss` 声明 `option.hardcoded`；序号字段保持数字，说明里写明是游戏 F2 列表从上到下第几项（脚本只认序号，也没有名称表） |
 | oknte | `oknte.native.task-configs`、`oknte.config.files`（watch 目录）；`oknte.config.targets`、`oknte.plans`（`cache: false`） | `oknte.plan.options` 与 `oknte.plan.choices` 合并，哨兵项移到字段 |
 | zenless | `zenless.instances`（数值）、`zenless.native.instances`（字符串，原生配置表单用）、`zenless.apps`（`localFormat`，ttl 10 分钟并 watch 应用目录） | 删除重复的 `zenless.native.apps`，原生表单改用 `zenless.apps`；声明 `option.local-format` |
 | maaend | `maaend.instances`；`maaend.opt.<名称>`（watch `interface.json`，`localFormat`，武器、采集路线按组返回 `group`）；`maaend.native.tasks`；`maaend.plans`（`cache: false`） | 三个计划表选项源合并，`Fixed` / `Native` 移到字段静态选项；声明 `option.local-format` |
-| maafw、m9a、mss | `<id>.controllers` / `.resources` / `.presets` / `.tasks` / `.options`（schema），key 为项目目录 + 控制器 + 资源，watch 项目读取的全部文件（托管副本记录、`interface.json`、它 `import` 的片段和翻译文件）；mss 另有 `mss.tribulation-stages`（`localFormat`） | 三个插件的 shared/maa 保持一致：`maaOptionSources(id, supportsTask)` 写进 `AdapterSpec.optionSources`，`registerMaaTaskQueue` 只登记编辑器和唯一的 `<id>.task-queue.catalog`（输入按 `OptionContext.config` 的规则叠加）；删除全部 `<id>.account.*` 副本，账号字段直接用同名选项源（`sourceBy: 'scriptId'`，账号上的控制器、资源作为 `sourceInputs`）；mss 在自己的 spec 里加 `mss.tribulation-stages` 并声明 `option.local-format` |
+| maafw、m9a、mss | `<id>.controllers` / `.resources` / `.presets` / `.tasks` / `.options`（schema），key 为项目目录 + 控制器 + 资源，watch 项目读取的全部文件（托管副本记录、`interface.json`、它 `import` 的片段和翻译文件）；项目带 `en_us` 翻译时一并给出英文标签；mss 另有 `mss.tribulation-stages`（`localFormat`） | 三个插件的 shared/maa 保持一致：`maaOptionSources(id, supportsTask)` 写进 `AdapterSpec.optionSources`，`registerMaaTaskQueue` 只登记编辑器和唯一的 `<id>.task-queue.catalog`（输入按 `OptionContext.config` 的规则叠加）；删除全部 `<id>.account.*` 副本，账号字段直接用同名选项源（`sourceBy: 'scriptId'`，账号上的控制器、资源作为 `sourceInputs`）；mss 在自己的 spec 里加 `mss.tribulation-stages` 并声明 `option.local-format` |
 | maafw-projects | `maafw.managed.options`、`.revisions`（`cache: false`）；`.release-assets`（即时型云端） | `ui.optionSource` 登记，`release-assets` 带 `option.cloud` 例外 |
 | whimbox | `whimbox.native.steps`（watch 原生配置文件）；`whimbox.account.settings`（`output: 'schema'`，watch 三个资源文件，`localFormat`） | 声明 `option.local-format` |
 | baah | `baah.profiles`（`profileSource`，守卫带 `scriptId`）；`baah.pipelines`（`localFormat`） | 删除 `baah.account.profiles`，账号 `profile` 改为 `select` 加 `source: 'baah.profiles'`；`baahPipelines` 不再吞掉错误；声明 `option.local-format` |
@@ -407,6 +412,4 @@ export type CloudFetch = {
 
 1. **运行前检查存量值**（`onMissing`）：现在存量值失效只在表单上提示，运行时由专项自己判断（如 src 的 `pick`）。将来可以让字段声明 `onMissing: 'warn' | 'block'`，由宿主在运行前对照选项源。
 2. **按天变化的选择**：M7A 的副本类型和副本名（`instance_names.json`）、BetterGI 每周秘境、MAA 备选关卡等"今天刷什么"，连同写入脚本的方式归 C7 计划表；届时它们的选项源按本契约登记。
-4. **云端读取走代理**：宿主还没有全局代理设置，`context.fetch` 直连。
-5. **脚本自带的多语言标签**：现在统一用简体中文标签（如 SRC 的 `zh-CN.json`），控制台多语言以后再按界面语言选。
-6. **OK-WW 序号与 BetterGI 首领名**：两者在脚本里都没有可读的名称表（OK-WW 只认序号，BetterGI 首领名在 C# 代码里），上游提供数据文件后再接入。
+4. **OK-WW 序号的名称**：OK-WW 的无音区、凝素领域、周常首领等只认游戏 F2 列表里的序号，它的代码和翻译文件里都没有名称表。上游提供数据文件后再接入。

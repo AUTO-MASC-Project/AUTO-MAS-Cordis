@@ -7,7 +7,7 @@ import { onBeforeUnmount, reactive } from 'vue'
 import { errorMessage, options as queryOptions } from './api'
 import type { FieldOption, FieldScalar, FieldValue, OptionResult } from './api'
 import { mergeOptions } from '../server/fields'
-import { trf } from './locale'
+import { consoleLocale, tr, trf } from './locale'
 
 /** A form value as the field controls exchange it. */
 export type FormValue = FieldValue | FieldValue[] | null | undefined
@@ -83,12 +83,17 @@ export function displayOptions(field: OptionField, result: OptionResult | undefi
   return listed
 }
 
-/** Options grouped by `group`, groups in the order they first appear. */
+/** A text of an option in the console language: the script's own translation, otherwise the Chinese text through the console's table. */
+export function optionText(option: FieldOption, key: 'label' | 'group' | 'description'): string {
+  return option.translations?.[consoleLocale.value]?.[key] ?? tr(option[key] ?? '')
+}
+
+/** Options grouped by `group`, groups in the order they first appear; the group's label is in the console language. */
 export function optionGroups(options: DisplayOption[]): OptionGroup[] {
   const groups = new Map<string, OptionGroup>()
   for (const option of options) {
     const label = option.group ?? ''
-    if (!groups.has(label)) groups.set(label, { label: option.group, options: [] })
+    if (!groups.has(label)) groups.set(label, { label: option.group && optionText(option, 'group'), options: [] })
     groups.get(label)!.options.push(option)
   }
   return [...groups.values()]

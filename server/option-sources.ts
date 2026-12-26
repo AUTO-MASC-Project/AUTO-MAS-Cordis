@@ -11,7 +11,7 @@ import type { Account, Script } from './execution.ts'
 import type { InstallationSnapshot } from './environment/installations.ts'
 import {
   FieldError, mergeOptions, selectedValues, visibleFields,
-  type Field, type FieldOption, type FieldScalar, type OptionQuery, type OptionResult,
+  type Field, type FieldOption, type FieldScalar, type OptionQuery, type OptionResult, type OptionText,
 } from './fields.ts'
 import type { SchemaNode } from './schema.ts'
 import type { Input, UiGuard } from './ui.ts'
@@ -96,6 +96,8 @@ type Accessors = {
   installation?(id: string): Readonly<InstallationSnapshot> | undefined
   /** Replaces globalThis.fetch for cloud reads. */
   fetch?: typeof globalThis.fetch
+  /** Runs one cloud read with the fetch that follows the host's proxy setting. Without it cloud reads connect directly. */
+  network?<T>(operation: (load: typeof globalThis.fetch) => Promise<T>): Promise<T>
 }
 
 type CacheEntry = { result: OptionResult; fingerprint: (string | null)[]; at: number }
@@ -151,16 +153,31 @@ function mib(bytes: number) {
   return Math.round(bytes / 1024 / 1024 * 100) / 100
 }
 
+const localeName = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u
+
+/** The well-formed texts of FieldOption.translations, or undefined when there are none. */
+function cleanTranslations(value: unknown): FieldOption['translations'] {
+  if (!record(value)) return
+  const entries = Object.entries(value).flatMap(([locale, texts]): [string, OptionText][] => {
+    if (!localeName.test(locale) || !record(texts)) return []
+    const kept = (['label', 'group', 'description'] as const).flatMap(key => typeof texts[key] === 'string' && texts[key] ? [[key, texts[key]]] : [])
+    return kept.length ? [[locale, Object.fromEntries(kept) as OptionText]] : []
+  })
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+
 /** Validates what a source returned, keeping only well-formed options. */
 function cleanOptions(value: unknown): FieldOption[] {
   if (!Array.isArray(value)) throw new Error('选项源返回的不是选项列表')
   return value.flatMap(option => {
     if (!record(option) || !isScalar(option.value)) return []
     const label = typeof option.label === 'string' && option.label ? option.label : String(option.value)
+    const translations = cleanTranslations(option.translations)
     return [{ label, value: option.value,
       ...typeof option.group === 'string' && option.group ? { group: option.group } : {},
       ...typeof option.description === 'string' && option.description ? { description: option.description } : {},
-      ...option.disabled === true ? { disabled: true } : {} }]
+      ...option.disabled === true ? { disabled: true } : {},
+      ...translations ? { translations } : {} }]
   })
 }
 
@@ -485,11 +502,16 @@ export class OptionSources {
   }
 
   /** GET with manual redirects (every hop is checked against `cloud`), a timeout and a streamed size limit. */
-  private async download(spec: OptionSourceSpec, url: URL, options: CloudFetchOptions, parent: AbortSignal) {
+  private download(spec: OptionSourceSpec, url: URL, options: CloudFetchOptions, parent: AbortSignal): Promise<string> {
+    const read = (load: typeof globalThis.fetch) => this.downloadWith(load, spec, url, options, parent)
+    if (this.accessors.fetch) return read(this.accessors.fetch)
+    return this.accessors.network ? this.accessors.network(read) : read(globalThis.fetch)
+  }
+
+  private async downloadWith(fetcher: typeof globalThis.fetch, spec: OptionSourceSpec, url: URL, options: CloudFetchOptions, parent: AbortSignal) {
     const timeoutMs = Math.min(Math.max(1, options.timeoutMs ?? 10_000), 30_000)
     const maxBytes = Math.min(Math.max(1, options.maxBytes ?? 2 * 1024 * 1024), 16 * 1024 * 1024)
     const signal = AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)])
-    const fetcher = this.accessors.fetch ?? globalThis.fetch
     let target = url
     for (let hop = 0; ; hop++) {
       let response: Response

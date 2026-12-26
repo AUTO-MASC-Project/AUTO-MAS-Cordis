@@ -205,7 +205,8 @@ export class MirrorChyan {
   /** The CDK state seen by the most recent query that used the global CDK. */
   cdkStatus() { return { ...this.status } }
 
-  private async loader<T>(operation: (load: Loader) => Promise<T>) {
+  /** Runs `operation` with a fetch that follows the proxy setting. Response bodies must be read before it returns. */
+  async network<T>(operation: (load: Loader) => Promise<T>) {
     if (this.load) return operation(this.load)
     const proxy = text(this.settings.proxy)
     if (!proxy) return operation(fetch)
@@ -228,7 +229,7 @@ export class MirrorChyan {
     let response: Response
     let body: { code?: unknown; msg?: unknown; data?: unknown }
     try {
-      ({ response, body } = await this.loader(async load => {
+      ({ response, body } = await this.network(async load => {
         const response = await load(url, { headers: { Accept: 'application/json' }, redirect: 'error', signal })
         const raw = await response.text()
         if (raw.length > 1024 * 1024) throw new Error('Mirror酱响应过大')
@@ -305,7 +306,7 @@ export class MirrorChyan {
     try { if (/\.(?:tar\.gz|tgz)$/iu.test(new URL(download.url).pathname)) extension = '.tar.gz' } catch {}
     const name = (options.name ?? (download.type === 'incremental' ? 'incremental' : 'package')).replace(/\.(?:zip|tar\.gz|tgz)$/iu, '') + extension
     try {
-      return await this.loader(load => downloadVerified({ url: download.url, directory, name, sha256: download.sha256, size: download.size,
+      return await this.network(load => downloadVerified({ url: download.url, directory, name, sha256: download.sha256, size: download.size,
         maxBytes: maximumDownload, load, signal: options.signal ?? AbortSignal.timeout(60 * 60_000), headers: { 'User-Agent': mirrorChyanUserAgent }, onBytes: options.onBytes }))
     } catch (error) {
       if (options.signal?.aborted) throw options.signal.reason
@@ -316,7 +317,7 @@ export class MirrorChyan {
 
 const config = Schema.object({
   cdk: Schema.string().role('secret').default('').description(`Mirror酱 CDK。脚本程序和托管未单独填写时使用；留空时只检查版本，下载改用 GitHub 等其它来源。获取 CDK：${mirrorChyanSite}`),
-  proxy: Schema.string().default('').description('访问 Mirror酱和下载更新包时使用的 HTTP(S) 代理，例如 http://127.0.0.1:7890。留空直连。'),
+  proxy: Schema.string().default('').description('访问 Mirror酱、下载更新包和读取云端选项（如 MAA 关卡）时使用的 HTTP(S) 代理，例如 http://127.0.0.1:7890。留空直连。'),
 })
 
 function formatTime(at?: number) {

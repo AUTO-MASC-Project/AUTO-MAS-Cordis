@@ -12,7 +12,7 @@ import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import type { FieldAction } from '../server/fields'
 import { act, errorMessage } from './api'
 import type { Field, FieldValue, OptionResult } from './api'
-import { displayOptions, optionHints, type FormValue } from './field-options'
+import { displayOptions, optionHints, optionText, type FormValue } from './field-options'
 import FieldOptionSelect from './FieldOptionSelect.vue'
 import PathPicker from './PathPicker.vue'
 import { tr } from './locale'
@@ -74,6 +74,10 @@ const numberValue = computed(() => typeof props.modelValue === 'number' ? props.
 const selectValue = computed(() => props.field.kind === 'multiselect' ? ordered.value : isFieldValue(props.modelValue) ? props.modelValue : undefined)
 const ordered = computed(() => Array.isArray(props.modelValue) ? props.modelValue : [])
 const options = computed(() => displayOptions(props.field, props.result, props.modelValue))
+function orderedLabel(value: unknown) {
+  const option = options.value.find(option => option.value === value)
+  return option ? optionText(option, 'label') : value
+}
 
 const objectValue = computed(() => {
   const source = text.value.trim()
@@ -212,7 +216,7 @@ function schemaValidity(valid: boolean) {
       :loading="Boolean(field.source && loading)" @update:model-value="set($event)" />
     <ol v-if="field.kind === 'multiselect' && field.ordered !== false && ordered.length" class="ordered-selection">
       <li v-for="(value, index) in ordered" :key="`${typeof value}:${value}`">
-        <span>{{ options.find(option => option.value === value)?.label ?? value }}</span>
+        <span>{{ orderedLabel(value) }}</span>
         <el-button :icon="ArrowUp" size="small" :disabled="readonly || index === 0" :aria-label="`上移第 ${index + 1} 项`" @click="move(index, -1)" />
         <el-button :icon="ArrowDown" size="small" :disabled="readonly || index === ordered.length - 1" :aria-label="`下移第 ${index + 1} 项`" @click="move(index, 1)" />
       </li>
