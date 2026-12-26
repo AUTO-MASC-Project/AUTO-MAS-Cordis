@@ -1,16 +1,16 @@
 # C8 脚本程序契约
 
-> 状态：已实现（Runtime 0.12.0、SDK 0.2.0）。
-> 实现：`server/environment/installations.ts`、`server/environment/installation-pages.ts`、`server/mirrorchyan.ts`。
+> 状态：已实现。更新模块 `updater` 随下一个 Runtime 和 SDK 版本提供。
+> 实现：`server/environment/installations.ts`、`server/environment/release-updater.ts`、`server/environment/installation-pages.ts`、`server/mirrorchyan.ts`。
 
 ## 0. 一句话
 
-用户装好的脚本程序（MAA、BAAH、MaaFramework 项目、MaaEnd 等）由「运行环境」插件统一登记一次，多个托管引用同一份。版本检查、Mirror酱 / GitHub 更新和运行前更新由宿主完成，专项只描述「怎样识别、从哪里更新、怎样安装」。
+用户装好的脚本程序（MAA、BAAH、MaaFramework 项目、MaaEnd 等）由「运行环境」插件统一登记一次，多个托管引用同一份。版本检查和更新由专项的更新模块（`updater`）负责，宿主只负责登记、在运行前或手动触发时调用它、与运行互斥，以及保存和展示结果。
 
 ## 1. 解决的问题
 
 - 程序路径散落在各专项的托管字段里（`command`、`projectPath`、`guiCommand`、BAAH 目录……），同一份安装在多个托管里各填一次。
-- 每个专项各写一套更新：MaaFramework 项目的托管副本和 Mirror酱客户端、BAAH 的更新器、独立的 `maa-updates` 插件。CDK 存放、下载校验、回滚和资源互斥各不相同。
+- 每个专项各写一套下载和安装：MaaFramework 项目的托管副本和 Mirror酱客户端、BAAH 的更新器、独立的 `maa-updates` 插件。CDK 存放、下载校验、回滚和资源互斥各不相同。
 - 更新和运行没有共同的互斥键，手动更新可能与正在运行的托管撞在一起。
 
 ## 2. 契约
@@ -27,11 +27,10 @@ type Installation = {
   enabled: boolean
   version?: string        // 最近一次识别或安装的版本
   update: {
-    source: 'none' | 'mirrorchyan' | 'github'
+    source: 'none' | 'mirrorchyan' | 'github' | 'program'   // program：由程序自己更新
     channel: 'stable' | 'beta' | 'alpha'   // 稳定版；公测版 = 稳定版与公测版中较新者；内测版 = 三者中最新者
     cdk?: SealedField
-    beforeRun: boolean
-    auto?: 'off' | 'check' | 'install'      // 每日自动：只检查，或在执行器空闲时安装
+    beforeRun: boolean                      // 运行前先检查并更新，登记时默认开启
   }
   lastCheck?: {
     at: number; source?: UpdateSource; latest?: string; available?: boolean; error?: string; note?: string
@@ -55,51 +54,85 @@ type InstallationProvider = {
   pathKind: 'file' | 'directory'
   pathHint?: string
   inspect(path, signal): Promise<{ version?: string; name?: string }>     // 识别不了就抛错
-  mirrorchyan?(installation): MirrorResource | undefined                   // { rid, os?, arch? }
-  github?(installation): GithubResource | undefined                        // { repository, asset(name) }
-  compareVersions?(remote, current): number                                // 默认按 Mirror酱 的语义化规则
-  defaultSource?: UpdateSource                                             // 登记时的默认更新源，如 MAA 图形版为 'none'
-  catalog?: readonly CatalogEntry[]                                        // 可从零安装的资源
-  preserve?: readonly string[]                                             // 更新时不删除、不覆盖的相对路径
-  install?(installation, artifact, context): Promise<void>                 // 替代默认的解压覆盖
-  afterUpdate?(installation, context): Promise<void>                       // 程序已最新时也会运行，如 MaaCore 资源更新
+  updater?: InstallationUpdater                                            // 专项的更新模块
+  catalog?: readonly CatalogEntry[]                                        // 可从零安装的资源，需要 updater.install
   discover?(signal): Promise<{ name: string; path: string }[]>
   actions?: readonly InstallationAction[]                                  // 行内的额外操作，如准备 Agent 环境
 }
+
+type InstallationUpdater = {
+  sources: readonly ('mirrorchyan' | 'github' | 'program')[]               // 用户可选的更新源，第一个是默认值
+  defaultSource?: UpdateSource
+  check(installation, context): Promise<UpdateCheck>                       // 只检查，不安装，不消耗下载次数
+  update(installation, context): Promise<UpdateCheck & { updated: boolean }>   // 检查并安装，失败时抛错并保留旧版本
+  install?(installation, entry, context): Promise<UpdateCheck>             // 全新安装 catalog 资源
+}
+
+type UpdateCheck = {
+  current?: string; latest?: string; available: boolean; source: UpdateSource
+  reason?: string                                                          // 没有安装的原因
+  cdkProblem?: string; cdk?: CdkCheck; releaseNote?: string; channel?: MirrorChannel; platform?: string
+}
+
+type UpdateContext = {
+  signal: AbortSignal; log(line): void
+  current?: string                                                         // 刚识别到的版本
+  root: string                                                             // 安装根目录
+  mirrorchyan?: MirrorChyan                                                // Mirror酱插件启用时提供
+  cdk(): Promise<string | undefined>                                       // 本程序的 CDK，未填时为全局 CDK
+  work: string                                                             // 仅 update 和 install：空的工作目录，结束后删除
+}
+```
+
+- 脚本专项应当提供 `updater`，使托管在启动前先检查更新，有更新就先更新。确实没有可查询来源的程序只登记路径，页面上不显示更新设置，并在第 3 节的表格里写明。
+- 发布在 Mirror酱 或 GitHub 的程序直接用 SDK 的 `releaseUpdater()`（`@auto-mas/plugin-sdk/server/environment`），不重写下载和校验：
+
+```ts
+releaseUpdater({
+  mirrorchyan?(installation): MirrorResource | undefined                   // { rid, os?, arch? }，可异步
+  github?(installation): GithubResource | undefined                        // { repository, asset(name) }，可异步
+  defaultSource?: UpdateSource
+  compareVersions?(remote, current): number                                // 默认按 Mirror酱 的语义化规则
+  preserve?: readonly string[]                                             // 更新时不删除、不覆盖的相对路径
+  install?(installation, artifact, context): Promise<void>                 // 替代默认的解压覆盖
+  afterUpdate?(installation, context): Promise<void>                       // 程序已最新时也会运行，如 MaaCore 资源更新
+})
 ```
 
 - `install` 收到 `context.installArchive(file, type)`（默认方式：解压后整体替换或增量打补丁，带回滚，遵守 `preserve`）和 `context.extract(file)`（只解压到工作目录，供只替换个别文件的提供者使用，如 maa-cli）。
-- 没有 `mirrorchyan` 和 `github` 的提供者只登记路径，页面上不显示更新设置。
+- 把更新交给脚本程序自己完成的专项使用 `program` 来源：`check` 尽量查询版本，`update` 启动程序的更新并等它结束。程序需要 CDK 时由专项写入，见 §2.8。
 - `CatalogEntry = { id, label, description?, mirrorchyan?: MirrorResource, github?: GithubResource }`。资源按平台拆分时 `mirrorchyan.platform` 填 `hostMirrorPlatform()`；MaaFramework 项目以 `interface.json` 的 `mirrorchyan_multiplatform` 为准，值为 `false` 时不带平台参数。只有 `pathKind: 'directory'` 的提供者可以声明 catalog。
-- 提供者不得自己保存 CDK、拼接下载地址或写日志输出完整 URL。
+- 更新模块不得保存 CDK、另设 CDK 字段，或在日志和错误里输出 CDK 和带 CDK 的下载地址。自己实现的下载须校验 SHA-256，不降级，失败时保留旧版本。
 
 ### 2.3 更新流程
 
-1. 计划：按 `update.source` 查询。Mirror酱 每返回一次下载地址就计一次下载，所以宿主把查询分成三种：
-   - 探测（检查更新、每日检查、安装前预览）：`cdk` 参数为空，只取版本、更新日志和通道，不计次。
+宿主先用 `inspect` 读当前版本，再调用 `updater.check` 或 `updater.update`，成功后重新 `inspect` 并保存版本；失败时 `lastCheck.error` 记录原因，工作目录总会被删除。更新源为 `none` 时不调用。以下是 `releaseUpdater()` 的行为：
+
+1. 计划：按 `update.source` 查询。Mirror酱 每返回一次下载地址就计一次下载，所以查询分成三种：
+   - 探测（检查更新、安装前预览）：`cdk` 参数为空，只取版本、更新日志和通道，不计次。
    - CDK 验证：带 CDK，`current_version` 填探测到的最新版本。服务端认为已是最新，不返回地址，只回答 CDK 状态和到期时间。结果按 CDK 摘要和资源缓存 6 小时。
    - 下载（更新、安装）：探测确认有新版本后，带 CDK 和本地版本请求一次，拿到地址立即下载。
-   `cdk` 参数始终存在，`user_agent=AutoMascWebui`，只有资源按平台拆分时才带 `os` / `arch`。本地版本高于所选通道的最新版本时不降级。Mirror酱 没有下载地址（未填 CDK、CDK 失效、资源不可下载）且提供者有 GitHub 源时改用 GitHub，否则返回原因。GitHub 只使用带 SHA-256 摘要的发行资产。
+   `cdk` 参数始终存在，`user_agent=AutoMascWebui`，只有资源按平台拆分时才带 `os` / `arch`。本地版本高于所选通道的最新版本时不降级。Mirror酱 没有下载地址（未填 CDK、CDK 失效、资源不可下载）且有 GitHub 源时改用 GitHub，否则返回原因。GitHub 只使用带 SHA-256 摘要的发行资产。
    Mirror酱 错误码 8001 显示为「当前平台或通道暂无可用更新」，7001–7005 记为 CDK 问题。
 2. 下载：下载到 `plugin-data/environment/updates/<uuid>`，校验大小，有 SHA-256 时校验摘要。GitHub 下载只接受 GitHub 的下载主机，日志和错误中不出现 CDK 或完整下载地址。
-3. 安装：增量包失败时自动改用完整包。之后运行 `afterUpdate`，重新 `inspect` 记录版本。
-4. 失败：旧版本保持安装，`lastCheck.error` 记录原因。工作目录总会被删除。
+3. 安装：增量包失败时自动改用完整包。之后运行 `afterUpdate`。
+4. 失败：抛错，旧版本保持安装。
 
 互斥：更新期间宿主占用 `installation:<id>` 和 `path:<安装根目录>` 两个资源键。运行同一程序的托管也会登记这两个键，所以手动更新和运行不会同时进行。删除正在更新或仍有运行的程序会被拒绝。
 
-### 2.4 运行前更新与每日自动
+### 2.4 运行前更新
 
-`update.beforeRun` 为真时，准备阶段最先执行「更新脚本程序」阶段（`installation`，30 分钟超时），在重试循环之外，一次运行只做一次。更新失败只记警告并沿用当前版本，取消则中止运行。
+启动前先检查更新，有更新就先更新，再进入调度生命周期。`update.beforeRun` 登记时默认为真，用户可以逐个程序关闭。为真时，准备阶段最先执行「更新脚本程序」阶段（`installation`，30 分钟超时），在重试循环之外，一次运行只做一次。更新失败只记警告并沿用当前版本，取消则中止运行。
 
-`update.auto` 不为 `off` 时，宿主每小时查看一次：距上次成功检查超过 24 小时的程序做一次探测。`install` 在发现新版本且执行器空闲（没有运行中的任务和资源占用）时开始更新；忙时留到之后空闲的整点，不再重复检查。
+宿主不做定时检查或定时安装。
 
 ### 2.5 全新安装
 
 页面动作 `installations.install` 接收 `entry`（`<kind>:<catalogId>`）、空目录或尚不存在的目录、名称和更新设置：
 
 1. 拒绝非空目录和已登记的目录，先生成程序 ID，再按该 ID 密封单独填写的 CDK。
-2. 后台按下载意图取完整包（Mirror酱 只给增量包时再请求一次完整包），解压后逐项复制进目录，不覆盖已有文件。
-3. 运行 `afterUpdate`，`inspect` 必须识别成功，然后登记程序。版本取 `inspect` 的结果，识别不到时用安装包版本。
+2. 后台调用 `updater.install`。`releaseUpdater()` 按下载意图取完整包（Mirror酱 只给增量包时再请求一次完整包），解压后逐项复制进目录，不覆盖已有文件，然后运行 `afterUpdate`。
+3. `inspect` 必须识别成功，然后登记程序。版本取 `inspect` 的结果，识别不到时用安装包版本。
 4. 失败时删除本次创建的目录，原因留在 `installations.pending` 中，直到用户关闭。
 
 `installations.preview` 用探测查询某个 catalog 资源的版本和更新日志，不计次。`installations.verify-cdk` 用第一个可用的 Mirror酱 资源验证全局 CDK。
@@ -130,7 +163,7 @@ type AdapterSpec = {
 | `/environment/installations/new`、`/environment/installations/:id/edit` | 登记、编辑脚本程序 |
 | `/environment/installations/install` | 从 Mirror酱 / GitHub 全新安装 |
 
-子页的 `parent` 都是 `/environment`，保存后回到对应标签。「脚本程序」标签列出全部程序：版本、更新源与通道、每日自动、最近检查结果、更新日志对话框、CDK 状态提示，以及登记、安装、编辑、启停、检查更新、更新、提供者操作、按类型自动发现和删除。删除时会解除托管上的关联。安装和更新在后台进行，页面轮询显示进度。顶部的 Mirror酱 卡片显示全局 CDK 状态与到期时间，提供「验证 CDK」「设置 CDK」「获取 CDK」。
+子页的 `parent` 都是 `/environment`，保存后回到对应标签。「脚本程序」标签列出全部程序：版本、更新源与通道、是否运行前更新、最近检查结果、更新日志对话框、CDK 状态提示，以及登记、安装、编辑、启停、检查更新、更新、提供者操作、按类型自动发现和删除。删除时会解除托管上的关联。安装和更新在后台进行，页面轮询显示进度。顶部的 Mirror酱 卡片显示全局 CDK 状态与到期时间，提供「验证 CDK」「设置 CDK」「获取 CDK」。
 
 模拟器和游戏行显示版本，但不由宿主更新：
 - 模拟器读取管理程序的 Windows 版本资源，驱动可用 `EmulatorDriver.versionFile(command)` 指向其它文件（雷电 `dnplayer.exe`，MuMu 同目录播放器）。
@@ -140,6 +173,18 @@ type AdapterSpec = {
 
 版本资源由 `fileVersion(path)` 解析（SDK `@auto-mas/plugin-sdk/server/environment` 导出），优先 `ProductVersion`，否则取固定文件版本，结果按修改时间缓存。
 
+### 2.8 把 CDK 交给脚本程序
+
+有的脚本程序自己更新并需要 Mirror酱 CDK。专项用以下方法取得，规则相同：程序单独填写的优先，未填时用全局 CDK，都没有时为 `undefined`。
+
+| 场合 | 方法 |
+| --- | --- |
+| 更新模块内 | `context.cdk()` |
+| 专项运行时 | `options.credentials.cdk()`，取出的值在本次运行的输出里打码 |
+| 其他注入了 `mas.environment` 的代码 | `environment.installations.cdk(installationId?)` |
+
+CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契约](isolation.md)，并声明 `credential.handoff`（见[凭据契约](credentials.md) §2.4）。不得写进日志、MASC 的配置或其他位置。
+
 ## 3. 已接入的提供者
 
 | kind | 插件 | 路径 | 更新 |
@@ -148,7 +193,7 @@ type AdapterSpec = {
 | `maafw-project` | maafw-projects | 含 `interface.json` 的项目目录 | Mirror酱（`mirrorchyan_rid`，按 `mirrorchyan_multiplatform` 决定平台参数）、GitHub（`interface.json` 的 `github`）；保留 `config`、`debug`、`cache`；操作：准备 Python / Node Agent；可安装 M9A |
 | `baah` | baah | BAAH 目录 | Mirror酱 `BAAH`（不分平台）、GitHub `BlueArchiveArisHelper/BAAH`；自定义安装，先确认 BAAH 未运行；可安装 BAAH（完整包不含配置，需先在 BAAH 中建立配置） |
 | `maaend` | maaend | MaaEnd 目录 | Mirror酱（按平台）、GitHub；先确认 MaaEnd 未运行；可安装 MaaEnd |
-| `maa-gui` | maa | 含 `MAA.exe` 的目录 | 版本读自 `MAA.exe`；默认不由宿主更新（MAA 自带更新），可改为 Mirror酱 `MAA`（按平台）或 GitHub `MAA-*-win-x64.zip`，此时应关闭 MAA 自身的自动更新；保留 `config`、`debug`、`cache`；可安装 |
+| `maa-gui` | maa | 含 `MAA.exe` 的目录 | 版本读自 `MAA.exe`；Mirror酱 `MAA`（按平台）或 GitHub `MAA-*-win-x64.zip`，建议关闭 MAA 自身的自动更新；选「不更新」则完全交给 MAA；保留 `config`、`debug`、`cache`；可安装 |
 | `maa-cli` | maa | maa-cli 可执行文件 | GitHub `MaaAssistantArknights/maa-cli`，只替换该文件；`afterUpdate` 运行 `maa update --batch`。取代已删除的 `maa-updates` 插件 |
 
 ## 4. 将来 / 待定

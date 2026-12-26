@@ -110,10 +110,11 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 
 ## 6. 脚本程序更新与用户脚本
 
-脚本程序的登记和更新由「运行环境」统一负责，见[脚本程序契约](contracts/installations.md)：
+脚本程序由「运行环境」统一登记，版本检查和更新由专项的更新模块负责，见[脚本程序契约](contracts/installations.md)：
 
-- 专项在 `AdapterSpec.installation` 声明接受的程序类型，并在插件里注册 `InstallationProvider`（识别、版本、Mirror酱 / GitHub 来源、特殊安装步骤、`afterUpdate`）。不得再自建程序路径字段、更新器或 CDK 字段。
-- 程序勾选「运行前更新」时，准备阶段最先执行「更新脚本程序」阶段（`installation`），失败只记警告并沿用当前版本。更新发生在重试循环之外，一次运行只更新一次。
+- 专项在 `AdapterSpec.installation` 声明接受的程序类型，并在插件里注册 `InstallationProvider`（识别、版本和更新模块 `updater`）。发布在 Mirror酱 或 GitHub 的程序用 SDK 的 `releaseUpdater()`。不得在自己的配置里另存程序路径或 CDK。
+- 脚本程序自己更新并需要 Mirror酱 CDK 时，专项用 `options.credentials.cdk()` 取得并写入程序的配置，见脚本程序契约 §2.8。
+- 启动前先检查更新，有更新就先更新。「运行前更新」默认开启，准备阶段最先执行「更新脚本程序」阶段（`installation`），失败只记警告并沿用当前版本。更新发生在重试循环之外，一次运行只更新一次。
 - 宿主为运行和更新登记 `installation:<id>` 与 `path:<安装根目录>` 资源键。其他共用目录仍可在 `mas/script-resource-keys` 里补充。
 
 用户在账号或队列上配置的前后脚本由宿主执行（`server/user-scripts.ts`），不属于适配器。顺序是：队列前置 → 各账号（更新 → 账号前置 → 专项运行及重试 → 账号后置）→ 队列后置。脚本失败只通知，不中断运行。

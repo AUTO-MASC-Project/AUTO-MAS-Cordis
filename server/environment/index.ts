@@ -29,9 +29,12 @@ export type { CloudProvider, GamePlatform, GameProfile, TargetPlan } from './gam
 export type { Cleanup, CommandResult, DesktopProcess, EnvironmentHost, HostProcess } from './host.ts'
 export type { InstanceControl } from './managed-instance.ts'
 export type {
-  CatalogEntry, InstallArtifact, InstallContext, Installation, InstallationAction, InstallationCheck, InstallationProvider, InstallationSnapshot, InstallationUpdate,
-  UpdateResult, UpdateSource,
+  CatalogEntry, Installation, InstallationAction, InstallationCheck, InstallationProvider, InstallationSnapshot, InstallationUpdate, UpdateResult,
 } from './installations.ts'
+export { releaseUpdater } from './release-updater.ts'
+export type {
+  CdkCheck, InstallArtifact, InstallContext, InstallationUpdater, ReleaseUpdaterOptions, UpdateCheck, UpdateContext, UpdateSource, UpdateWorkContext,
+} from './release-updater.ts'
 export type { GithubAsset, GithubRelease, GithubResource } from './github.ts'
 export { EmulatorRegistry, GameRegistry, InstallationRegistry }
 
@@ -126,19 +129,10 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
           return runner?.claim([`installation:${installation.id}`, `path:${environment.installations.root(installation)}`], '脚本程序正在被运行中的任务使用')
             ?? (() => {})
         },
-        idle() {
-          const runner = ctx.get('mas.runner') as Runner | undefined
-          return !runner?.busy()
-        },
       }
       const environment = await Environment.open(database, { files, services })
       ctx.effect(() => () => environment.dispose())
       ctx.provide('mas.environment', environment)
-      // Programs set to update daily are looked at once an hour; each is asked at most once a day.
-      const daily = () => { environment.installations.autoUpdate(Date.now()).catch(error => ctx.logger('environment').warn(error)) }
-      const startup = setTimeout(daily, 60_000)
-      const hourly = setInterval(daily, 3_600_000)
-      ctx.effect(() => () => { clearTimeout(startup); clearInterval(hourly) })
       const { emulators } = environment
       const ui = ctx.get('mas.ui') as UiRegistry
       // The instance select of the emulator profile editor; its sourceBy field is `<driver>:command`.

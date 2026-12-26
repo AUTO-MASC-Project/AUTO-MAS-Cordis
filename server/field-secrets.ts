@@ -83,6 +83,11 @@ export interface RunCredentials {
   has(key: string): boolean
   /** Reveals a saved value, or `undefined` when none is saved. From then on the value is masked in logs, actions, notices and results. */
   reveal(key: string): Promise<string | undefined>
+  /**
+   * Mirror酱 CDK of the run's script program, or the global one: for adapters that hand it to a program updating itself.
+   * Masked like `reveal`.
+   */
+  cdk(): Promise<string | undefined>
   /** Masks a value the adapter obtained elsewhere (e.g. a token derived from a credential). */
   mask(value: string): void
 }

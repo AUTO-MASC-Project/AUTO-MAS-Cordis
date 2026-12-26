@@ -16,7 +16,7 @@ type Check = {
 }
 type Entry = {
   id: string; name: string; kind: string; kindLabel: string; path: string; enabled: boolean; version?: string
-  source: string; sourceLabel: string; channel: string; beforeRun: boolean; auto: string; updatable: boolean; lastCheck?: Check; progress?: string
+  source: string; sourceLabel: string; channel: string; beforeRun: boolean; updatable: boolean; lastCheck?: Check; progress?: string
   actions: { id: string; label: string; confirm?: string }[]; missingProvider: boolean; scripts: number
 }
 type Kind = { kind: string; label: string; discover: boolean }
@@ -24,7 +24,6 @@ type Pending = { id: string; name: string; kind: string; path: string; progress?
 type Mirror = CdkState & { enabled: boolean; site: string; hasGlobalCdk?: boolean }
 
 const channelLabels: Record<string, string> = { stable: '稳定版', beta: '公测版', alpha: '内测版' }
-const autoLabels: Record<string, string> = { check: '每日检查', install: '每日自动安装' }
 
 const props = defineProps<{ refresh: number }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -115,16 +114,14 @@ async function dismiss(item: Pending) {
 
 function updateText(entry: Entry) {
   if (entry.source === 'none') return '不更新'
-  const mode = entry.beforeRun ? '运行前更新' : autoLabels[entry.auto] ?? '手动更新'
-  const both = entry.beforeRun && autoLabels[entry.auto] ? ` · ${autoLabels[entry.auto]}` : ''
-  return `${entry.sourceLabel} · ${channelLabels[entry.channel] ?? entry.channel} · ${mode}${both}`
+  return `${entry.sourceLabel} · ${channelLabels[entry.channel] ?? entry.channel} · ${entry.beforeRun ? '运行前更新' : '手动更新'}`
 }
 
 function cdkWarning(entry: Entry) {
   const cdk = entry.lastCheck?.cdk
-  if (entry.source !== 'mirrorchyan' || !cdk) return ''
+  if (!['mirrorchyan', 'program'].includes(entry.source) || !cdk) return ''
   if (cdk.state === 'problem') return `CDK 不可用：${cdk.problem ?? '未知原因'}`
-  if (cdk.state === 'none' && entry.lastCheck?.available) return '未填写 CDK，无法从 Mirror酱下载'
+  if (entry.source === 'mirrorchyan' && cdk.state === 'none' && entry.lastCheck?.available) return '未填写 CDK，无法从 Mirror酱下载'
   return ''
 }
 

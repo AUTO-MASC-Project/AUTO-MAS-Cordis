@@ -10,7 +10,9 @@ import { contractLimits } from './adapter-contract.ts'
 import { isSealed, Redactor, type FieldSecrets, type RunCredentials } from './field-secrets.ts'
 import type { RunOptions, TargetRunOptions } from './run-lifecycle.ts'
 import type { TargetPlan } from './environment/games.ts'
+import type { Environment } from './environment/index.ts'
 import type { InstallationSnapshot } from './environment/installations.ts'
+import type { MirrorChyan } from './mirrorchyan.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
 import { checkFields, fieldAccess, levelled } from './fields.ts'
 import { adminLevel, defaultLevel, type AccessLevel } from './access-policy.ts'
@@ -265,7 +267,10 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
           const unavailable = spec.supports?.()
           if (unavailable) throw new Error(unavailable)
           const redactor = new Redactor()
-          const options = withCredentials(spec, script, input, secrets, redactor)
+          const options = withCredentials(spec, script, input, secrets, redactor, () => {
+            const environment = ctx.get('mas.environment') as Environment | undefined
+            return environment ? environment.installations.cdk(script.installation?.id) : (ctx.get('mas.mirrorchyan') as MirrorChyan | undefined)?.resolveCdk()
+          })
           const today = planLine(spec, script)
           if (today) options.log(today)
           try {
@@ -355,7 +360,8 @@ export function maskedError(error: unknown, redactor: Pick<Redactor, 'text'>): u
 }
 
 /** Gives the run its sealed fields and masks every revealed value in what the run reports. */
-function withCredentials(spec: Pick<AdapterSpec, 'id' | 'notices'>, script: Script, options: RunOptions, secrets: FieldSecrets, redactor: Redactor): RunOptions {
+function withCredentials(spec: Pick<AdapterSpec, 'id' | 'notices'>, script: Script, options: RunOptions, secrets: FieldSecrets, redactor: Redactor,
+  cdk: () => string | undefined | Promise<string | undefined>): RunOptions {
   const account = (script.accountConfig ?? {}) as Input
   const config = (script.adapterConfig ?? {}) as Input
   const credentials: RunCredentials = {
@@ -364,6 +370,11 @@ function withCredentials(spec: Pick<AdapterSpec, 'id' | 'notices'>, script: Scri
       const value = isSealed(account[key]) && script.accountId
         ? await secrets.reveal(account[key], { kind: 'account', id: script.accountId }, key)
         : await secrets.reveal(config[key], { kind: 'script', id: script.id }, key)
+      if (value) redactor.add(value)
+      return value
+    },
+    async cdk() {
+      const value = await cdk()
       if (value) redactor.add(value)
       return value
     },

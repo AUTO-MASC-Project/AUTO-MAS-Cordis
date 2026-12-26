@@ -34,6 +34,7 @@
 interface RunCredentials {
   has(key: string): boolean                        // 先看账号，再看托管
   reveal(key: string): Promise<string | undefined> // 解密；之后该值在本次运行的输出里打码
+  cdk(): Promise<string | undefined>               // 所选脚本程序的 Mirror酱 CDK，未填时为全局 CDK；同样打码
   mask(value: string): void                        // 由凭据派生出的值（令牌等）也要打码时调用
 }
 ```

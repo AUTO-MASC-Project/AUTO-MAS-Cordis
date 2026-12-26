@@ -6,13 +6,14 @@ import type { Runner } from '../execution.ts'
 import { mirrorChyanSite, type MirrorChannel } from '../mirrorchyan.ts'
 import type { MasDatabase } from '../database.ts'
 import type { Component, Field, FieldOption, Input, UiRegistry } from '../ui.ts'
-import { autoOptions, channelOptions, sourceLabel, updateFields, updateSourceOptions, type AutoUpdate, type Installation, type InstallationRegistry, type UpdateSource } from './installations.ts'
+import { channelOptions, sourceLabel, updateFields, updateSourceOptions, type Installation, type InstallationRegistry } from './installations.ts'
+import type { UpdateSource } from './release-updater.ts'
 import type { MirrorChyan } from '../mirrorchyan.ts'
 import { editorAccess, profileAccess } from './pages.ts'
 
-const sources = new Set<UpdateSource>(['none', 'mirrorchyan', 'github'])
 const channels = new Set<MirrorChannel>(['stable', 'beta', 'alpha'])
-const autos = new Set<AutoUpdate>(['off', 'check', 'install'])
+/** Sources whose updates may use a Mirror酱 CDK. */
+const cdkSources = new Set<string>(['mirrorchyan', 'program'])
 /** Where the environment page lists script programs. */
 export const installationsHref = '/environment?tab=installations'
 
@@ -30,8 +31,8 @@ function fields(registry: InstallationRegistry, current?: Installation): Field[]
   ]
   if (directories.length) fields.push({ key: 'directory', label: '安装目录', kind: 'hostpath', directory: true, required: true, visibleWhen: { key: 'kind', in: directories } })
   if (files.length) fields.push({ key: 'file', label: '程序文件', kind: 'hostpath', required: true, visibleWhen: { key: 'kind', in: files } })
-  const updatable = kinds.filter(item => item.provider.mirrorchyan || item.provider.github).map(item => item.kind)
-  for (const field of updateFields()) {
+  const updatable = kinds.filter(item => item.provider.updater).map(item => item.kind)
+  for (const field of updateFields(kinds.flatMap(item => item.provider.updater?.sources ?? []))) {
     const visible = field.visibleWhen ? { and: [{ key: 'kind', in: updatable }, field.visibleWhen] } : { key: 'kind', in: updatable }
     fields.push({ ...field, visibleWhen: visible, ...field.key === 'cdk' && isSealed(current?.update.cdk) ? { saved: true } : {} })
   }
@@ -40,13 +41,12 @@ function fields(registry: InstallationRegistry, current?: Installation): Field[]
 
 function initial(registry: InstallationRegistry, current: Installation): Input {
   const pathKey = registry.provider(current.kind)?.pathKind === 'file' ? 'file' : 'directory'
-  return { name: current.name, kind: current.kind, [pathKey]: current.path, source: current.update.source, channel: current.update.channel, beforeRun: current.update.beforeRun,
-    auto: current.update.auto ?? 'off' }
+  return { name: current.name, kind: current.kind, [pathKey]: current.path, source: current.update.source, channel: current.update.channel, beforeRun: current.update.beforeRun }
 }
 
 export type InstallationRow = {
   id: string; name: string; kind: string; kindLabel: string; path: string; enabled: boolean; version?: string
-  source: UpdateSource; sourceLabel: string; channel: MirrorChannel; beforeRun: boolean; auto: AutoUpdate; updatable: boolean
+  source: UpdateSource; sourceLabel: string; channel: MirrorChannel; beforeRun: boolean; updatable: boolean
   lastCheck?: Installation['lastCheck']; progress?: string; actions: { id: string; label: string; confirm?: string }[]
   discoverable: boolean; missingProvider: boolean; scripts: number
 }
@@ -67,8 +67,7 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
       return {
         id: item.id, name: item.name, kind: item.kind, kindLabel: provider?.label ?? `${item.kind}（插件未启用）`, path: item.path, enabled: item.enabled !== false,
         version: item.version, source: item.update.source, sourceLabel: sourceLabel(item.update.source), channel: item.update.channel, beforeRun: item.update.beforeRun,
-        auto: item.update.auto ?? 'off',
-        updatable: !!provider && item.update.source !== 'none' && !!(provider.mirrorchyan || provider.github), lastCheck: item.lastCheck,
+        updatable: !!provider?.updater && item.update.source !== 'none', lastCheck: item.lastCheck,
         progress: registry.progress(item.id), actions: (provider?.actions ?? []).map(({ id, label, confirm }) => ({ id, label, confirm })),
         discoverable: !!provider?.discover, missingProvider: !provider, scripts: scripts.filter(script => script.installationId === item.id).length,
       }
@@ -161,25 +160,22 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     catch (error) { throw new Error(`无法识别为${provider.label}：${error instanceof Error ? error.message : String(error)}`) }
     const name = optionalText(input.name) || detected.name || provider.label
     if (name.length > 100) throw new Error('名称不能超过 100 字符')
-    const updatable = !!(provider.mirrorchyan || provider.github)
-    let source = updatable ? optionalText(input.source) || 'none' : 'none'
-    if (!sources.has(source as UpdateSource)) throw new Error('请选择更新源')
-    // The form defaults to Mirror酱; programs only released on GitHub use that instead.
-    if (source === 'mirrorchyan' && !provider.mirrorchyan) source = 'github'
-    if (source === 'github' && !provider.github) throw new Error(`${provider.label}没有 GitHub 更新源`)
+    const offered: readonly string[] = provider.updater?.sources ?? []
+    let source = offered.length ? optionalText(input.source) || 'none' : 'none'
+    // The form defaults to Mirror酱; programs not published there use their own default instead.
+    if (source === 'mirrorchyan' && !offered.includes(source)) source = registry.defaultSource(provider)
+    if (source !== 'none' && !offered.includes(source)) throw new Error(`${provider.label}不支持所选的更新源`)
     const channel = optionalText(input.channel) || 'stable'
     if (!channels.has(channel as MirrorChannel)) throw new Error('请选择更新通道')
     const id = current?.id ?? randomUUID()
     const cdkField: Field[] = [{ key: 'cdk', label: 'Mirror酱 CDK', kind: 'password' }]
     const box = secrets()
-    const sealed = box && source === 'mirrorchyan'
+    const sealed = box && cdkSources.has(source)
       ? await box.seal(cdkField, { cdk: input.cdk }, { cdk: current?.update.cdk }, { kind: 'installation', id }, clearedSecrets(input))
       : {}
     if (!box && optionalText(input.cdk)) throw new Error('凭据服务不可用，无法保存 CDK')
-    const auto = optionalText(input.auto) || 'off'
-    if (!autos.has(auto as AutoUpdate)) throw new Error('请选择每日自动更新方式')
-    const update = { source: source as UpdateSource, channel: channel as MirrorChannel, beforeRun: source !== 'none' && input.beforeRun === true,
-      auto: source === 'none' ? 'off' as const : auto as AutoUpdate, ...isSealed(sealed.cdk) ? { cdk: sealed.cdk } : {} }
+    const update = { source: source as UpdateSource, channel: channel as MirrorChannel, beforeRun: source !== 'none' && input.beforeRun !== false,
+      ...isSealed(sealed.cdk) ? { cdk: sealed.cdk } : {} }
     const pathChanged = current && (current.path !== path || current.kind !== kind)
     const next: Installation = { ...current, id, name, kind, path, enabled: current?.enabled !== false, version: detected.version, update,
       lastCheck: pathChanged ? undefined : current?.lastCheck }
@@ -195,13 +191,12 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
       { key: 'entry', label: '安装来源', kind: 'select', required: true, options: entries, hint: '由已启用的专项插件提供。' },
       { key: 'directory', label: '安装目录', kind: 'hostpath', directory: true, required: true, hint: '选择不存在或空的目录，程序会安装在这里。' },
       { key: 'name', label: '名称', maxLength: 100, hint: '留空时使用来源名称。' },
-      { key: 'source', label: '下载来源', kind: 'select', default: 'mirrorchyan', options: updateSourceOptions.filter(option => option.value !== 'none'), section: '更新',
+      { key: 'source', label: '下载来源', kind: 'select', default: 'mirrorchyan', options: updateSourceOptions(['mirrorchyan', 'github']), section: '更新',
         hint: '没有 Mirror酱 CDK 或该来源不在 Mirror酱 时改用 GitHub。' },
       { key: 'channel', label: '更新通道', kind: 'select', default: 'stable', options: channelOptions, section: '更新' },
       { key: 'cdk', label: 'Mirror酱 CDK（可选）', kind: 'password', section: '更新', visibleWhen: { key: 'source', equals: 'mirrorchyan' },
         hint: '留空使用 Mirror酱插件中的全局 CDK。安装会消耗一次下载次数。' },
-      { key: 'beforeRun', label: '运行前更新', kind: 'boolean', default: false, section: '更新' },
-      { key: 'auto', label: '每日自动', kind: 'select', default: 'off', options: autoOptions, section: '更新' },
+      { key: 'beforeRun', label: '运行前更新', kind: 'boolean', default: true, section: '更新' },
     ]
   }
 
@@ -217,16 +212,14 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     if (source === 'github' && !listed.github) throw new Error(`${listed.label}没有 GitHub 发行版`)
     const channel = optionalText(input.channel) || 'stable'
     if (!channels.has(channel as MirrorChannel)) throw new Error('请选择更新通道')
-    const auto = optionalText(input.auto) || 'off'
-    if (!autos.has(auto as AutoUpdate)) throw new Error('请选择每日自动更新方式')
     const id = randomUUID()
     const box = secrets()
     if (!box && optionalText(input.cdk)) throw new Error('凭据服务不可用，无法保存 CDK')
-    const sealed = box && source === 'mirrorchyan'
+    const sealed = box && cdkSources.has(source)
       ? await box.seal([{ key: 'cdk', label: 'Mirror酱 CDK', kind: 'password' }], { cdk: input.cdk }, {}, { kind: 'installation', id })
       : {}
     return registry.startInstall({ id, kind, entry, directory: optionalText(input.directory), name: optionalText(input.name), update: {
-      source: source as UpdateSource, channel: channel as MirrorChannel, beforeRun: input.beforeRun === true, auto: auto as AutoUpdate,
+      source: source as UpdateSource, channel: channel as MirrorChannel, beforeRun: input.beforeRun !== false,
       ...isSealed(sealed.cdk) ? { cdk: sealed.cdk } : {},
     } })
   }

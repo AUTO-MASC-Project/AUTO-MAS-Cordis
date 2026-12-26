@@ -392,7 +392,7 @@ export default {
 
 `mas.scripts` 管理保存的托管、账号及运行快照。通过 `scripts.run` 提交 `overrides.config` 或 `overrides.params` 可覆盖本次参数，系统保留保存的配置。
 
-「脚本程序」标签（`/environment?tab=installations`）也可以从 Mirror酱 / GitHub 全新安装程序，并按稳定版 / 公测版 / 内测版通道每日检查或自动安装更新。用户在这里登记已安装的 MAA、maa-cli、BAAH、MaaFramework 项目、MaaEnd 等程序，托管配置的「脚本程序」分组引用其中一份。专项插件通过 `environment.installations.register(kind, provider)` 注册程序类型，宿主负责版本检查、Mirror酱 / GitHub 下载校验、增量包失败改用完整包、回滚和运行前更新。Mirror酱 由宿主插件 `mirrorchyan`（服务 `mas.mirrorchyan`）提供，全局 CDK 在其插件配置中填写，每份程序也可以单独填写。检查更新和验证 CDK 都不消耗 Mirror酱 的下载次数，只有实际下载计次。契约见 [contracts/installations.md](contracts/installations.md)。原先的 `maa-updates` 插件已删除，由 maa-cli 程序的「运行前更新」取代。
+「脚本程序」标签（`/environment?tab=installations`）也可以从 Mirror酱 / GitHub 全新安装程序，并按稳定版 / 公测版 / 内测版通道更新。用户在这里登记已安装的 MAA、maa-cli、BAAH、MaaFramework 项目、MaaEnd 等程序，托管配置的「脚本程序」分组引用其中一份。专项插件通过 `environment.installations.register(kind, provider)` 注册程序类型，其中的更新模块 `updater` 负责版本检查和更新；发布在 Mirror酱 或 GitHub 的程序用 SDK 的 `releaseUpdater()`，它处理下载校验、增量包失败改用完整包和回滚。宿主在运行前和手动更新时调用更新模块，不做定时检查。Mirror酱 由宿主插件 `mirrorchyan`（服务 `mas.mirrorchyan`）提供，全局 CDK 在其插件配置中填写，每份程序也可以单独填写。检查更新和验证 CDK 都不消耗 Mirror酱 的下载次数，只有实际下载计次。契约见 [contracts/installations.md](contracts/installations.md)。原先的 `maa-updates` 插件已删除，由 maa-cli 程序的「运行前更新」取代。
 
 Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺序保证的扩展可使用 `mas/before-script` 和 `mas/after-script`，后置钩子运行时设备锁仍然有效。旧的 `mas/run-finished` 在结束阶段和结果落库后触发。专项适配上报动作和结果的约定见[专项适配契约](adapter-contract.md)。
 
