@@ -35,7 +35,10 @@ export type InboxEntry = {
   attachments?: AttachmentRef[]
   context: NoticeContext
   time: string
+  /** Read in the notification center, shared by every administrator. */
   read: boolean
+  /** Login accounts that read it on「我的通知」(§2.5.1), independent of `read`. */
+  readBy?: string[]
   /** Set while any delivery has failed; cleared once a retry succeeds. */
   failed: boolean
   deliveries: Delivery[]
@@ -58,8 +61,10 @@ export type InboxFilter = {
   levels?: NoticeLevel[]; source?: string; kind?: string; scriptId?: string; accountId?: string
   unread?: boolean; failed?: boolean; from?: string; before?: string; text?: string
   offset?: number; limit?: number
+  /** Keeps only notices of these game accounts. */
+  accounts?: string[]
 }
-export type InboxSummary = Omit<InboxEntry, 'sections' | 'deliveries' | 'body' | 'fields'> & {
+export type InboxSummary = Omit<InboxEntry, 'sections' | 'deliveries' | 'body' | 'fields' | 'readBy'> & {
   /** The start of the body. */
   excerpt: string
   deliveries: Record<DeliveryStatus, number>
@@ -84,6 +89,15 @@ function entry(row: StoredEntry): InboxEntry {
   const { scriptId, accountId, ...rest } = row
   void [scriptId, accountId]
   return rest
+}
+
+/** An entry as a list shows it: without the parts only the details need. */
+export function summarize(value: InboxEntry): InboxSummary {
+  const { sections: _sections, deliveries, body: stored, fields: _fields, readBy: _readBy, ...rest } = value
+  const body = String(stored ?? '')
+  const counts: Record<DeliveryStatus, number> = { pending: 0, sent: 0, submitted: 0, skipped: 0, failed: 0 }
+  for (const delivery of deliveries ?? []) counts[delivery.status]++
+  return { ...rest, excerpt: body.length > 200 ? `${body.slice(0, 200)}…` : body, deliveries: counts }
 }
 
 export class NotificationInbox {
@@ -193,28 +207,37 @@ export class NotificationInbox {
     const where: NonNullable<DatabaseQuery<StoredEntry>['where']> = {}
     if (filter.levels?.length) where.level = { in: filter.levels }
     for (const key of ['source', 'kind', 'scriptId', 'accountId'] as const) if (filter[key]) where[key] = filter[key]
+    if (filter.accounts) {
+      where.accountId = { in: filter.accountId ? filter.accounts.filter(id => id === filter.accountId) : filter.accounts }
+    }
     if (filter.unread) where.read = false
     if (filter.failed) where.failed = true
     if (filter.from || filter.before) where.time = { ...filter.from ? { gte: filter.from } : {}, ...filter.before ? { lt: filter.before } : {} }
     return where
   }
 
-  /** Newest first. `text` matches the title and the body. */
-  async list(filter: InboxFilter = {}): Promise<{ items: InboxSummary[]; hasMore: boolean }> {
-    const offset = filter.offset ?? 0
-    const limit = Math.min(filter.limit ?? 50, inboxLimit)
+  /** Every matching entry, newest first. `text` matches the title and the body. */
+  async entries(filter: InboxFilter = {}): Promise<InboxEntry[]> {
     const needle = filter.text?.trim().toLowerCase()
     let rows = await this.database.list(inboxCollection, { where: this.where(filter), orderBy: { time: 'desc' } })
     if (needle) rows = rows.filter(row => String(row.title ?? '').toLowerCase().includes(needle) || String(row.body ?? '').toLowerCase().includes(needle))
-    const page = rows.slice(offset, offset + limit)
-    return { hasMore: rows.length > offset + limit, items: page.map(row => {
-      const { sections, deliveries, body: stored, fields, scriptId, accountId, ...rest } = row
-      void [sections, fields, scriptId, accountId]
-      const body = String(stored ?? '')
-      const counts: Record<DeliveryStatus, number> = { pending: 0, sent: 0, submitted: 0, skipped: 0, failed: 0 }
-      for (const delivery of deliveries ?? []) counts[delivery.status]++
-      return { ...rest, excerpt: body.length > 200 ? `${body.slice(0, 200)}…` : body, deliveries: counts }
-    }) }
+    return rows.map(entry)
+  }
+
+  /** One page of `entries`. */
+  async list(filter: InboxFilter = {}): Promise<{ items: InboxSummary[]; hasMore: boolean }> {
+    const offset = filter.offset ?? 0
+    const limit = Math.min(filter.limit ?? 50, inboxLimit)
+    const rows = await this.entries(filter)
+    return { hasMore: rows.length > offset + limit, items: rows.slice(offset, offset + limit).map(summarize) }
+  }
+
+  /** The attachments of an entry for its details, each with the address of the named download. */
+  async describeAttachments(value: InboxEntry, download: string) {
+    const files = await this.attachments(value.id)
+    return (value.attachments ?? []).map(ref => ({ ...ref,
+      href: `/api/ui/v1/download/${download}?id=${encodeURIComponent(value.id)}&attachment=${encodeURIComponent(ref.id)}`,
+      ...ref.kind === 'text' ? { text: files.find(file => file.ref.id === ref.id)?.data.toString('utf8') ?? '' } : {} }))
   }
 
   async counts() {
@@ -222,9 +245,9 @@ export class NotificationInbox {
     return { unread: rows.filter(row => !row.read).length, failed: rows.filter(row => row.failed).length }
   }
 
-  /** Sources, kinds, 托管 and accounts that occur in the inbox, with the latest names seen. */
-  async filters() {
-    const rows = await this.database.list(inboxCollection, { fields: ['source', 'kind', 'context'], orderBy: { time: 'desc' } })
+  /** Sources, kinds, 托管 and accounts that occur in the inbox, with the latest names seen. `within` limits it to those accounts. */
+  async filters(within?: string[]) {
+    const rows = await this.database.list(inboxCollection, { ...within ? { where: { accountId: { in: within } } } : {}, fields: ['source', 'kind', 'context'], orderBy: { time: 'desc' } })
     const sources = new Set<string>(), kinds = new Set<string>()
     const scripts = new Map<string, string>(), accounts = new Map<string, { name: string; scriptId?: string }>()
     for (const row of rows) {
@@ -250,6 +273,18 @@ export class NotificationInbox {
         return { ...current, read }
       })
     }
+    return changed
+  }
+
+  /** Marks one entry for one login account. Resolves to whether that changed anything. */
+  async markReadBy(id: string, userId: string, read: boolean) {
+    let changed = false
+    await this.update(id, ({ readBy = [], ...current }) => {
+      if (readBy.includes(userId) === read) return undefined
+      changed = true
+      const readers = read ? [...readBy, userId] : readBy.filter(reader => reader !== userId)
+      return { ...current, ...readers.length ? { readBy: readers } : {} }
+    })
     return changed
   }
 

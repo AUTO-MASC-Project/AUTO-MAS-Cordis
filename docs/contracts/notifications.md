@@ -219,7 +219,7 @@ options.notice?.({ key: 'message', title: '基建提醒', body: '有干员心情
 | `host:queue.script-failed` | 队列前后脚本失败 | `error` | `mas/queue-script-failed` |
 | `host:user-script` | 账号前后脚本失败 | `error` | execution.ts，`instance` 为「任务前脚本」或「任务后脚本」 |
 | `host:managed-files-restore` | 脚本配置未能还原 | `error` | adapters.ts（C1） |
-| `host:workflow` | 工作流通知 | `info` | 工作流节点 `notification-center:send`，标题、正文截到 §2.2 的上限 |
+| `host:workflow` | 工作流通知 | `info`，积木上选了级别时用所选的 | 工作流节点 `notification-center:send`，标题、正文截到 §2.2 的上限 |
 | `general:push` | 推送日志 | `info` | 通用脚本（宿主内置专项 `general` 声明），`instance` 为命中行的前 100 字 |
 
 `host:run.finished` 的账号默认值为开（对应原版"发送统计信息"），其余宿主种类的默认值按 §2.1 规则。
@@ -256,7 +256,10 @@ export type InboxEntry = {
   attachments?: AttachmentRef[]
   context: NoticeContext
   time: string
+  /** Read in the notification center, shared by every administrator. */
   read: boolean
+  /** Login accounts that read it on「我的通知」(§2.5.1), independent of `read`. */
+  readBy?: string[]
   /** Set while any delivery has failed; cleared once a retry succeeds. */
   failed: boolean
   deliveries: Delivery[]
@@ -289,7 +292,23 @@ export type InboxEntry = {
   - `notification-center.rules.prune`：删除不存在的种类和渠道的键，包括各渠道 `overrides` 里的失效种类。返回保存后的规则。
   - `notification-center.test { channel, recipient? }`：调用 `test(channel, recipient)`，返回 `{ 状态 }`。
 - **附件下载**：`ui.download(ctx, 'notification-attachment', …)`，参数是 `id` 和 `attachment`。
-- **权限**：页面、查询、动作和下载都只对管理员开放，与现有通知设置相同。
+- **权限**：本节的查询、动作和下载，以及通知中心、推送规则两个页面，都只对 4 级及以上开放。其他用户通过下面的「我的通知」查看自己账号的通知。
+
+#### 2.5.1 我的通知（server/notifications/my-notices.ts）
+
+用户在独立的页面「我的通知」查看自己账号的通知。它与通知中心读同一份收件箱，但查询、动作和下载各自独立，管理接口的等级不因此放宽。
+
+- **范围**：只包含 `context.accountId` 是当前登录账号可以访问的游戏账号的通知（判断方式见 [access.md](access.md) §2.1、§2.3，每次请求重新判断）。不属于任何账号的通知（队列汇总、队列前后脚本、工作流通知、没有写 `accountId` 的插件通知）不出现。账号删除后，它的旧通知只在通知中心能看到。3 级能访问全部账号，所以能看到全部账号的通知。
+- **内容**：与发给该账号接收方的内容相同，包括标题、正文、字段、`sections` 和附件。投递结果只给出账号自己接收方（`route: 'account'`）的渠道和字段名称、状态、次数和时间，不含失败原因、共享渠道和指定渠道的投递。因此写了 `accountId` 的通知，正文要按「账号的主人会看到」来写。
+- **已读**：按登录账号分别记录在 `InboxEntry.readBy`，与通知中心的 `read` 互不影响。
+- **只读**：用户不能删除、清空或重试。管理员删除或清空后，「我的通知」里也不再有这一条。
+- **接口**（等级 2，管理员可以按登录账号隐藏这个页面，隐藏后接口一并拒绝）：
+  - `my-notifications.list`：参数同 `notification-center.list`，不接受 `failed`。
+  - `my-notifications.get { id }`：不存在和无权访问返回同样的「通知不存在」。
+  - `my-notifications.unread`：返回 `{ unread }`。
+  - `my-notifications.filters`：只列出范围内的通知出现过的来源、种类、托管和账号。
+  - 动作 `my-notifications.read { ids?: string[]; all?: boolean; read: boolean }`：只改自己的已读状态，范围外的 id 忽略。
+  - 下载 `my-notification-attachment`，参数同 `notification-attachment`。
 
 ### 2.6 规则（用户级设置）
 
@@ -472,9 +491,10 @@ export function hostNotices(service: NotificationService): {
   - 服务不存在时保留原值不动。
 - **托管表单**：新增「通知」分组（默认折叠），每个种类一个下拉框：跟随全局 / 开启 / 关闭（值为 `follow` / `on` / `off`，Element Plus 把空字符串当作未选择，所以「跟随」不用 `''`；保存时 `''` 也按跟随处理）。保存为 `Script.notify.kinds`。
 - **工作流节点** `notification-center:send`：
-  - 配置形状不变，仍是 `{ channel, target? }`。
+  - 配置是 `{ channel, target?, level? }`。`level` 是 `info`、`success`、`warning`、`error` 之一，缺省为 `info`。
   - 只有声明了非 `secret` 的 `recipient` 的渠道才提供 `target` 字段，标签取 `recipient.label`。
-  - 节点调用 `hostNotices(service).sendTo`，种类为 `host:workflow`，标题、正文截到 §2.2 的上限。
+  - 节点调用 `hostNotices(service).sendTo`，种类为 `host:workflow`，级别取 `level`，标题、正文截到 §2.2 的上限。
+  - 发送前先问工作流插件是否放行这个级别（`WorkflowNodeRegistry.allowsNotice`，见[工作流节点契约](../workflow-node-contract.md)的「通知级别」）。不放行时不调用 `sendTo`，不进收件箱，节点输出 `false`。
 
 ### 2.9 界面
 
@@ -483,12 +503,13 @@ export function hostNotices(service: NotificationService): {
   - 点开一条展开详情：正文、字段、`sections` 表格、附件（文本附件可以预览和下载，图片显示缩略图）、逐渠道投递结果（失败的显示原因和「重试」按钮），以及跳到运行详情（`/history/run/<runId>`）的链接。展开即标为已读。
   - 顶部操作：全部标为已读、只看未读、清空（下拉选"已读的 / 全部"，带确认）、切换右侧栏。
   - **右侧栏默认收起**：级别、来源、种类、托管、账号、时间范围、仅投递失败、文本搜索。
+- **我的通知**（`/my-notifications`，页面 id `my-notifications`，等级 2）：与通知中心共用视图 `builtin:notifications`，去掉清空、删除、重试、「仅投递失败」和推送规则。能打开通知中心的人访问这个地址时，直接显示通知中心，导航里也只列通知中心。
 - **推送规则**（`/notification-center/rules`，视图 `builtin:notification-rules`，两页用 `Page.tabs` 切换）：
   - 画布是矩阵：行是种类（按来源分组，每行带全局开关），列是渠道。通用消息的行带「通用消息」标记，并说明关闭后任何渠道都不推送。
   - 列头显示渠道名、可用状态、启用开关、最低级别、"队列内只发汇总"、「测试」按钮。测试按钮打开弹层，可以填一个临时接收方（不保存）。
   - 单元格三态：按级别 / 总是 / 从不。
   - 右侧栏默认收起：说明、清理失效项。
-- **铃铛**：`App.vue` 顶栏在 `connection` 状态点旁加一个铃铛按钮。只有页面列表里有 `notification-inbox` 时才显示。徽标显示 `notification-center.unread` 的未读数，收到 `changed` 事件时刷新，点击进入通知中心。
+- **铃铛**：`App.vue` 顶栏在 `connection` 状态点旁加一个铃铛按钮。页面列表里有 `notification-inbox` 时指向通知中心，徽标取 `notification-center.unread`；没有它但有 `my-notifications` 时指向「我的通知」，徽标取 `my-notifications.unread`；两者都没有时不显示。页面刷新时（管理员收到 `changed` 事件，其他用户定时）一并刷新。
 - **设置 →「通知」**：只保留各渠道插件的 `plugin-config`，外加一张 `choices` 卡片，链接到通知中心和推送规则。原来的"通知渠道"状态表移到规则页的列头。
 - 旧的 `/notifications`、`/settings/notifications` 别名保持指向设置页（server/app.test.ts:54 依赖它）。
 
@@ -531,6 +552,8 @@ Webhook 渠道 POST 一份 JSON：
 | server/notifications/types.ts（新） | §2.2 的类型；`noticeKey` 格式校验 |
 | server/notifications/rules.ts（新） | `ChannelRoute`、`NotificationRules`、`routeNotice` 纯函数（§2.6） |
 | server/notifications/inbox.ts（新） | `InboxEntry`、`Delivery`、存取、附件文件、启动时把 `pending` 改为 `failed` |
+| server/notifications/inbox-input.ts（新） | 通知中心和「我的通知」共用的请求参数校验 |
+| server/notifications/my-notices.ts（新） | §2.5.1 的页面、查询、动作和下载 |
 | server/notifications/render.ts（新） | §2.7 的渲染与截断 |
 | server/notifications/service.ts | 重写：§2.8 的 `NotificationService`、`catalog` 返回的发射器和 `hostNotices`；`prepare` 用 `normalizeNotice` 校验每条通知；删除 `Notification`、`NotificationType`、`routes`、`channels`、`failureOnly`、`routable`、`target`、内存去重表和 `mas/community-signed` 事件 |
 | server/notifications/channel.ts（新） | `channelFeature` 与 HTTP 帮助函数（从插件的 `channel.ts` 收拢），加上 `splitText` |
@@ -575,8 +598,7 @@ Webhook 渠道 POST 一份 JSON：
 
 ## 4. 将来 / 待定
 
-1. **用户看到自己账号的通知**：收件箱目前只对管理员开放。开放时按 `history-access` 的账号范围过滤即可，但还要定"已读"是按用户还是全局。
-2. **冷却时间**：同一种类在多次运行之间反复出现（例如每次都提示"缺少战斗脚本"）时按时间合并。现在只在单次运行内去重，另外通用消息有每分钟的推送上限（§2.6）。
-3. **同一插件按目标拆分渠道**：Webhook 的不同目标收不同的通知。现在整个 Webhook 插件是一个渠道。
-4. **桌面通知点击跳转**：Windows 通知点击后打开通知中心的对应条目，需要 desktop 主进程配合。
-5. **通知模板**：原版允许自定义 Webhook 模板和图片化正文（app/core/notify/templates.py、image.py），MASC 暂不提供。
+1. **冷却时间**：同一种类在多次运行之间反复出现（例如每次都提示"缺少战斗脚本"）时按时间合并。现在只在单次运行内去重，另外通用消息有每分钟的推送上限（§2.6）。
+2. **同一插件按目标拆分渠道**：Webhook 的不同目标收不同的通知。现在整个 Webhook 插件是一个渠道。
+3. **桌面通知点击跳转**：Windows 通知点击后打开通知中心的对应条目，需要 desktop 主进程配合。
+4. **通知模板**：原版允许自定义 Webhook 模板和图片化正文（app/core/notify/templates.py、image.py），MASC 暂不提供。

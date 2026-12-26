@@ -35,7 +35,9 @@ const location = ref(new URL(window.location.href))
 const selectedPlugin = computed(() => location.value.searchParams.get('plugin') ?? undefined)
 const navigationPages = computed(() => pages.value.filter(page =>
   // Older settings packages registered the same root as a hidden page.
-  (page.nav !== false || page.id === 'settings') && (page.id !== 'my-hosted' || session.level < 3)))
+  (page.nav !== false || page.id === 'settings') && (page.id !== 'my-hosted' || session.level < 3)
+  // The notification center already lists what「我的通知」would.
+  && (page.id !== 'my-notifications' || !pages.value.some(other => other.id === 'notification-inbox'))))
 const dashboard = computed(() => currentPage.value?.id === 'dashboard')
 const homePage = computed(() => navigationPages.value.find(page => page.id === (session.level < 3 ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
 const legacyPluginForms = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
@@ -76,7 +78,7 @@ function externalHttps(href: string) {
   }
 }
 const groups = computed(() => {
-  const workbench = ['my-hosted', 'dashboard', 'scripts', 'environment', 'queues', 'scheduler', 'plans', 'history']
+  const workbench = ['my-hosted', 'my-notifications', 'dashboard', 'scripts', 'environment', 'queues', 'scheduler', 'plans', 'history']
   const system = ['plugins', 'market', 'logger', 'settings', 'access']
   return [
     { title: '工作区', pages: workbench.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
@@ -138,19 +140,23 @@ const headerThemeIcons = computed(() => {
 })
 const online = computed(() => delegated.value ? serviceAvailable.value : connected.value)
 const connectionText = computed(() => tr(online.value ? '服务已连接' : '服务未连接'))
-/** The notification center's bell: shown while its inbox page is available, refreshed with every page refresh. */
-const hasInbox = computed(() => pages.value.some(page => page.id === 'notification-inbox'))
+/** The bell opens the notification center, or「我的通知」for users without it. It refreshes with every page refresh. */
+const inboxPage = computed(() => pages.value.find(page => page.id === 'notification-inbox') ?? pages.value.find(page => page.id === 'my-notifications'))
 const unreadNotices = ref(0)
-const bellText = computed(() => unreadNotices.value ? trf('通知中心（{count} 条未读）', { count: String(unreadNotices.value) }) : tr('通知中心'))
+const bellText = computed(() => {
+  const title = tr(inboxPage.value?.title ?? '通知中心')
+  return unreadNotices.value ? trf('{title}（{count} 条未读）', { title, count: String(unreadNotices.value) }) : title
+})
 let unreadRequest = 0
 async function loadUnread() {
   const current = ++unreadRequest
-  if (!hasInbox.value) {
+  const inbox = inboxPage.value
+  if (!inbox) {
     unreadNotices.value = 0
     return
   }
   try {
-    const counts = await query('notification-center.unread') as { unread?: number } | null
+    const counts = await query(inbox.id === 'my-notifications' ? 'my-notifications.unread' : 'notification-center.unread') as { unread?: number } | null
     if (current === unreadRequest) unreadNotices.value = typeof counts?.unread === 'number' ? counts.unread : 0
   } catch { /* Keep the last count; the next refresh tries again. */ }
 }
@@ -738,7 +744,7 @@ onUnmounted(() => {
 
 watch(() => location.value.href, () => { themePreview.value = undefined }, { flush: 'sync' })
 // Every 'changed' event reloads the pages through refreshSoon, which bumps refreshVersion.
-watch([refreshVersion, hasInbox], () => { void loadUnread() })
+watch([refreshVersion, () => inboxPage.value?.id], () => { void loadUnread() })
 watch(theme, applyTheme, { immediate: true, flush: 'sync' })
 watch(() => asset('brand.favicon'), (source, _, onCleanup) => {
   if (!source || !themeIconLink) {
@@ -878,8 +884,8 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
               {{ tr(link.label) }}
             </el-button>
           </div>
-          <el-badge v-if="hasInbox" class="notice-bell" :value="unreadNotices" :max="99" :hidden="!unreadNotices">
-            <el-button tag="a" href="/notification-center" circle text :icon="Bell" :aria-label="bellText" :title="bellText" />
+          <el-badge v-if="inboxPage" class="notice-bell" :value="unreadNotices" :max="99" :hidden="!unreadNotices">
+            <el-button tag="a" :href="pageHref(inboxPage)" circle text :icon="Bell" :aria-label="bellText" :title="bellText" />
           </el-badge>
           <span class="status-dot" role="status" :class="{ online }" :aria-label="connectionText" :title="connectionText" />
           <el-button v-if="guest" class="logout-button" :icon="Lock" @click="lockConsole">{{ tr('登录') }}</el-button>

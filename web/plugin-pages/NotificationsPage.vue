@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * Notification inbox (docs/contracts/notifications.md §2.9): a day-grouped list filling the content area, with the
- * filters in a right sidebar that starts collapsed.
+ * filters in a right sidebar that starts collapsed. 「我的通知」(§2.5.1) uses the same view, without what only
+ * administrators can do.
  */
 import { ArrowDown, Check, CircleCheck, CircleClose, Delete, Expand, Filter, InfoFilled, WarningFilled } from '@element-plus/icons-vue'
 import {
@@ -42,6 +43,9 @@ type Filters = { sources: { id: string; label: string }[]; kinds: { kind: string
 
 const props = defineProps<{ page: Page; refresh: number }>()
 const emit = defineEmits<{ changed: []; navigate: [path: string] }>()
+
+const mine = computed(() => props.page.id === 'my-notifications')
+const api = (name: string) => `${mine.value ? 'my-notifications' : 'notification-center'}.${name}`
 
 const pageSize = 50
 const items = ref<Summary[]>([])
@@ -84,7 +88,7 @@ async function load(keep = false) {
   loading.value = true
   try {
     const limit = keep ? Math.min(200, Math.max(pageSize, items.value.length)) : pageSize
-    const result = await query('notification-center.list', request(0, limit)) as { items: Summary[]; hasMore: boolean }
+    const result = await query(api('list'), request(0, limit)) as { items: Summary[]; hasMore: boolean }
     if (current !== generation) return
     items.value = result.items
     hasMore.value = result.hasMore
@@ -100,7 +104,7 @@ async function loadMore() {
   const current = generation
   loading.value = true
   try {
-    const result = await query('notification-center.list', request(items.value.length, pageSize)) as { items: Summary[]; hasMore: boolean }
+    const result = await query(api('list'), request(items.value.length, pageSize)) as { items: Summary[]; hasMore: boolean }
     if (current !== generation) return
     const known = new Set(items.value.map(item => item.id))
     items.value = [...items.value, ...result.items.filter(item => !known.has(item.id))]
@@ -113,12 +117,12 @@ async function loadMore() {
 }
 
 async function loadFilters() {
-  try { options.value = await query('notification-center.filters') as Filters } catch { /* The list still works without names. */ }
+  try { options.value = await query(api('filters')) as Filters } catch { /* The list still works without names. */ }
 }
 
 async function loadDetail(id: string) {
   try {
-    const detail = await query('notification-center.get', { id }) as Detail
+    const detail = await query(api('get'), { id }) as Detail
     details.value = new Map(details.value).set(id, detail)
     detailError.value = ''
   } catch (error) {
@@ -136,7 +140,7 @@ async function toggle(item: Summary) {
   if (!item.read) {
     item.read = true
     try {
-      await act('notification-center.read', { ids: [item.id], read: true })
+      await act(api('read'), { ids: [item.id], read: true })
       emit('changed')
     } catch (error) { ElMessage.error(errorMessage(error)) }
   }
@@ -155,7 +159,7 @@ async function run(id: string, work: () => Promise<unknown>) {
 }
 
 const markAllRead = () => run('read-all', async () => {
-  await act('notification-center.read', { all: true, read: true })
+  await act(api('read'), { all: true, read: true })
   for (const item of items.value) item.read = true
 })
 
@@ -222,6 +226,8 @@ function deliveryTone(item: Summary) {
 }
 
 function deliverySummary(counts: Counts) {
+  // Most accounts have no recipient of their own, so "not pushed" on every row would only be noise.
+  if (mine.value && !Object.values(counts).some(Boolean)) return ''
   const parts = (['sent', 'submitted', 'pending', 'failed', 'skipped'] as const).filter(status => counts[status])
     .map(status => `${tr(statusLabels[status])} ${counts[status]}`)
   return parts.length ? parts.join(' · ') : tr('未推送')
@@ -265,7 +271,7 @@ void loadFilters()
         </el-tag>
         <div class="inbox-actions">
           <el-button text :icon="Check" :loading="busy === 'read-all'" @click="markAllRead">{{ tr('全部标为已读') }}</el-button>
-          <el-dropdown trigger="click" @command="clear">
+          <el-dropdown v-if="!mine" trigger="click" @command="clear">
             <el-button text :icon="Delete" :loading="busy === 'clear'">{{ tr('清空') }}<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
             <template #dropdown>
               <el-dropdown-menu>
@@ -334,7 +340,7 @@ void loadFilters()
                   </div>
                   <div class="inbox-deliveries">
                     <strong>{{ tr('投递结果') }}</strong>
-                    <p v-if="!details.get(item.id)!.deliveries.length" class="inbox-muted">{{ tr('按推送规则没有推送到任何渠道，只保存在通知中心。') }}</p>
+                    <p v-if="!details.get(item.id)!.deliveries.length" class="inbox-muted">{{ tr(mine ? '没有发送给账号自己的接收方。' : '按推送规则没有推送到任何渠道，只保存在通知中心。') }}</p>
                     <ul v-else>
                       <li v-for="delivery in details.get(item.id)!.deliveries" :key="delivery.index">
                         <el-tag size="small" round :type="delivery.status === 'failed' ? 'danger' : delivery.status === 'pending' ? 'warning' : delivery.status === 'skipped' ? 'info' : 'success'">
@@ -343,16 +349,16 @@ void loadFilters()
                         <span class="inbox-channel">{{ delivery.label }}</span>
                         <small class="inbox-muted">{{ tr(routeLabels[delivery.route]) }}<template v-if="delivery.attempts"> · {{ trf('第 {count} 次', { count: String(delivery.attempts) }) }}</template> · {{ stamp(delivery.at) }}</small>
                         <span v-if="delivery.error" class="inbox-error">{{ delivery.error }}</span>
-                        <el-button v-if="delivery.status === 'failed'" size="small" link type="primary" :loading="busy === `retry:${item.id}:${delivery.index}`"
+                        <el-button v-if="!mine && delivery.status === 'failed'" size="small" link type="primary" :loading="busy === `retry:${item.id}:${delivery.index}`"
                           @click="retry(item.id, delivery.index)">{{ tr('重试') }}</el-button>
                       </li>
                     </ul>
                   </div>
                   <footer class="inbox-detail-actions">
                     <el-button v-if="item.context.runId" tag="a" size="small" :href="`/history/run/${encodeURIComponent(item.context.runId)}`">{{ tr('查看运行详情') }}</el-button>
-                    <el-button v-if="details.get(item.id)!.deliveries.filter(delivery => delivery.status === 'failed').length > 1" size="small"
+                    <el-button v-if="!mine && details.get(item.id)!.deliveries.filter(delivery => delivery.status === 'failed').length > 1" size="small"
                       :loading="busy === `retry:${item.id}:all`" @click="retry(item.id)">{{ tr('重试全部失败项') }}</el-button>
-                    <el-button size="small" type="danger" plain :icon="Delete" :loading="busy === `remove:${item.id}`" @click="remove(item)">{{ tr('删除') }}</el-button>
+                    <el-button v-if="!mine" size="small" type="danger" plain :icon="Delete" :loading="busy === `remove:${item.id}`" @click="remove(item)">{{ tr('删除') }}</el-button>
                     <small class="inbox-muted">{{ item.kind }}{{ item.instance ? ` · ${item.instance}` : '' }} · {{ stamp(item.time) }}</small>
                   </footer>
                 </template>
@@ -394,9 +400,9 @@ void loadFilters()
           <div class="inbox-field"><span>{{ tr('时间范围') }}</span>
             <el-date-picker v-model="filter.range" type="datetimerange" value-format="YYYY-MM-DDTHH:mm:ssZ" :start-placeholder="tr('开始')" :end-placeholder="tr('结束')" />
           </div>
-          <el-checkbox v-model="filter.failed">{{ tr('仅投递失败') }}</el-checkbox>
+          <el-checkbox v-if="!mine" v-model="filter.failed">{{ tr('仅投递失败') }}</el-checkbox>
           <el-button :disabled="!activeFilters" @click="resetFilters">{{ tr('清除筛选') }}</el-button>
-          <p class="inbox-hint">{{ tr('通知中心保存全部通知，包括推送规则关闭的种类。通知不会自动清理，可随时清空。') }}</p>
+          <p class="inbox-hint">{{ tr(mine ? '这里列出你可以访问的账号的通知。已读状态只属于你的登录账号。' : '通知中心保存全部通知，包括推送规则关闭的种类。通知不会自动清理，可随时清空。') }}</p>
         </aside>
       </div>
     </section>

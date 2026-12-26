@@ -5,14 +5,16 @@ import type { Run } from '../execution.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
 import { database as databaseOf, ui, type Feature, type FeatureRuntime } from '../features.ts'
 import { runEventNotice, runNotice, queueNotice, scriptFailureNotice } from '../notifications/digest.ts'
-import { NotificationInbox, inboxLimit, type InboxFilter } from '../notifications/inbox.ts'
+import { listFilter, optionalText, readChange, requiredId } from '../notifications/inbox-input.ts'
+import { NotificationInbox } from '../notifications/inbox.ts'
+import { myNotices } from '../notifications/my-notices.ts'
 import { defaultRoute, type ChannelRoute, type NotificationRules } from '../notifications/rules.ts'
 import { NotificationService, hostNotices } from '../notifications/service.ts'
 import { isNoticeLevel, parseNoticeKind, type NoticeInput, type NoticeLevel, type NoticeSpec } from '../notifications/types.ts'
 import { contractLimits } from '../adapter-contract.ts'
 import { Schema } from '../schema.ts'
 import type { SettingsService } from '../settings.ts'
-import { DownloadFile, type Component, type Input, type Page } from '../ui.ts'
+import { DownloadFile, type Component, type Page } from '../ui.ts'
 import { workflowNodes } from '../workflow-nodes.ts'
 
 /** Kinds the host raises itself (docs/contracts/notifications.md §2.4). */
@@ -28,38 +30,6 @@ const hostKinds: NoticeSpec[] = [
 const admin = { level: 4 } as const
 const tabs = [{ id: 'inbox', label: '收件箱', href: '/notification-center' }, { id: 'rules', label: '推送规则', href: '/notification-center/rules' }]
 const rulesPath = '/notification-center/rules'
-
-function optionalText(input: Input, key: string, max = 200) {
-  const value = input[key]
-  if (value === undefined || value === null || value === '') return undefined
-  if (typeof value !== 'string' || value.length > max) throw new Error(`${key} 无效`)
-  return value.trim() || undefined
-}
-
-function optionalTime(input: Input, key: string) {
-  const value = optionalText(input, key, 40)
-  if (value === undefined) return undefined
-  const time = Date.parse(value)
-  if (!Number.isFinite(time)) throw new Error('时间格式无效')
-  return new Date(time).toISOString()
-}
-
-function listFilter(input: Input): InboxFilter {
-  const levels = input.levels
-  if (levels !== undefined && (!Array.isArray(levels) || !levels.every(isNoticeLevel))) throw new Error('级别筛选无效')
-  const offset = input.offset ?? 0, limit = input.limit ?? 50
-  if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0
-    || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > inboxLimit) throw new Error('分页参数无效')
-  return { ...levels?.length ? { levels: levels as NoticeLevel[] } : {}, source: optionalText(input, 'source'), kind: optionalText(input, 'kind'),
-    scriptId: optionalText(input, 'scriptId'), accountId: optionalText(input, 'accountId'), unread: input.unread === true, failed: input.failed === true,
-    from: optionalTime(input, 'from'), before: optionalTime(input, 'before'), text: optionalText(input, 'text'), offset, limit }
-}
-
-function requiredId(input: Input, key = 'id') {
-  const value = optionalText(input, key, 400)
-  if (!value) throw new Error('请指定通知')
-  return value
-}
 
 function checkRoute(value: unknown, channel: string): ChannelRoute {
   const route = value as Partial<ChannelRoute> | undefined
@@ -153,8 +123,6 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
 
         ctx.inject(['mas.ui'], scope => {
           const registry = ui(scope)
-          const attachmentHref = (id: string, attachment: string) =>
-            `/api/ui/v1/download/notification-attachment?id=${encodeURIComponent(id)}&attachment=${encodeURIComponent(attachment)}`
           const page: Page = { id: 'notification-inbox', path: '/notification-center', view: 'builtin:notifications', layout: 'full', title: '通知中心',
             icon: 'notifications', description: '所有通知都先存进收件箱，再按推送规则发到各渠道。', tabs, activeTab: 'inbox', components: [] }
           registry.scope(scope, page, {
@@ -162,11 +130,10 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
             'notification-center.get': async input => {
               const entry = await inbox.get(requiredId(input))
               if (!entry) throw new Error('通知不存在')
-              const files = await inbox.attachments(entry.id)
+              const { readBy: _readBy, ...shown } = entry
               const labels = new Map(service.channels().map(channel => [channel.id, channel.label]))
-              return { ...entry, deliveries: entry.deliveries.map((delivery, index) => ({ ...delivery, index, channelLabel: labels.get(delivery.channel) ?? delivery.channel })),
-                attachments: (entry.attachments ?? []).map(ref => ({ ...ref, href: attachmentHref(entry.id, ref.id),
-                  ...ref.kind === 'text' ? { text: files.find(file => file.ref.id === ref.id)?.data.toString('utf8') ?? '' } : {} })) }
+              return { ...shown, deliveries: entry.deliveries.map((delivery, index) => ({ ...delivery, index, channelLabel: labels.get(delivery.channel) ?? delivery.channel })),
+                attachments: await inbox.describeAttachments(entry, 'notification-attachment') }
             },
             'notification-center.unread': () => inbox.counts(),
             'notification-center.filters': async () => {
@@ -188,10 +155,8 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
             },
           }, {
             'notification-center.read': input => {
-              if (typeof input.read !== 'boolean') throw new Error('请指定已读状态')
-              const ids = input.ids
-              if (ids !== undefined && (!Array.isArray(ids) || ids.length > 1000 || !ids.every(id => typeof id === 'string'))) throw new Error('通知列表无效')
-              return inbox.markRead({ ids: ids as string[] | undefined, all: input.all === true }, input.read).then(changed => ({ changed }))
+              const { read, ...target } = readChange(input)
+              return inbox.markRead(target, read).then(changed => ({ changed }))
             },
             'notification-center.remove': async input => ({ removed: await inbox.remove(requiredId(input)) }),
             'notification-center.clear': async input => {
@@ -243,6 +208,7 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
             const ref = (await inbox.get(id))?.attachments?.find(item => item.id === attachment)
             return ref && new DownloadFile(inbox.attachmentPath(id, ref.id), ref.name)
           }, admin)
+          myNotices(scope, registry, { inbox, service, database })
           const components: Component[] = [{ type: 'choices', title: '通知中心', items: [
             { label: '通知中心', description: '查看全部通知和逐渠道的投递结果，重发失败的通知。', href: '/notification-center' },
             { label: '推送规则', description: '选择每种通知推送到哪些渠道、最低级别，以及测试渠道。', href: rulesPath },
