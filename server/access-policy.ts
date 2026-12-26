@@ -15,7 +15,7 @@ const names = ['游客', '用户', '管家', '管理员', '超级管理员']
 /** What each level is meant for, shown next to the level settings. */
 export const levelScopes: Record<AccessLevel, string> = {
   1: '公开的只读信息', 2: '已授权游戏账号的业务内容、运行记录和立即运行', 3: '所有账号的日常运营、队列、计划和设备选择',
-  4: '插件、系统设置、宿主路径和命令，管理 1 至 3 级账号', 5: '任命管理员、修改等级设置',
+  4: '插件、系统设置、宿主路径和命令，管理 1 至 3 级账号', 5: '任命管理员、修改等级设置和页面等级',
 }
 
 export function isLevel(value: unknown): value is AccessLevel {

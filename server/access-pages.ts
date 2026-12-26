@@ -1,6 +1,6 @@
 import type { Context } from 'cordis'
-import { guestQueueRoute, levelScopes, readLevel } from './access-policy.ts'
-import type { AccessPreset, AccessPrincipal, AccessService } from './access.ts'
+import { accessLevels, defaultLevel, guestQueueRoute, levelScopes, readLevel } from './access-policy.ts'
+import type { AccessLevel, AccessPreset, AccessPrincipal, AccessService } from './access.ts'
 import { confirmHistoryOwnership, historyOwnershipCandidates } from './hosted-run-history.ts'
 import { primaryAccountId, type WebAuth } from './auth.ts'
 import { columns, database as getDatabase, field, text, ui } from './features.ts'
@@ -14,11 +14,12 @@ const settingsAccessPath = '/settings/access'
 const accountPath = `${accessPath}/users`
 const presetPath = `${accessPath}/levels`
 const guestPath = `${accessPath}/guest`
+const pagesPath = `${accessPath}/pages`
 const historyPath = `${accessPath}/history`
 const password = field('password', '密码', { kind: 'password', required: true })
 
 function accessSubpage(path: string) {
-  const match = /^(?:\/settings\/accounts|\/access)(?:\/(guest|history(?:\/[\w-]+)?|levels\/[1-5]|users\/[\w-]+))?$/u.exec(path)
+  const match = /^(?:\/settings\/accounts|\/access)(?:\/(guest|pages|history(?:\/[\w-]+)?|levels\/[1-5]|users\/[\w-]+))?$/u.exec(path)
   return match && (match[1] ?? '')
 }
 
@@ -125,8 +126,12 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
   /** Pages worth opening to an account whose level is too low, or worth hiding from one that sees them. */
   const routeChoices = (userId: string, setting: 'opened' | 'hidden') => {
     const level = access.accountLevel(userId)
-    return registry.delegatedRoutes().filter(route => setting === 'hidden' ? level >= (route.level ?? 4) : route.openable && level < (route.level ?? 4))
+    return registry.delegatedRoutes().filter(route => {
+      const required = access.routeLevel(route.id, route.level ?? defaultLevel)
+      return setting === 'hidden' ? level >= required : route.openable && level < required
+    })
   }
+  const levelName = (level: AccessLevel) => `${level} 级 · ${access.preset(level).name}`
   const queries = {
     'access.history.candidates': async () => (await historyOwnershipCandidates(database, history))
       .map(({ records, ...group }) => ({ ...group, count: records.length })),
@@ -143,6 +148,15 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     'access.levels': () => access.presets().map(({ level, name, allAccounts }) => ({
       level, name, permissions: levelScopes[level], scope: level === 1 ? '无' : allAccounts ? '全部账号' : '逐账号授权',
     })),
+    'access.pages.list': () => {
+      const routes = new Map(registry.delegatedRoutes().map(route => [route.id, route]))
+      return access.changedPages().map(routeId => {
+        const route = routes.get(routeId)
+        const declared = route?.level ?? defaultLevel
+        return { routeId, title: route?.title ?? `当前不可用（${routeId}）`, path: route?.path,
+          level: route ? levelName(access.routeLevel(routeId, declared)) : '', declared: route ? levelName(declared) : '' }
+      })
+    },
     'access.hosted.list': async (input: Input) => {
       const userId = requireAccount(input)
       return Promise.all(access.listHostedGrants(userId).map(async ({ scriptId, accountId, runNow, readOnly }) => {
@@ -180,6 +194,16 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
       const { level, allAccounts } = access.preset(readLevel(input.level))
       return access.setPreset({ level, name: text(input, 'name', '等级名称'), allAccounts: level === 2 ? readBoolean(input, 'allAccounts') : allAccounts })
     },
+    'access.pages.set': (input: Input) => {
+      const routeId = text(input, 'routeId', '页面')
+      const level = readLevel(input.level)
+      const route = registry.delegatedRoutes().find(route => route.id === routeId)
+      if (!route) throw new Error('页面当前不可设置')
+      const declared = route.level ?? defaultLevel
+      if (level < declared && !route.openable) throw new Error(`「${route.title}」的内容没有向更低等级开放，只能提高等级`)
+      return access.setPageLevel(routeId, level, declared)
+    },
+    'access.pages.reset': (input: Input) => access.setPageLevel(text(input, 'routeId', '页面'), undefined),
     'access.guest.save': (input: Input) => {
       const routes = input.routes
       const available = new Set([...guestRoutes().map(route => route.id), ...access.guestSettings().routes])
@@ -209,7 +233,7 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
   const page: Page = {
     id: 'access', path: accessPath, title: '账号与权限', icon: 'settings', nav: false, parent: settingsAccessPath,
     parentNavFallback: true,
-    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: historyPath, label: '旧历史归属' }],
+    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: pagesPath, label: '页面等级' }, { href: historyPath, label: '旧历史归属' }],
     components: [
       { type: 'table', title: '登录账号', query: 'access.accounts', columns: [
         { key: 'username', label: '用户名' }, { key: 'levelName', label: '等级' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },
@@ -221,9 +245,12 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
         rowActions: [{ label: '编辑等级', href: `${presetPath}/{level}` }] },
     ],
   }
-  registry.scope(ctx, page, queries, actions, { level: 4, actions: { 'access.levels.save': 5 } })
+  registry.scope(ctx, page, queries, actions, { level: 4,
+    queries: { 'access.pages.list': 5 }, actions: { 'access.levels.save': 5, 'access.pages.set': 5, 'access.pages.reset': 5 } })
   const options: Record<string, (values: Input, actor?: AccessPrincipal) => FieldOption[] | Promise<FieldOption[]>> = {
     'access.levels.options': (_values, actor) => access.presets().filter(({ level }) => access.manages(actor, level)).map(({ level, name }) => ({ value: String(level), label: `${level} 级 · ${name}` })),
+    'access.pages.options': () => registry.delegatedRoutes().map(({ id, title, path, level = defaultLevel, openable }) => ({
+      value: id, label: `${title} · ${path}`, description: `默认 ${levelName(level)}${openable ? '' : '，只能提高'}` })),
     'access.hosted.options': async () => (await database.list('scripts', { fields: ['name'] })).map(({ id, name }) => ({ value: id, label: name })),
     'access.hosted.account-options': async values => {
       const scriptId = text(values, 'scriptId', '托管')
@@ -233,7 +260,7 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
       .map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` })),
   }
   for (const [name, list] of Object.entries(options)) {
-    registry.optionSource(ctx, name, { cache: false, access: 4, resolve: context => list(context.values, context.actor) })
+    registry.optionSource(ctx, name, { cache: false, access: name === 'access.pages.options' ? 5 : 4, resolve: context => list(context.values, context.actor) })
   }
   ctx.inject(['mas.settings'], scope => {
     const settings = scope.get('mas.settings') as SettingsService
@@ -272,6 +299,19 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
           columns: columns(['script', '托管'], ['account', '游戏账号'], ['count', '匹配记录数']),
           rowActions: [{ href: `${historyPath}/{accountId}`, label: '核对记录' }, { id: 'access.history.confirm', label: '确认归属' }] }] }
     }
+    if (path === pagesPath) {
+      return { id: 'access-pages', path, nav: false, parent: accessPath, title: '页面等级', level: 5,
+        description: '修改打开页面所需的等级。页面里要求更高的操作和设置保持原样，单独放行或隐藏的登录账号不受影响。', components: [
+          { type: 'table', title: '已修改的页面', query: 'access.pages.list',
+            columns: columns(['title', '页面'], ['path', '地址'], ['level', '当前等级'], ['declared', '默认等级']),
+            rowActions: [{ id: 'access.pages.reset', label: '恢复默认' }] },
+          { type: 'form', title: '修改页面等级', action: 'access.pages.set', submitLabel: '保存页面等级', fields: [
+            field('routeId', '页面', { kind: 'select', source: 'access.pages.options', required: true }),
+            field('level', '最低等级', { kind: 'select', required: true,
+              options: accessLevels.filter(level => level > 1).map(level => ({ value: String(level), label: levelName(level) })) }),
+          ] },
+        ] }
+    }
     if (path === guestPath) {
       const { enabled, routes } = access.guestSettings()
       const options = guestRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` }))
@@ -292,5 +332,8 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     return { id: 'access-user', path, nav: false, parent: accessPath, icon: 'settings', title: user.username,
       description: '管理权限等级、登录密码、游戏账号和页面授权。',
       links: [{ label: '以该账号预览', href: `/?preview=${encodeURIComponent(user.id)}` }], components: accountWidgets(user.id, access.accountLevel(user.id)) }
-  }, { match: path => accessSubpage(path)?.startsWith('levels/') ? 5 : accessSubpage(path) === null ? undefined : 4 })
+  }, { match: path => {
+    const subpage = accessSubpage(path)
+    return subpage === null ? undefined : subpage === 'pages' || subpage.startsWith('levels/') ? 5 : 4
+  } })
 }

@@ -27,8 +27,11 @@ export type HostedGrant = { scriptId: string; accountId: string; runNow: boolean
 
 type Grants = { id: string; hosted: HostedGrant[]; routes: string[]; excludedRoutes?: string[]; level?: AccessLevel }
 type GuestSettings = { enabled: boolean; routes: string[] }
-/** Rows keyed by level (`'1'` … `'5'`) hold presets; the row `'guest'` holds the guest settings. */
-type AccessPolicy = { id: string } & (AccessPreset | GuestSettings)
+/** The level set for a page, and the level it declared at that time. */
+type PageLevel = { level: AccessLevel; declared: AccessLevel }
+type PageLevels = { pages: Record<string, PageLevel> }
+/** Rows keyed by level (`'1'` … `'5'`) hold presets; `'guest'` holds the guest settings and `'pages'` the page levels by route. */
+type AccessPolicy = { id: string } & (AccessPreset | GuestSettings | PageLevels)
 const collection = 'access-grants'
 const policies = 'access-policy'
 
@@ -110,6 +113,39 @@ export class AccessService {
     this.changed()
   }
 
+  private pageLevels(): Record<string, PageLevel> {
+    return (this.mirrors.policies.get('pages') as PageLevels | undefined)?.pages ?? {}
+  }
+
+  /** The routes whose level was changed. */
+  changedPages(): string[] { return Object.keys(this.pageLevels()) }
+
+  /**
+   * What `level` asked for the route `routeId` comes to once the level set for that page counts (docs/contracts/access.md §2.9).
+   * Lowering a page never lowers operations that ask for more than the page itself.
+   */
+  routeLevel(routeId: string, level: AccessLevel): AccessLevel {
+    const pages = this.pageLevels()
+    const set = Object.hasOwn(pages, routeId) ? pages[routeId] : undefined
+    if (!set) return level
+    if (set.level > set.declared) return level > set.level ? level : set.level
+    return level <= set.declared && level > set.level ? set.level : level
+  }
+
+  /** Sets the level a page asks for instead of `declared`, or with `undefined` returns to what its plugin declares. */
+  async setPageLevel(routeId: string, level: AccessLevel | undefined, declared: AccessLevel = defaultLevel) {
+    checkId(routeId)
+    if (level !== undefined && level < 2) throw new Error('页面等级只能是 2 到 5 级，游客页面请在游客访问设置中选择')
+    await this.database.transaction(async tx => {
+      const pages = { ...(await tx.get(policies, 'pages') as PageLevels | undefined)?.pages }
+      if (level === undefined || level === declared) delete pages[routeId]
+      else pages[routeId] = { level, declared }
+      if (Object.keys(pages).length) await tx.put(policies, { id: 'pages', pages })
+      else await tx.remove(policies, 'pages')
+    })
+    this.changed()
+  }
+
   accountLevel(userId: string): AccessLevel {
     if (userId === primaryAccountId) return 5
     return this.mirrors.grants.get(userId)?.level ?? 2
@@ -164,11 +200,12 @@ export class AccessService {
 
   /** The check behind `allows`, for a login account that need not be active, e.g. while previewing it. */
   permits(own: AccessLevel, userId: string | undefined, requirement: AccessRequirement): boolean {
-    const { level = defaultLevel, scriptId, accountId, permit, routeId } = requirement
+    const { level: declared = defaultLevel, scriptId, accountId, permit, routeId } = requirement
+    const level = routeId === undefined ? declared : this.routeLevel(routeId, declared)
     const owned = 'scriptId' in requirement || 'accountId' in requirement || permit !== undefined
     if (own >= adminLevel) return own >= level
     if (own === 1) {
-      return !owned && (routeId === undefined ? level === 1 : this.guestSettings().routes.includes(routeId))
+      return !owned && (routeId === undefined ? declared === 1 : this.guestSettings().routes.includes(routeId))
     }
     const grants = userId === undefined ? undefined : this.mirrors.grants.get(userId)
     const opened = routeId !== undefined && !!grants?.routes.includes(routeId)
