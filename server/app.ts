@@ -520,7 +520,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }, 2000)
     switchTimer.unref()
   }
-  const updates = environmentManager(options.dataDir, runtimeVersion(), scheduleSwitches, storage.activeDriver?.id)
+  const updates = environmentManager(options.dataDir, runtimeVersion(), scheduleSwitches, storage.activeDriver?.id,
+    name => context.get(name) !== undefined)
   context.effect(() => () => updates.discard())
   function requestRuntimeRestart() {
     if (!options.restartRuntime) throw new Error('此宿主未提供 Runtime 重启入口')

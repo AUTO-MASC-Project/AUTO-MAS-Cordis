@@ -327,6 +327,9 @@ const english: Record<string, string> = {
   '{level} 级起可使用部分内容': 'Partly available from level {level}',
   '仅管理员可用': 'Administrators only',
   '按所选对象判断': 'Depends on the object',
+  '复制为发布清单': 'Copy as release list',
+  '复制失败': 'Copy failed',
+  '已复制，粘贴到插件 package.json 的 mas.levels': 'Copied. Paste it into mas.levels in the plugin\'s package.json',
 }
 
 export function tr(text: string) {

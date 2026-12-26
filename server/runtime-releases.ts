@@ -4,7 +4,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { builtinPluginId } from './builtin-sources.ts'
 import { assertPackage, assertPlugin, checkRuntime, compatible, installedManifest, npmManifest, readProject, registryUrl,
-  runNpm, runtimeName, verifyEnvironment, type Versions } from './environment-install.ts'
+  requiredServices, runNpm, runtimeName, verifyEnvironment, type Versions } from './environment-install.ts'
 import semver from 'semver'
 
 type State = { format: 1; current: string; previous?: string; pending?: string; pinned?: string[]; registry?: string;
@@ -61,7 +61,8 @@ async function lockTree(root: string) {
     Record<string, { version?: string; peerDependencies?: Versions }>
 }
 
-export function environmentManager(data: string, version: string, restart: () => void, protectedDriver?: string) {
+export function environmentManager(data: string, version: string, restart: () => void, protectedDriver?: string,
+  hasService: (name: string) => boolean = () => true) {
   const project = activeProject(data)
   let plan: Plan | undefined
   let busy = false
@@ -154,8 +155,13 @@ export function environmentManager(data: string, version: string, restart: () =>
         }
         // npm's lockfile does not include custom plugin ABI metadata.
         for (let offset = 0; offset < plugins.length; offset += 4) {
-          const checks = await Promise.allSettled(plugins.slice(offset, offset + 4).map(async name =>
-            assertPlugin(await npmManifest(root, registry, name, after[name]), target)))
+          const checks = await Promise.allSettled(plugins.slice(offset, offset + 4).map(async name => {
+            const plugin = await npmManifest(root, registry, name, after[name])
+            assertPlugin(plugin, target)
+            const missing = requiredServices(plugin).filter(service => !hasService(service))
+            // Another plugin in the same plan may provide it, and the plugin only waits until someone does.
+            if (missing.length) report.warnings.push(`${name} 需要服务 ${missing.join('、')}，当前没有已启用的插件提供。安装并启用提供方后，该插件才会工作。`)
+          }))
           for (const check of checks) if (check.status === 'rejected') report.errors.push(check.reason.message)
         }
         if (report.errors.length) return report

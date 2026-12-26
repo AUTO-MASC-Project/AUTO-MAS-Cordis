@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { LevelEntry } from './api'
 import { tr, trf } from './locale'
 
@@ -20,6 +20,18 @@ const lowest = computed(() => groups.value[0]?.level)
 function note(item: LevelEntry) {
   const readonly = item.level !== undefined && item.readLevel !== undefined && item.readLevel < item.level
   return [item.detail, readonly ? trf('{level} 级可改', { level: String(item.level) }) : ''].filter(Boolean).join(' · ')
+}
+
+// Authors publish this list as `mas.levels`, which the market shows before installing.
+const canCopy = !!navigator.clipboard
+const copied = ref('')
+async function copy() {
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(props.levels, null, 2))
+    copied.value = tr('已复制，粘贴到插件 package.json 的 mas.levels')
+  } catch {
+    copied.value = tr('复制失败')
+  }
 }
 </script>
 
@@ -43,6 +55,10 @@ function note(item: LevelEntry) {
         </div>
       </template>
     </dl>
+    <p v-if="canCopy" class="plugin-levels-copy">
+      <el-button size="small" @click="copy">{{ tr('复制为发布清单') }}</el-button>
+      <span role="status">{{ copied }}</span>
+    </p>
   </details>
 </template>
 
@@ -54,6 +70,7 @@ function note(item: LevelEntry) {
 .plugin-levels dl > div { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 12px; }
 .plugin-levels dt { color: var(--muted); }
 .plugin-levels dd { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.plugin-levels-copy { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; color: var(--muted); }
 .plugin-levels small { margin-left: 5px; color: var(--muted); }
 @media (max-width: 640px) { .plugin-levels dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
 </style>

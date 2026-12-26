@@ -15,7 +15,9 @@ export type Versions = Record<string, string>
 export type Manifest = {
   name: string; version: string; engines?: { node?: string }; dependencies?: Versions
   peerDependencies?: Versions; autoMasRuntime?: { launcher?: number; adapters?: { name: string; title: string }[] }
-  autoMas?: { id?: string; abi?: number }; keywords?: string[]
+  autoMas?: { id?: string; abi?: number; hostDependencies?: unknown }; keywords?: string[]
+  bundleDependencies?: string[] | boolean; bundledDependencies?: string[] | boolean
+  mas?: { services?: { required?: unknown; optional?: unknown } }
 }
 
 export function registryUrl(value: string) {
@@ -65,28 +67,53 @@ export function checkRuntime(manifest: Manifest) {
   }
 }
 
-export function compatible(plugin: Manifest, runtime: Manifest) {
+function incompatibility(plugin: Manifest, runtime: Manifest): string | undefined {
   const peers = plugin.peerDependencies ?? {}
   const sdk = runtime.dependencies?.['@auto-mas/plugin-sdk']
-  return (!peers[runtimeName] || semver.satisfies(runtime.version, peers[runtimeName])) &&
-    (!peers['@auto-mas/plugin-sdk'] || !!sdk && !!semver.validRange(sdk) && !!semver.validRange(peers['@auto-mas/plugin-sdk']) &&
-      semver.intersects(sdk, peers['@auto-mas/plugin-sdk'])) &&
-    (!plugin.engines?.node || semver.satisfies(process.versions.node, plugin.engines.node)) &&
-    (!plugin.autoMas || plugin.autoMas.abi === 1)
+  const wantedSdk = peers['@auto-mas/plugin-sdk']
+  if (peers[runtimeName] && !semver.satisfies(runtime.version, peers[runtimeName])) {
+    return '需要 Runtime ' + peers[runtimeName] + '，目标为 ' + runtime.version
+  }
+  if (wantedSdk && !(sdk && semver.validRange(sdk) && semver.validRange(wantedSdk) && semver.intersects(sdk, wantedSdk))) {
+    return '需要 SDK ' + wantedSdk + '，目标 Runtime 使用 ' + (sdk ?? '未知版本')
+  }
+  if (plugin.engines?.node && !semver.satisfies(process.versions.node, plugin.engines.node)) {
+    return '需要 Node.js ' + plugin.engines.node + '，当前为 ' + process.versions.node
+  }
+  if (plugin.autoMas && plugin.autoMas.abi !== 1) return '声明的插件 ABI 不受支持'
 }
 
-export function isCompatiblePlugin(plugin: Manifest, runtime: Manifest) {
+export function compatible(plugin: Manifest, runtime: Manifest) {
+  return incompatibility(plugin, runtime) === undefined
+}
+
+/** Why a plugin package cannot be installed next to this Runtime. `os` and `cpu` are enforced by npm itself. */
+export function pluginProblem(plugin: Manifest, runtime: Manifest): string | undefined {
   const id = builtinPluginId(plugin.name)
   const recognized = id ? plugin.autoMas?.id === id && !!plugin.peerDependencies?.[runtimeName]
     : plugin.name.split('/').at(-1)?.startsWith('auto-mas-plugin-') ||
       plugin.keywords?.includes('auto-mas-plugin') || plugin.keywords?.includes('cordis-mas-plugin')
-  return !!recognized && compatible(plugin, runtime)
+  if (!recognized) return '未声明有效的插件身份'
+  // Shared packages come from the Runtime through peerDependencies; everything else is resolved by npm.
+  if (plugin.autoMas?.hostDependencies !== undefined) return '使用了已移除的 autoMas.hostDependencies，请插件作者改用 peerDependencies'
+  const bundled = plugin.bundleDependencies ?? plugin.bundledDependencies
+  if (bundled === true || Array.isArray(bundled) && bundled.length) return '自带打包的 node_modules，请插件作者改用 dependencies'
+  return incompatibility(plugin, runtime)
+}
+
+export function isCompatiblePlugin(plugin: Manifest, runtime: Manifest) {
+  return pluginProblem(plugin, runtime) === undefined
 }
 
 export function assertPlugin(plugin: Manifest, runtime: Manifest) {
-  if (!isCompatiblePlugin(plugin, runtime)) {
-    throw new Error(plugin.name + '@' + plugin.version + ' 未声明有效的插件身份或与目标 Runtime 不兼容')
-  }
+  const problem = pluginProblem(plugin, runtime)
+  if (problem) throw new Error(plugin.name + '@' + plugin.version + ' ' + problem)
+}
+
+/** Services the package declares it cannot work without (`mas.services.required`). */
+export function requiredServices(plugin: Manifest): string[] {
+  const names = plugin.mas?.services?.required
+  return Array.isArray(names) ? [...new Set(names.filter((name): name is string => typeof name === 'string' && !!name))].slice(0, 50) : []
 }
 
 export function npmCli() {
@@ -130,11 +157,12 @@ export async function runNpm(root: string, registry: string, action: 'plan' | 'c
   return npm(root, registry, ['install', '--save-exact', ...(action === 'plan' ? ['--package-lock-only'] : []), ...specs], signal)
 }
 
-// npm resolves tags and exact versions. Only read the fields used for host protocol and plugin identity checks.
+// npm resolves tags and exact versions. Only read the fields used for host protocol, plugin identity, packaging and service checks.
 export async function npmManifest(root: string, registry: string, name: string, version: string): Promise<Manifest> {
   assertPackage(name, version)
   const result = await npm(root, registry, ['view', name + '@' + version, '--json',
-    'name', 'version', 'engines', 'dependencies', 'peerDependencies', 'autoMasRuntime', 'autoMas', 'keywords'])
+    'name', 'version', 'engines', 'dependencies', 'peerDependencies', 'autoMasRuntime', 'autoMas', 'keywords',
+    'bundleDependencies', 'bundledDependencies', 'mas'])
   const manifest = JSON.parse(result) as Manifest
   if (manifest.name !== name || !semver.valid(manifest.version) || version !== 'latest' && manifest.version !== version) {
     throw new Error(name + ' 版本信息与请求不一致')

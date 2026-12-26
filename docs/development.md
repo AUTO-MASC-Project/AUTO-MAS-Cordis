@@ -126,7 +126,7 @@ npm run plugin:new -- hello
 
 独立工作区通过 `.mas-data/plugins/dev/` 管理插件，也从「加载插件」选择。宿主仓库移动后用 `MASC_HOST_DIR` 指向新位置。可以用 `npm run plugin:new -- hello --data-dir <数据目录>` 直接在指定数据目录下生成插件，并通过该实例加载。
 
-发布插件时，在插件目录安装开发依赖并运行 `npm pack`。脚手架会将 TypeScript 源码编译为 `dist/` 中的 JavaScript 和类型声明。可在包清单中填写类别、发布状态和多语言简介。参见 [插件发布元数据](plugin-market-plan.md#插件发布元数据)。
+发布插件时，在插件目录安装开发依赖并运行 `npm pack`。脚手架会将 TypeScript 源码编译为 `dist/` 中的 JavaScript 和类型声明。可在包清单中填写类别、发布状态、多语言简介、运行要求、所需服务和权限等级清单。参见 [插件发布元数据](plugin-market-plan.md#插件发布元数据)。
 
 | 环境变量 | 作用 |
 | --- | --- |
