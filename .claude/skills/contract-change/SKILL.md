@@ -20,7 +20,7 @@ description: 修改契约或中间件（契约中心）时使用：通知中心�
 | 凭据 | [credentials.md](../../../docs/contracts/credentials.md) | `server/field-secrets.ts` |
 | 选项源 | [options.md](../../../docs/contracts/options.md) | `server/option-sources.ts` |
 | 运行上报 | [adapter-contract.md](../../../docs/adapter-contract.md) | `server/adapter-contract.ts`、`execution.ts` |
-| 工作流节点 | [workflow-node-contract.md](../../../docs/workflow-node-contract.md) | `server/workflow-*.ts`、`external/plugin-blockly` |
+| 工作流节点 | [workflow-node-contract.md](../../../docs/workflow-node-contract.md) | `server/workflow-*.ts`、`blockly*.ts`、`packages/plugins/workflow` |
 
 总纲见 [contracts/README.md](../../../docs/contracts/README.md)。
 
@@ -39,7 +39,7 @@ description: 修改契约或中间件（契约中心）时使用：通知中心�
 - 宿主给大多数插件够用的默认实现，同时允许插件自己实现。
 - 做不到的用 `ContractException`（[`server/managed-files.ts`](../../../server/managed-files.ts)）声明，种类限隔离、目标、通知、凭据、选项、计划。专项详情页展示这些例外。界面不设例外：声明式做不到时扩展通用组件。
 - 计划表是计划插件提供的功能，计划表和工作流节点的设置归插件配置层，不单独成层。
-- 工作流与 Blockly 按一个插件设计，不再分成两套边界（待实现）。
+- 工作流与 Blockly 同属核心插件 `workflow`，不分成两套边界。
 - 用户和管理员改的是同一份数据，保存后直接生效。
 
 验证走 `testing`，提交走 `git-commit-format`。

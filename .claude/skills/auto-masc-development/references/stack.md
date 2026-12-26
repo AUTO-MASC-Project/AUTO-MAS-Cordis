@@ -11,7 +11,7 @@
 | Schemastery 3.18.0 | `server/schema.ts` 提供配置声明与校验，WebUI 按声明渲染表单。 |
 | Vue 3.5、Element Plus、Vite 8、`ws` | `web/main.ts` 挂载控制台，`web/App.vue` 管理页面和导航，`web/api.ts` 连接同源 API 与 WebSocket。 |
 | 数据库 | 默认用 Node 内置 `node:sqlite` 保存 `mas.db`。其他数据库由存储插件提供，业务插件只用 `mas.database`。 |
-| `@auto-mas/runtime` | `packages/runtime` 是独立 npm 发行包，默认插件和 SDK 写在它的 `dependencies`。提供 `auto-masc`（兼容 `auto-mas`）命令和 `./desktop`、`./environment` 入口。主仓 `packages/plugins/*` 维护 18 个宿主插件，其余官方插件按 ID 各自维护 Git 仓。 |
+| `@auto-mas/runtime` | `packages/runtime` 是独立 npm 发行包，默认插件和 SDK 写在它的 `dependencies`。提供 `auto-masc`（兼容 `auto-mas`）命令和 `./desktop`、`./environment` 入口。主仓 `packages/plugins/*` 维护 19 个宿主插件，其余官方插件按 ID 各自维护 Git 仓。 |
 | Node 内置测试运行器、Playwright | 见 `testing` skill。 |
 
 版本来源：[根清单](../../../../package.json)、[Yarn 配置](../../../../.yarnrc.yml)、[锁文件](../../../../yarn.lock)、[Runtime 清单](../../../../packages/runtime/package.json)。

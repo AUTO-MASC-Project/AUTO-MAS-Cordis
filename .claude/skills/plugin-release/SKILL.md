@@ -30,8 +30,9 @@ description: 提升版本号、打包、发布 npm 包（SDK、Runtime、插件�
 
 - 包名：官方 `@auto-mas/auto-mas-plugin-<名称>`，第三方 `auto-mas-plugin-<名称>` 或带作用域。
 - 目录是按发行记录生成的静态 JSON。升级保留配置和启停状态。第三方和新安装的插件默认停用，用户确认信任后启用。
-- `package.json` 的 `mas` 字段（hidden、status、category、description、locales）全部可选。status：stable、beta、testing-welcome、developing、discouraged。category：adapter、theme、notification、game-management、information、core、utility。改了元数据要发新版才生效。
-- 元数据里声明 Node 版本、系统架构、必需和可选服务（待实现）。
-- 社区插件上架要有规范和审核入口（待实现）。
+- `package.json` 的 `mas` 字段（hidden、status、category、description、locales、services、levels）全部可选。status：stable、beta、testing-welcome、developing、discouraged。category：adapter、theme、notification、game-management、information、core、utility。改了元数据要发新版才生效。
+- Node 版本、系统和架构写 `engines.node`、`os`、`cpu`；用到的 Cordis 服务写 `mas.services`，注册项的权限等级写 `mas.levels`。
+- 包里不用 `autoMas.hostDependencies`，不打包 `node_modules`，预检会拒绝。
+- 社区插件上架按插件中心仓库的 `docs/listing.md`，审核过的版本记在 `reviews.json`。
 
 命令与细节见[开发文档](../../../docs/development.md#npm-可信发布)和[市场计划](../../../docs/plugin-market-plan.md)。
