@@ -133,10 +133,12 @@ export async function writeProject(target, files, prepare) {
   }
 }
 
-async function pluginFiles({ packageName, id, title, description, author }, runtimeVersion) {
+async function pluginFiles({ packageName, id, title, description, author }, runtimeVersion, agents) {
   const json = JSON.stringify
   const main = './dist/index.js'
   return {
+    // Plugin development rules ship with the SDK, so every plugin repository gets the same copy.
+    'AGENTS.md': agents,
     '.github/workflows/publish.yml': await readFile(new URL('./templates/publish.yml', import.meta.url), 'utf8'),
     'package.json': json({
       name: packageName, version: '0.1.0', description, author: { name: author }, type: 'module', main,
@@ -334,7 +336,8 @@ async function main() {
   const source = `dev/${plugin.id}/index.ts`
   const target = data ? join(data, 'plugins', 'dev', plugin.id) : join(projectRoot, 'external', plugin.id)
   const prepare = !data && !values['no-git'] ? directory => initializeGit(directory, '插件') : undefined
-  const directory = await writeProject(target, await pluginFiles(plugin, runtime.version), prepare)
+  const agents = await readFile(join(host, 'packages', 'plugin-sdk', 'AGENTS.md'), 'utf8')
+  const directory = await writeProject(target, await pluginFiles(plugin, runtime.version, agents), prepare)
   console.log(`已创建 ${plugin.packageName}（${directory}）`)
   if (workspaceData && data === workspaceData && !await linkYarnWorkspace(projectRoot)) {
     console.log('使用 Yarn 操作新插件包前，请在工作区运行 corepack yarn install。')

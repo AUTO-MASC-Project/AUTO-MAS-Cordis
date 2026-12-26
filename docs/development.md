@@ -74,7 +74,7 @@ corepack yarn pack:plugins
 
 ### npm 可信发布
 
-所有包经 GitHub Actions 的可信发布（Trusted Publishing）上传，不需要 npm 令牌和 2FA 验证码，并自动附带来源证明。本仓的 `.github/workflows/publish.yml` 构建本仓归档，依次发布 SDK、本仓插件和 Runtime，npm 上已有的版本会跳过。已发布版本沿用 npm 上的原归档，因此不会误报摘要不一致。在 GitHub 的 Actions 页手动运行该工作流，或推送 `v*` 标签触发。外仓插件和脚手架生成的插件使用 `scripts/templates/publish.yml`，推送与 `package.json` 版本一致的 `v<版本>` 标签即可发布。
+所有包经 GitHub Actions 的可信发布（Trusted Publishing）上传，不需要 npm 令牌和 2FA 验证码，并自动附带来源证明。本仓的 `.github/workflows/publish.yml` 按标签发布：`sdk-v<SDK 版本>` 只发布 SDK；`plugins-v<Runtime 版本>`（同一版本重发时加 `-r<序号>`）只发布 npm 上已有发行记录的本仓插件；`v<Runtime 版本>` 构建本仓全部归档，依次发布 SDK、本仓插件和 Runtime，npm 上已有的版本会跳过，发布 Runtime 前用严格 peer 校验解析依赖。发版时先推 `sdk-v` 和 `plugins-v` 标签，用 `npm view` 确认新版本能查到（入库可能要几分钟）后再推 `v` 标签。已发布版本沿用 npm 上的原归档，因此不会误报摘要不一致。在 GitHub 的 Actions 页手动运行该工作流时，效果与 `v` 标签相同。外仓插件和脚手架生成的插件使用 `scripts/templates/publish.yml`，推送与 `package.json` 版本一致的 `v<版本>` 标签即可发布。
 
 每个包需要在 npm 上登记一次可信发布者，即它所在的 GitHub 仓库和 `publish.yml`。仓库地址取自包清单的 `repository`，必须与执行发布的仓库一致，否则 npm 拒绝上传。登录 npm 官方源后运行：
 
@@ -111,7 +111,7 @@ npm run plugin:new -- "@team/hello" --description "示例插件" --author "Alice
 npm run dev
 ```
 
-脚本在 `external/` 下生成可直接运行的 TypeScript 插件与示例页面，入口分别为 `index.ts` 和 `client/index.ts`。默认初始化独立 Git 仓库，示例路径为 `external/plugin-team--hello`。可加 `--no-git` 跳过初始化。宿主 Git 忽略整个 `external/`，有额外依赖的插件在自己的目录里安装并维护锁文件。已有仓库可用 `git clone <仓库地址> external/hello` 加入工作区。
+脚本在 `external/` 下生成可直接运行的 TypeScript 插件与示例页面，入口分别为 `index.ts` 和 `client/index.ts`。插件仓根目录附带 SDK 提供的 `AGENTS.md`（插件开发约定）和发布工作流。默认初始化独立 Git 仓库，示例路径为 `external/plugin-team--hello`。可加 `--no-git` 跳过初始化。宿主 Git 忽略整个 `external/`，有额外依赖的插件在自己的目录里安装并维护锁文件。已有仓库可用 `git clone <仓库地址> external/hello` 加入工作区。
 
 在开发版 WebUI 打开「插件配置 → 加载插件」，可看到已安装插件和 `external/` 下具有有效清单的插件。选择新插件并确认信任后，点击加载。后端和页面源码修改可热重载。登记和配置归属当前源码检出目录。切换到另一份检出目录或移动源码后，需要重新登记。
 

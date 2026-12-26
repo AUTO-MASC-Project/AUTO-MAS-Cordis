@@ -143,6 +143,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "AGENTS.md",
     "dist",
     "LICENSE"
   ],
