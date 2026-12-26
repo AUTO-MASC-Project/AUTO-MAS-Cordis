@@ -11,6 +11,8 @@ export const contractLimits = {
   /** Notices (docs/contracts/notifications.md §2.2). */
   noticeTitle: 200, noticeBody: 2000, noticeInstance: 100, noticeFields: 20, noticeFieldKey: 40, noticeFieldValue: 200,
   attachments: 4, attachmentName: 100, imageBytes: 2 * 1024 * 1024, textBytes: 64 * 1024, attachmentBytes: 4 * 1024 * 1024,
+  /** Freeform messages one source may push within a minute; the rest stay in the inbox. */
+  freeformPerMinute: 5,
 } as const
 
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp'])

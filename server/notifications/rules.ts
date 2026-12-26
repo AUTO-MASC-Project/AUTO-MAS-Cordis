@@ -16,7 +16,7 @@ export type ChannelRoute = {
 }
 
 export type NotificationRules = {
-  /** Global switch per kind for shared channels. Missing means the catalog default. */
+  /** Global switch per kind for shared channels (every route for freeform kinds). Missing means the catalog default. */
   kinds: Record<string, boolean>
   /** Missing means `defaultRoute`. */
   channels: Record<string, ChannelRoute>
@@ -32,7 +32,7 @@ export function channelRoute(rules: NotificationRules, channel: string): Channel
 /** Whether a kind goes to shared channels when the user has not said otherwise. */
 export const sharedDefault = (spec: Pick<NoticeSpec, 'enabled'> | undefined) => spec?.enabled ?? true
 /** Whether a kind goes to an account's own recipients when the account has not listed its kinds. */
-export const accountDefault = (spec: Pick<NoticeSpec, 'enabled' | 'account'> | undefined) => spec?.account ?? spec?.enabled ?? true
+export const accountDefault = (spec: Pick<NoticeSpec, 'enabled' | 'account' | 'freeform'> | undefined) => spec?.freeform ? false : spec?.account ?? spec?.enabled ?? true
 
 export type RouteNotice = { kind: string; level: NoticeLevel; context?: NoticeContext }
 export type RouteState = {
@@ -51,9 +51,11 @@ export type Routes = {
   account: string[]
 }
 
-/** Where one notice goes (§2.6 steps 1 to 3). Workflow sends (step 4) do not pass through here. */
+/** Where one notice goes (§2.6 steps 0 to 3). Workflow sends (step 4) do not pass through here. */
 export function routeNotice(notice: RouteNotice, state: RouteState): Routes {
   const { kind, level, context } = notice
+  // 0. A freeform kind switched off in the rules goes nowhere, whatever the 托管 or the account chose.
+  if (state.catalog?.freeform && state.rules.kinds[kind] === false) return { shared: [], account: [] }
   const forced = state.script?.notify?.kinds?.[kind]
   // 1. The 托管 muted the kind: inbox only, on every route.
   if (forced === false) return { shared: [], account: [] }

@@ -57,7 +57,7 @@ export type HostNotices = {
 }
 
 type ChannelEntry = { channel: NotificationChannel; stopped: AbortController; pending: Set<Promise<DeliveryOutcome>> }
-type CatalogSource = { label: string; specs: Map<string, NoticeSpec> }
+type CatalogSource = { label: string; adapter: boolean; specs: Map<string, NoticeSpec> }
 type LastDelivery = { id: string; time: string; status: string; error?: string }
 type Recipient = { value?: string; error?: string }
 
@@ -81,6 +81,8 @@ export function hostNotices(service: NotificationService): HostNotices {
   return access
 }
 const timeoutMs = 30_000
+const minuteMs = 60_000
+const limitReached = `超过每分钟 ${contractLimits.freeformPerMinute} 条通用消息的上限，未推送`
 const recipientMax = 300
 
 export class NotificationError extends Error {
@@ -116,6 +118,8 @@ export class NotificationService {
   private readonly secrets: () => FieldSecrets | undefined
   private readonly changed: () => void
   private readonly watchers = new Set<() => void>()
+  /** When each source pushed its recent freeform messages. Outlives the catalog, so reloading a plugin does not reset it. */
+  private readonly pushes = new Map<string, number[]>()
   readonly inbox: NotificationInbox
 
   /** Reads the rules and channel status into memory. Call `dispose` when the service stops. */
@@ -166,12 +170,13 @@ export class NotificationService {
 
   /**
    * Notice kinds of a source that is not an adapter (adapters declare `AdapterSpec.notices`). Returns the emitter of this
-   * source: it raises only the kinds cataloged here, and only while the catalog is registered.
+   * source: it raises only the kinds cataloged here, and only while the catalog is registered. The host sets `adapter` for
+   * `AdapterSpec.notices`: those kinds are offered on that adapter's forms only.
    */
-  catalog(ctx: Context, source: string, specs: NoticeSpec[], options: { label?: string } = {}): NoticeEmitter {
+  catalog(ctx: Context, source: string, specs: NoticeSpec[], options: { label?: string; adapter?: boolean } = {}): NoticeEmitter {
     if (!isNoticeKey(source)) throw new Error(`通知来源无效：${String(source)}`)
     checkNoticeSpecs(specs, source)
-    const entry: CatalogSource = { label: options.label ?? source, specs: new Map(specs.map(spec => [spec.key, { ...spec }])) }
+    const entry: CatalogSource = { label: options.label ?? source, adapter: options.adapter === true, specs: new Map(specs.map(spec => [spec.key, { ...spec }])) }
     ctx.effect(() => {
       if (this.sources.has(source)) throw new Error(`通知来源 ${source} 已经登记`)
       this.sources.set(source, entry)
@@ -233,10 +238,15 @@ export class NotificationService {
     return [...kinds.filter(entry => entry.source === adapter), ...kinds.filter(entry => entry.source === 'host' && hostRunKeys.includes(entry.key))]
   }
 
+  /** What the account form offers: the run-level kinds, then the freeform kinds of plugins that are not adapters. */
+  private accountKinds(adapter: string) {
+    return [...this.runKinds(adapter), ...this.kinds().filter(entry => entry.freeform && entry.source !== adapter && !this.sources.get(entry.source)?.adapter)]
+  }
+
   /** Account form fields: enable switch, kinds, one recipient field per channel (key `notifyTo.<channel id>`). */
   accountFields(adapter: string): Field[] {
     const enabled = { key: 'notifyEnabled', equals: true }
-    const kinds = this.runKinds(adapter)
+    const kinds = this.accountKinds(adapter)
     const recipients = [...this.entries.values()].flatMap(({ channel }): Field[] => {
       const recipient = channel.recipient
       if (!recipient) return []
@@ -253,7 +263,7 @@ export class NotificationService {
         hint: '开启后，这个账号的通知会额外发给下面填写的接收方，不受共享渠道的开关和最低级别影响。' },
       { key: 'notifyKinds', label: '通知内容', kind: 'multiselect', allowCustom: true, visibleWhen: enabled, level: 2,
         options: kinds.map(entry => ({ label: entry.title, value: entry.kind, group: entry.sourceLabel, ...entry.description ? { description: entry.description } : {} })),
-        default: kinds.filter(entry => accountDefault(entry)).map(entry => entry.kind), hint: '发给这个账号接收方的通知种类。' },
+        default: kinds.filter(entry => accountDefault(entry)).map(entry => entry.kind), hint: '发给这个账号接收方的通知种类。通用消息默认不选；管理员在推送规则里关闭后，选了也不会发送。' },
       ...recipients,
     ]
   }
@@ -262,7 +272,7 @@ export class NotificationService {
   scriptFields(adapter: string): Field[] {
     return this.runKinds(adapter).map(entry => ({ key: `notice.${entry.kind}`, label: entry.title, kind: 'select', default: 'follow', level: 3,
       options: [{ label: '跟随全局', value: 'follow' }, { label: '开启', value: 'on' }, { label: '关闭', value: 'off' }],
-      hint: `${entry.sourceLabel}${entry.description ? ` · ${entry.description}` : ''}。关闭后只进通知中心，不推送到任何渠道。` }))
+      hint: `${entry.sourceLabel}${entry.description ? ` · ${entry.description}` : ''}。关闭后只进通知中心，不推送到任何渠道。${entry.freeform ? '推送规则里关闭后，这里开启也不推送。' : ''}` }))
   }
 
   private unavailable(channel: NotificationChannel) {
@@ -305,11 +315,26 @@ export class NotificationService {
   private draft(notice: NoticeInput, kind: string, spec: NoticeSpec, deliveries: Delivery[]): Omit<InboxEntry, 'attachments'> {
     const context = { ...notice.context }
     const instance = notice.instance
-    const id = notice.id ?? (context.runId ? `${context.runId}:${kind}:${instance ?? ''}` : `${kind}:${randomUUID()}`)
-    return { id, kind, source: notice.source, key: notice.key, ...instance ? { instance } : {}, level: notice.level ?? spec.level,
+    // Freeform messages of one run are different messages unless `instance` says otherwise.
+    const id = notice.id ?? (context.runId && (instance || !spec.freeform) ? `${context.runId}:${kind}:${instance ?? ''}` : `${kind}:${randomUUID()}`)
+    return { id, kind, source: notice.source, key: notice.key, ...instance ? { instance } : {}, ...spec.freeform ? { freeform: true } : {}, level: notice.level ?? spec.level,
       title: notice.title, body: notice.body, ...notice.fields ? { fields: notice.fields } : {},
       ...notice.sections?.length ? { sections: notice.sections } : {}, context, time: notice.time ?? new Date().toISOString(),
       read: false, failed: false, deliveries }
+  }
+
+  /** Takes one push of a source's freeform allowance. Returns how to give it back, or undefined when the minute is used up. */
+  private takePush(source: string): (() => void) | undefined {
+    const now = performance.now()
+    const recent = (this.pushes.get(source) ?? []).filter(at => now - at < minuteMs)
+    this.pushes.set(source, recent)
+    if (recent.length >= contractLimits.freeformPerMinute) return undefined
+    recent.push(now)
+    return () => {
+      const times = this.pushes.get(source) ?? []
+      const at = times.indexOf(now)
+      if (at >= 0) times.splice(at, 1)
+    }
   }
 
   /** Stores, routes and delivers. Unknown kinds are refused. `deliver: false` stores it without pushing. Returns the inbox entry id. */
@@ -329,11 +354,20 @@ export class NotificationService {
       ...routes.account.map(channel => ({ channel, route: 'account' as const, status: 'pending' as const, attempts: 0, at,
         label: `${account?.name ?? '账号'} · ${this.entries.get(channel)?.channel.recipient?.label ?? label(channel)}` })),
     ]
-    const draft = this.draft(notice, kind, spec, deliveries)
-    const entry = await this.inbox.insert(draft, notice.attachments)
-    if (!entry) return draft.id
+    // Only messages that would be pushed count. Over the limit the message is stored, with its deliveries marked as skipped.
+    const release = spec.freeform && deliveries.length ? this.takePush(notice.source) : undefined
+    const limited = !!spec.freeform && deliveries.length > 0 && !release
+    const draft = this.draft(notice, kind, spec, limited ? deliveries.map(delivery => ({ ...delivery, status: 'skipped' as const, error: limitReached })) : deliveries)
+    const entry = await this.inbox.insert(draft, notice.attachments).catch(error => {
+      release?.()
+      throw error
+    })
+    if (!entry) {
+      release?.()
+      return draft.id
+    }
     this.changed()
-    if (deliveries.length) await this.deliverEntry(entry, deliveries.map((_, index) => index))
+    if (deliveries.length && !limited) await this.deliverEntry(entry, deliveries.map((_, index) => index))
     return entry.id
   }
 
@@ -374,6 +408,8 @@ export class NotificationService {
   /** Sends the failed deliveries of an entry again: `index` alone, or every failed one. */
   async retry(id: string, index?: number) {
     if (index !== undefined && !Number.isInteger(index)) throw new Error('投递序号无效')
+    const stored = await this.inbox.get(id)
+    if (stored?.freeform && this.rules().kinds[stored.kind] === false) throw new Error('这个插件的通用消息已在推送规则里关闭，不能重发')
     let found = false
     let indexes: number[] = []
     const now = new Date().toISOString()

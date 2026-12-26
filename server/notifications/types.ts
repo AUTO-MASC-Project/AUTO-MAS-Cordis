@@ -18,6 +18,12 @@ export type NoticeSpec = {
   enabled?: boolean
   /** Sent to an account's own recipients by default. Defaults to `enabled`. */
   account?: boolean
+  /**
+   * The source's one kind for messages of any content (§2.1 rule 9). Pushed to shared channels by default, to an account's
+   * recipients only when the account picks it, to nobody once switched off in the rules, and rate-limited by the host.
+   * Cannot be combined with `enabled` or `account`.
+   */
+  freeform?: boolean
 }
 
 export type NoticeAttachment =
@@ -101,6 +107,7 @@ export const hostRunKeys: readonly string[] = ['run.finished', 'user-script', 'm
 export function checkNoticeSpecs(specs: readonly NoticeSpec[], owner: string) {
   if (!Array.isArray(specs)) throw new Error(`${owner} 的通知声明必须是数组`)
   const keys = new Set<string>()
+  let freeform: string | undefined
   for (const spec of specs) {
     if (!isNoticeKey(spec?.key)) throw new Error(`${owner} 的通知 key 无效：${String(spec?.key)}`)
     if (keys.has(spec.key)) throw new Error(`${owner} 重复声明了通知 ${spec.key}`)
@@ -109,5 +116,10 @@ export function checkNoticeSpecs(specs: readonly NoticeSpec[], owner: string) {
     if (!isNoticeLevel(spec.level)) throw new Error(`${owner} 的通知 ${spec.key} 级别无效`)
     if (spec.enabled !== undefined && typeof spec.enabled !== 'boolean') throw new Error(`${owner} 的通知 ${spec.key} 的 enabled 必须是布尔值`)
     if (spec.account !== undefined && typeof spec.account !== 'boolean') throw new Error(`${owner} 的通知 ${spec.key} 的 account 必须是布尔值`)
+    if (spec.freeform !== undefined && typeof spec.freeform !== 'boolean') throw new Error(`${owner} 的通知 ${spec.key} 的 freeform 必须是布尔值`)
+    if (!spec.freeform) continue
+    if (freeform !== undefined) throw new Error(`${owner} 只能声明一个通用消息种类：${freeform}、${spec.key}`)
+    if (spec.enabled !== undefined || spec.account !== undefined) throw new Error(`${owner} 的通用消息 ${spec.key} 不能声明 enabled 或 account`)
+    freeform = spec.key
   }
 }

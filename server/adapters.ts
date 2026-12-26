@@ -1,4 +1,5 @@
 import type { Context } from 'cordis'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import type { Feature } from './features.ts'
 import type { LogObserver, TaskLogParser } from './run-lifecycle.ts'
@@ -291,7 +292,7 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
       })
       if (spec.notices?.length) ctx.inject(['mas.notifications'], scope => {
         const notifications = scope.get('mas.notifications') as NotificationService
-        notifications.catalog(scope, spec.id, spec.notices!, { label: spec.title })
+        notifications.catalog(scope, spec.id, spec.notices!, { label: spec.title, adapter: true })
       })
       ctx.inject(['mas.ui'], scope => {
         const entries = (detail: string, fields: readonly Field[] = [], sections?: FormSection[]): LevelEntry[] =>
@@ -378,11 +379,15 @@ function withCredentials(spec: Pick<AdapterSpec, 'id' | 'notices'>, script: Scri
     }
     // A mask can be longer than the value it hides, so the masked text is cut to the limits again.
     const masked = (text: string, max: number) => redactor.text(text).slice(0, max)
+    const title = typeof value.title === 'string' ? masked(value.title, contractLimits.noticeTitle) : undefined
+    const body = typeof value.body === 'string' ? masked(value.body, contractLimits.noticeBody) : undefined
+    const fields = value.fields ? redactor.deep(value.fields) : undefined
+    // The run drops repeats of kind + instance. Freeform messages differ by content, so without an instance the (masked)
+    // content stands in for it: different messages all pass, and a retried attempt does not send the same one again.
+    const instance = typeof value.instance === 'string' && value.instance.trim() ? masked(value.instance, contractLimits.noticeInstance)
+      : declaration.freeform ? createHash('sha256').update(JSON.stringify([title, body, fields])).digest('hex').slice(0, 12) : undefined
     options.notice!({ ...value, key: `${spec.id}:${key}`, level: value.level ?? declaration.level,
-      ...typeof value.title === 'string' ? { title: masked(value.title, contractLimits.noticeTitle) } : {},
-      ...typeof value.body === 'string' ? { body: masked(value.body, contractLimits.noticeBody) } : {},
-      ...typeof value.instance === 'string' ? { instance: masked(value.instance, contractLimits.noticeInstance) } : {},
-      ...value.fields ? { fields: redactor.deep(value.fields) } : {},
+      ...title !== undefined ? { title } : {}, ...body !== undefined ? { body } : {}, ...instance ? { instance } : {}, ...fields ? { fields } : {},
       ...Array.isArray(value.attachments) ? { attachments: value.attachments.map(item =>
         item?.kind === 'text' && typeof item.text === 'string' ? { ...item, text: redactor.text(item.text) } : item) } : {} })
   }

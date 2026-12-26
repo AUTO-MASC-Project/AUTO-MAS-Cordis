@@ -341,7 +341,7 @@ void loadFilters()
                           {{ tr(statusLabels[delivery.status]) }}
                         </el-tag>
                         <span class="inbox-channel">{{ delivery.label }}</span>
-                        <small class="inbox-muted">{{ tr(routeLabels[delivery.route]) }} · {{ trf('第 {count} 次', { count: String(delivery.attempts) }) }} · {{ stamp(delivery.at) }}</small>
+                        <small class="inbox-muted">{{ tr(routeLabels[delivery.route]) }}<template v-if="delivery.attempts"> · {{ trf('第 {count} 次', { count: String(delivery.attempts) }) }}</template> · {{ stamp(delivery.at) }}</small>
                         <span v-if="delivery.error" class="inbox-error">{{ delivery.error }}</span>
                         <el-button v-if="delivery.status === 'failed'" size="small" link type="primary" :loading="busy === `retry:${item.id}:${delivery.index}`"
                           @click="retry(item.id, delivery.index)">{{ tr('重试') }}</el-button>

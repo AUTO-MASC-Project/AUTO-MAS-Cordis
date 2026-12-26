@@ -26,6 +26,8 @@ export type AttachmentRef = { id: string; kind: 'image' | 'text'; name: string; 
 export type InboxEntry = {
   id: string
   kind: string; source: string; key: string; instance?: string
+  /** Raised under the source's freeform kind. Kept so a retry obeys the switch even while the plugin is disabled. */
+  freeform?: boolean
   level: NoticeLevel
   title: string; body: string
   fields?: Record<string, string | number | boolean>

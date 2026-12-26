@@ -19,7 +19,7 @@ import { registerLeaveGuard } from '../navigation'
 type Level = 'info' | 'success' | 'warning' | 'error'
 type Route = { enabled: boolean; minLevel: Level; overrides: Record<string, 'always' | 'never'>; queueDigest: boolean }
 type Rules = { kinds: Record<string, boolean>; channels: Record<string, Route> }
-type Kind = { kind: string; key: string; source: string; sourceLabel: string; title: string; level: Level; description?: string; enabled?: boolean }
+type Kind = { kind: string; key: string; source: string; sourceLabel: string; title: string; level: Level; description?: string; enabled?: boolean; freeform?: boolean }
 type Channel = { id: string; label: string; capabilities: { format: string; images?: boolean }; recipient?: { label: string; secret?: boolean; placeholder?: string }
   unavailable?: string; last?: { time: string; status: string; error?: string } }
 type State = { rules: Rules; kinds: Kind[]; channels: Channel[]; defaultRoute: Route; stale: { kinds: string[]; channels: string[] } }
@@ -90,6 +90,9 @@ const kindOn = (kind: Kind) => draft.value?.kinds[kind.kind] ?? kind.enabled ?? 
 function setKind(kind: Kind, value: boolean) {
   if (draft.value) draft.value.kinds[kind.kind] = value
 }
+
+/** Freeform kinds say what the switch does, since here it also stops the accounts' own recipients. */
+const kindNote = (kind: Kind) => [kind.description, kind.freeform ? tr('内容由插件决定。关闭后不推送到任何渠道，账号勾选了也不发。') : ''].filter(Boolean).join(' ') || kind.kind
 
 const cellValue = (channel: string, kind: string) => route(channel).overrides[kind] ?? 'level'
 function setCell(channel: string, kind: string, value: 'level' | 'always' | 'never') {
@@ -239,8 +242,9 @@ void load(true)
                         @update:model-value="value => setKind(kind, value === true)" />
                       <span class="rules-kind-title">{{ kind.title }}</span>
                       <el-tag size="small" round :type="levelTones[kind.level]">{{ tr(levelLabels[kind.level]) }}</el-tag>
+                      <el-tag v-if="kind.freeform" size="small" round type="primary">{{ tr('通用消息') }}</el-tag>
                     </div>
-                    <small class="rules-muted rules-kind-note" :title="kind.kind">{{ kind.description || kind.kind }}</small>
+                    <small class="rules-muted rules-kind-note" :title="kind.kind">{{ kindNote(kind) }}</small>
                   </th>
                   <td v-for="channel in state.channels" :key="channel.id" :class="{ off: !kindOn(kind) || !route(channel.id).enabled }">
                     <el-select :model-value="cellValue(channel.id, kind.kind)" size="small" :disabled="!kindOn(kind)" :class="`rules-cell-${cellValue(channel.id, kind.kind)}`"
@@ -264,6 +268,7 @@ void load(true)
           <p>{{ tr('每个渠道只推送不低于「最低级别」的通知。单元格设为「总是」时忽略级别，设为「从不」时不推送。') }}</p>
           <p>{{ tr('「队列内只发汇总」开启后，队列中每个账号的运行结束通知不再推送到这个渠道，只发队列结束汇总。') }}</p>
           <p>{{ tr('账号的单独通知不受这里的渠道开关和级别影响，在账号编辑页设置。') }}</p>
+          <p>{{ tr('带「通用消息」标记的种类由插件自由决定内容。默认推送到共享渠道，账号需要自己勾选才会收到；关闭左侧开关后任何渠道都不推送，只存进通知中心。宿主限制每个插件每分钟推送的条数，超出的也只存进通知中心。') }}</p>
           <h2>{{ tr('清理失效项') }}</h2>
           <p>{{ tr('插件停用后，它的种类和渠道的设置会保留，以便重新启用时沿用。') }}</p>
           <ul v-if="staleCount" class="rules-stale">

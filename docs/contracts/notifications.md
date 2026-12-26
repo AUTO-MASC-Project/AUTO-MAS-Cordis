@@ -79,6 +79,13 @@
 6. **一律进收件箱**：每条通知都先写进收件箱，再按规则分发，结果逐渠道回写。用户在规则里关掉的种类不往外推送，但收件箱仍然保存，可以按条件筛选。
 7. **渠道只管怎么送**：路由、过滤、截断、重试、送达记录都由宿主负责。渠道插件不保存事件开关，不自建目标过滤，也不再判断"是不是测试"。
 8. **宿主里不出现渠道 id**：账号的单独通知改为由渠道声明的"接收方"字段，宿主泛化处理。
+9. **通用消息**：每个来源除了具体种类，还可以声明一个 `freeform: true` 的种类，用来发内容不固定的消息，不必为每种新消息先加声明。规则如下：
+   - 默认推送到共享渠道，不发给账号的接收方；账号要在「通知内容」里勾选才会收到。
+   - 管理员可以在推送规则里按来源关掉它。关掉后任何渠道都不推送，托管设为「开启」、账号勾选、重试旧的失败投递也一样；消息仍存进收件箱。
+   - 宿主限频：每个来源每分钟最多推送 5 条（`freeformPerMinute`），超出的只存进收件箱（§2.6）。
+   - 固定会发的通知仍然声明成具体种类，用户才能单独开关。以上几条只针对通用消息，不改变具体种类的路由。
+
+   插件与宿主在同一个进程里运行，这个开关用来防止打扰和误发，不是安全边界。
 
 ### 2.2 类型（server/notifications/types.ts，新）
 
@@ -99,6 +106,12 @@ export type NoticeSpec = {
   enabled?: boolean
   /** Sent to an account's own recipients by default. Defaults to `enabled`. */
   account?: boolean
+  /**
+   * The source's one kind for messages of any content (§2.1 rule 9). Pushed to shared channels by default, to an account's
+   * recipients only when the account picks it, to nobody once switched off in the rules, and rate-limited by the host.
+   * Cannot be combined with `enabled` or `account`.
+   */
+  freeform?: boolean
 }
 
 export type NoticeAttachment =
@@ -155,7 +168,8 @@ export type NoticeInput = {
 | `instance` | 100 字符 |
 | `fields` | 20 项，键 ≤ 40 字符，值 ≤ 200 字符 |
 | 附件 | ≤ 4 个；图片 ≤ 2 MiB；文本 ≤ 64 KiB；单条通知合计 ≤ 4 MiB；`name` ≤ 100 字符，不得含路径分隔符 |
-| 每次运行 | 10 条（`noticesPerRun`） |
+| 每次运行 | 10 条（`noticesPerRun`），具体种类和通用消息合计 |
+| 通用消息 | 每个来源最多声明一个；每个来源每分钟最多推送 5 条（`freeformPerMinute`），超出的只存不推 |
 | `context` | 只保留 §2.2 列出的键，值必须是文本，各 ≤ 200 字符 |
 | `sections` | 只有宿主的运行结果可以带 |
 
@@ -175,12 +189,20 @@ export type AdapterSpec = {
 options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '本次自动代理的公开招募出现了六星干员。' })
 ```
 
-- `adapterFeature` 在注册时校验 `notices`（key 格式、不重复、级别合法），并在 `mas.notifications` 存在时把它们登记为来源 `spec.id` 的目录。
+内容不固定的消息用通用消息种类：
+
+```ts
+notices: [{ key: 'message', title: 'MAA 消息', level: 'info', freeform: true }]
+options.notice?.({ key: 'message', title: '基建提醒', body: '有干员心情过低。' })
+```
+
+- `adapterFeature` 在注册时校验 `notices`（key 格式、不重复、级别合法，通用消息最多一个且不带 `enabled`、`account`），并在 `mas.notifications` 存在时把它们登记为来源 `spec.id` 的目录。
 - `adapterFeature` 包装 `options.notice`，依次完成：
   1. 查目录，未声明的 key 丢弃，并记一行"运行中通知未声明，已忽略：<key>"。
   2. 补默认级别。
   3. 用本次运行的 `Redactor` 处理标题、正文、字段和文本附件。打码用的 `******` 可能比被替换的值长，所以标题、正文、`instance` 脱敏后再截到 §2.2 的上限。
-  4. 改写成带前缀的 `key`（`maa:six-star`）后交给宿主。
+  4. 通用消息没有写 `instance` 时，用脱敏后的标题、正文和字段算出一个摘要补上。这样内容不同的消息都能发出，失败重试再次发出的相同内容只算一条。只有附件不同的消息要自己写 `instance`。
+  5. 改写成带前缀的 `key`（`maa:six-star`）后交给宿主。
 - 执行器（server/execution.ts）收到的 `notice` 只接受带前缀的 key，并检查来源是 `host` 或本次运行的专项。宿主自己在运行中发的通知（配置未能还原、账号前后脚本失败）直接用带前缀的 key 调用未包装的 `notice`。
 - `adapterFeature` 的运行包装在 `spec.run` 抛出时，用同一个 `Redactor` 处理错误信息后再抛出（`maskedError`）。这样 `run.error` 进入收件箱和渠道之前就已经脱敏：
   - 信息里没有要打码的内容时，原样抛出。
@@ -225,6 +247,8 @@ export type AttachmentRef = { id: string; kind: 'image' | 'text'; name: string; 
 export type InboxEntry = {
   id: string
   kind: string; source: string; key: string; instance?: string
+  /** Raised under the source's freeform kind. Kept so a retry obeys the switch even while the plugin is disabled. */
+  freeform?: boolean
   level: NoticeLevel
   title: string; body: string
   fields?: Record<string, string | number | boolean>
@@ -246,11 +270,12 @@ export type InboxEntry = {
   - 队列结束：`<queueId>:<started>`
   - 前后脚本失败：`<queueId>:<label>:<time>`
   - 社区签到汇总：由插件在 `NoticeInput.id` 给出
+  - 插件经发射器发出、没有给 `id` 和 `instance` 的通用消息：随机，带 `runId` 时也一样，所以每条都会保存
   - 工作流：`workflow:<runId>:<随机后缀>`
 
   写入时如果 id 已存在，就忽略这一条，不重复分发。
 - **先存后发**：条目写入时，所有投递都是 `pending`。发送完成后逐条回写状态并刷新 `failed`，然后 `publish()`。宿主启动时，把开始时间（`Delivery.at`）早于本次启动的残留 `pending` 改为 `failed`（「发送中断」），这些投递可以重试；启动之后新开始的投递正在发送，不受影响。
-- **重试**：动作 `notification-center.retry { id, index? }` 重新发送失败的投递（`index` 省略时重发全部失败项），`attempts` 加 1。要重发哪些投递在条目锁内选定并改为 `pending`，所以同时点两次重试（单条和「全部重试」、两个标签页）不会重复发送；已经没有失败项时报「没有可重试的投递」。账号路由在重试时重新读取账号当前的接收方并解密，不保存明文。直接路由使用保存的 `recipient`。渠道已停用时回写 `failed`（「通知渠道未启用」）。
+- **重试**：动作 `notification-center.retry { id, index? }` 重新发送失败的投递（`index` 省略时重发全部失败项），`attempts` 加 1。要重发哪些投递在条目锁内选定并改为 `pending`，所以同时点两次重试（单条和「全部重试」、两个标签页）不会重复发送；已经没有失败项时报「没有可重试的投递」。账号路由在重试时重新读取账号当前的接收方并解密，不保存明文。直接路由使用保存的 `recipient`。渠道已停用时回写 `failed`（「通知渠道未启用」）。通用消息在推送规则里关闭后不能重试，即使声明它的插件已经停用。重试由管理员操作，不计入限频。
 - **不自动清理**（与运行历史一致）。用户手动清理：动作 `notification-center.clear { scope: 'read' | 'all', confirmed: true }`，以及 `notification-center.remove { id }`，附件目录随条目一起删除。
 - **已读**：`notification-center.read { ids?: string[]; all?: boolean; read: boolean }`。
 - **查询**：
@@ -280,7 +305,7 @@ export type ChannelRoute = {
   queueDigest: boolean
 }
 export type NotificationRules = {
-  /** Global switch per kind for shared channels. Missing means the catalog default. */
+  /** Global switch per kind for shared channels (every route for freeform kinds). Missing means the catalog default. */
   kinds: Record<string, boolean>
   /** Missing means { enabled: true, minLevel: 'info', overrides: {}, queueDigest: false }. */
   channels: Record<string, ChannelRoute>
@@ -304,14 +329,17 @@ export type AccountNotify = {
 
 一条通知的去向按下面的顺序决定（`server/notifications/rules.ts` 里的纯函数 `routeNotice`）：
 
+0. **通用消息的总开关**：种类声明了 `freeform`，且 `rules.kinds[kind] === false` 时，只进收件箱，不推送，后面几步都不再判断。
 1. **托管覆盖**：通知属于某个托管，且 `script.notify.kinds[kind] === false` 时，只进收件箱，不推送。为 `true` 时视为全局开启。
 2. **共享渠道**：该种类全局开启（`rules.kinds[kind] ?? spec.enabled ?? true`，或被托管强制开启）时，逐个渠道判断，全部满足才推送：
    - 渠道已注册且 `route.enabled`；
    - `overrides[kind] !== 'never'`；
    - `overrides[kind] === 'always'`，或者级别不低于 `minLevel`；
    - 如果 `queueDigest` 为真，这条通知不能是队列中某个账号的 `host:run.finished`（`context.queueId` 已设置；运行记录新增 `Run.queueId`，取自队列运行的快照）。
-3. **账号接收方**：通知带 `accountId`，账号 `notify.enabled` 为真，且种类在 `notify.kinds` 中（缺省时取 `spec.account ?? spec.enabled ?? true`）。保存账号时，选中的种类恰好等于当前的默认集合就不写 `kinds`，这样以后新声明、默认发给账号的种类也会发给这个账号；清空选择则保存为空数组，表示什么都不发。满足这些条件时，对 `notify.to` 中每个已注册、声明了 `recipient` 的渠道，用解密后的接收方再发一次。这一步不受共享渠道的 `enabled`、`minLevel` 和 `overrides` 影响（与原版个人通知一致），但仍受第 1 步约束。
+3. **账号接收方**：通知带 `accountId`，账号 `notify.enabled` 为真，且种类在 `notify.kinds` 中（缺省时取 `spec.account ?? spec.enabled ?? true`，通用消息缺省为不发）。保存账号时，选中的种类恰好等于当前的默认集合就不写 `kinds`，这样以后新声明、默认发给账号的种类也会发给这个账号；清空选择则保存为空数组，表示什么都不发。满足这些条件时，对 `notify.to` 中每个已注册、声明了 `recipient` 的渠道，用解密后的接收方再发一次。这一步不受共享渠道的 `enabled`、`minLevel` 和 `overrides` 影响（与原版个人通知一致），但仍受第 1 步约束。
 4. **工作流节点**：只发到节点选定的那个渠道，忽略规则，在收件箱记为 `direct`。
+
+路由之后，通用消息还要过限频：同一来源在 60 秒内已经推送过 5 条时，这一条照常保存，各投递记为 `skipped` 并写明原因，不能重试。只有本来会推送到至少一个渠道的消息才计数，一条消息发到几个渠道都算一条；已经关闭、`deliver: false` 和 id 重复的不计数。计数保存在内存里，按来源累计：同一专项同时运行的多个账号共用额度，重新加载插件不会清零，重启宿主会清零。
 
 对应原版的设置：
 
@@ -393,8 +421,9 @@ export class NotificationService {
   /**
    * Notice kinds of a source that is not an adapter (adapters declare `AdapterSpec.notices`). `label` names the source on the
    * rules page and in the inbox filters. Returns the emitter of this source: only its cataloged kinds, only while registered.
+   * The host sets `adapter` for `AdapterSpec.notices`: those kinds are offered on that adapter's forms only.
    */
-  catalog(ctx: Context, source: string, specs: NoticeSpec[], options?: { label?: string }): NoticeEmitter
+  catalog(ctx: Context, source: string, specs: NoticeSpec[], options?: { label?: string; adapter?: boolean }): NoticeEmitter
   /** A test send; not stored. `recipient` may be a secret one since nothing keeps it. */
   test(channel: string, recipient?: string): Promise<{ 状态: string }>
   /** Sends the failed deliveries of an entry again: `index` alone, or every failed one. */
@@ -434,7 +463,7 @@ export function hostNotices(service: NotificationService): {
   - 删除 `eventFields` 和 `notificationText`，渠道改用 `message.text`。
 - **账号表单**：「单独通知」分组的字段由 `accountFields(adapter)` 生成：
   - `notifyEnabled`：布尔。
-  - `notifyKinds`：多选，选项是本专项和宿主的运行级种类（`hostRunKeys`），默认值取各自的 `account` 默认。保存规则见 §2.6 第 3 步。
+  - `notifyKinds`：多选，选项是本专项和宿主的运行级种类（`hostRunKeys`），再加上非专项插件（如游戏社区）的通用消息，默认值取各自的 `account` 默认，通用消息默认不选。非专项插件的消息要在 `context.accountId` 写明账号，才会发给该账号的接收方。保存规则见 §2.6 第 3 步。
   - 每个声明了 `recipient` 的渠道一个 `notifyTo.<渠道 id>`：`secret` 的渠道生成 `password` 字段，`source` 的渠道生成 `select` 字段，其余生成文本字段，带上 `pattern`。
 
   script-manager 保存时：
@@ -455,7 +484,7 @@ export function hostNotices(service: NotificationService): {
   - 顶部操作：全部标为已读、只看未读、清空（下拉选"已读的 / 全部"，带确认）、切换右侧栏。
   - **右侧栏默认收起**：级别、来源、种类、托管、账号、时间范围、仅投递失败、文本搜索。
 - **推送规则**（`/notification-center/rules`，视图 `builtin:notification-rules`，两页用 `Page.tabs` 切换）：
-  - 画布是矩阵：行是种类（按来源分组，每行带全局开关），列是渠道。
+  - 画布是矩阵：行是种类（按来源分组，每行带全局开关），列是渠道。通用消息的行带「通用消息」标记，并说明关闭后任何渠道都不推送。
   - 列头显示渠道名、可用状态、启用开关、最低级别、"队列内只发汇总"、「测试」按钮。测试按钮打开弹层，可以填一个临时接收方（不保存）。
   - 单元格三态：按级别 / 总是 / 从不。
   - 右侧栏默认收起：说明、清理失效项。
@@ -547,7 +576,7 @@ Webhook 渠道 POST 一份 JSON：
 ## 4. 将来 / 待定
 
 1. **用户看到自己账号的通知**：收件箱目前只对管理员开放。开放时按 `history-access` 的账号范围过滤即可，但还要定"已读"是按用户还是全局。
-2. **冷却时间**：同一种类在多次运行之间反复出现（例如每次都提示"缺少战斗脚本"）时按时间合并。现在只在单次运行内去重。
+2. **冷却时间**：同一种类在多次运行之间反复出现（例如每次都提示"缺少战斗脚本"）时按时间合并。现在只在单次运行内去重，另外通用消息有每分钟的推送上限（§2.6）。
 3. **同一插件按目标拆分渠道**：Webhook 的不同目标收不同的通知。现在整个 Webhook 插件是一个渠道。
 4. **桌面通知点击跳转**：Windows 通知点击后打开通知中心的对应条目，需要 desktop 主进程配合。
 5. **通知模板**：原版允许自定义 Webhook 模板和图片化正文（app/core/notify/templates.py、image.py），MASC 暂不提供。
