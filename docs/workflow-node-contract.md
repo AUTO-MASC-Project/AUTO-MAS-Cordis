@@ -1,6 +1,8 @@
 # 工作流节点契约
 
-写给想让自己的插件出现在工作流工具箱里的开发者。插件可以贡献三样东西，按需取用。**一个都不贡献也不影响插件本身**，调度中心停用时这些贡献只是暂时不可见。
+写给想让自己的插件出现在工作流工具箱里的开发者。插件可以贡献三样东西，按需取用。**一个都不贡献也不影响插件本身**，工作流插件停用时这些贡献只是暂时不可见。
+
+工作流的引擎、编辑器和自定义节点同属一个插件（`workflow`），组成见第 7 节。
 
 | 能力 | 插件做什么 | 宿主做什么 | 入口 |
 | --- | --- | --- | --- |
@@ -12,7 +14,7 @@
 
 ## 1. 接入
 
-注册表是调度中心提供的服务 `mas.workflow-nodes`。不要把它写进 `inject`，用可选作用域注册：
+注册表是工作流插件提供的服务 `mas.workflow-nodes`。不要把它写进 `inject`，用可选作用域注册：
 
 ```ts
 import { workflowNodes } from '@auto-mas/plugin-sdk/server/workflow'
@@ -23,7 +25,7 @@ ctx.inject(['mas.workflow-nodes'], scope => {
 ```
 
 - `registerNode` 和 `registerTrigger` 返回注销函数，交给 `scope.effect` 即可。
-- 调度中心停用时作用域收起，节点消失。贡献方停用时自动注销。两边互不连坐。
+- 工作流插件停用时作用域收起，节点消失。贡献方停用时自动注销。两边互不连坐。
 - 插件清单的 `optionalServices: ['mas.workflow-nodes']` 只用于在插件中心显示「可选关联」，不参与装配。
 - 旧宿主没有这个服务，作用域不会进入。从 SDK 取类型时用 `import type`，取 `workflowNodes` 的插件把 Runtime 下限设为首次提供它的版本。
 
@@ -65,7 +67,7 @@ type WorkflowNodeSpec = {
 - **响应中止**：`signal` 中止后宿主不再等待结果，`run` 应尽快结束。
 - **限制**：输出不超过 64 KiB，每步日志保留最后 200 行。不要在配置、输出和日志里放凭据。
 - **对外发送**：经 `mas.notifications` 等宿主服务，不要自己直连。
-- **信任边界**：`run` 在宿主进程内执行，仅限官方插件和用户明确信任的插件。需要隔离的计算请发布成 Blockly 节点或 Node.js 托管，它们在子进程里运行。
+- **信任边界**：`run` 在宿主进程内执行，仅限官方插件和用户明确信任的插件。需要隔离的计算请发布成自定义节点（第 6 节）或 Node.js 托管，它们在子进程里运行。
 
 示例（通知中心的「发送通知」）。渠道是一个下拉，声明了非凭据接收方的渠道各带一个目标字段：
 
@@ -80,15 +82,29 @@ scope.effect(() => registry.registerNode({
     fields: channel.recipient && !channel.recipient.secret
       ? Schema.object({ target: Schema.string().default('').description(channel.recipient.label) }) : undefined,
   })) },
+  fields: Schema.object({ level: Schema.union([Schema.const('info').description('信息'), …]).default('info').description('级别') }),
   inputs: [{ key: 'title', label: '标题' }, { key: 'text', label: '正文' }],
   output: { label: '是否送达' },
-  async run({ config, inputs, context }) {
-    const { channel, target } = config as { channel: string; target?: string }
-    const outcome = await host.sendTo(channel, notice(inputs, context), target || undefined)
+  async run({ config, inputs, context, log }) {
+    const { channel, target, level } = config as { channel: string; target?: string; level: WorkflowNoticeLevel }
+    if (!registry.allowsNotice(level)) {
+      log('工作流设置不允许发送这个级别的通知')
+      return { output: false }
+    }
+    const outcome = await host.sendTo(channel, notice(inputs, context, level), target || undefined)
     return { output: outcome !== 'skipped' }
   },
 }))
 ```
+
+### 通知级别
+
+工作流发出的通知不受推送规则影响，所以由工作流插件自己把关：
+
+- **积木声明级别**：「发送通知」积木上有「级别」下拉，可选信息、成功、警告、错误，默认信息。它成为这条通知的 `level`，收件箱和渠道据此显示。
+- **用户决定发不发**：工作流插件的配置项「允许工作流发送的通知」（`notices`）有四档：全部级别（默认）、警告和错误、仅错误、不允许。改动保存后对之后执行的积木生效。
+- **不放行时**：这一步照常完成，「是否送达」为假，步骤日志写明原因。通知不发往渠道，也不进收件箱。
+- **其他会对外发送的节点**同样先问 `workflowNodes(scope).allowsNotice(level)`。级别类型是 `WorkflowNoticeLevel`，与通知契约的 `NoticeLevel` 取值相同。
 
 ### 通知渠道的收件目标
 
@@ -156,14 +172,14 @@ ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': cle
 - **身份**：以管理员身份调用，处理函数拿到的 `actor` 是 `{ role: 'admin', level: 5 }`。只有管理员能编辑工作流。
 - **结果**：返回值成为节点输出，`undefined` 记为空。列表超过 64 KiB 时只保留前面的项并在步骤日志里说明，其他类型超限时这一步失败。
 - **生命周期**：作用域收起时节点消失，重新登记后恢复，行为同第 5 节。
-- **谨慎开放**：返回凭据的查询、改动登录和权限的动作不要开放。会重新加载调度中心的动作会打断调用它的那次运行。
+- **谨慎开放**：返回凭据的查询、改动登录和权限的动作不要开放。会重新加载工作流插件的动作会打断调用它的那次运行。
 - 类型 `WorkflowMethod` 在 `server/ui.ts`。旧宿主忽略 `workflow` 声明。
 
 宿主已开放的操作（分组「宿主数据」）：查询和清理运行历史，读取一次运行及其日志和步骤，停止运行，列出托管和账号，启停托管和账号，列出、启动和停止队列。
 
 ### 宿主的记录和插件配置
 
-调度中心自带六个节点，同在「宿主数据」分组，实现在 `server/workflow-host-nodes.ts`：
+工作流插件自带六个节点，同在「宿主数据」分组，实现在 `server/workflow-host-nodes.ts`：
 
 | 节点 | 作用 |
 | --- | --- |
@@ -180,7 +196,7 @@ ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': cle
 - **写入时保留原值**：凭据字段始终取库里已有的值。把读出的记录改一改再写回不会破坏凭据，工作流也不能借写入设置或改掉凭据。
 - **不能按凭据筛选**：条件里出现凭据字段时这一步失败。
 - **不开放的集合**：登录与会话（`auth`、`auth-*`）、插件登记与插件配置（`plugins`、`plugin-*`、`external-plugins`）、`webui`、`initialization`、`$models`，以及名字里带 `session`、`token`、`credential`、`secret`、`password` 的集合，读写都被拒绝。
-- **插件配置**：凭据字段读不到，路径里含凭据字段时不能修改。调度中心自己的配置不能由工作流修改。
+- **插件配置**：凭据字段读不到，路径里含凭据字段时不能修改。工作流插件自己的配置不能由工作流修改。
 
 写入记录直接落库，不经过对应插件的校验，也不会刷新已经载入内存的托管、账号和队列。常规的启停请用上面开放的操作。
 
@@ -193,12 +209,70 @@ ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': cle
 - 已保存的定义被触发时，这次运行记为 `blocked`，错误里写明缺少的节点，不执行任何步骤。
 - 贡献方重新启用后无需其他操作即可恢复。
 
-## 6. 已发布的 Blockly 节点
+## 6. 工作流和自定义节点
 
-Blockly 插件发布的节点不走本注册表，继续由 `mas.published-nodes` 服务提供，在工具箱里显示为「调用节点」积木，并固定到选定的发布版本。发布时可以声明输入字段和输出字段（键、类型、标签）：调用积木按声明给出具名插槽，输出字段可用「节点输出」积木按键读取。
+工作流插件有两个工作区，写的是两种东西。两者都用积木搭，但不是一回事：
+
+| | 工作流 | 自定义节点 |
+| --- | --- | --- |
+| 是什么 | 一段程序：每块开始积木带出一个线程，线程之间并行 | 一个函数：收到一个输入对象，返回一个输出对象 |
+| 谁来执行 | 工作流插件在宿主进程里解释执行，可以等待，重启后接着跑 | 发布时编译成 Node.js 模块，由 Node.js 模块专项（`node-module`）在子进程里运行，算一次托管运行 |
+| 能用什么 | 运行托管、等待、触发、变量、插件贡献的节点和开放方法 | 只有计算：运算、分支、读输入、写输出、写日志。碰不到托管、通知和宿主数据 |
+| 版本 | 保存即生效，运行中的那次继续用它开始时的定义 | 草稿和发布版本分开，调用处固定到一个发布版本 |
+
+两者的关联只有一条，方向也只有一个：
+
+- 工作流用「调用节点」积木调用一个已发布的自定义节点，并用「节点输出」积木按键读取结果。节点发布时可以声明输入字段和输出字段（键、类型、标签），调用积木按声明给出具名插槽。
+- 自定义节点不能调用工作流，也不能调用别的节点。
+- 已发布节点由 `mas.published-nodes` 服务解析成模块路径，这个服务来自 Node.js 模块专项。它没启用时「调用节点」积木不出现，节点工作区仍可编辑和发布。
+- 自定义节点不走第 1 节的注册表。
+
+## 7. 工作流插件的组成
+
+工作流是一个插件（ID `workflow`，宿主核心插件，默认启用）。原来分在调度中心和 Blockly 插件里的部分都归它，调度中心只管一次性任务和队列。
+
+| 部分 | 内容 | 实现 |
+| --- | --- | --- |
+| 引擎 | 保存、触发、解释执行，服务 `mas.workflow` | `server/workflow-engine.ts`、`workflow-model.ts` |
+| 节点注册表 | 第 1 到 5 节，服务 `mas.workflow-nodes` | `server/workflow-nodes.ts`、`workflow-host-nodes.ts` |
+| 编辑器 | 工作流工作区，把画布编译成程序 | `server/workflow-compiler.ts`、`workflow-toolbox.ts`、`web/plugin-pages/WorkflowEditorPage.vue` |
+| 自定义节点 | 节点工作区，草稿、预览和发布 | `server/blockly.ts`、`blockly-compiler.ts`、`web/plugin-pages/WorkflowNodesPage.vue` |
+| 页面与接口 | 下表 | `server/workflow-pages.ts`、`server/builtin-plugins/workflow.ts` |
+
+页面都在 `/workflows` 下，没有单独的 Blockly 入口：
+
+| 地址 | 页面 |
+| --- | --- |
+| `/workflows` | 工作流列表和运行记录，在导航里 |
+| `/workflows/runs/<运行 ID>` | 一次运行的步骤、变量和日志 |
+| `/workflows/edit/<工作流 ID>`、`/workflows/edit/new` | 工作流工作区 |
+| `/workflows/nodes` | 节点工作区 |
+
+查询和动作统一用 `workflows.` 前缀：
+
+| 操作 | 作用 |
+| --- | --- |
+| `workflows.list`、`workflows.get`、`workflows.sources`、`workflows.runs`、`workflows.run` | 读取工作流、工具箱来源和运行记录 |
+| `workflows.save`、`workflows.enable`、`workflows.remove`、`workflows.start`、`workflows.stop`、`workflows.retry`、`workflows.confirm` | 按程序保存，启停、删除、运行和处理运行 |
+| `workflows.toolbox` | 列出一个工作区的积木，`kind` 为 `workflow` 或 `node` |
+| `workflows.workspace.compile`、`workflows.workspace.save` | 把画布编译成程序，或编译后连同画布一起保存 |
+| `workflows.nodes.list`、`workflows.nodes.get`、`workflows.nodes.preview`、`workflows.nodes.published` | 读取节点草稿、预览源码、列出已发布版本 |
+| `workflows.nodes.save`、`workflows.nodes.publish` | 保存草稿、发布一个版本 |
+
+工作流插件停用时，工作流不运行也不能查看，数据原样保留，重新启用后恢复。
+
+### 待决问题
+
+下面几项需要用户拿主意，现在的实现保持原样：
+
+1. **自定义节点要不要继续编译成 Node.js 模块。** 现在它依赖另一个插件（Node.js 模块专项）才能运行，每次调用起一个子进程并占一次托管运行。另一种做法是把它变成工作流里的「函数」，由同一个引擎解释执行，不再需要子进程和发布版本，也就能直接用托管、通知这些积木。
+2. **Node.js 模块专项要不要也并进来。** 它既是一个通用专项（运行用户自己的本机模块），又提供已发布节点的解析。并进来后「调用节点」不再依赖别的插件，但专项就不再是独立的契约插件。
+3. **节点工作区要不要保留成单独的页面。** 如果第 1 项改成函数，它可以变成工作流工作区里的一个分组。
 
 ## 兼容性
 
-- 契约里的字段除 `id`、`name`、`category`、`run`（或 `arm`）外全部可选。`inputs`、`variants`、`refresh()` 和开放方法随「发送通知」改版一起提供，旧宿主忽略这些声明：依赖它们的节点在旧宿主上请先判断 `typeof registry.refresh === 'function'`。
+- 契约里的字段除 `id`、`name`、`category`、`run`（或 `arm`）外全部可选。
 - 工作流程序模型的版本是 `revision: 1`。旧的节点图工作流不迁移，宿主忽略旧格式的记录。
-- 插件仓依赖 `@auto-mas/plugin-sdk` 的 `~0.1.0`。`server/workflow` 入口自 0.1.3 起提供。
+- Blockly 插件（ID `blockly`）已并入工作流插件，不再是官方插件。`/blockly`、`/scheduler/workflows` 两组地址和 `blockly.` 前缀的查询、动作都已删除，没有别名。工作流、节点草稿和已发布节点的数据沿用原来的集合，不需要迁移。
+- 已保存的「发送通知」积木没有级别，按信息处理。
+- 调用这些接口的外部插件要同步改名后才可用。

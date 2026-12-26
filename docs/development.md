@@ -34,7 +34,7 @@ corepack yarn pack:plugins
 
 Runtime 通过 npm 依赖安装 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。通用模拟器负责通过 ADB 连接设备和启动前台程序。MuMu、雷电、ModAVD 的多开支持由各自的插件注册，可从市场按需安装。旧版本升级后，装好并启用 `emulator-mumu` 即可继续使用已有 MuMu 托管。Windows 安装包和便携版由桌面项目生成。
 
-主仓在 `packages/plugins/<ID>` 维护 18 个宿主插件及 `@auto-mas/plugin-sdk`。其余 41 个官方插件按插件 ID 独立维护。开发者可以将所需仓库检出到 `external/plugin-<ID>/`，直接用 IDE 打开该目录。每个目录都有自己的 Git 历史、依赖锁文件和构建命令。主仓忽略 `external/`。下表的功能仓链接用于追溯现有发行归档的源码。
+主仓在 `packages/plugins/<ID>` 维护 19 个宿主插件及 `@auto-mas/plugin-sdk`。其余 40 个官方插件按插件 ID 独立维护。开发者可以将所需仓库检出到 `external/plugin-<ID>/`，直接用 IDE 打开该目录。每个目录都有自己的 Git 历史、依赖锁文件和构建命令。主仓忽略 `external/`。下表的功能仓链接用于追溯现有发行归档的源码。
 
 | 归档来源 | 独立插件 ID |
 | --- | --- |
@@ -43,20 +43,20 @@ Runtime 通过 npm 依赖安装 Web 控制台、插件市场、托管与调度�
 | [Notifications](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications) | notifications（Webhook）、notification-windows、notification-smtp、notification-satori、notification-qqbot、notification-serverchan、notification-cmcc |
 | [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console) | home、market、logger、settings、appearance、theme-suzuran |
 | [Storage](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Storage) | storage-mysql、storage-postgres、storage-mongodb |
-| [Workflows](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Workflows) | blockly、node-module |
+| [Workflows](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Workflows) | node-module |
 | [Community](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Community) | community |
 | [MCP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-MCP) | mcp |
 
-普通构建只打包本仓 18 个插件、SDK 和 Runtime，共 20 个包。Runtime 的发行清单位于 `packages/runtime/package.json`，直接声明 npm 依赖和兼容范围。npm 在安装时解析依赖。本地构建产物和本次归档的摘要写入 `release/npm/` 与其中的 `index.json`。联调已有的外仓候选时，将 `MAS_PLUGIN_CANDIDATES` 指向包含全部 41 个归档与候选 `index.json` 的目录。
+普通构建只打包本仓 19 个插件、SDK 和 Runtime，共 21 个包。Runtime 的发行清单位于 `packages/runtime/package.json`，直接声明 npm 依赖和兼容范围。npm 在安装时解析依赖。本地构建产物和本次归档的摘要写入 `release/npm/` 与其中的 `index.json`。联调已有的外仓候选时，将 `MAS_PLUGIN_CANDIDATES` 指向包含全部 40 个归档与候选 `index.json` 的目录。
 
-**从独立仓联合构建** 适用于新宿主接口还没有配套的公开版本时。将全部 41 个独立仓放在 `external/plugin-<ID>/`，逐仓安装依赖并构建，再从主仓执行下列命令。构建读取各仓现有的 `dist`，请在插件修改后先重新构建该插件。
+**从独立仓联合构建** 适用于新宿主接口还没有配套的公开版本时。将全部 40 个独立仓放在 `external/plugin-<ID>/`，逐仓安装依赖并构建，再从主仓执行下列命令。构建读取各仓现有的 `dist`，请在插件修改后先重新构建该插件。
 
 ```sh
 corepack yarn build:packages --from-workspaces
 corepack yarn pack:plugins
 ```
 
-只准备源码调试缓存可用 `corepack yarn prepare:plugins --from-workspaces`。联合构建额外打包 41 个独立插件，共 61 个包。用户的实际依赖树由各自的 `package-lock.json` 记录。独立仓构建用的本地 SDK 开发版本可以和发行 peer 不同，候选验收须使用实际目标 SDK 和 Runtime。先在隔离的 npm 项目中用 `--strict-peer-deps` 安装候选，核对共享库、入口导入和服务状态。本地归档摘要只用于核对该次构建的产物。
+只准备源码调试缓存可用 `corepack yarn prepare:plugins --from-workspaces`。联合构建额外打包 40 个独立插件，共 61 个包。用户的实际依赖树由各自的 `package-lock.json` 记录。独立仓构建用的本地 SDK 开发版本可以和发行 peer 不同，候选验收须使用实际目标 SDK 和 Runtime。先在隔离的 npm 项目中用 `--strict-peer-deps` 安装候选，核对共享库、入口导入和服务状态。本地归档摘要只用于核对该次构建的产物。
 
 在插件仓根目录运行 `corepack yarn install --immutable` 和 `corepack yarn build`。宿主按清单的开发入口加载后端源码，包含前端的插件需要重新构建浏览器资源。在宿主检出目录的 `.mas-data/official-plugin-workspaces.json` 中登记要联调的插件 ID 和仓根绝对路径，例如：
 
@@ -164,7 +164,7 @@ Runtime 的 `mas.files` 服务使用启动时选定的同一个数据目录。�
 | 通用脚本、游戏、模拟器 | 用户未指定工作目录时，使用对应插件的持久目录；不同通用托管账号分开保存。依靠相对参数读取外部资源的旧脚本，可以显式指定原工作目录。 |
 | 数据管理、存储 | 旧历史导入的 SQLite 快照和预览副本位于数据根。SQLite 在内存中处理临时表。MySQL、PostgreSQL 和 MongoDB 驱动连接用户指定的数据库。 |
 | BAAH、BetterGI、HSR、MaaEnd、OK-NTE、SRC、Whimbox、Zenless | 从选定的引擎目录或上游配置读取任务。用户在原生编辑、生成或恢复操作中选中的上游配置，继续写回该工具要求的位置。 |
-| 市场、社区、通知、OBS、Blockly、Node 模块 | 已有市场归档、凭据密钥、回放归档和共享模块沿用数据根中的既有路径。OBS 生成的原始录像遵循 OBS 的设置。用户明确下载或导出的文件写入其选择的位置。 |
+| 市场、社区、通知、OBS、工作流、Node 模块 | 已有市场归档、凭据密钥、回放归档和共享模块沿用数据根中的既有路径。OBS 生成的原始录像遵循 OBS 的设置。用户明确下载或导出的文件写入其选择的位置。 |
 | 其余控制台、设备、通知渠道、MCP 和核心服务 | 通过数据库、共享宿主服务、系统/设备接口保存业务状态，或仅使用内存。模拟器镜像与第三方程序自行管理的文件遵循各自的配置。 |
 
 Windows、macOS 和 Linux 的独立 Desktop 宿主均以 Runtime 的数据根作为桌面配置基准，Electron 配置、缓存和日志位于 `desktop-profile/`。Windows 安装目录中的 `mas-data-directory.ini` 记录自选数据目录的位置。
@@ -398,26 +398,26 @@ Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺�
 
 在「新建托管」中选择「Node.js 工作流节点」，填写本机模块和 JSON 输入，可加入队列或工作流。手工添加的模块以 AUTO-MASC 后端账户的权限运行，应使用受信任的本机代码。
 
-## 工作流与 Blockly 验收样例
+## 工作流验收样例
 
-工作流是一段积木程序：每块开始积木带出一个线程，线程之间并行，由调度中心直接解释执行。编辑器在 Blockly 插件里，调度中心只负责保存、触发和运行，所以 Blockly 停用时工作流照常运行和查看，只是不能编辑。插件向工具箱贡献节点和触发器的约定见[工作流节点契约](workflow-node-contract.md)。
+工作流是一段积木程序：每块开始积木带出一个线程，线程之间并行，由工作流插件直接解释执行。保存、触发、运行和两个积木工作区（工作流、自定义节点）都在这一个插件里，它默认启用，页面在 `/workflows` 下。插件向工具箱贡献节点和触发器的约定见[工作流节点契约](workflow-node-contract.md)。
 
-在仓库根目录构建 WebUI 并运行 `npm start`。如需与现有实例并行验证，请为新实例指定独立的 `MAS_DATA_DIR` 和 `MAS_PORT`。Blockly 和 Node.js 执行插件需已安装并启用，联调本机检出时用 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向各自的仓库。
+在仓库根目录构建 WebUI 并运行 `npm start`。如需与现有实例并行验证，请为新实例指定独立的 `MAS_DATA_DIR` 和 `MAS_PORT`。调用自定义节点需要 Node.js 执行插件已安装并启用，联调本机检出时用 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向它的仓库。
 
-1. 在「Blockly 节点编辑器」输入节点名称，点击「插入示例」。示例会写一条日志并返回收到的输入。保存草稿，刷新后重新打开，点击「预览 Node.js」和「发布节点」。
-2. 打开「调度中心 → 工作流 → 新建工作流」，进入工作流工作区。在右侧「变量」里新建一个 JSON 变量「结果」。
+1. 打开「工作流 → 自定义节点」，输入节点名称，点击「插入示例」。示例会写一条日志并返回收到的输入。保存草稿，刷新后重新打开，点击「预览 Node.js」和「发布节点」。
+2. 打开「工作流 → 新建工作流」，进入工作流工作区。在右侧「变量」里新建一个 JSON 变量「结果」。
 3. 从「流程」把「重复」拖到「当手动启动」下面，再从「数据」把「写日志」放进循环里。从「开始」再拖出一块「当手动启动」，在它下面接「托管与节点 → 调用节点」，选择刚发布的 `v1`，「输出存入」选「结果」。工作区上方应显示 2 个线程，没有「不会执行」的提示。
 4. 保存并运行。运行详情按线程列出步骤：线程 1 的日志有三行，线程 2 的「调用节点」步骤可查看输入、输出和日志，「变量」里能看到「结果」的终值。
 5. 把线程 2 的开始积木换成「当收到 HTTP 请求」，名称填 `deploy`，保存并在列表里启用。用宿主令牌请求 `POST /api/workflows/v1/hooks/<工作流 ID>/deploy`，应返回 202 并起一次运行，请求体可用「触发载荷」读到。运行尚未结束时再次请求返回 409。停用后该地址不再响应。
 6. 在线程里加入「等待」积木后运行，重启宿主，等待中的运行应在到点后继续。发布节点的新版本后，运行仍使用积木上选定的版本。恢复备份后，导入的工作流保持停用，核对后再启用。
 7. 托管的结果：在「当手动启动」下面接「托管与节点 → 运行托管」，选一个托管，「结果存入」选「结果」。再接「流程 → 如果」，把「托管与节点 → 运行结果」放进条件，它会自动选中「结果」并读取「是否成功」。运行后「变量」里的「结果」带有 `success`、`status`、`logs`、`output`，专项适配上报过结果时还有 `summary`、`fields` 和 `sections`（如掉落）。把托管停用后再运行，这一步记为失败，`success` 为 `false`，线程照常走到后面的积木。
-8. 通知：启用一个通知渠道插件（如 SMTP 邮件通知）并填好配置。把「通知 → 发送通知」放进「如果」里，「渠道」下拉选这个渠道，积木上会多出它的目标字段（SMTP 是「收件邮箱」），留空则发给渠道自己配置的收件人。停用该渠道插件后重新打开编辑器，下拉里不再有它，保存会提示这个渠道现在不可用。
+8. 通知：启用一个通知渠道插件（如 SMTP 邮件通知）并填好配置。把「通知 → 发送通知」放进「如果」里，「渠道」下拉选这个渠道，积木上会多出它的目标字段（SMTP 是「收件邮箱」），留空则发给渠道自己配置的收件人。积木上的「级别」可选信息、成功、警告、错误；在「插件 → 工作流」的配置里把「通知」改成「仅错误」后，级别低于错误的积木不再发出，这一步照常完成，「是否送达」为否，日志里写明原因。停用该渠道插件后重新打开编辑器，下拉里不再有它，保存会提示这个渠道现在不可用。
 9. 宿主数据：从「宿主数据」拖出「读取记录」，集合选「账号」，填一个账号 ID，输出存入变量后运行，记录里的密码类字段显示为 `••••••`。「读取配置项」选一个插件并填配置项路径，可读到它当前的值。「查询运行历史」「列出托管」等积木来自各插件开放的操作，停用对应插件后它们从工具箱消失。
 10. JSON：用「JSON」分组的「在列表中找第一项」「每一项的键」「深度查找键」处理上一步的结果。键不存在时得到空值，线程不会因此失败。
 
 「运行设置」里的「资源被占用时最多等」留空表示一直等到脚本、目录或设备空闲，「等待过期时」决定停机期间错过唤醒时刻的等待怎么处理。「等待」积木的单位可选分钟、秒和小时，「等待事件」的时限填 0 表示不限时。
 
-使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证多线程、变量类型、等待与重启、逾期策略、设备占用等待、托管结果、JSON 操作、触发器、节点贡献和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流工作区和 Blockly 发布。两组测试都需要 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向 Blockly、Node.js 执行和 SMTP 邮件通知插件的检出。
+使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证多线程、变量类型、等待与重启、逾期策略、设备占用等待、托管结果、JSON 操作、触发器、节点贡献和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流工作区和自定义节点发布。两组测试都需要 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向 Node.js 执行和 SMTP 邮件通知插件的检出。这些用例是并入前写的，路径和操作名还没跟上，更新前不能作为通过依据。
 
 ```js
 // example.mjs
