@@ -95,13 +95,18 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
         ctx.on('mas/queue-finished', event => { void host.emit(queueNotice(event)).catch(warn) })
         ctx.on('mas/queue-script-failed', event => { void host.emit(scriptFailureNotice(event)).catch(warn) })
 
-        // Optional: the node exists while both this plugin and the scheduler are enabled.
+        // Optional: the node exists while both this plugin and the workflow plugin are enabled.
         ctx.inject(['mas.workflow-nodes'], scope => {
           const registry = workflowNodes(scope)
           // The channel list on the block follows the channels that are enabled right now.
           scope.effect(() => service.watch(() => registry.refresh()))
           scope.effect(() => registry.registerNode({
-            id: 'notification-center:send', name: '发送通知', category: '通知', description: '经选定的通知渠道发送一条通知，不受推送规则影响。',
+            id: 'notification-center:send', name: '发送通知', category: '通知',
+            description: '经选定的通知渠道发送一条通知，不受推送规则影响。哪些级别会真正发出，由工作流插件的设置决定。',
+            fields: Schema.object({ level: Schema.union([
+              Schema.const('info').description('信息'), Schema.const('success').description('成功'),
+              Schema.const('warning').description('警告'), Schema.const('error').description('错误'),
+            ]).default('info').description('级别') }),
             variants: { key: 'channel', label: '渠道', list: () => service.channels().map(channel => ({
               value: channel.id, label: channel.label,
               // Only a recipient that is not a credential may be written into a workflow.
@@ -110,9 +115,13 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
             })) },
             inputs: [{ key: 'title', label: '标题' }, { key: 'text', label: '正文' }],
             output: { label: '是否送达' },
-            async run({ config, inputs, context }) {
-              const { channel, target } = config as { channel: string; target?: string }
-              const notice: NoticeInput = { id: `workflow:${context.runId}:${randomUUID().slice(0, 8)}`, source: 'host', key: 'workflow',
+            async run({ config, inputs, context, log }) {
+              const { channel, target, level } = config as { channel: string; target?: string; level: NoticeLevel }
+              if (!registry.allowsNotice(level)) {
+                log('工作流设置不允许发送这个级别的通知，可在工作流插件的配置里调整。')
+                return { output: false }
+              }
+              const notice: NoticeInput = { id: `workflow:${context.runId}:${randomUUID().slice(0, 8)}`, source: 'host', key: 'workflow', level,
                 title: (words(inputs.title, '').trim() || '工作流通知').slice(0, contractLimits.noticeTitle), body: words(inputs.text, '').slice(0, contractLimits.noticeBody),
                 context: { workflowId: context.workflowId, workflowRunId: context.runId } }
               const outcome = await host.sendTo(channel, notice, typeof target === 'string' ? target : undefined)
