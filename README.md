@@ -220,7 +220,7 @@ npm run dev
 > [!NOTE]
 > 插件拥有和 AUTO-MASC 相同的系统权限。请检查 AI 生成的代码，只安装你信任的插件。
 
-让 AI 开始修改前，可请它读取 [AUTO-MASC 开发契约](.agents/skills/auto-masc-development/SKILL.md)。配置声明、业务页面、主题、运行阶段钩子和发布元数据见 [开发文档](docs/development.md)。
+让 AI 开始修改前，可请它读取 [AUTO-MASC 协作约定](AGENTS.md)。配置声明、业务页面、主题、运行阶段钩子和发布元数据见 [开发文档](docs/development.md)。
 
 ## 参与开发
 

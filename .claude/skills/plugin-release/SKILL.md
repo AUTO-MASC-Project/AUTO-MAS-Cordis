@@ -1,0 +1,37 @@
+---
+name: plugin-release
+description: 提升版本号、打包、发布 npm 包（SDK、Runtime、插件）、登记可信发布、插件市场元数据时使用。
+---
+
+# 发版与市场
+
+推送、发版、提升版本号都只在用户明确要求时做。
+
+## 发版顺序
+
+发布由 GitHub Actions 可信发布（[publish.yml](../../../.github/workflows/publish.yml)）按标签执行。
+
+1. 推 `sdk-v<SDK 版本>` 和 `plugins-v<Runtime 版本>` 标签。
+2. 用 `npm view` 确认新版本能查到（入库可能要几分钟）。
+3. 推 `v<Runtime 版本>` 标签发 Runtime。
+
+不需要在第 2 步之外另做一轮预校验再发。外仓插件推与 `package.json` 版本一致的 `v<版本>` 标签。
+
+- 新包 npm 上还不存在时，先由用户手动发布一次，再 `corepack yarn trust:npm <插件仓>` 登记（需要用户完成 2FA）。
+- 已发布且内容相同的归档直接复用；内容变了要提版本。行尾影响归档摘要，按 `.gitattributes`。
+
+## 版本与依赖
+
+- 改版本同步更新锁文件。兼容范围和依赖写法见 `auto-masc-development`。
+- 安装锁定确切版本和 SHA-512，严格 peer 校验，不用 `--legacy-peer-deps`。
+- Desktop 只在桌面环境或启动协议变化时发版。
+
+## 市场
+
+- 包名：官方 `@auto-mas/auto-mas-plugin-<名称>`，第三方 `auto-mas-plugin-<名称>` 或带作用域。
+- 目录是按发行记录生成的静态 JSON。升级保留配置和启停状态。第三方和新安装的插件默认停用，用户确认信任后启用。
+- `package.json` 的 `mas` 字段（hidden、status、category、description、locales）全部可选。status：stable、beta、testing-welcome、developing、discouraged。category：adapter、theme、notification、game-management、information、core、utility。改了元数据要发新版才生效。
+- 元数据里声明 Node 版本、系统架构、必需和可选服务（待实现）。
+- 社区插件上架要有规范和审核入口（待实现）。
+
+命令与细节见[开发文档](../../../docs/development.md#npm-可信发布)和[市场计划](../../../docs/plugin-market-plan.md)。

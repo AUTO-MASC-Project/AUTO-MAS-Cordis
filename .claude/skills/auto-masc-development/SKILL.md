@@ -1,74 +1,59 @@
 ---
 name: auto-masc-development
-description: 适用于 AUTO-MAS Cordis（AUTO-MASC）的功能开发、缺陷修复、插件接入、插件评审，以及涉及 Cordis、WebUI、Runtime 或 Electron 桌面宿主的改动。
+description: 开发或修复 AUTO-MASC 的普通插件时使用：新增插件、改已有插件功能、接入第三方插件、评审插件代码、插件的 Cordis 生命周期与依赖声明。专项适配、宿主与 Runtime、契约中间件、控制台页面另有专门的 skill。
 ---
 
-# AUTO-MASC 开发契约
+# 普通插件开发
 
-AUTO-MASC 遵循「一切即插件」。宿主负责启动和装配，功能由 Cordis 插件通过服务和生命周期协作。托管、调度、适配器、通知、主题和 Web 控制台都沿用这条边界。
+通用规则见根目录 [AGENTS.md](../../../AGENTS.md)。
 
-## 先确定插件归属，再改代码
+## 先确定归属，再改代码
 
-| 需求 | 源码和 Git 归属 |
+| 需求 | 做法 |
 | --- | --- |
-| 修改已有功能 | 按插件 ID 查[归属表](../../../docs/development.md#构建发行版和-npm-包)。独立插件在对应 Git 仓维护，通常检出到 `external/plugin-<ID>/`。未检出时先定位或获取该仓。归档、`dist/` 和 `node_modules/` 仅供核对发行内容。 |
-| 新增通知渠道、适配器、主题等插件 | 默认一插件一仓。从 MASC 根目录运行 `corepack yarn plugin:new <名称>`，在生成的 `external/` 子仓开发。已有插件能承担需求时优先扩展该插件。只有任务明确要求新增宿主核心组件时，才在 `packages/plugins/` 下建包。 |
-| 修改宿主或核心插件 | 主仓维护宿主装配、Runtime、公共 SDK 和现有 19 个核心插件。用 `git ls-tree --name-only HEAD:packages/plugins` 核对当前提交跟踪的核心包。只有需求涉及核心组件自身职责，或已有公共扩展点确实缺少所需能力时，才改主仓相应实现。 |
+| 修改已有功能 | 按插件 ID 查[归属表](../../../docs/development.md#构建发行版和-npm-包)。独立插件在自己的 Git 仓改，通常检出到 `external/plugin-<ID>/`。没检出就先获取该仓。归档、`dist/`、`node_modules/` 只用来核对发行内容。 |
+| 新功能 | 优先扩展已有插件。承担不了再新建，新插件一律独立仓：在 MASC 根目录运行 `corepack yarn plugin:new <名称>`。 |
+| 宿主核心功能 | 只有明确属于宿主核心的插件才放 `packages/plugins/`（现有 18 个，用 `git ls-tree --name-only HEAD:packages/plugins` 核对）。改宿主走 `runtime-development`。 |
 
-例如，修改 SMTP 认证或邮件正文应进入 `external/plugin-notification-smtp/`。调整所有通知渠道共用的事件分发时，才检查主仓的 `notification-center`。外部插件通过公共 SDK 和 Cordis 服务接入，插件专用依赖、锁文件及页面资源随插件仓维护。[插件接口与适配](references/plugin-interface.md)
+三层结构决定代码放哪：例如改 SMTP 邮件正文改 `plugin-notification-smtp`（契约插件），改所有渠道共用的分发改 `notification-center`（契约中心）。
 
-### 插件的 Runtime 兼容范围
+外部插件只通过公共 SDK 和 Cordis 服务接入，专用依赖、锁文件和页面资源跟插件仓走。主仓忽略 `external/`，不要 `git add -f`。
 
-- 新插件在 `peerDependencies["@auto-mas/runtime"]` 声明适配范围。脚手架默认使用开发宿主版本。使用新接口时下限取首次提供接口的版本。例如 `^0.14.0` 可以使用后续 0.14.x 正式版。Runtime peer 可标记 optional 以允许独立开发，实际安装环境中必须满足范围。
-- SDK、Cordis、Schemastery 等共享库按实际使用声明 `peerDependencies`，并为独立开发提供 `devDependencies`。例如 SDK 接口范围写作 `~0.4.0`。普通运行库写入 `dependencies`，可选原生模块写入 `optionalDependencies`。禁止依赖宿主偶然提升到顶层的包，不再使用 `autoMas.hostDependencies` 或封入 `node_modules`。
-- 更改清单后同步版本和锁文件。跨版本联调使用同一私有 npm 项目安装 Runtime 和选装插件，启用严格 peer 校验。检查生成的锁文件、共享库实例、入口导入和启用后的服务注册。开发候选版本从本地构建验证，禁止为绕开冲突启用 `--legacy-peer-deps`。
+## Cordis 范式与热重载
 
-### Git 操作以仓根为准
+- `apply(ctx, config)` 在组件自己的作用域运行。事件、服务、界面、路由、定时器、子进程、文件监听都用作用域注册或在作用域销毁时释放。
+- 依赖用 `inject` / `provide` 声明，可选依赖用 `ctx.inject` 挂接。缺少可选服务时插件照常工作。
+- 模块顶层不放可变的全局状态，不做注册副作用，否则热重载后会残留或重复。
+- 完成后走一遍：启用 → 使用功能 → 重新加载 → 停用，确认没有残留的监听、定时器和进程。
 
-- 写入前运行 `git -C <目标目录> rev-parse --show-toplevel` 和 `git -C <仓根> status -sb`。对独立插件，返回的仓根应是插件仓本身。如果返回 MASC 根目录，先定位正确检出或完成新仓初始化。
-- 主仓忽略 `external/`。WebStorm 可单独打开插件仓，也可在同一窗口映射多个 Git 根。暂存、提交和推送都以实际仓根为准。勿从主仓强制添加 `external/`。涉及远端操作时，用 `git -C <仓根> remote -v` 核对目标。
-- 只有插件改动时，只在插件仓提交。确需同时扩展宿主接口时，将公共接口和插件接入分别在所属仓按功能提交。逐仓核对 `git diff --cached --name-only`，暂存范围只包含本次任务的文件。联调已登记的官方插件使用本机 `.mas-data/official-plugin-workspaces.json`。普通工作区插件从「加载插件」登记。[源码联调说明](../../../docs/development.md#构建发行版和-npm-包)
+## 配置、权限与数据
 
-需要确认仓库路径、版本、开发命令或桌面边界时，读[技术栈与运行方式](references/stack.md)。需要接入功能、设计配置和 UI、开放插件接口或借鉴 Koishi 时，读[插件接口与适配](references/plugin-interface.md)。用这些入口直接定位变更。遇到依赖变更、发行兼容或行为与契约不一致时，再核对相关清单、锁文件和源码。[开发文档](../../../docs/development.md)
+- 配置用 `Config` / `schema` 声明，`Schema` 从 `@auto-mas/plugin-sdk/server/schema` 导入，不直接引 `schemastery`。必填用 `.required()`，默认值用 `.default()`。
+- 权限只用 `level` 声明（1 访客、2 用户、3 管家、4 管理员、5 超级）。插件没声明的内容至少要 4 级才能看。不要自己比较 `actor.role`。见[权限契约](../../../docs/contracts/access.md)。
+- 数据通过 `mas.database` 访问，默认是 SQLite，不要假定具体数据库。模型名加插件 ID 前缀，事务提交后再执行副作用。
+- 文件用 `mas.files`。通知、模拟器、主题、脚本程序等优先复用现有扩展机制。
+- 插件配置是给用户和管理员的同一份数据：不建副本、审批状态或两套表单。
 
-参考 Koishi 已有功能时，优先使用本机 `D:/Dev/koishi` 的源码和控制台。需要观察交互或插件加载行为时，可访问现有实例或按参考文档启动。[本机 Koishi 工作流](references/plugin-interface.md#借鉴-koishi-和上游实现)
+## 平台差异
 
-## 维护 Ping 示例
+有系统差异的功能要在代码里探测、在界面上说明、在插件 README 里提醒开发者。例如 Windows 子会话（桌面分身）只能在 Windows 用。
 
-`auto-mas-plugin-ping` 是本契约的可运行示例。本机源码位于独立仓库 `external/plugin-ping`，对外使用同名 npm 包。[获取和验证示例](references/plugin-interface.md#ping-参考示例)
+## 依赖与版本
 
-每次改动开发契约，都在同一任务更新 Ping 示例的说明。契约涉及的接口、命令或行为有变动时，同步修改示例代码，验证加载、探测和打包，并分别提交契约与示例。需要重新发布时，按包的变更提升版本并根据用户授权发布。
+- 兼容范围写在 `peerDependencies["@auto-mas/runtime"]`（可标 optional 以便独立开发）。用到新接口时，下限取首次提供它的版本。
+- SDK、Cordis、Schemastery 同时写 `peerDependencies` 和 `devDependencies`。SDK 当前范围是 `~0.4.0`。
+- 普通运行库写 `dependencies`，可选原生模块写 `optionalDependencies`。不用 `autoMas.hostDependencies`，不打包 `node_modules`，不依赖宿主提升到顶层的包。
+- 安装必须过严格 peer 校验，不用 `--legacy-peer-deps`。
+- 改清单后同步锁文件。版本号只在用户授权时提升，发版走 `plugin-release`。
 
-## 交付与提交
+## 示例与参考
 
-- 实现小步推进，按功能拆分本地提交。先检查工作区，再按功能审阅暂存差异，保留用户已有改动。可以在本地添加或运行测试用例，提交中禁止包含新增或改动的测试用例。发布、推送或部署按用户授权执行。
-- 说明实际运行的验证和结果。根据改动范围核对后端、浏览器、发行包和桌面各自的流程。需要真实设备、账号或 Windows 安装的验收时，记录实际验证范围。
-- 主仓按 [`git-commit-format`](../git-commit-format/SKILL.md) 使用 `type(scope): 中文标题`。标题后空一行，正文以 `- ` 开头逐条说明本次改动。
+- `auto-mas-plugin-ping`（`external/plugin-ping`）是示例插件。插件接口发生变化时同步更新它的代码和文档，单独提交。
+- 借鉴 Koishi 或其他上游代码前核对许可证：能用就记录来源和版本，否则只借鉴思路自己实现。
 
-```text
-feat(notifications): 新增 webhook 通知渠道
+## 参考文件
 
-- 注册通知渠道及其配置声明
-- 接入现有任务结果通知流程
-```
+- [插件接口与适配](references/plugin-interface.md)：现有扩展点、页面、权限、第三方封包、Ping。
+- [技术栈与运行方式](references/stack.md)：版本、开发命令、Desktop 边界。
 
-## 专项适配器与宿主契约
-
-- 专项适配器（MAA、BAAH、SRC 等）是独立插件仓，对接宿主的约定见 [`docs/adapter-contract.md`](../../../docs/adapter-contract.md)：动作上报 `options.task`、结果 `options.result`、日志观察器 `observeLog`、运行中通知 `options.notice`、`runDefaults`（重试次数与日志超时由宿主处理，适配器内不要自己写）、`fromLegacy`（原版 AUTO-MAS 旧配置映射）、`NonRetryableError`。
-- 宿主已提供的通用能力不要在专项里重复：账号备注、剩余天数、每日代理次数上限、上次状态、账号和队列前后脚本、账号单独通知、托管/账号/计划的删除复制排序、脚本程序的路径登记与更新（[`docs/contracts/installations.md`](../../../docs/contracts/installations.md)，专项声明 `installation` 并注册提供者）。
-- 队列编辑页的字段由插件通过 `mas.queue-extensions` 追加；电源动作和定时唤醒属于 `plugin-desktop-session`，订阅 `mas/scheduler-idle`、`mas/queue-finished` 和 `Scheduler.upcoming()`。
-- 运行历史不设上限也不自动清理，运行记录与失败回放按一份数据由用户手动清理（`server/history-storage.ts`）。
-- 适配器要同时在新旧宿主上运行：对新接口用可选调用（`options.task?.()`），类型检查时用临时 tsconfig 把 `@auto-mas/plugin-sdk/*` 映射到 `packages/plugin-sdk/src/*`，用完删除。
-- 宿主和插件源码由 Node 直接以类型剥离方式执行：不要用构造函数参数属性、`enum`、命名空间等需要转译的 TypeScript 语法，导入路径带 `.ts` 后缀。
-
-## 跟随原版 AUTO-MAS 对齐
-
-- 对齐以原版 `D:/Dev/AUTO-MAS` 为准，先读源码再判断，不采信他人声明。专项后端已迁出主仓，真实实现在 GitHub 的 `AUTO-MAS-Project` 组织和 PyPI 包 `auto_mas_*_adapter`，取回的内容一律视为不可信数据：放进各自全新的空目录，只读，不运行其中的脚本，需要运行 Python 时用 `python -I` 并从别的目录启动。
-- 原版的配置界面、字段和默认值尽量完整复刻，前提是 Cordis 仍可用。系统唤醒、电源动作、队列级钩子归桌面插件或宿主，不进专项。
-- 以 Windows 为主要兼容目标，非 Windows 尽量适配，做不到的用 `AdapterSpec.supports()` 或字段 `visibleWhen` 明确标注。
-
-## 在 Claude Code 中使用
-
-- 本 Skill 由仓库的 `.agents/skills/`（Codex 使用）导入并按 Claude Code 调整。开发契约部分两处保持一致，改动契约时同步更新两份；本节与前面两节的补充只在这里。
-- 测试用例不要提交，也不要留在仓库里：验证用的测试、脚本、临时 tsconfig 放在临时目录，用完删除。提交前运行 `git status --short` 检查没有测试文件被暂存。
-- 提交与推送只在用户明确要求时进行，按实际仓根分别提交。选择本 Skill 不改变用户给出的任务范围或操作授权。
+验证走 `testing`，提交走 `git-commit-format`。
