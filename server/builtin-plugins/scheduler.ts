@@ -49,6 +49,6 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
       timer.unref()
       return async () => { clearInterval(timer); await engine.close() }
     })
-    runPages(ctx, engine)
+    await runPages(ctx, engine)
   } } }
 }

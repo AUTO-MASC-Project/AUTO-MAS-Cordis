@@ -5,7 +5,7 @@ import type { MasFiles } from '../files.ts'
 import type { AdapterTargets } from '../adapters.ts'
 import type { PreparedTargets, TargetRunOptions } from '../run-lifecycle.ts'
 import type { MasDatabase } from '../database.ts'
-import { database as getDatabase, type Feature } from '../features.ts'
+import { database as getDatabase, owned, type Feature } from '../features.ts'
 import type { UiRegistry } from '../ui.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
 import type { MirrorChyan } from '../mirrorchyan.ts'
@@ -72,10 +72,11 @@ export class Environment {
     this.installations = installations
   }
 
+  /** 后台的安装和更新停下后才返回。 */
   dispose() {
     this.emulators.dispose()
     this.games.dispose()
-    this.installations.dispose()
+    return this.installations.dispose()
   }
 
   /**
@@ -130,8 +131,7 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
             ?? (() => {})
         },
       }
-      const environment = await Environment.open(database, { files, services })
-      ctx.effect(() => () => environment.dispose())
+      const environment: Environment = await owned(ctx, () => Environment.open(database, { files, services }), opened => opened.dispose())
       ctx.provide('mas.environment', environment)
       const { emulators } = environment
       const ui = ctx.get('mas.ui') as UiRegistry

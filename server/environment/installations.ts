@@ -144,6 +144,8 @@ export class InstallationRegistry {
   private readonly tasks = new Map<string, string>()
   /** Fresh installs in progress or failed, until dismissed. */
   private readonly installs = new Map<string, { id: string; name: string; kind: string; path: string; progress?: string; error?: string }>()
+  /** 进行中的安装、更新和维护动作。提供它的插件或运行环境停用时中止。 */
+  private readonly running = new Set<{ kind: string; controller: AbortController; done: Promise<unknown> }>()
   private readonly changed: () => void
 
   /** Loads the installations for synchronous reads. Call `dispose` when done. */
@@ -164,7 +166,26 @@ export class InstallationRegistry {
     if (!/^[a-z][a-z\d-]{0,47}$/u.test(kind)) throw new Error(`脚本程序类型 ID 无效: ${kind}`)
     if (this.providers.has(kind)) throw new Error(`脚本程序类型已注册: ${kind}`)
     this.providers.set(kind, provider)
-    return () => { if (this.providers.get(kind) === provider) this.providers.delete(kind) }
+    return () => {
+      if (this.providers.get(kind) !== provider) return
+      this.providers.delete(kind)
+      this.abort(new Error(`${provider.label} 插件已停用`), kind)
+    }
+  }
+
+  /** 执行 `work`。`kind` 的提供方注销或运行环境停用时，传给它的信号也会中止。 */
+  private track<T>(kind: string, signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>) {
+    const controller = new AbortController()
+    const done = work(AbortSignal.any([signal, controller.signal]))
+    const task = { kind, controller, done }
+    this.running.add(task)
+    const forget = () => { this.running.delete(task) }
+    void done.then(forget, forget)
+    return done
+  }
+
+  private abort(reason: Error, kind?: string) {
+    for (const task of this.running) if (kind === undefined || task.kind === kind) task.controller.abort(reason)
   }
 
   provider(kind: string | undefined) { return kind ? this.providers.get(kind) : undefined }
@@ -181,7 +202,12 @@ export class InstallationRegistry {
 
   get(id: string) { return this.rows.get(id) }
   list() { return this.rows.list() }
-  dispose() { this.rows.dispose() }
+  /** 中止进行中的任务并等它们停下，之后不再有写入。 */
+  async dispose() {
+    this.abort(new Error('运行环境已停用'))
+    await Promise.allSettled([...this.running].map(task => task.done))
+    this.rows.dispose()
+  }
 
   /** Progress of the update or action running on an installation. */
   progress(id: string) { return this.tasks.get(id) }
@@ -329,7 +355,8 @@ export class InstallationRegistry {
   /** Starts `install` in the background; progress and failures show in `pendingInstalls`. */
   startInstall(request: InstallRequest) {
     const release = this.services.claim?.({ id: request.id, name: request.name ?? '', kind: request.kind, path: request.directory, enabled: true, update: request.update })
-    void this.install(request, { signal: AbortSignal.timeout(2 * 60 * 60_000), log: () => {} }).catch(() => {}).finally(() => release?.())
+    void this.track(request.kind, AbortSignal.timeout(2 * 60 * 60_000), signal => this.install(request, { signal, log: () => {} }))
+      .catch(() => {}).finally(() => release?.())
     return { started: true, id: request.id }
   }
 
@@ -429,7 +456,7 @@ export class InstallationRegistry {
     if (this.tasks.has(installation.id)) throw new Error('该脚本程序正在更新')
     // Claimed here so that an installation a run is using fails the request rather than the background task.
     const release = this.services.claim?.(installation)
-    void this.update(installation.id, { signal: AbortSignal.timeout(2 * 60 * 60_000), log: () => {}, claimed: true })
+    void this.track(installation.kind, AbortSignal.timeout(2 * 60 * 60_000), signal => this.update(installation.id, { signal, log: () => {}, claimed: true }))
       .catch(() => {}).finally(() => release?.())
     return { started: true }
   }
@@ -445,11 +472,11 @@ export class InstallationRegistry {
     this.changed()
     const lines: string[] = []
     try {
-      const result = await declared.run(installation, { signal, log: line => {
+      const result = await this.track(installation.kind, signal, async aborting => declared.run(installation, { signal: aborting, log: line => {
         lines.push(line)
         this.tasks.set(installation.id, line)
         this.changed()
-      } })
+      } }))
       return result ?? (lines.length ? lines.join('\n') : { ok: true })
     } finally {
       this.tasks.delete(installation.id)

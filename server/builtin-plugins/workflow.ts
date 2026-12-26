@@ -40,6 +40,8 @@ export default function createFeature({ dataDir, publish }: FeatureRuntime): Fea
         const engine = new WorkflowEngine(database, runner(ctx), ctx.get('mas.scripts') as ScriptManager, { changed: publish, warn, registry: nodes,
           // Published nodes run through the Node.js module adapter. Without it the workspace still edits and publishes them.
           library: () => ctx.get('mas.published-nodes') as WorkflowNodeLibrary | undefined })
+        // 初始化会恢复并启动未结束的运行。关闭动作先登记，启动途中停用时这些运行也一并中止。
+        ctx.effect(() => () => engine.close())
         await engine.initialize()
         ready = true
         ctx.provide('mas.workflow', engine)
@@ -54,7 +56,7 @@ export default function createFeature({ dataDir, publish }: FeatureRuntime): Fea
         ctx.effect(() => {
           const timer = setInterval(() => { void engine.tick(new Date())?.catch(warn) }, tickMs)
           timer.unref()
-          return async () => { clearInterval(timer); await engine.close() }
+          return () => { clearInterval(timer) }
         })
         workflowPages(ctx, engine, { drafts: createBlocklyProjects(database), published: createPublishedNodes(database, dataDir) })
       } } }

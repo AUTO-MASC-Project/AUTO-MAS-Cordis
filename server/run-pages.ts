@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
-import type { DatabaseMirror, MasDatabase } from './database.ts'
+import type { MasDatabase } from './database.ts'
 import type { DesktopSession } from './desktop-session.ts'
 import { optionalText, textList, type AdapterCatalog } from './adapters.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { manualScriptQueue, startManualRun } from './manual-run.ts'
+import { owned } from './features.ts'
 import type { QueueExtensions } from './queue-extensions.ts'
 import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queue } from './queue-config.ts'
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
@@ -37,22 +38,10 @@ const legacyQueueFields: Field[] = [
 export async function runPages(ctx: Context, engine: Scheduler) {
   const ui = ctx.get('mas.ui') as UiRegistry
   const database = ctx.get('mas.database') as MasDatabase
-  const opened: { dispose(): void }[] = []
-  const open = async <K extends 'scripts' | 'queues' | 'accounts' | 'emulators' | 'games'>(collection: K) => {
-    const mirror = await database.mirror(collection)
-    opened.push(mirror)
-    return mirror
-  }
-  let data: { scripts: DatabaseMirror<'scripts'>; queues: DatabaseMirror<'queues'>; accounts: DatabaseMirror<'accounts'>
-    emulators: DatabaseMirror<'emulators'>; games: DatabaseMirror<'games'> }
-  try {
-    data = { scripts: await open('scripts'), queues: await open('queues'), accounts: await open('accounts'),
-      emulators: await open('emulators'), games: await open('games') }
-  } catch (error) {
-    for (const mirror of opened) mirror.dispose()
-    throw error
-  }
-  ctx.effect(() => () => { for (const mirror of opened) mirror.dispose() })
+  const open = <K extends 'scripts' | 'queues' | 'accounts' | 'emulators' | 'games'>(collection: K) =>
+    owned(ctx, () => database.mirror(collection), mirror => mirror.dispose())
+  const data = { scripts: await open('scripts'), queues: await open('queues'), accounts: await open('accounts'),
+    emulators: await open('emulators'), games: await open('games') }
   const runner = ctx.get('mas.runner') as Runner
   const desktop = () => ctx.get('mas.desktop-session') as DesktopSession | undefined
   const extensions = () => ctx.get('mas.queue-extensions') as QueueExtensions | undefined

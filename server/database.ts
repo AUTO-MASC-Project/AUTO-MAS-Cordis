@@ -483,6 +483,10 @@ export class MasDatabase extends DatabaseView {
   }
 }
 
+/**
+ * 存储驱动的登记表。热重载例外：实际连接在存储线程里，按启动时的 storage.yml 建立，登记和注销驱动都不影响它。
+ * 当前后端的驱动插件标为必需组件，不能停用；切换后端或更新驱动后重启才生效。
+ */
 export class StorageDrivers {
   private readonly drivers = new Map<DatabaseBackend, StorageDriver>()
 

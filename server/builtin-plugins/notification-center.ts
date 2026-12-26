@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Run } from '../execution.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
-import { database as databaseOf, ui, type Feature, type FeatureRuntime } from '../features.ts'
+import { database as databaseOf, owned, ui, type Feature, type FeatureRuntime } from '../features.ts'
 import { runEventNotice, runNotice, queueNotice, scriptFailureNotice } from '../notifications/digest.ts'
 import { listFilter, optionalText, readChange, requiredId } from '../notifications/inbox-input.ts'
 import { NotificationInbox } from '../notifications/inbox.ts'
@@ -77,12 +77,11 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
       inject: ['mas.database'], provide: ['mas.notifications'], async apply(ctx: Context) {
         const database = databaseOf(ctx)
         const inbox = new NotificationInbox(database, join(dataDir, 'notifications'))
-        const undefine = await inbox.define()
-        ctx.effect(() => undefine)
+        await owned(ctx, () => inbox.define(), undefine => undefine())
         const logger = ctx.logger('notification-center')
         const warn = (error: unknown) => logger.warn(error)
-        const service = await NotificationService.create({ database, inbox, changed: publish, secrets: () => ctx.get('mas.field-secrets') as FieldSecrets | undefined })
-        ctx.effect(() => () => service.dispose())
+        const service = await owned(ctx, () => NotificationService.create({ database, inbox, changed: publish,
+          secrets: () => ctx.get('mas.field-secrets') as FieldSecrets | undefined }), opened => opened.dispose())
         ctx.provide('mas.notifications', service)
         service.catalog(ctx, 'host', hostKinds, { label: '宿主' })
         const host = hostNotices(service)

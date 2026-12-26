@@ -6,7 +6,7 @@ import { AdapterCatalog, adapterTargets, optionalText, targetSupport, textList, 
 import type { DatabaseMirror, DatabaseTransaction, MasDatabase } from './database.ts'
 import type { ManagedScript } from './core-models.ts'
 import { accountTarget, forAccount, targetsFor, type Account, type AccountNotify, type Script, type ScriptNotify } from './execution.ts'
-import type { Feature } from './features.ts'
+import { owned, type Feature } from './features.ts'
 import type { Row } from './storage.ts'
 import { managedEmulator, profileInstance, type EmulatorProfile } from './environment/emulators.ts'
 import type { CloudProvider, GameProfile, TargetPlan } from './environment/games.ts'
@@ -851,22 +851,12 @@ export function createHostingFeature(): Feature {
       const adapters = new AdapterCatalog()
       const database = ctx.get('mas.database') as MasDatabase
       const ui = () => ctx.get('mas.ui') as UiRegistry | undefined
-      const plans = await PlanService.create(database, adapters, { ui })
-      let scripts: ScriptManager
-      try {
-        scripts = await ScriptManager.create(database, adapters, {
-          environment: () => ctx.get('mas.environment') as EnvironmentReader | undefined,
-          ui,
-          notifications: () => ctx.get('mas.notifications') as NotificationService | undefined,
-        }, ctx.get('mas.field-secrets') as FieldSecrets, plans)
-      } catch (error) {
-        plans.dispose()
-        throw error
-      }
-      ctx.effect(() => () => {
-        scripts.dispose()
-        plans.dispose()
-      })
+      const plans = await owned(ctx, () => PlanService.create(database, adapters, { ui }), opened => opened.dispose())
+      const scripts = await owned(ctx, () => ScriptManager.create(database, adapters, {
+        environment: () => ctx.get('mas.environment') as EnvironmentReader | undefined,
+        ui,
+        notifications: () => ctx.get('mas.notifications') as NotificationService | undefined,
+      }, ctx.get('mas.field-secrets') as FieldSecrets, plans), opened => opened.dispose())
       ctx.provide('mas.adapters', adapters)
       ctx.provide('mas.plans', plans)
       ctx.provide('mas.scripts', scripts)

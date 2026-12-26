@@ -38,6 +38,17 @@ export const ui = (ctx: Context) => ctx.get('mas.ui') as UiRegistry
 export const database = (ctx: Context) => ctx.get('mas.database') as MasDatabase
 export const runner = (ctx: Context) => ctx.get('mas.runner') as Runner
 
+/**
+ * 打开一项用完要释放的资源。释放动作在打开之前就登记到 `ctx`，启动途中停用插件时资源照样归还。
+ * `apply` 里要等待才能拿到、停用时又要释放的东西都经由这里。
+ */
+export function owned<T>(ctx: Context, open: () => Promise<T>, release: (resource: T) => unknown): Promise<T> {
+  let opening: Promise<T> | undefined
+  // 打开失败时没有东西可释放，错误交给等待结果的一方。
+  ctx.effect(() => async () => { await opening?.then(release, () => {}) })
+  return opening = open()
+}
+
 export function text(input: Input, key: string, label: string, required = true): string {
   const value = input[key]
   if (typeof value === 'string' && value.trim()) return value.trim()
