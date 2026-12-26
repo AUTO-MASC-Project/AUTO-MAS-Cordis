@@ -276,7 +276,7 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
           try {
             if (spec.isolation.mode !== 'managed') return await spec.run(script, options)
             const remaining = await managed.recover(spec.id, spec.isolation.idle, options.log)
-            if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}`)
+            if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}。确认不需要还原时，可在「设置 → 数据管理」中放弃`)
             const files = await managed.open(spec.id, spec.exceptions)
             try {
               return await spec.run(script, { ...options, files })

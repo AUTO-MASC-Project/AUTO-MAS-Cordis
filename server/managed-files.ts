@@ -58,6 +58,8 @@ export interface ManagedFiles {
   restore(): Promise<RestoreReport>
 }
 
+/** Changes of an interrupted run that are not undone yet. `started` is missing when the journal cannot be read. */
+export type PendingJournal = { adapter: string; id: string; started?: string; files: string[] }
 export type IdleCheck = (files: string[]) => Promise<true | string>
 
 type Leaf = { path: (string | number)[]; existed: boolean; original?: unknown; managed: unknown; added?: (string | number)[] }
@@ -144,10 +146,12 @@ function lookup(value: unknown, path: readonly (string | number)[]) {
 
 const emptyObject = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length
 
+const operationFile = (operation: Operation) => operation.kind === 'swap' ? operation.target : operation.kind === 'track' ? operation.path : operation.file
+
 async function undo(operations: Operation[]): Promise<RestoreReport> {
   const report: RestoreReport = { restored: 0, kept: [], failed: [] }
   for (const operation of [...operations].reverse()) {
-    const file = operation.kind === 'swap' ? operation.target : operation.kind === 'track' ? operation.path : operation.file
+    const file = operationFile(operation)
     try {
       if (operation.kind === 'track') {
         await rm(operation.path, { recursive: true, force: true })
@@ -249,7 +253,7 @@ export class ManagedFilesService {
         try {
           const journal = await this.unseal<Journal>(join(directory, name), `managed-files:${adapter}:${id}`)
           if (!journal) continue
-          const files = journal.operations.map(operation => operation.kind === 'swap' ? operation.target : operation.kind === 'track' ? operation.path : operation.file)
+          const files = journal.operations.map(operationFile)
           const ready = idle ? await idle(files) : true
           if (ready !== true) { remaining.push(ready); continue }
           const report = await undo(journal.operations)
@@ -274,6 +278,35 @@ export class ManagedFilesService {
         if (!names.includes(`${name}.journal`)) await rm(join(directory, name), { recursive: true, force: true })
       }
       return remaining
+    })
+  }
+
+  /** Journals no open session owns, of every adapter including uninstalled ones. Runs of the adapter are refused while one remains. */
+  async pending(): Promise<PendingJournal[]> {
+    const adapters = await readdir(this.root, { withFileTypes: true }).catch(error => { if (missing(error)) return []; throw error })
+    const pending: PendingJournal[] = []
+    for (const { name: adapter } of adapters.filter(entry => entry.isDirectory())) {
+      for (const name of await readdir(join(this.root, adapter))) {
+        if (!name.endsWith('.journal')) continue
+        const id = name.slice(0, -'.journal'.length)
+        if (this.active.has(`${adapter}:${id}`)) continue
+        // A journal that can no longer be read is listed too: it blocks runs just the same.
+        const journal = await this.unseal<Journal>(join(this.root, adapter, name), `managed-files:${adapter}:${id}`).catch(() => undefined)
+        pending.push({ adapter, id, started: journal?.started, files: [...new Set(journal?.operations.map(operationFile))] })
+      }
+    }
+    return pending
+  }
+
+  /** Forgets a journal and the originals it holds, leaving the script's files as they are now. Only on the user's request. */
+  discard(adapter: string, id: string) {
+    return this.serial(adapter, async () => {
+      const directory = this.directory(adapter)
+      if (!/^[0-9a-f-]{36}$/u.test(id)) throw new Error('记录 ID 无效')
+      if (this.active.has(`${adapter}:${id}`)) throw new Error('这次运行还没有结束，不能放弃还原')
+      if (!await exists(join(directory, `${id}.journal`))) throw new Error('配置已经还原或放弃')
+      await rm(join(directory, `${id}.journal`))
+      await rm(join(directory, id), { recursive: true, force: true })
     })
   }
 
