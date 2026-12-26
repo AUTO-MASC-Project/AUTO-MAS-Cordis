@@ -236,145 +236,150 @@ async function deleteQueue() {
     <el-alert v-if="loadError || actionError" :title="loadError || actionError" :closable="false" type="error" show-icon />
     <p v-if="!draft && !loadError" role="status">正在读取队列配置…</p>
     <form v-if="draft" class="queue-form" :inert="pending" @submit.prevent="saveQueue">
-      <label class="queue-field">
-        <span>队列名称</span>
-        <el-input v-model="draft.name" aria-label="队列名称" required />
-      </label>
-      <fieldset class="queue-fieldset">
-        <legend>托管（按执行顺序）</legend>
-        <div v-for="(item, index) in draft.items" :key="item.id" class="queue-rule">
-          <div class="queue-rule-heading">
-            <el-select :model-value="item.scriptId" :aria-label="'第 ' + (index + 1) + ' 项托管'" placeholder="请选择托管" filterable
-              @update:model-value="value => setScript(item, value)">
-              <el-option v-if="item.scriptId && !scripts.some(script => script.value === item.scriptId)" :value="item.scriptId" label="托管已不存在" disabled />
-              <el-option v-for="option in scripts" :key="option.value" :value="option.value" :label="option.label" />
-            </el-select>
-            <div class="queue-row-actions">
-              <el-button :icon="ArrowUp" :aria-label="'上移第 ' + (index + 1) + ' 项托管'" :disabled="index === 0" @click="move(draft.items, index, -1)" />
-              <el-button :icon="ArrowDown" :aria-label="'下移第 ' + (index + 1) + ' 项托管'" :disabled="index === draft.items.length - 1" @click="move(draft.items, index, 1)" />
-              <el-button :icon="Delete" :aria-label="'移除第 ' + (index + 1) + ' 项托管'" @click="draft.items.splice(index, 1)" />
-            </div>
-          </div>
-          <div class="queue-days" role="group" :aria-label="'第 ' + (index + 1) + ' 项托管指定星期（按各游戏的游戏日）'">
-            <span class="queue-hint">指定星期（按各游戏的游戏日）</span>
-            <label v-for="day in weekdayChoices" :key="day.value">
-              <input type="checkbox" :checked="(item.weekdays ?? allDays).includes(day.value)" @change="toggleDay(item, day.value, $event)" />
-              {{ day.label }}
-            </label>
-          </div>
-        </div>
-        <el-button :icon="Plus" @click="draft.items.push(newItem())">添加托管</el-button>
-      </fieldset>
-
-      <fieldset v-if="planGroups.length" class="queue-fieldset">
-        <legend>队列计划</legend>
-        <small class="queue-hint">只在本队列运行时生效，优先级低于托管和账号的计划。每个专项最多选择一个。</small>
-        <label v-for="group in planGroups" :key="group.id" class="queue-field">
-          <span>{{ group.title }}</span>
-          <el-select :model-value="planFor(group.id)" :aria-label="group.title + '的队列计划'" clearable placeholder="不使用计划" value-on-clear=""
-            @update:model-value="value => setPlan(group.id, value ?? '')">
-            <el-option v-for="plan in group.plans" :key="plan.id" :value="plan.id" :label="plan.name" />
-          </el-select>
-        </label>
-      </fieldset>
-
-      <label class="queue-field">
-        <span>触发方式</span>
-        <el-select v-model="triggers" multiple aria-label="触发方式" placeholder="仅手动运行">
-          <el-option label="服务启动时" value="startup" />
-          <el-option label="每周指定时段" value="daily" />
-          <el-option label="按间隔" value="interval" />
-        </el-select>
-      </label>
-      <label v-if="triggers.includes('startup')" class="queue-field">
-        <span>启动频率</span>
-        <el-select v-model="draft.triggers.startup" aria-label="启动频率">
-          <el-option label="每次启动" value="always" />
-          <el-option label="每日首次启动" value="daily-first" />
-        </el-select>
-      </label>
-      <fieldset v-if="triggers.includes('daily')" class="queue-fieldset">
-        <legend>定时时刻</legend>
-        <small class="queue-hint">按后端主机本地时间运行。</small>
-        <div v-for="(slot, index) in draft.triggers.daily.slots" :key="slot.id" class="queue-rule">
-          <div class="queue-rule-heading">
-            <label class="queue-time">
-              <span>{{ index === 0 ? '运行时刻（HH:MM）' : '运行时刻 ' + (index + 1) + '（HH:MM）' }}</span>
-              <input v-model="slot.time" type="time" required />
-            </label>
-            <div class="queue-row-actions">
-              <label><input v-model="slot.enabled" type="checkbox" /> 启用此时刻</label>
-              <el-button :icon="Delete" :aria-label="'移除时刻 ' + (index + 1)" @click="draft.triggers.daily.slots.splice(index, 1)" />
-            </div>
-          </div>
-          <div class="queue-days" role="group" :aria-label="'时刻 ' + (index + 1) + ' 执行星期'">
-            <label v-for="day in weekdayChoices" :key="day.value">
-              <input type="checkbox" :checked="(slot.weekdays ?? allDays).includes(day.value)" @change="toggleDay(slot, day.value, $event)" />
-              {{ day.label }}
-            </label>
-          </div>
-        </div>
-        <el-button :icon="Plus" @click="draft.triggers.daily.slots.push(newSlot())">添加时刻</el-button>
-      </fieldset>
-      <fieldset v-if="triggers.includes('interval')" class="queue-fieldset">
-        <legend>间隔设置</legend>
-        <label class="queue-field">
-          <span>运行间隔（分钟）</span>
-          <el-input-number v-model="draft.triggers.interval.minutes" aria-label="运行间隔（分钟）" :min="1" :max="10080" :step="1" />
-        </label>
-        <label class="queue-field">
-          <span>间隔计时起点</span>
-          <el-select v-model="draft.triggers.interval.anchor" aria-label="间隔计时起点">
-            <el-option label="上次间隔触发" value="start" />
-            <el-option label="队列上次结束" value="finish" />
-          </el-select>
-        </label>
-        <div v-if="saved?.id && saved.triggers.interval.enabled" class="queue-interval-status">
-          <span>下次间隔触发 {{ nextInterval }}</span>
-          <el-button :disabled="saved.running" @click="resetInterval">重置间隔</el-button>
-        </div>
-      </fieldset>
-      <label v-if="saved?.desktopEnabled || draft.executionTarget" class="queue-field">
-        <span>执行位置</span>
-        <el-select :model-value="draft.executionTarget ?? 'main'" aria-label="执行位置"
-          @update:model-value="value => { if (draft) draft.executionTarget = value === 'desktop-session' ? value : null }">
-          <el-option label="主桌面" value="main" />
-          <el-option label="Windows 桌面分身" value="desktop-session" :disabled="!saved?.desktopEnabled" />
-        </el-select>
-      </label>
-      <fieldset v-if="hasScripts" class="queue-fieldset">
-        <legend>队列脚本</legend>
-        <label class="queue-field">
-          <span>任务前脚本</span>
-          <el-input v-model="draft.scriptBefore" placeholder="留空表示不运行" />
-        </label>
-        <label class="queue-field">
-          <span>任务后脚本</span>
-          <el-input v-model="draft.scriptAfter" placeholder="留空表示不运行" />
-        </label>
-        <span class="queue-hint">前置脚本在队列开始处理第一个任务前运行一次，后置脚本在队列结束后运行一次，即使任务失败也会运行。脚本失败只记录日志，不会中断队列。</span>
-      </fieldset>
-      <fieldset v-for="[group, fields] in extensionGroups" :key="group" class="queue-fieldset">
-        <legend>{{ group }}</legend>
-        <template v-for="field in fields" :key="extensionKey(field.plugin, field.key)">
-          <label v-if="field.kind === 'boolean'" class="queue-enabled">
-            <input v-model="draft.extensions[field.plugin][field.key]" type="checkbox" /> {{ field.label }}
+      <div class="queue-columns">
+        <div class="queue-column">
+          <label class="queue-field">
+            <span>队列名称</span>
+            <el-input v-model="draft.name" aria-label="队列名称" required />
           </label>
-          <label v-else class="queue-field">
-            <span>{{ field.label }}</span>
-            <el-select v-if="field.kind === 'select'" v-model="draft.extensions[field.plugin][field.key]" :aria-label="field.label">
-              <el-option v-for="option in field.options" :key="String(option.value)" :label="option.label" :value="option.value" />
+          <fieldset class="queue-fieldset">
+            <legend>托管（按执行顺序）</legend>
+            <div v-for="(item, index) in draft.items" :key="item.id" class="queue-rule">
+              <div class="queue-rule-heading">
+                <el-select :model-value="item.scriptId" :aria-label="'第 ' + (index + 1) + ' 项托管'" placeholder="请选择托管" filterable
+                  @update:model-value="value => setScript(item, value)">
+                  <el-option v-if="item.scriptId && !scripts.some(script => script.value === item.scriptId)" :value="item.scriptId" label="托管已不存在" disabled />
+                  <el-option v-for="option in scripts" :key="option.value" :value="option.value" :label="option.label" />
+                </el-select>
+                <div class="queue-row-actions">
+                  <el-button :icon="ArrowUp" :aria-label="'上移第 ' + (index + 1) + ' 项托管'" :disabled="index === 0" @click="move(draft.items, index, -1)" />
+                  <el-button :icon="ArrowDown" :aria-label="'下移第 ' + (index + 1) + ' 项托管'" :disabled="index === draft.items.length - 1" @click="move(draft.items, index, 1)" />
+                  <el-button :icon="Delete" :aria-label="'移除第 ' + (index + 1) + ' 项托管'" @click="draft.items.splice(index, 1)" />
+                </div>
+              </div>
+              <div class="queue-days" role="group" :aria-label="'第 ' + (index + 1) + ' 项托管指定星期（按各游戏的游戏日）'">
+                <span class="queue-hint">指定星期（按各游戏的游戏日）</span>
+                <label v-for="day in weekdayChoices" :key="day.value">
+                  <input type="checkbox" :checked="(item.weekdays ?? allDays).includes(day.value)" @change="toggleDay(item, day.value, $event)" />
+                  {{ day.label }}
+                </label>
+              </div>
+            </div>
+            <el-button :icon="Plus" @click="draft.items.push(newItem())">添加托管</el-button>
+          </fieldset>
+
+          <fieldset v-if="planGroups.length" class="queue-fieldset">
+            <legend>队列计划</legend>
+            <small class="queue-hint">只在本队列运行时生效，优先级低于托管和账号的计划。每个专项最多选择一个。</small>
+            <label v-for="group in planGroups" :key="group.id" class="queue-field">
+              <span>{{ group.title }}</span>
+              <el-select :model-value="planFor(group.id)" :aria-label="group.title + '的队列计划'" clearable placeholder="不使用计划" value-on-clear=""
+                @update:model-value="value => setPlan(group.id, value ?? '')">
+                <el-option v-for="plan in group.plans" :key="plan.id" :value="plan.id" :label="plan.name" />
+              </el-select>
+            </label>
+          </fieldset>
+        </div>
+        <div class="queue-column">
+          <label class="queue-field">
+            <span>触发方式</span>
+            <el-select v-model="triggers" multiple aria-label="触发方式" placeholder="仅手动运行">
+              <el-option label="服务启动时" value="startup" />
+              <el-option label="每周指定时段" value="daily" />
+              <el-option label="按间隔" value="interval" />
             </el-select>
-            <el-input-number v-else-if="field.kind === 'number'" v-model="draft.extensions[field.plugin][field.key] as number" :min="field.min" :max="field.max" :step="field.step" />
-            <el-input v-else v-model="draft.extensions[field.plugin][field.key] as string" :maxlength="field.maxLength" />
           </label>
-          <span v-if="extensionIssue(field)" class="queue-error" role="alert">{{ extensionIssue(field) }}</span>
-          <span v-if="field.hint" class="queue-hint">{{ field.hint }}</span>
-        </template>
-      </fieldset>
-      <label class="queue-enabled">
-        <input v-model="draft.enabled" type="checkbox" /> 启用自动调度
-      </label>
+          <label v-if="triggers.includes('startup')" class="queue-field">
+            <span>启动频率</span>
+            <el-select v-model="draft.triggers.startup" aria-label="启动频率">
+              <el-option label="每次启动" value="always" />
+              <el-option label="每日首次启动" value="daily-first" />
+            </el-select>
+          </label>
+          <fieldset v-if="triggers.includes('daily')" class="queue-fieldset">
+            <legend>定时时刻</legend>
+            <small class="queue-hint">按后端主机本地时间运行。</small>
+            <div v-for="(slot, index) in draft.triggers.daily.slots" :key="slot.id" class="queue-rule">
+              <div class="queue-rule-heading">
+                <label class="queue-time">
+                  <span>{{ index === 0 ? '运行时刻（HH:MM）' : '运行时刻 ' + (index + 1) + '（HH:MM）' }}</span>
+                  <input v-model="slot.time" type="time" required />
+                </label>
+                <div class="queue-row-actions">
+                  <label><input v-model="slot.enabled" type="checkbox" /> 启用此时刻</label>
+                  <el-button :icon="Delete" :aria-label="'移除时刻 ' + (index + 1)" @click="draft.triggers.daily.slots.splice(index, 1)" />
+                </div>
+              </div>
+              <div class="queue-days" role="group" :aria-label="'时刻 ' + (index + 1) + ' 执行星期'">
+                <label v-for="day in weekdayChoices" :key="day.value">
+                  <input type="checkbox" :checked="(slot.weekdays ?? allDays).includes(day.value)" @change="toggleDay(slot, day.value, $event)" />
+                  {{ day.label }}
+                </label>
+              </div>
+            </div>
+            <el-button :icon="Plus" @click="draft.triggers.daily.slots.push(newSlot())">添加时刻</el-button>
+          </fieldset>
+          <fieldset v-if="triggers.includes('interval')" class="queue-fieldset">
+            <legend>间隔设置</legend>
+            <label class="queue-field">
+              <span>运行间隔（分钟）</span>
+              <el-input-number v-model="draft.triggers.interval.minutes" aria-label="运行间隔（分钟）" :min="1" :max="10080" :step="1" />
+            </label>
+            <label class="queue-field">
+              <span>间隔计时起点</span>
+              <el-select v-model="draft.triggers.interval.anchor" aria-label="间隔计时起点">
+                <el-option label="上次间隔触发" value="start" />
+                <el-option label="队列上次结束" value="finish" />
+              </el-select>
+            </label>
+            <div v-if="saved?.id && saved.triggers.interval.enabled" class="queue-interval-status">
+              <span>下次间隔触发 {{ nextInterval }}</span>
+              <el-button :disabled="saved.running" @click="resetInterval">重置间隔</el-button>
+            </div>
+          </fieldset>
+          <label v-if="saved?.desktopEnabled || draft.executionTarget" class="queue-field">
+            <span>执行位置</span>
+            <el-select :model-value="draft.executionTarget ?? 'main'" aria-label="执行位置"
+              @update:model-value="value => { if (draft) draft.executionTarget = value === 'desktop-session' ? value : null }">
+              <el-option label="主桌面" value="main" />
+              <el-option label="Windows 桌面分身" value="desktop-session" :disabled="!saved?.desktopEnabled" />
+            </el-select>
+          </label>
+          <fieldset v-if="hasScripts" class="queue-fieldset">
+            <legend>队列脚本</legend>
+            <label class="queue-field">
+              <span>任务前脚本</span>
+              <el-input v-model="draft.scriptBefore" placeholder="留空表示不运行" />
+            </label>
+            <label class="queue-field">
+              <span>任务后脚本</span>
+              <el-input v-model="draft.scriptAfter" placeholder="留空表示不运行" />
+            </label>
+            <span class="queue-hint">前置脚本在队列开始处理第一个任务前运行一次，后置脚本在队列结束后运行一次，即使任务失败也会运行。脚本失败只记录日志，不会中断队列。</span>
+          </fieldset>
+          <fieldset v-for="[group, fields] in extensionGroups" :key="group" class="queue-fieldset">
+            <legend>{{ group }}</legend>
+            <template v-for="field in fields" :key="extensionKey(field.plugin, field.key)">
+              <label v-if="field.kind === 'boolean'" class="queue-enabled">
+                <input v-model="draft.extensions[field.plugin][field.key]" type="checkbox" /> {{ field.label }}
+              </label>
+              <label v-else class="queue-field">
+                <span>{{ field.label }}</span>
+                <el-select v-if="field.kind === 'select'" v-model="draft.extensions[field.plugin][field.key]" :aria-label="field.label">
+                  <el-option v-for="option in field.options" :key="String(option.value)" :label="option.label" :value="option.value" />
+                </el-select>
+                <el-input-number v-else-if="field.kind === 'number'" v-model="draft.extensions[field.plugin][field.key] as number" :min="field.min" :max="field.max" :step="field.step" />
+                <el-input v-else v-model="draft.extensions[field.plugin][field.key] as string" :maxlength="field.maxLength" />
+              </label>
+              <span v-if="extensionIssue(field)" class="queue-error" role="alert">{{ extensionIssue(field) }}</span>
+              <span v-if="field.hint" class="queue-hint">{{ field.hint }}</span>
+            </template>
+          </fieldset>
+          <label class="queue-enabled">
+            <input v-model="draft.enabled" type="checkbox" /> 启用自动调度
+          </label>
+        </div>
+      </div>
       <div class="queue-editor-actions">
         <el-button type="primary" native-type="submit" :loading="pending" :disabled="!extensionsValid">保存队列</el-button>
         <el-button tag="a" href="/queues/manage">取消</el-button>
@@ -385,7 +390,9 @@ async function deleteQueue() {
 </template>
 
 <style scoped>
-.queue-editor { max-width: 760px; padding: 16px; }
+.queue-editor { padding: 16px; }
+.queue-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); align-items: start; gap: 14px; }
+.queue-column { display: grid; min-width: 0; gap: 14px; }
 .queue-form, .queue-fieldset { display: grid; gap: 14px; }
 .queue-field { display: grid; gap: 6px; }
 .queue-fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }

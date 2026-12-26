@@ -342,8 +342,7 @@ h1, h2, p { margin: 0; }
 .page-links .el-button { height: 29px; }
 .page-tabs { margin-bottom: 17px; }
 .logout-button.el-button { --el-button-text-color: var(--mas-secondary-text); height: 29px; min-width: 64px; }
-.main-content { max-width: 1500px; margin: 0 auto; padding: 22px 34px 44px; }
-.main-content-detail { max-width: 1170px; }
+.main-content { padding: 16px 20px 20px; }
 /* A page that declares layout: 'full' gets everything below the top bar and lays out its own content.
    When the page needs more height than the window has, this area scrolls instead of the document. */
 .main-shell:has(> .main-content-full) { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
@@ -560,7 +559,7 @@ h1, h2, p { margin: 0; }
 .plugin-manager {
   display: grid;
   grid-template-columns: clamp(244px, 28%, 310px) minmax(0, 1fr);
-  height: clamp(520px, calc(100dvh - 189px), 878px);
+  height: max(520px, calc(100dvh - 83px));
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -671,7 +670,7 @@ h1, h2, p { margin: 0; }
 .plugin-required { color: var(--mas-muted); font-size: 11px; }
 .plugin-detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .plugin-detail-actions .el-button { margin-left: 0; }
-.plugin-detail-body { max-width: 1050px; padding: 19px 25px 28px; }
+.plugin-detail-body { padding: 19px 25px 28px; }
 .plugin-description { color: var(--mas-secondary-text); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .plugin-services { display: grid; gap: 6px; margin: 12px 0 20px; font-size: 13px; }
 .plugin-services > div { display: flex; align-items: baseline; gap: 12px; }

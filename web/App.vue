@@ -895,7 +895,6 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
       </header>
 
       <main class="main-content" :class="{
-        'main-content-detail': currentPage?.parent || currentPage?.view === 'builtin:scripts',
         'main-content-history': currentPage?.view === 'builtin:history' || currentPage?.view === 'builtin:history-run',
         'main-content-full': currentPage?.layout === 'full',
       }">

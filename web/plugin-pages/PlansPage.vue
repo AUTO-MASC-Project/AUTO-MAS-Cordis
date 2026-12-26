@@ -85,10 +85,6 @@ const bindings = (plan: PlanCard) => [plan.accounts && `${plan.accounts} 个账�
 <template>
   <section class="plans-page" :aria-busy="loading && !groups.length">
     <header class="plans-toolbar">
-      <div>
-        <h1>{{ tr('计划') }}</h1>
-        <p>{{ tr('按游戏日覆盖托管和账号的设置，绑定到账号、托管或队列后在运行时生效。') }}</p>
-      </div>
       <span class="management-count">{{ total }} 项</span>
       <el-button type="primary" :icon="Plus" @click="openCreate">{{ tr('新建计划') }}</el-button>
     </header>
@@ -144,11 +140,8 @@ const bindings = (plan: PlanCard) => [plan.accounts && `${plan.accounts} 个账�
 </template>
 
 <style scoped>
-.plans-page { display: grid; align-content: start; gap: 18px; min-height: 100%; padding: 20px 24px; box-sizing: border-box; }
-.plans-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.plans-toolbar > div { flex: 1 1 320px; min-width: 0; }
-.plans-toolbar h1 { margin: 0 0 4px; font-size: 20px; }
-.plans-toolbar p { margin: 0; color: var(--muted); font-size: 13px; }
+.plans-page { display: grid; align-content: start; gap: 18px; min-height: 100%; padding: 16px 20px 20px; box-sizing: border-box; }
+.plans-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .plans-group { display: grid; gap: 10px; }
 .plans-group-heading { display: flex; align-items: center; gap: 8px; }
 .plans-group-heading h2 { margin: 0; font-size: 15px; }
