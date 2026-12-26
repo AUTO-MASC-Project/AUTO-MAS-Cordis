@@ -34,8 +34,9 @@ function fields(registry: InstallationRegistry, current?: Installation): Field[]
   const updatable = kinds.filter(item => item.provider.updater).map(item => item.kind)
   for (const field of updateFields(kinds.flatMap(item => item.provider.updater?.sources ?? []))) {
     const visible = field.visibleWhen ? { and: [{ key: 'kind', in: updatable }, field.visibleWhen] } : { key: 'kind', in: updatable }
-    fields.push({ ...field, visibleWhen: visible, ...field.key === 'cdk' && isSealed(current?.update.cdk)
-      ? { saved: true, reveal: { source: 'installations.secret', input: { id: current!.id } } } : {} })
+    fields.push(field.kind === 'password' && isSealed(current?.update.cdk)
+      ? { ...field, visibleWhen: visible, saved: true, reveal: { source: 'installations.secret', input: { id: current!.id } } }
+      : { ...field, visibleWhen: visible })
   }
   return fields
 }
@@ -232,6 +233,10 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
   return {
     components,
     queries: { 'installations.list': rows },
+    forms: {
+      'installations.save': (input: Input) => fields(registry, registry.get(optionalText(input.id))),
+      'installations.install': () => installFields(),
+    },
     actions: {
       'installations.save': save,
       'installations.install': install,

@@ -9,7 +9,8 @@ import { describeSchema, parseConfig, type SchemaNode, type Schema } from './sch
 import type { AccessLevel, AccessPrincipal, AccessRequirement, ChangeScope } from './access.ts'
 import { adminLevel, defaultLevel } from './access-policy.ts'
 import { checkFieldForm, checkFieldList, type FieldForm, type FieldList } from './field-forms.ts'
-import { fieldsForLevel, type Field, type FieldCondition, type OptionQuery, type OptionResult } from './fields.ts'
+import { checkFields, checkForm, fieldsForLevel, type Field, type FieldCondition, type OptionQuery, type OptionResult } from './fields.ts'
+import { clearSecretsKey } from './field-secrets.ts'
 import type { ContractException } from './managed-files.ts'
 import { checkOptionSource, optionQuery, OptionSources, type OptionSourceSpec } from './option-sources.ts'
 import type { ScriptManager } from './script-manager.ts'
@@ -48,10 +49,17 @@ type ScopeAccess = {
   page?: UiRule
   queries?: Record<string, UiGuard<Input>>
   actions?: Record<string, UiGuard<Input>>
+  /**
+   * Fields of the form behind an action, for forms on pages built per request. The host checks the input with them before
+   * the action runs. Forms on registered pages, panels and in `detailComponents` are found without it (docs/contracts/ui.md §2.4).
+   */
+  forms?: Record<string, FormFields>
 }
+/** A function may return undefined when the input does not come from a form it knows; nothing is checked then. */
+export type FormFields = readonly Field[] | ((input: Input, actor?: AccessPrincipal) => readonly Field[] | undefined)
 type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
 type ResolverAccess = { match: (path: string, actor?: AccessPrincipal) => UiRule | undefined; routes?: DelegatedRoute[] }
-export type { Field, FieldAction, FieldCondition, FieldKind, FieldOption, FieldScalar, OptionQuery, OptionResult } from './fields.ts'
+export type { Field, FieldAction, FieldCondition, FieldExtra, FieldKind, FieldOf, FieldOption, FieldScalar, OptionQuery, OptionResult } from './fields.ts'
 export type { FieldForm, FieldList, FormAction, FormBlock, FormNotice, FormTask, ListItem, ListItemField, ListItemType } from './field-forms.ts'
 /** What the server does with a field value beyond the checks of its kind. */
 export type FieldHooks = {
@@ -151,6 +159,7 @@ export class UiRegistry {
   private readonly standIns = new Map<string, { requirement: AccessRequirement; components: Component[] }[]>()
   private readonly queryAccess = new Map<string, UiGuard<Input>>()
   private readonly actionAccess = new Map<string, UiGuard<Input>>()
+  private readonly actionForms = new Map<string, FormFields>()
   private readonly downloadAccess = new Map<string, UiGuard<URLSearchParams>>()
   private readonly routeAccess = new Map<string, UiGuard<Input>>()
   private readonly delegated = new Map<string, DelegatedRoute>()
@@ -355,9 +364,10 @@ export class UiRegistry {
       if (component.fields.length && !result.fields.length) return
       result.fields = result.fields.map(field => {
         if (!field.actions && !field.reveal) return field
-        const { reveal, ...shown } = field
+        const shown = { ...field }
         if (field.actions) shown.actions = field.readonly ? undefined : field.actions.filter(action => this.offersAction(access, action.id, values))
-        return reveal && this.secretSourceFor(access, reveal.source) ? { ...shown, reveal } : shown
+        if (field.reveal && !this.secretSourceFor(access, field.reveal.source)) delete shown.reveal
+        return shown
       })
       const kept = new Set(result.fields.map(field => field.key))
       const removed = new Set(component.fields.filter(field => !kept.has(field.key)).map(field => field.key))
@@ -642,6 +652,11 @@ export class UiRegistry {
     for (const [id, guard] of Object.entries(access?.actions ?? {})) {
       if (Object.hasOwn(actions, id)) entries.push([this.actionAccess, id, guard])
     }
+    for (const [id, fields] of Object.entries(access?.forms ?? {})) {
+      if (!Object.hasOwn(actions, id)) throw new Error(`表单对应的动作不在此作用域内: ${id}`)
+      if (typeof fields !== 'function') checkFields(fields)
+      entries.push([this.actionForms, id, fields])
+    }
     for (const [id, method] of Object.entries(access?.workflow ?? {})) {
       if (!Object.hasOwn(queries, id) && !Object.hasOwn(actions, id)) throw new Error(`向工作流开放的操作不在此作用域内: ${id}`)
       if (!method.name?.trim()) throw new Error(`向工作流开放的操作缺少名称: ${id}`)
@@ -684,11 +699,52 @@ export class UiRegistry {
     return () => { this.methodWatchers.delete(listener) }
   }
 
+  /**
+   * The form that belongs to an action: declared in `forms`, otherwise the only form on the registered pages and panels, or in
+   * the adapter's components for the script the input names, that submits to it. An action that rows, switches, buttons or several forms share has none, as its input has no single shape.
+   */
+  private formOf(id: string, input: Input, actor?: AccessPrincipal): Pick<Component, 'fields' | 'sections'> | undefined {
+    const declared = this.actionForms.get(id)
+    if (declared) {
+      const fields = typeof declared === 'function' ? declared(input, actor) : declared
+      return fields && { fields: [...fields] }
+    }
+    const components = [...[...this.pages.values()].flatMap(page => page.components), ...[...this.panels.values()].flat(),
+      ...[...this.standIns.values()].flat().flatMap(item => item.components),
+      ...typeof input.scriptId === 'string' ? this.scripts?.()?.detailComponents(input.scriptId) ?? [] : []]
+    let found: Component | undefined
+    for (const component of components) {
+      if (component.rowActions?.some(action => action.id === id) || component.columns?.some(column => column.toggle === id)
+        || component.fields?.some(field => field.actions?.some(action => action.id === id))) return
+      if (component.action !== id) continue
+      if (component.type !== 'form' || !component.fields) return
+      // The settings page shows the same form as the plugin's panel.
+      if (found && found.fields !== component.fields) return
+      found = component
+    }
+    return found
+  }
+
+  private checkedInput(id: string, input: Input, actor?: AccessPrincipal): Input {
+    const form = record(input) ? this.formOf(id, input, actor) : undefined
+    if (!form?.fields?.length) return input
+    const fields = fieldsForLevel(form.fields, actor?.level ?? adminLevel, { values: input, sections: form.sections, fallback: 1 })
+    const cleared = Array.isArray(input[clearSecretsKey]) ? input[clearSecretsKey] : []
+    return checkForm(fields, input, {
+      hooks: field => this.hooksFor(field),
+      kept: field => field.kind === 'password' && !!field.saved && !cleared.includes(field.key),
+      partial: fields.length < form.fields.length,
+    })
+  }
+
   private register(ctx: Context, entries: Registration[], queries: Record<string, Handler>, actions: Record<string, Handler>) {
     ctx.effect(() => {
       const pending = [...entries]
       for (const [id, value] of Object.entries(queries)) pending.push([this.queries, id, value])
-      for (const [id, value] of Object.entries(actions)) pending.push([this.actions, id, value])
+      for (const [id, value] of Object.entries(actions)) {
+        const checked: Handler = (input, actor, isCurrent) => value(this.checkedInput(id, input, actor), actor, isCurrent)
+        pending.push([this.actions, id, checked])
+      }
       for (const [map, id] of pending) if (map.has(id)) throw new Error(`重复注册页面或操作: ${id}`)
       for (const [map, id, value] of pending) map.set(id, value)
       const declared: Declared = { ctx, entries: () => pending.flatMap(([map, id]): LevelEntry[] => {

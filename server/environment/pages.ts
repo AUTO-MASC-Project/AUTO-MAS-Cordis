@@ -4,7 +4,7 @@ import type { Context } from 'cordis'
 import { optionalText, textList } from '../adapters.ts'
 import type { DatabaseTransaction, MasDatabase } from '../database.ts'
 import type { Runner } from '../execution.ts'
-import type { Component, Field, FieldOption, Handler, Input, UiRegistry } from '../ui.ts'
+import type { Component, Field, FieldExtra, FieldOption, FormFields, Handler, Input, UiRegistry } from '../ui.ts'
 import { androidActivity, androidPackage } from './android.ts'
 import { checkedAdb } from './connection.ts'
 import { adbKind, emulatorKey, managedEmulator, type EmulatorProfile, type EmulatorRegistry, type TargetProfile } from './emulators.ts'
@@ -31,7 +31,7 @@ type Section = {
   optionFilter?: 'platform'
 }
 
-const makeField = (key: string, label: string, extra: Partial<Field> = {}): Field => ({ key, label, ...extra })
+const makeField = (key: string, label: string, extra: FieldExtra = {}): Field => ({ key, label, ...extra })
 const when = (kind: string) => ({ visibleWhen: { key: 'kind', equals: kind } })
 const basics = [makeField('name', '配置名称', { required: true, maxLength: 100 })]
 const addressField = makeField('address', 'ADB 设备地址', { hint: '支持 ADB 参数的专项会继承此地址。使用上游设备配置的启动器需要选择同一设备。' })
@@ -231,7 +231,7 @@ export function gameSection(games: GameRegistry): Section {
   }
 }
 
-export type ProfilePanel = { components: Component[]; queries: Record<string, Handler>; actions: Record<string, Handler> }
+export type ProfilePanel = { components: Component[]; queries: Record<string, Handler>; actions: Record<string, Handler>; forms: Record<string, FormFields> }
 
 /**
  * Stewards see the environment page and switch entries on and off. Saving an entry names a program, command or address on
@@ -302,7 +302,7 @@ export function profileSection(ctx: Context, database: MasDatabase, section: Sec
   }, { match: path => path === `/environment/${id}/new` || editorPath.test(path) ? editorAccess : undefined })
   return { components, queries: {
     [`${id}.list`]: () => Promise.all(section.profiles.list().map(async item => ({ id: item.id, name: item.name, enabled: item.enabled !== false, ...await section.row(item) }))),
-  }, actions: {
+  }, forms: { [`${id}.save`]: input => section.fields(section.profiles.get(optionalText(input.id))) }, actions: {
     [`${id}.save`]: input => {
       const current = optionalText(input.id) ? chosen(input) : undefined
       // Fields the form does not manage, such as imported `legacy` settings, stay on the profile.

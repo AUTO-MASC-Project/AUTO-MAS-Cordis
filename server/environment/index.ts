@@ -166,7 +166,7 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
       }, {}, {}, { level: profileAccess })
       ui.panel(ctx, 'environment', sections.flatMap(section => section.components),
         Object.assign({}, ...sections.map(section => section.queries)), Object.assign({}, ...sections.map(section => section.actions)),
-        { level: profileAccess, actions: Object.fromEntries(['emulators.save', 'emulators.remove', 'games.save', 'games.remove', 'installations.save',
+        { level: profileAccess, forms: Object.assign({}, ...sections.map(section => section.forms)), actions: Object.fromEntries(['emulators.save', 'emulators.remove', 'games.save', 'games.remove', 'installations.save',
           'installations.install', 'installations.remove'].map(name => [name, editorAccess])) })
     },
   } }

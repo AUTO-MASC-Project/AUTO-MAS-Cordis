@@ -7,7 +7,7 @@ import type { DesktopHost } from './desktop-host.ts'
 import type { MasDatabase, StorageDrivers } from './database.ts'
 import type { RunStorageQueries } from './storage.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
-import type { Field, Input, UiRegistry } from './ui.ts'
+import type { Field, FieldExtra, Input, UiRegistry } from './ui.ts'
 
 export type Feature = {
   id: string; name: string; packageName?: string; description: string; component: CordisComponent; required?: boolean; adapter?: boolean
@@ -70,7 +70,7 @@ export function strings(value: unknown): string[] {
   throw new Error('请输入字符串列表')
 }
 
-export const field = (key: string, label: string, extra: Partial<Field> = {}): Field => ({ key, label, ...extra })
+export const field = (key: string, label: string, extra: FieldExtra = {}): Field => ({ key, label, ...extra })
 export const columns = (...pairs: [string, string][]) => pairs.map(([key, label]) => ({ key, label }))
 export const action = (id: string, label: string) => ({ id, label })
 export const runColumns = columns(['name', '托管'], ['status', '状态'], ['started', '开始时间'], ['finished', '结束时间'], ['error', '结果详情'])

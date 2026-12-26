@@ -66,18 +66,77 @@ export type FieldCondition =
 
 export type FieldAction = { id: string; label: string; confirm?: string }
 
-export type Field = {
+/**
+ * The properties that only some kinds have, and the kinds that have them. Both the types below and `checkFields` follow
+ * this table, so a property on the wrong kind is a type error in TypeScript and refused at registration otherwise.
+ */
+const kindProperties = {
+  text: ['maxLength', 'pattern', 'patternHint'],
+  textarea: ['maxLength', 'pattern', 'patternHint'],
+  password: ['maxLength', 'pattern', 'patternHint', 'saved', 'reveal'],
+  number: ['min', 'max', 'step'],
+  boolean: [],
+  select: ['options', 'allowCustom', 'source'],
+  multiselect: ['options', 'ordered', 'allowCustom', 'source'],
+  hostpath: ['maxLength', 'directory'],
+  color: [],
+  file: ['accept', 'maxBytes'],
+  archive: ['accept', 'maxBytes'],
+  upload: ['upload', 'accept', 'maxBytes'],
+  'json-object': ['source'],
+  json: [],
+  form: ['form', 'maxLength'],
+  list: ['form', 'maxLength'],
+} as const satisfies Record<FieldKind, readonly (keyof KindProperties)[]>
+
+type KindProperties = {
+  /** number */
+  min: number; max: number; step: number
+  /** text, textarea, password, hostpath, form, list */
+  maxLength: number
+  /** text, textarea, password: regular expression source matched against the whole value with the 'u' flag. */
+  pattern: string
+  /** Shown when the value does not match `pattern`, e.g. "形如 127.0.0.1:16384". */
+  patternHint: string
+  /** select, multiselect */
+  options: FieldOption[]
+  /** multiselect: false hides the buttons that reorder the chosen values. */
+  ordered: boolean
+  /**
+   * select / multiselect: searchable, and values outside the options may be entered (e.g. MAA stage codes).
+   * New values only get the kind check, not the membership check.
+   */
+  allowCustom: boolean
+  /** select, multiselect, json-object: a registered option source (docs/contracts/options.md). */
+  source: string
+  /** form, list: name of the form source registered with `ui.formSource`. `sourceBy` / `sourceInputs` hand it values of this form. */
+  form: string
+  /** hostpath */
+  directory: boolean
+  /** upload: the route that takes the file. */
+  upload: string
+  /** upload, file, archive */
+  accept: string; maxBytes: number
+  /** Filled in by the host, do not declare: set on a password field that already holds a sealed value: the form shows it as saved and offers to clear it. */
+  saved: boolean
+  /**
+   * password: where level 4 and above can read the saved value again (docs/contracts/credentials.md §2.5). The host fills it
+   * in for the fields it seals; a plugin that seals a value itself sets it together with `saved`, see `ui.secretSource`.
+   */
+  reveal: { source: string; input?: Record<string, unknown> }
+}
+
+/** What fields of every kind have. */
+type FieldBase = {
   key: string
   label: string
-  /** Shape of the value and the default control. Defaults to 'text'. */
-  kind?: FieldKind
-  /** form, list: name of the form source registered with `ui.formSource`. `sourceBy` / `sourceInputs` hand it values of this form. */
-  form?: string
   /**
    * Buttons below the field. Each runs the action `id` with the field's sourceBy / sourceInputs values and the form's
    * scriptId / accountId, shows the `message` it returns and reads the field's options again. The value is left alone.
    */
   actions?: FieldAction[]
+  /** Keys of the form whose values go to the field's option source, form source or actions. The field is hidden while `sourceBy` is empty. */
+  sourceBy?: string; sourceInputs?: string[]
   required?: boolean
   default?: unknown
   /**
@@ -91,36 +150,7 @@ export type Field = {
   /** Groups the field under a titled section of its form. Fields without a section stay at the top of the form. */
   section?: string
   visibleWhen?: FieldCondition
-  /** number */
-  min?: number; max?: number; step?: number
-  /** text, textarea, password, hostpath */
-  maxLength?: number
-  /** text, textarea, password: regular expression source matched against the whole value with the 'u' flag. */
-  pattern?: string
-  /** Shown when the value does not match `pattern`, e.g. "形如 127.0.0.1:16384". */
-  patternHint?: string
-  /** select, multiselect */
-  options?: FieldOption[]
-  ordered?: boolean
-  /**
-   * select / multiselect: searchable, and values outside the options may be entered (e.g. MAA stage codes).
-   * New values only get the kind check, not the membership check.
-   */
-  allowCustom?: boolean
-  /** A registered option source (docs/contracts/options.md); select, multiselect and json-object only. */
-  source?: string; sourceBy?: string; sourceInputs?: string[]
-  /** hostpath */
-  directory?: boolean
-  /** upload; file and archive may also use maxBytes */
-  upload?: string; accept?: string; maxBytes?: number
-  /** Filled in by the host, do not declare: set on a password field that already holds a sealed value: the form shows it as saved and offers to clear it. */
-  saved?: boolean
-  /**
-   * password: where level 4 and above can read the saved value again (docs/contracts/credentials.md §2.5). The host fills it
-   * in for the fields it seals; a plugin that seals a value itself sets it together with `saved`, see `ui.secretSource`.
-   */
-  reveal?: { source: string; input?: Record<string, unknown> }
-  /** Can be overridden per day in a plan (docs/contracts/plans.md). */
+  /** Can be overridden per day in a plan (docs/contracts/plans.md). Secrets and file payloads cannot. */
   plannable?: boolean
   /**
    * Lowest level that may change the field (docs/contracts/access.md). Falls back to the level of its section, then to 4
@@ -132,6 +162,26 @@ export type Field = {
   /** Set by the host when the caller may only look at the field; do not declare. */
   readonly?: boolean
 }
+
+type PropertyOf<K extends FieldKind> = typeof kindProperties[K][number]
+/** Properties a kind cannot do without. */
+type RequiredOf<K extends FieldKind> = K extends 'form' | 'list' ? 'form' : K extends 'upload' ? 'upload' : never
+
+/** A field of one kind. Properties of other kinds are typed as absent, so they can be read but not declared. */
+export type FieldOf<K extends FieldKind> = K extends FieldKind ? FieldBase
+  /** Shape of the value and the default control. Defaults to 'text'. */
+  & (K extends 'text' ? { kind?: K } : { kind: K })
+  & { [P in RequiredOf<K>]: KindProperties[P] }
+  & { [P in Exclude<PropertyOf<K>, RequiredOf<K>>]?: KindProperties[P] }
+  & { [P in Exclude<keyof KindProperties, PropertyOf<K>>]?: undefined }
+  : never
+
+/** A declared field, told apart by `kind`. */
+export type Field = FieldOf<FieldKind>
+
+type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+/** Everything of a field but its key and label, for helpers such as `(key, label, extra: FieldExtra = {}): Field => ({ key, label, ...extra })`. */
+export type FieldExtra = Without<Field, 'key' | 'label'>
 
 /** What the rules below need to know about a form section. */
 type SectionLevel = { title: string; level?: AccessLevel }
@@ -148,14 +198,10 @@ type KindRule = {
 }
 
 const defaultMaxBytes = 8 * 1024 * 1024
-const textLike = new Set<FieldKind>(['text', 'textarea', 'password'])
-const sourceKinds = new Set<FieldKind>(['select', 'multiselect', 'json-object'])
-const lengthKinds = new Set<FieldKind>(['text', 'textarea', 'password', 'hostpath', 'form', 'list'])
 const formKinds = new Set<FieldKind>(['form', 'list'])
-const optionKinds = new Set<FieldKind>(['select', 'multiselect'])
-const byteKinds = new Set<FieldKind>(['upload', 'file', 'archive'])
 // Secrets and file payloads cannot be scheduled per day (docs/contracts/plans.md §2.3).
 const unplannableKinds = new Set<FieldKind>(['password', 'file', 'archive', 'upload'])
+const restricted = new Set(Object.values(kindProperties).flat())
 
 function record(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false
@@ -570,6 +616,29 @@ export function parseFields(fields: readonly Field[], input: Readonly<Record<str
   return output
 }
 
+/**
+ * Checks a form its plugin saves itself. The first problem throws FieldError. Returns the input with the filled in visible
+ * fields normalised; empty, hidden and undeclared keys stay as submitted, so no default is stored by surprise.
+ * `partial` leaves out the check of required fields, for callers who cannot see every field.
+ */
+export function checkForm(fields: readonly Field[], input: Readonly<Record<string, unknown>>, options?: {
+  hooks?: (field: Field) => { parse?(value: unknown, field: Field): unknown } | undefined
+  kept?: (field: Field) => boolean
+  partial?: boolean
+}): Record<string, unknown> {
+  const output: Record<string, unknown> = { ...input }
+  for (const field of visibleFields(fields, input, input)) {
+    if (field.readonly) continue
+    if (isEmpty(input[field.key])) {
+      if (field.required && isEmpty(field.default) && !options?.partial && !options?.kept?.(field)) throw new FieldError(field.key, `请填写${field.label}`)
+      continue
+    }
+    const { visibleWhen: _visibleWhen, sourceBy: _sourceBy, ...alone } = field
+    Object.assign(output, parseFields([alone as Field], { [field.key]: input[field.key] }, { hooks: options?.hooks && (() => options.hooks!(field)) }))
+  }
+  return output
+}
+
 function conditionKeys(condition: FieldCondition, keys: string[] = []): string[] {
   if ('and' in condition) for (const item of condition.and) conditionKeys(item, keys)
   else if ('or' in condition) for (const item of condition.or) conditionKeys(item, keys)
@@ -589,14 +658,9 @@ export function checkFields(fields: readonly Field[]): void {
     const kind = field.kind ?? 'text'
     if (!Object.hasOwn(fieldKinds, kind)) throw new Error(`字段 ${name} 的种类无效：${String(kind)}`)
     const misplaced = (constraint: string) => { throw new Error(`字段 ${name} 的种类 ${kind} 不能使用 ${constraint}`) }
-    if (kind !== 'number') for (const constraint of ['min', 'max', 'step'] as const) if (field[constraint] !== undefined) misplaced(constraint)
-    if (!lengthKinds.has(kind) && field.maxLength !== undefined) misplaced('maxLength')
-    if (!textLike.has(kind)) for (const constraint of ['pattern', 'patternHint'] as const) if (field[constraint] !== undefined) misplaced(constraint)
-    if (!optionKinds.has(kind) && field.options !== undefined) misplaced('options')
-    if (!optionKinds.has(kind) && field.allowCustom !== undefined) misplaced('allowCustom')
-    if (!sourceKinds.has(kind) && field.source !== undefined) misplaced('source')
+    const own: readonly string[] = kindProperties[kind]
+    for (const property of restricted) if (field[property] !== undefined && !own.includes(property)) misplaced(property)
     if (field.source !== undefined && (typeof field.source !== 'string' || !field.source)) throw new Error(`字段 ${name} 的选项源名无效`)
-    if (!formKinds.has(kind) && field.form !== undefined) misplaced('form')
     if (formKinds.has(kind) && (typeof field.form !== 'string' || !field.form)) throw new Error(`字段 ${name} 的种类是 ${kind}，但没有声明 form`)
     if (field.actions !== undefined && (!Array.isArray(field.actions) || field.actions.some(action => typeof action?.id !== 'string' || !action.id
       || typeof action.label !== 'string' || !action.label))) throw new Error(`字段 ${name} 的 actions 无效`)
@@ -604,9 +668,6 @@ export function checkFields(fields: readonly Field[]): void {
     if (field.source === undefined && field.form === undefined && field.actions === undefined && (field.sourceBy !== undefined || field.sourceInputs !== undefined)) {
       throw new Error(`字段 ${name} 没有选项源，只有声明了 form 或 actions 时才能使用 sourceBy / sourceInputs`)
     }
-    if (kind !== 'upload' && field.upload !== undefined) misplaced('upload')
-    if (!byteKinds.has(kind) && field.maxBytes !== undefined) misplaced('maxBytes')
-    if (kind !== 'hostpath' && field.directory !== undefined) misplaced('directory')
     if (kind === 'upload' && !field.upload) throw new Error(`字段 ${name} 是上传字段，但没有声明 upload 动作`)
     if (field.inherit !== undefined) {
       if (typeof field.inherit !== 'string' || !field.inherit.trim()) throw new Error(`字段 ${name} 的 inherit 必须是非空文本`)

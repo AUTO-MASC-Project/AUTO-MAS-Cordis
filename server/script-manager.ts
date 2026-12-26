@@ -15,7 +15,7 @@ import { starwardSettings } from './environment/starward.ts'
 import { FieldError, StaleFormError, fieldAccess, fieldIssue, levelled, parseFields, visibleFields } from './fields.ts'
 import { accountRules, accountValues, changedFields, formRevision, legacyValues, mergeForLevel, revisionKey } from './account-form.ts'
 import { adminLevel, type AccessLevel } from './access-policy.ts'
-import type { Field, Input, UiRegistry } from './ui.ts'
+import type { Component, Field, Input, UiRegistry } from './ui.ts'
 import { clearedSecrets, isSealed, isSecretField, type FieldSecrets } from './field-secrets.ts'
 import { PlanService } from './plans.ts'
 import type { NotificationService } from './notifications/service.ts'
@@ -323,6 +323,12 @@ export class ScriptManager {
   list() { return this.mirrors.scripts.list() }
 
   get(id: string) { return this.mirrors.scripts.get(id) }
+
+  /** What the adapter adds to the script's detail page. A builder that fails yields nothing; the page itself reports the error. */
+  detailComponents(id: string): Component[] {
+    const script = this.get(id)
+    try { return script && this.adapters.get(script.adapter)?.detailComponents?.(script) || [] } catch { return [] }
+  }
 
   listAccounts(scriptId?: string) {
     const accounts = this.mirrors.accounts.list()

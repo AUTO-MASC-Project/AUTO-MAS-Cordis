@@ -80,7 +80,7 @@
 | 层级 | 作用范围 | 声明在哪里 | 存在哪里 | 谁渲染 | 谁校验 |
 |---|---|---|---|---|---|
 | 插件配置（用户级） | 整个插件 | 插件组件的 `Config`（Schemastery） | `plugin-config` 集合，整体加密（`server/app.ts:285`、`:589`） | 插件中心配置页（`SchemaEditor`） | Schemastery |
-| 插件设置页 / 面板表单（用户级） | 插件自管 | `mas.settings.section`、`ui.panel` 里的 `form` 组件，字段是 `Field` | 插件自己的存储 | `WidgetSection` | 前端按本契约即时校验；服务端由插件动作调用 `parseFields` |
+| 插件设置页 / 面板表单（用户级） | 插件自管 | `mas.settings.section`、`ui.panel` 里的 `form` 组件，字段是 `Field` | 插件自己的存储 | `WidgetSection` | 前端按本契约即时校验；服务端由宿主在动作执行前自动校验（§2.4） |
 | 托管级 | 一个托管 | `AdapterSpec.scriptFields`、`scriptSections` | `scripts` 集合的 `adapterConfig`（`script-manager.ts:238`） | 托管编辑页（`server/workspace.ts`） | 宿主 `parseFields` → 密封密码（C5）→ `spec.prepare` |
 | 账号级 | 托管下的一个账号 | `AdapterSpec.accountFields`、`accountSections` | `accounts` 集合的 `accountConfig`（`script-manager.ts:334`） | 账号编辑页 | 宿主 `parseFields` → 密封 → `prepareAccount` → `validateAccount` |
 | 运行级 | 一次运行 | 不另外声明：`scriptFields` 中除 `hostpath` 和受保护字段外都可临时覆盖；覆盖当前隐藏的字段会报错 | 不保存，只进本次运行快照 | 无界面：`scripts.run` 的 `overrides.config`、工作流（JSON 输入写入专项唯一的 `json` 字段） | 宿主 `parseFields`（与托管级同一套） |
@@ -122,15 +122,14 @@ export type FieldCondition =
   | { and: readonly FieldCondition[] }
   | { or: readonly FieldCondition[] }
 
-export type Field = {
+/** 所有种类都有的属性。 */
+type FieldBase = {
   key: string
   label: string
-  /** 值的形状和默认控件，缺省为 'text'。 */
-  kind?: FieldKind
-  /** form、list：已用 `ui.formSource` 登记的表单源名，见 §2.6。 */
-  form?: string
   /** 字段下方的按钮：运行动作、显示它返回的 message、重读选项，不改字段的值。 */
   actions?: FieldAction[]
+  /** 交给选项源、表单源和 actions 的表单键；sourceBy 为空时字段隐藏。 */
+  sourceBy?: string; sourceInputs?: string[]
   required?: boolean
   default?: unknown
   /** 覆盖字段：留空沿用脚本中的设置，值是留空时的占位文字；不能与 default、required 同用，见 isolation.md §7.2。 */
@@ -138,31 +137,39 @@ export type Field = {
   hint?: string
   section?: string
   visibleWhen?: FieldCondition
-  /** number */
-  min?: number; max?: number; step?: number
-  /** text、textarea、password、hostpath、form、list */
-  maxLength?: number
-  /** text、textarea、password：整段匹配的正则源码（不带斜杠，按 'u' 标志编译）。 */
-  pattern?: string
-  /** 不匹配 pattern 时显示的说明，例如"形如 127.0.0.1:16384"。 */
-  patternHint?: string
-  /** select、multiselect */
-  options?: FieldOption[]
-  ordered?: boolean
-  source?: string; sourceBy?: string; sourceInputs?: string[]
-  /** hostpath */
-  directory?: boolean
-  /** upload；file、archive 也可用 maxBytes */
-  upload?: string; accept?: string; maxBytes?: number
+  /** 可由计划按天覆盖，见 plans.md。password、file、archive、upload 不可以。 */
+  plannable?: boolean
+  /** 能修改、能查看的最低等级，见 access.md。 */
+  level?: AccessLevel; readLevel?: AccessLevel
   /** 由宿主填写，声明时不要写。 */
-  saved?: boolean
-  /**
-   * password：已保存内容的查看入口（C5 §2.5）。宿主保存的字段由宿主填写；插件自己密封的字段在已保存时自己写。
-   * 只下发给 4 级及以上。
-   */
-  reveal?: { source: string; input?: Input }
+  readonly?: boolean
 }
+
+/** 某一种字段：FieldBase + kind + 下表中该种类的专有属性。其他种类的属性只能读到 undefined，写了就是类型错误。 */
+export type FieldOf<K extends FieldKind> = /* … */
+/** 按 kind 区分的联合类型。kind 缺省为 'text'。 */
+export type Field = FieldOf<FieldKind>
+/** 去掉 key 和 label 的字段，供 `(key, label, extra: FieldExtra = {}): Field => ({ key, label, ...extra })` 这类辅助函数使用。 */
+export type FieldExtra = /* … */
 ```
+
+专有属性：
+
+| 属性 | 可用的 kind | 说明 |
+|---|---|---|
+| `min`、`max`、`step` | `number` | |
+| `maxLength` | `text`、`textarea`、`password`、`hostpath`、`form`、`list` | |
+| `pattern`、`patternHint` | `text`、`textarea`、`password` | 整段匹配的正则源码（不带斜杠，按 'u' 标志编译）；不匹配时显示的说明，例如「形如 127.0.0.1:16384」 |
+| `options`、`allowCustom` | `select`、`multiselect` | |
+| `ordered` | `multiselect` | `false` 时不能调整顺序 |
+| `source` | `select`、`multiselect`、`json-object` | 选项源，见 [options.md](options.md) |
+| `form` | `form`、`list`（必填） | 已用 `ui.formSource` 登记的表单源名，见 §2.6 |
+| `directory` | `hostpath` | 选择目录 |
+| `upload` | `upload`（必填） | 接收文件的路由 |
+| `accept`、`maxBytes` | `upload`、`file`、`archive` | |
+| `saved`、`reveal` | `password` | 已保存标记和查看入口（C5 §2.5）。宿主保存的字段由宿主填写，插件自己密封的字段在已保存时自己写；`reveal` 只下发给 4 级及以上 |
+
+这张表在代码里只有一份（`server/fields.ts` 的 `kindProperties`），类型和 `checkFields` 都由它得出。`kind` 由变量决定的字段，先按 `kind` 分支再写专有属性，不要用类型断言绕过。
 
 #### 种类注册表
 
@@ -206,8 +213,8 @@ export const fieldKinds: Readonly<Record<FieldKind, KindRule>>
 `checkFields(fields)` 在登记时运行（`AdapterCatalog.register`、`QueueExtensions.register`），发现问题直接抛错：
 
 - 未知 `kind`；同一列表里 `key` 重复。
-- 约束放错了种类，例如 `min` 写在 `text` 上、`pattern` 写在 `number` 上、`maxBytes` 不在 `upload` / `file` / `archive` 上、`directory` 不在 `hostpath` 上、`upload` 种类没有 `upload` 动作。
-- `form` / `list` 种类没有写 `form`，或 `form` 写在其他种类上；`actions` 缺少 `id` 或 `label`。
+- 专有属性写在了不支持它的种类上（见上面的表），例如 `min` 写在 `text` 上；`upload` 种类没有写 `upload`。
+- `form` / `list` 种类没有写 `form`；`actions` 缺少 `id` 或 `label`。
 - 没有 `source`、`form`、`actions` 却写了 `sourceBy` / `sourceInputs`。
 - `pattern` 不是合法正则；`min > max`；`step <= 0`。
 - `visibleWhen` 在同一列表内形成环。条件引用列表外的键是允许的（见下文"上下文"）。
@@ -295,8 +302,31 @@ export function parseFields(fields: readonly Field[], input: Readonly<Record<str
 - 运行级覆盖：覆盖值先过 `fieldIssue`，再把「已保存配置 + 覆盖」整体交给 `parseFields`；覆盖了按合并结果隐藏的字段时抛 `FieldError`（`临时覆盖配置项当前不适用：{key}`），不会被默默换成默认值。
 - 按等级保存：宿主先用 `mergeFields` 把提交值与存储值合并，越级字段报 `FieldError`，未提交的隐藏字段保留原值；表单源实现了 `level` 的字段再经 `level.merge` 合并；合并后的完整值一起进入上面的流程。管理员与用户走同一个入口（见 [access.md](access.md) §2.3）。
 - 已保存的值会在下次保存时再次经过 `parse`（表单把存储值原样带回提交），所以 `parse` 必须幂等：对自己的输出再调用一次，结果不变。
-- 插件自己处理的表单动作（设置页、面板、详情页表单）应在动作里调用 `parseFields(fields, input)`，用和声明同一份 `Field[]`。
 - API 层（`server/app.ts:1600`）遇到 `FieldError` 时在响应里附带 `field`。前端 `ApiError` 带上 `field`，`WidgetSection` 把错误显示在对应字段下，不再只显示在表单底部。遇到 `StaleFormError`（打开表单后内容被别人改过）时返回 409，控制台随即刷新页面数据并保留本人改动的项。
+
+#### 插件自管表单的自动校验
+
+插件自己保存的表单（设置页、面板、专项详情页、动态页面），宿主在动作执行前按表单的字段校验提交值，第一处错误抛 `FieldError`。控制台、工作流和 MCP 走同一处（`UiRegistry` 登记动作时包一层），插件不用再调用 `parseFields`。
+
+宿主这样找到动作对应的表单：
+
+1. 登记动作时在 `access.forms` 里写明的字段。页面由 `ui.pageRoutes` 按请求生成时，宿主看不到里面的表单，要在这里声明：
+
+   ```ts
+   ui.scope(ctx, undefined, {}, { 'x.save': save }, { level: 4, forms: { 'x.save': input => fieldsOf(input.id) } })
+   ```
+
+   值是 `Field[]`，或按提交内容返回 `Field[]` 的函数；返回 `undefined` 表示不校验。
+2. 没有声明时，在已登记的页面、面板、替代内容，以及输入中 `scriptId` 所指托管的 `detailComponents` 里，找提交到该动作的 `form` 组件。只有**恰好一张**表单对应该动作时才校验；动作同时用于表格行操作、开关、字段按钮，或有几张不同的表单时，不自动校验，插件用 `forms` 声明或自己检查。
+
+校验内容：
+
+- 可见字段的必填、种类和约束，以及表单源的 `parse`。提交值就是条件的上下文，`fixed` 里的键照常可用。
+- 调用者看不到或不能修改的字段不检查。表单里有字段对调用者隐藏时，不检查必填，因为条件可能依赖看不到的值。
+- 标了 `saved` 的密码留空、又没有列在 `$clearSecrets` 里时，不算未填。
+- 通过后，非空的可见字段换成规范化后的值（`json-object` 存为文本等）；空值、隐藏字段和未声明的键原样交给动作，不补默认值。
+
+自动校验不查询选项源，也不检查「确认」开关、权限和业务规则，这些仍由动作负责。
 
 #### 前端即时反馈
 
@@ -510,5 +540,3 @@ export type ListItemField = Field & {
 
 1. **选项源**（C6）：选项的来源、过期、分组、`allowCustom`、`onMissing`、存量值失效提示。本分册只做静态选项的成员检查。
 2. **凭据引用**：`credential-ref` 种类，账号字段引用 plugin-community 等提供方保存的凭据，等 C5 §4 细化。
-3. **按种类区分的判别联合类型**：现在 `Field` 是一个扁平类型，约束放错种类靠 `checkFields` 在登记时发现。将来可以改为按 `kind` 区分的联合类型，让编辑器直接报错，但要先收掉各处 `Partial<Field>` 的写法。
-4. **插件自管表单的自动校验**：现在要靠插件在动作里调用 `parseFields`。将来可以让 `UiRegistry` 按"表单 → 动作"的对应关系自动校验，前提是动作和表单一一对应。
