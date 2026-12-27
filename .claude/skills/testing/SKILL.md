@@ -23,6 +23,7 @@ corepack yarn test:browser
 ```
 
 - 打包相关改动先 `prepare:plugins`。浏览器测试可用 `MAS_BROWSER_EXECUTABLE` 指定已有浏览器。
+- 浏览器测试装的是 `dist/official-plugins` 里的构建产物。官方插件改过源码但还没发布时，会因产物过期而失败：先在插件仓构建，再用 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向它。
 - 独立插件仓运行自己的 `typecheck` 和 `build`，并验证加载、功能探测和打包。
 - 工作流改动按[固定的引擎测试和两个 e2e](../../../docs/testing.md#工作流验收样例)验收。
 - 权限改动用 2 级账号预览，并直接发请求确认被拒。
