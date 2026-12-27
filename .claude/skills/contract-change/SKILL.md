@@ -9,6 +9,7 @@ description: 修改契约或中间件（契约中心）时使用：通知中心�
 
 | 领域 | 契约 | 主要实现 |
 | --- | --- | --- |
+| 依赖声明 | [dependencies.md](../../../docs/contracts/dependencies.md) | `server/features.ts` |
 | 通知 | [notifications.md](../../../docs/contracts/notifications.md) | `server/notifications/`、`packages/plugins/notification-center` |
 | 调度与队列 | [开发文档](../../../docs/scheduling.md#队列扩展与调度事件) | `server/scheduler.ts`、`queue-config.ts`、`queue-extensions.ts`、`packages/plugins/scheduler` |
 | 计划表 | [plans.md](../../../docs/contracts/plans.md) | `server/plans.ts`、`game-clock.ts`、`packages/plugins/plans` |
