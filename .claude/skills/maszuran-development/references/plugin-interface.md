@@ -31,7 +31,7 @@
 
 ## 借鉴上游实现
 
-Koishi 的插件拆分、服务注入、生命周期、配置和控制台扩展方式可以参考，但要用当前 Cordis 和 AUTO-MASC 的类型与实际服务验证。[插件指南](https://koishi.chat/zh-CN/guide/plugin/)、[服务与依赖](https://koishi.chat/zh-CN/guide/plugin/service)、[生命周期](https://koishi.chat/zh-CN/guide/plugin/lifecycle)
+Koishi 的插件拆分、服务注入、生命周期、配置和控制台扩展方式可以参考，但要用当前 Cordis 和 MASzuran 的类型与实际服务验证。[插件指南](https://koishi.chat/zh-CN/guide/plugin/)、[服务与依赖](https://koishi.chat/zh-CN/guide/plugin/service)、[生命周期](https://koishi.chat/zh-CN/guide/plugin/lifecycle)
 
-- Cordis 4.0.0-rc.13 的组件组合入口是 `ctx.use()`。把 Koishi 代码需要的聊天会话、指令、Console 或数据服务映射到实际存在的 MASC 扩展点。
+- Cordis 4.0.0-rc.13 的组件组合入口是 `ctx.use()`。把 Koishi 代码需要的聊天会话、指令、Console 或数据服务映射到实际存在的 MASzuran 扩展点。
 - 复用代码前核对所在仓库的许可证，记录源文件、上游版本和本地改动，保留版权声明。无法确认时只借鉴设计，独立实现。[Koishi 许可证](https://github.com/koishijs/koishi/blob/master/LICENSE)、[主仓许可证](../../../../LICENSE)

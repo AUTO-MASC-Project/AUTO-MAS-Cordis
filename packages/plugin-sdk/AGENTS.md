@@ -1,13 +1,13 @@
-# AUTO-MASC 插件开发约定
+# MASzuran 插件开发约定
 
-给在插件仓里工作的开发者和 AI 助手。插件仓只通过 `@auto-mas/plugin-sdk` 和 Cordis 服务接入宿主，不引用宿主源码路径。本文件由 SDK 下发，升级 SDK 后用 `node_modules/@auto-mas/plugin-sdk/AGENTS.md` 覆盖更新。
+给在插件仓里工作的开发者和 AI 助手。插件仓只通过 `@auto-mas/plugin-sdk` 和 Cordis 服务接入 Runtime，不引用主仓源码路径。本文件由 SDK 下发，升级 SDK 后用 `node_modules/@auto-mas/plugin-sdk/AGENTS.md` 覆盖更新。
 
 ## Cordis 范式
 
 - 一切即插件：一个插件做一件事，能扩展现有插件就不新建。
 - `apply(ctx, config)` 里的事件、服务、界面、路由、定时器、子进程和监听都绑定到作用域，停用和热重载时全部释放。模块顶层不做注册副作用、不存可变状态。
 - 依赖用 `inject` / `provide` 声明，可选依赖用 `ctx.inject`，缺少时照常工作。
-- 宿主、SDK 或契约中心已经提供的能力（通知分发、计划表、脚本程序、程序启动与日志跟随、账号通用设置、运行历史等）不要重复实现。
+- Runtime、SDK 或中间件已经提供的能力（通知分发、计划表、脚本程序、程序启动与日志跟随、账号通用设置、运行历史等）不要重复实现。
 - 做不到契约要求时在代码里声明例外并写明原因。
 
 ## 代码与配置

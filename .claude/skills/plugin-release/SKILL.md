@@ -22,7 +22,7 @@ description: 提升版本号、打包、发布 npm 包（SDK、Runtime、插件�
 
 ## 版本与依赖
 
-- 改版本同步更新锁文件。兼容范围和依赖写法见 `auto-masc-development`。
+- 改版本同步更新锁文件。兼容范围和依赖写法见 `maszuran-development`。
 - 安装锁定确切版本和 SHA-512，严格 peer 校验，不用 `--legacy-peer-deps`。
 - Desktop 只在桌面环境或启动协议变化时发版。
 
