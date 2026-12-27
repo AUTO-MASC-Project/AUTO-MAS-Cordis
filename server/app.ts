@@ -218,10 +218,19 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   let revision = 0
   // 热重载可能连带重建权限服务和界面注册表（改配置存储、控制台插件时如此），缺了它们就认不出账号。
   const servicesReady = () => !!context.get('mas.ui') && !!getAccess()
-  /** 等重建结束再判身份，最多 10 秒。返回服务是否可用。 */
-  async function waitForServices() {
-    for (let waited = 0; publishing && !servicesReady() && waited < 10_000; waited += 20) await delay(20)
-    return servicesReady()
+  // 冷启动时服务还没建好过，请求照常处理、不等待；建好过又缺了才是在重建。
+  let servicesBuilt = false
+  context.on('internal/service', () => { servicesBuilt ||= servicesReady() })
+  const rebuilding = () => servicesBuilt && !servicesReady()
+  /** 每个请求取一个：调用返回的函数等重建结束，整个请求累计最多等 10 秒。返回服务是否可用。 */
+  function rebuildWait() {
+    let remaining = 10_000
+    return async () => {
+      const started = Date.now()
+      while (publishing && rebuilding() && Date.now() - started < remaining) await delay(20)
+      remaining -= Date.now() - started
+      return servicesReady()
+    }
   }
   /** Who may listen to events (docs/contracts/access.md §2.10). */
   const eventActor = (request: IncomingMessage) => {
@@ -257,7 +266,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   }
   function flushEvents() {
     // 服务重建中先不发，等它回来。
-    if (!servicesReady()) {
+    if (rebuilding()) {
       eventTimer = setTimeout(flushEvents, 125)
       eventTimer.unref()
       return
@@ -1044,9 +1053,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const url = new URL(request.url || '/', 'http://mas.local')
     const method = request.method
     if (method === 'GET' && url.pathname === '/health') return json(response, 200, { ok: true })
-    // 服务一直回不来时回 503 而不是 401。本机可信令牌不靠权限服务认身份，界面注册表在时仍放行，便于排查。
-    if (!await waitForServices() && url.pathname.startsWith('/api/')
-      && (!getUI() || auth.identity(request, passwordOnly)?.kind !== 'trusted')) return unavailable()
+    const rebuilt = rebuildWait()
+    if (!await rebuilt() && url.pathname.startsWith('/api/')) {
+      // 缺着服务认不出账号，回 503 而不是 401。重建超时后游客身份也判断不了，只放行本机可信令牌便于排查。
+      const kind = auth.identity(request, passwordOnly)?.kind
+      if (kind === 'account' || servicesBuilt && (kind !== 'trusted' || !getUI())) return unavailable()
+    }
     if (!accepting()) return unavailable()
     if (!options.headless && url.pathname === '/api/auth/register') {
       if (method !== 'POST') {
@@ -1076,7 +1088,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
           response.setHeader('set-cookie', result.cookie)
           await unlink(registrationFile).catch(() => {})
           publish()
-          await waitForServices()
+          await rebuilt()
           return json(response, 200, authStatus(request, result.identity))
         } catch (error) {
           if (!auth.configuration().configured) {
@@ -1103,7 +1115,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         return json(response, 429, { error: '登录尝试次数过多，请稍后重试' })
       }
       if (result.status === 401) return json(response, 401, { error: '凭据无效' })
-      await waitForServices()
+      await rebuilt()
       const status = authStatus(request, result.identity)
       if (!status.authenticated) return json(response, 503, { error: '当前 WebUI 未提供普通账号访问能力' })
       response.setHeader('set-cookie', result.cookie)
@@ -1127,7 +1139,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         return json(response, 405, { error: '仅支持 POST' })
       }
       const input = await body(request)
-      await waitForServices()
+      await rebuilt()
       if (!accepting()) return unavailable()
       const current = requestAccess(request)
       if (!current) return refuse(request, response)
@@ -1194,14 +1206,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         }
         if (!download || !mayDownload()) return json(response, 404, { error: '下载不存在' })
         const data = await download(url.searchParams, access.actor)
-        await waitForServices()
+        await rebuilt()
         if (!accepting()) return unavailable()
         if (!mayDownload()) return json(response, 404, { error: '下载不存在' })
         if (data === undefined) return json(response, 404, { error: '下载不存在' })
         if (DownloadFile.is(data)) {
           const input = await (data.open ? data.open() : open(data.path, 'r')).catch(() => undefined)
           const info = await input?.stat().catch(() => undefined)
-          await waitForServices()
+          await rebuilt()
           if (!input || !info?.isFile()) {
             await input?.close()
             return json(response, 404, { error: '下载文件不存在' })
@@ -1222,7 +1234,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       }
       if (method === 'POST' && [`${api}/query`, `${api}/actions`].includes(url.pathname)) {
         const { id, input = {} } = await body(request)
-        await waitForServices()
+        await rebuilt()
         if (!accepting()) return unavailable()
         if (typeof id !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查询或操作格式无效' })
         const mutation = url.pathname.endsWith('/actions')
@@ -1241,14 +1253,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         }
         const concerns = mutation ? ui.changesOf(current.actor, id, input as Input) : undefined
         const data = await action(input as Input, current.actor, isCurrent)
-        if (!mutation) await waitForServices()
+        if (!mutation) await rebuilt()
         if (!mutation && !isCurrent()) return json(response, 403, { error: '访问权限已变更' })
         if (mutation) publish(concerns)
         return json(response, 200, { data: data ?? null })
       }
       if (method === 'POST' && url.pathname === `${api}/reveal`) {
         const { source, input = {} } = await body(request)
-        await waitForServices()
+        await rebuilt()
         if (typeof source !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查看请求格式无效' })
         const mayReveal = (caller: UiAccess) => caller.actor.role === 'admin' && !caller.preview && caller.actor.level >= adminLevel
         const current = requestAccess(request)
@@ -1259,7 +1271,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const spec = ui.secretSourceFor(current, source)
         if (!spec) return json(response, ui.hasSecretSource(source) ? 403 : 404, { error: ui.hasSecretSource(source) ? '无权查看此内容' : '对应插件未启用' })
         const value = await spec.reveal(input as Input, current.actor)
-        await waitForServices()
+        await rebuilt()
         const active = requestAccess(request)
         if (!accepting() || !active || !mayReveal(active) || active.actor.userId !== current.actor.userId || ui.secretSourceFor(active, source) !== spec) {
           return json(response, 403, { error: '访问权限已变更' })
@@ -1327,10 +1339,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     })
   })
   server.on('upgrade', (request, socket, head) => {
-    if (servicesReady()) return upgrade(request, socket, head)
+    if (!rebuilding()) return upgrade(request, socket, head)
     // 握手还没接手，等待期间连接出错由这里处理。
     socket.on('error', () => socket.destroy())
-    void waitForServices().then(() => { if (!socket.destroyed) upgrade(request, socket, head) })
+    void rebuildWait()().then(() => { if (!socket.destroyed) upgrade(request, socket, head) })
   })
   function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
     const actor = options.headless || !publishing || request.url !== `${api}/events` || !sameOrigin(request) ? undefined : eventActor(request)
