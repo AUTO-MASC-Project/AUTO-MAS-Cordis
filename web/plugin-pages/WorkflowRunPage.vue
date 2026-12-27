@@ -3,7 +3,7 @@ import { RefreshRight, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { computed, ref, watch } from 'vue'
 import { act, errorMessage, query } from '../api'
 import LogViewer from '../LogViewer.vue'
-import { formatRunDate } from './historyPresentation'
+import { initiatorText, formatRunDate } from './historyPresentation'
 import { usePageList } from './usePageList'
 import { threadName, triggerNames, workflowEditorHref, workflowStates, type WorkflowRun, type WorkflowStep } from './workflow-model'
 import './management.css'
@@ -99,6 +99,7 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
         <dl class="workflow-run-meta">
           <div><dt>定义版本</dt><dd>{{ run.revision }}</dd></div>
           <div><dt>触发方式</dt><dd>{{ triggerNames[run.trigger] }}</dd></div>
+          <div v-if="run.initiator"><dt>发起者</dt><dd>{{ initiatorText(run.initiator) }}</dd></div>
           <div><dt>开始时间</dt><dd><time :datetime="run.started">{{ formatRunDate(run.started) }}</time></dd></div>
           <div v-if="run.finished"><dt>结束时间</dt><dd><time :datetime="run.finished">{{ formatRunDate(run.finished) }}</time></dd></div>
         </dl>

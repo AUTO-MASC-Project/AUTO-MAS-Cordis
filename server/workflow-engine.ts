@@ -1,3 +1,4 @@
+import type { Initiator } from './access.ts'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { runBlocklyProgram, type BlocklyProgram } from './blockly-compiler.ts'
@@ -270,13 +271,13 @@ export class WorkflowEngine {
   }
 
   /** Manual run: every "manual" start block, or one chosen start block with a test payload. */
-  async start(id: string, options: { threadId?: string; payload?: unknown } = {}) {
+  async start(id: string, options: { threadId?: string; payload?: unknown; initiator?: Initiator } = {}) {
     const workflow = await this.read(id)
     this.definitions.set(id, workflow)
     const threads = workflow.program.threads.filter(thread => options.threadId ? thread.id === options.threadId : thread.trigger.kind === 'manual')
     if (!threads.length) throw new Error(options.threadId ? '开始积木不存在' : '此工作流没有「手动启动」积木，请对某个开始积木使用触发测试')
     const payload = options.payload === undefined ? null : copyWorkflowValue(options.payload, '触发载荷')
-    return this.dispatch(id, new Map(threads.map(thread => [thread.id, payload])), 'manual', true)
+    return this.dispatch(id, new Map(threads.map(thread => [thread.id, payload])), 'manual', true, options.initiator)
   }
 
   /** Stops a live run, or closes a frozen or queued one. */
@@ -438,11 +439,11 @@ export class WorkflowEngine {
       definition }
   }
 
-  private async dispatch(workflowId: string, hits: Map<string, Json>, kind: WorkflowTrigger['kind'], manual = false): Promise<Outcome> {
+  private async dispatch(workflowId: string, hits: Map<string, Json>, kind: WorkflowTrigger['kind'], manual = false, initiator?: Initiator): Promise<Outcome> {
     if (this.closing || this.runner.startsPaused) throw new Error('调度正在退出或热重载，请稍后重试')
     const workflow = this.definitions.get(workflowId)
     if (!workflow) throw new Error('工作流不存在')
-    const run = this.newRun(workflow, hits, kind)
+    const run: WorkflowRun = { ...this.newRun(workflow, hits, kind), ...initiator && { initiator } }
     if (this.active.has(workflowId) || this.reserving.has(workflowId)) {
       const queue = this.queues.get(workflowId) ?? []
       if (workflow.options?.retrigger === 'queue' && queue.length < workflowLimits.queued) {

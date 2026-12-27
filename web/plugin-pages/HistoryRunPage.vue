@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { RunStageStatus } from '../../server/run-lifecycle'
 import type { Page } from '../api'
 import LogViewer from '../LogViewer.vue'
-import { formatRunDate, runStatuses, type RunSummary } from './historyPresentation'
+import { formatRunDate, initiatorText, runStatuses, type Initiator, type RunSummary } from './historyPresentation'
 import { usePageList } from './usePageList'
 import './management.css'
 import './history.css'
@@ -16,7 +16,7 @@ type StageEvent = {
   at: string
   message?: string
 }
-type DetailedRun = RunSummary & { replay?: { name: string; href: string } }
+type DetailedRun = RunSummary & { initiator?: Initiator; replay?: { name: string; href: string } }
 
 const stageColors = {
   started: 'primary',
@@ -51,6 +51,7 @@ const run = computed(() => runs.value[0])
         <dl v-if="run" class="history-run-times">
           <div><dt>开始时间</dt><dd><time :datetime="run.started">{{ formatRunDate(run.started) }}</time></dd></div>
           <div v-if="run.finished"><dt>结束时间</dt><dd><time :datetime="run.finished">{{ formatRunDate(run.finished) }}</time></dd></div>
+          <div v-if="run.initiator"><dt>发起者</dt><dd>{{ initiatorText(run.initiator) }}</dd></div>
           <div v-if="run.error" class="history-run-failure"><dt>结果详情</dt><dd>{{ run.error }}</dd></div>
           <div v-if="run.replay"><dt>OBS 失败回放</dt><dd>
             <el-button tag="a" size="small" :href="run.replay.href" :download="run.replay.name">下载回放</el-button>

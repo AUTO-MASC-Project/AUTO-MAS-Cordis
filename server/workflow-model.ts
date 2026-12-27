@@ -1,3 +1,4 @@
+import type { Initiator } from './access.ts'
 import type { Row } from './storage.ts'
 
 export const workflowCollections = ['workflows', 'workflow-runs', 'workflow-steps'] as const
@@ -117,6 +118,8 @@ export type WorkflowRun = Row & {
   status: WorkflowRunStatus; started: string; finished?: string; error?: string
   threads: WorkflowThreadState[]; variables: Record<string, Json>; executed: number; stepCount: number
   definition: Workflow
+  /** Who started it by hand. */
+  initiator?: Initiator
 }
 export type WorkflowStep = Row & {
   runId: string; seq: number; threadId: string; statementId: string; kind: WorkflowStatement['kind']; label: string

@@ -7,6 +7,12 @@ export type { AccessLevel, AccessPreset }
 export type AccessPrincipal = { role: 'admin' | 'user'; userId?: string; username?: string; level: AccessLevel
   /** The access token a program uses for the account. Only for records of who did something, never to decide what is allowed. */
   token?: { id: string; name: string } }
+/** Who started a run by hand. Without `userId` it was the host's own window or token, shown as 本机管理员. */
+export type Initiator = Pick<AccessPrincipal, 'userId' | 'username' | 'token'>
+export function initiatorOf(actor?: AccessPrincipal): Initiator {
+  const { userId, username, token } = actor ?? {}
+  return { ...userId && { userId }, ...username && { username }, ...token && { token: { id: token.id, name: token.name } } }
+}
 /**
  * What an operation asks of the caller (docs/contracts/access.md). Level and ownership are independent and both must hold.
  */

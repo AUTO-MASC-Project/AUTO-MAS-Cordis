@@ -1,5 +1,5 @@
 import type { Context } from 'cordis'
-import type { AccessPrincipal } from './access.ts'
+import { initiatorOf, type AccessPrincipal } from './access.ts'
 import type { AccessLevel } from './access-policy.ts'
 import { accountForm, accountRules, accountValues, associations, formValues, inSection, legacyValues, planField, targetPlatforms } from './account-form.ts'
 import type { FieldSecrets, SecretOwner } from './field-secrets.ts'
@@ -259,10 +259,10 @@ export function workspace(ctx: Context) {
       const { id, name } = await scripts.save({ ...values, name: typeof values.name === 'string' && values.name.trim() ? values.name : '导入的通用脚本', adapter: 'general' })
       return { id, name }
     },
-    'scripts.run': async input => {
+    'scripts.run': async (input, actor) => {
       const snapshot = await scripts.snapshot(required(input, 'id', '托管'), runOptions(input))
       await scripts.validateRun(snapshot)
-      return (await runner.startAsync(snapshot)).run
+      return (await runner.startAsync({ ...snapshot, initiator: initiatorOf(actor) })).run
     },
     'scripts.toggle': input => {
       const { value } = input
@@ -273,13 +273,13 @@ export function workspace(ctx: Context) {
       const { id, scriptId, name } = await scripts.saveAccount(input, savedBy(actor, isCurrent))
       return { id, scriptId, name }
     },
-    'accounts.run': async input => {
+    'accounts.run': async (input, actor) => {
       const account = scripts.getAccount(required(input, 'id', '账号'))
       const script = account && scripts.get(account.scriptId)
       if (!account || !script) throw new Error('账号或托管不存在')
       const snapshot = scripts.forAccount(script, account.id)
       await scripts.validateRun(snapshot)
-      return (await runner.startAsync(snapshot)).run
+      return (await runner.startAsync({ ...snapshot, initiator: initiatorOf(actor) })).run
     },
     'scripts.revert-changes': async input => {
       const [, adapter, file] = /^([^/]+)\/(.+)$/su.exec(required(input, 'id', '记录')) ?? []

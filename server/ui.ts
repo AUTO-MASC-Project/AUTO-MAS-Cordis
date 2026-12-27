@@ -10,7 +10,9 @@ import type { AccessLevel, AccessPrincipal, AccessRequirement, ChangeScope } fro
 import { adminLevel, defaultLevel } from './access-policy.ts'
 import { checkFieldForm, checkFieldList, type FieldForm, type FieldList } from './field-forms.ts'
 import { checkFields, checkForm, fieldsForLevel, type Field, type FieldCondition, type OptionQuery, type OptionResult } from './fields.ts'
-import { clearSecretsKey } from './field-secrets.ts'
+import { clearSecretsKey, Redactor } from './field-secrets.ts'
+import { ConfirmationRequired, Confirmations } from './confirmations.ts'
+import type { OperationRecord } from './operation-records.ts'
 import type { ContractException } from './managed-files.ts'
 import type { MirrorChyan } from './mirrorchyan.ts'
 import {
@@ -36,6 +38,7 @@ export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRe
   current?(): UiAccess | undefined
   /** Waits while a hot reload rebuilds the services behind the caller. */
   settled?(): Promise<unknown> }
+export type { Confirmation } from './confirmations.ts'
 export type { Capabilities, OperationEffect, OperationEntry, OperationKind, OperationSpec } from './operations.ts'
 /** `level` sees the route by itself. `openable` routes can also be opened to single accounts below that level. */
 export type DelegatedRoute = { id: string; path: string; title: string; level?: AccessLevel; openable?: boolean }
@@ -176,6 +179,11 @@ export function operationStatus(error: unknown): number | undefined {
   return error instanceof Error && error.name === 'OperationError' ? (error as OperationError).status : undefined
 }
 
+type OperationSink = (actor: AccessPrincipal, entry: Omit<OperationRecord, 'id' | 'at' | 'userId' | 'username' | 'token'>) => Promise<void>
+/** `confirmation` is the code from ConfirmationRequired. An aborted `signal` keeps the operation from starting. */
+export type InvokeOptions = { confirmation?: string; signal?: AbortSignal }
+const secretKey = /pass(?:word|wd)?|secret|token|send-?key|api[-_]?key|authorization|cookie|credential|cdk/iu
+
 type Download = (params: URLSearchParams, actor?: AccessPrincipal) => unknown
 type RouteHandler = (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal, access?: UiAccess) => Promise<void>
 
@@ -201,6 +209,8 @@ export class UiRegistry {
   /** What plugins tell about their operations, by operation ID. */
   readonly operationSpecs = new Map<string, OperationSpec>()
   private readonly operationWatchers = new Set<() => void>()
+  private readonly confirmations = new Confirmations()
+  private operationSink?: OperationSink
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
   private readonly formSources = new Map<string, FormSourceSpec>()
@@ -586,7 +596,79 @@ export class UiRegistry {
    * Runs an operation for a caller from outside: the console, MCP and other ways in all come through here
    * (docs/contracts/capabilities.md §2.2). Do not call handlers from the maps on behalf of such a caller.
    */
-  async invoke(access: UiAccess, kind: OperationKind, id: string, input: Input = {}): Promise<unknown> {
+  async invoke(access: UiAccess, kind: OperationKind, id: string, input: Input = {}, options: InvokeOptions = {}): Promise<unknown> {
+    // Looked up before running it: the action may remove what the input names.
+    const targets = this.targetsOf(input)
+    try {
+      const result = await this.run(access, kind, id, input, options)
+      if (kind === 'action') await this.recordOperation(access, kind, id, input, targets, 'success')
+      return result
+    } catch (error) {
+      const outcome = operationStatus(error) === 403 ? 'denied' : error instanceof ConfirmationRequired ? 'confirmation' : 'error'
+      if (kind === 'action' || outcome === 'denied') await this.recordOperation(access, kind, id, input, targets, outcome, error)
+      throw error
+    }
+  }
+
+  /** Hands every action and every refusal to `sink`, for the lifetime of the scope. */
+  recordWith(ctx: Context, sink: OperationSink) {
+    ctx.effect(() => {
+      this.operationSink = sink
+      return () => { if (this.operationSink === sink) this.operationSink = undefined }
+    })
+  }
+
+  /** The script and game account an input names, also when it only has the ID of one of them. */
+  private targetsOf(input: Input): { scriptId?: string; accountId?: string } {
+    const scripts = this.scripts?.()
+    const named = (key: string) => typeof input[key] === 'string' && input[key] ? input[key] : undefined
+    const id = named('id')
+    const accountId = named('accountId') ?? (id && scripts?.getAccount(id) ? id : undefined)
+    const scriptId = named('scriptId') ?? (accountId ? scripts?.getAccount(accountId)?.scriptId : id && scripts?.get(id) ? id : undefined)
+    return { ...scriptId && { scriptId }, ...accountId && { accountId } }
+  }
+
+  private async recordOperation(access: UiAccess, kind: OperationKind, operation: string, input: Input, targets: { scriptId?: string; accountId?: string },
+    result: OperationRecord['result'], error?: unknown) {
+    if (!this.operationSink || access.actor.level === 1 || access.preview) return
+    let message: string | undefined
+    if (result === 'error') {
+      const redactor = new Redactor()
+      const collect = (value: unknown, secret: boolean) => {
+        if (typeof value === 'string') { if (secret) redactor.add(value) }
+        else if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) collect(item, secret || secretKey.test(key))
+      }
+      collect(input, false)
+      message = redactor.text(error instanceof Error ? error.message : String(error))
+    }
+    try {
+      await this.operationSink(access.actor, { operation: operation.slice(0, 200), kind, ...targets, fields: Object.keys(input), result, ...message && { error: message } })
+    } catch { /* The operation itself is over, a record that cannot be saved does not change its result. */ }
+  }
+
+  /** What an access token has to confirm before a destructive or host operation runs (docs/contracts/capabilities.md §2.4). */
+  private confirm(access: UiAccess, kind: OperationKind, id: string, input: Input, code: string | undefined) {
+    const { token } = access.actor
+    const spec = this.specOf(kind, id)
+    const effect = operationEffect(kind, spec)
+    if (!token || effect !== 'destructive' && effect !== 'host') return
+    if (code !== undefined) {
+      if (this.confirmations.redeem(code, token.id, kind, id, input)) return
+      throw new OperationError(409, '确认码无效、已过期，或操作内容已改变。请重新调用并再次向用户确认')
+    }
+    if (kind === 'action') this.checkedInput(id, input, access.actor)
+    const { scriptId, accountId } = this.targetsOf(input)
+    const scripts = this.scripts?.()
+    const script = scriptId && scripts?.get(scriptId), account = accountId && scripts?.getAccount(accountId)
+    const known = new Set([scriptId, accountId])
+    throw new ConfirmationRequired({ operation: id, name: spec?.name ?? id, effect, ...spec?.description && { description: spec.description }, targets: [
+      ...script ? [{ label: '托管', value: script.name }] : [], ...account ? [{ label: '账号', value: account.name }] : [],
+      ...Object.entries(input).flatMap(([key, value]) => ['string', 'number', 'boolean'].includes(typeof value) && !secretKey.test(key) && !known.has(value as string)
+        ? [{ label: key, value: String(value).slice(0, 200) }] : [])],
+    ...this.confirmations.issue(token.id, kind, id, input) })
+  }
+
+  private async run(access: UiAccess, kind: OperationKind, id: string, input: Input, { confirmation, signal }: InvokeOptions): Promise<unknown> {
     const mutation = kind === 'action'
     const handler = kind === 'download' ? this.downloads.get(id) : (mutation ? this.actions : this.queries).get(id)
     if (!handler && access.actor.role === 'admin') throw new OperationError(404, '当前插件未注册此操作')
@@ -600,6 +682,8 @@ export class UiRegistry {
       const active = access.current ? access.current() : access
       return !!active && this.mayInvoke(active, kind, id, input)
     }
+    this.confirm(access, kind, id, input, confirmation)
+    signal?.throwIfAborted()
     // Asked before running it: the guard may look up what the action removes.
     const concerns = mutation ? this.changesOf(access.actor, id, input) : undefined
     const data = kind === 'download' ? await (handler as Download)(searchParams(input), access.actor) : await (handler as Handler)(input, access.actor, isCurrent)

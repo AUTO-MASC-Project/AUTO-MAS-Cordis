@@ -1,3 +1,4 @@
+import { initiatorOf } from './access.ts'
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
 import type { MasDatabase } from './database.ts'
@@ -235,10 +236,10 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       })))
     },
   }, {
-    'queues.run': async input => {
+    'queues.run': async (input, actor) => {
       const queue = await database.get('queues', optionalText(input.id))
       if (!queue) throw new Error('队列不存在')
-      return engine.start(queue)
+      return engine.start(queue, { initiator: initiatorOf(actor) })
     },
     'queues.pause': input => engine.pause(optionalText(input.id), optionalText(input.runId)),
     'queues.resume': input => runner.resumeScript(optionalText(input.id), optionalText(input.runId)),
@@ -318,9 +319,9 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       return tx.put('queues', { ...existing, id, name, mode, time, times: times.length > 1 ? times : undefined, intervalMinutes, weekdays,
         anchor: input.anchor === 'finish' ? 'finish' : 'start', scriptIds, enabled, executionTarget })
     }),
-    'runs.start': async input => {
+    'runs.start': async (input, actor) => {
       const { queue, scope } = await runSelection(input)
-      return startManualRun(ctx, engine, queue, scope)
+      return startManualRun(ctx, engine, queue, { ...scope, initiator: initiatorOf(actor) })
     },
   }, { level: 3, operations: {
     'runs.active': { name: '列出运行中的任务', output: '运行记录列表' },

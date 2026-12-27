@@ -1,5 +1,6 @@
 import type { AddressInfo } from 'node:net'
 import { webUiListeningFormat } from '../lifecycle-logs.ts'
+import { registerOperationRecords } from '../operation-records.ts'
 import { registerPaths } from '../paths.ts'
 import type { MirrorChyan } from '../mirrorchyan.ts'
 import type { ScriptManager } from '../script-manager.ts'
@@ -26,6 +27,7 @@ export default function createFeature({ dataDir, publish }: FeatureRuntime): Fea
       const themes = await owned(ctx, () => ThemeService.create(database(ctx), publish), opened => opened.dispose())
       ctx.provide('mas.theme', themes)
       ctx.inject(['mas.ui'], nested => registerPaths(nested, dataDir))
+      ctx.inject(['mas.ui'], nested => registerOperationRecords(nested, database(ctx)))
       ctx.on('mas/web-listening', ({ address, port }) => {
         ctx.logger('webui').info(webUiListeningFormat, listenerHostname(address), port)
       })

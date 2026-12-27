@@ -50,6 +50,7 @@ export type WorkflowStep = {
 }
 
 export type WorkflowRun = {
+  initiator?: { userId?: string; username?: string; token?: { name: string } }
   id: string
   workflowId: string
   revision: number

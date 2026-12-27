@@ -6,6 +6,9 @@ export const runStatuses = {
 } as const
 
 export type RunStatus = keyof typeof runStatuses
+/** Who started a run by hand. */
+export type Initiator = { userId?: string; username?: string; token?: { name: string } }
+export const initiatorText = ({ username, token }: Initiator) => `${username ?? '本机管理员'}${token ? `（令牌「${token.name}」）` : ''}`
 export type RunSummary = { id: string; name: string; status: RunStatus; started: string; finished?: string; error?: string }
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' })

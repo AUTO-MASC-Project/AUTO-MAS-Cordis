@@ -84,7 +84,7 @@ export function registerTokenPages(ctx: Context, auth: WebAuth, access: AccessSe
   const time = (value?: string) => value && new Date(value).toLocaleString('zh-CN', { hour12: false })
 
   const page: Page = {
-    id: 'my-tokens', path: ownTokensPath, title: '访问令牌', icon: 'tokens', level: 2,
+    id: 'my-tokens', path: ownTokensPath, title: '访问令牌', icon: 'tokens', level: 2, links: [{ label: '操作记录', href: '/my-tokens/records' }],
     description: '让 Agent 和脚本以你的账号访问。令牌能做的事与你登录后完全相同，权限改变时立即跟着改变。',
     components: [
       listing('我的令牌'),
@@ -142,7 +142,7 @@ export function registerTokenPages(ctx: Context, auth: WebAuth, access: AccessSe
     operations: {
       'tokens.list': { name: '列出访问令牌', description: '令牌的名称、状态和最近使用时间，不包含原文。', params: textParams({}, { userId: '登录账号 ID，留空看自己的' }) },
       'tokens.issue': { name: '签发访问令牌', effect: 'host' },
-      'tokens.revoke': { name: '撤销访问令牌', description: '使用这个令牌的程序立即无法访问，不能恢复。撤销当前使用的令牌会断开自己。', params: textParams({ id: '令牌 ID' }), effect: 'destructive' },
+      'tokens.revoke': { name: '撤销访问令牌', description: '使用这个令牌的程序立即无法访问，不能恢复。撤销当前使用的令牌会断开自己。', params: textParams({ id: '令牌 ID' }) },
       'tokens.switch': { name: '启停全部访问令牌' },
     },
     forms: { 'tokens.issue': issueFields(field('acknowledged', '了解风险', { kind: 'boolean' })) },

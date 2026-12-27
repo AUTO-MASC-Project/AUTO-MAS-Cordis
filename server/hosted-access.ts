@@ -1,5 +1,5 @@
 import type { Context } from 'cordis'
-import type { AccessPrincipal, AccessRequirement, AccessService } from './access.ts'
+import { initiatorOf, type AccessPrincipal, type AccessRequirement, type AccessService } from './access.ts'
 import { accountForm, canEditForm } from './account-form.ts'
 import { operatorLevel } from './access-policy.ts'
 import type { AdapterCatalog } from './adapters.ts'
@@ -158,7 +158,7 @@ export async function registerHostedAccess(ctx: Context, runHistory: RunStorageQ
       if (!engine.idleForManualStart()) throw new Error('调度忙碌，请等待当前任务结束')
       const queue = { ...manualScriptQueue(script), executionTarget: script.executionTarget }
       try {
-        await startManualRun(ctx, engine, queue, { accountsByItem: new Map([[script.id, [accountId]]]), requireIdle: true }, mayStart)
+        await startManualRun(ctx, engine, queue, { accountsByItem: new Map([[script.id, [accountId]]]), requireIdle: true, initiator: initiatorOf(actor) }, mayStart)
       } catch {
         if (!mayStart()) throw new Error('当前账号没有立即运行的权限，或已停用')
         throw new Error('无法启动，请稍后重试或联系管理员检查配置')

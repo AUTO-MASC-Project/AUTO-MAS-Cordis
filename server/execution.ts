@@ -1,3 +1,4 @@
+import type { Initiator } from './access.ts'
 import type { TargetClose, TargetRunning } from './adapters.ts'
 import type { SealedField } from './field-secrets.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -61,6 +62,8 @@ export type Script = Row & {
   planId?: string
   /** Set by the scheduler for queue runs, so the queue's plan applies. */
   queueId?: string
+  /** Who started this run by hand. */
+  initiator?: Initiator
   /** Script field keys a manual run overrides; plans do not override them. */
   runOverrides?: string[]
   /** Per-kind notification override for this 托管 (docs/contracts/notifications.md §2.6). */
@@ -88,6 +91,8 @@ export type Run = Row & {
   workflow?: WorkflowContext
   /** The queue that started this run, if any. */
   queueId?: string
+  /** Who started it by hand. Runs started by a schedule or a workflow have none. */
+  initiator?: Initiator
 }
 
 export type ScriptNotify = {
@@ -352,7 +357,8 @@ export class Runner {
     keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []).map(resourceKey).filter(key => !keys.includes(key)))
     if (keys.some(key => this.conflict(key))) throw new ResourceBusyError()
     const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, accountId: script.accountId, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
-      workflow: script.workflow && Object.freeze(script.workflow), executionTarget: script.executionTarget, ...script.queueId ? { queueId: script.queueId } : {} }
+      workflow: script.workflow && Object.freeze(script.workflow), executionTarget: script.executionTarget, ...script.queueId ? { queueId: script.queueId } : {},
+      ...script.initiator ? { initiator: script.initiator } : {} }
     keys.forEach(key => this.claimed.add(key))
     const claimAdb = (address: string, serverPort?: number) => {
       const key = serverPort && serverPort !== 5037 ? `adb:${serverPort}:${address.trim().toLowerCase()}` : `adb:${address.trim().toLowerCase()}`

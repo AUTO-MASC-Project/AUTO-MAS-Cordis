@@ -277,7 +277,7 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
   const page: Page = {
     id: 'access', path: accessPath, title: '账号与权限', icon: 'settings', nav: false, parent: settingsAccessPath,
     parentNavFallback: true,
-    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: pagesPath, label: '页面等级' }, { href: tokensPath, label: '访问令牌' }, { href: historyPath, label: '旧历史归属' }],
+    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: pagesPath, label: '页面等级' }, { href: tokensPath, label: '访问令牌' }, { href: '/my-tokens/records', label: '操作记录' }, { href: historyPath, label: '旧历史归属' }],
     components: [
       { type: 'table', title: '登录账号', query: 'access.accounts', columns: [
         { key: 'username', label: '用户名' }, { key: 'levelName', label: '等级' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },

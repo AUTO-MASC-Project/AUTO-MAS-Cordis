@@ -1,3 +1,4 @@
+import type { Initiator } from './access.ts'
 import type { MasDatabase } from './database.ts'
 import { limitReached, runPolicy } from './run-policy.ts'
 import { runUserScript } from './user-scripts.ts'
@@ -15,6 +16,8 @@ export type RunScope = {
   requireIdle?: boolean
   startAtItemId?: string; itemIds?: string[]; accountsByItem?: Map<string, string[]>
   startAt?: string; scriptIds?: string[]; accounts?: Map<string, string[]>
+  /** Who started it by hand, kept in the records of its runs. */
+  initiator?: Initiator
 }
 export type QueueRunTrigger = 'manual' | 'startup' | 'daily' | 'interval'
 type DispatchContext = { now: Date; triggers: QueueRunTrigger[] }
@@ -202,7 +205,7 @@ export class Scheduler {
       if (issues.length) return problem(issues.map(issue => issue.message).join(' '))
       try {
         entry.targets = this.scripts.targetsFor(script, selected).map(target => ({ ...target,
-          ...queue.executionTarget ? { executionTarget: queue.executionTarget } : {}, ...queueId ? { queueId } : {} }))
+          ...queue.executionTarget ? { executionTarget: queue.executionTarget } : {}, ...queueId ? { queueId } : {}, ...scope.initiator ? { initiator: scope.initiator } : {} }))
       } catch (error) {
         return problem(error instanceof Error ? error.message : '无法读取账号范围。')
       }

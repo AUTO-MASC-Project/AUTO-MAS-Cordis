@@ -29,6 +29,7 @@ import { operationStatus, viewAssetPrefix, type LevelEntry, type UiAccess, type 
 import { DownloadFile } from './download.ts'
 import { FieldError } from './fields.ts'
 import type { SettingsService } from './settings.ts'
+import { confirmationOf } from './confirmations.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, schemaForLevel, schemaLevel, schemaLevels, secretAt, type SchemaNode, type Schema } from './schema.ts'
@@ -1257,13 +1258,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         return json(response, 200, data)
       }
       if (method === 'POST' && [`${api}/query`, `${api}/actions`].includes(url.pathname)) {
-        const { id, input = {} } = await body(request)
+        const { id, input = {}, confirmation } = await body(request)
         await rebuilt()
         if (!accepting()) return unavailable()
         if (typeof id !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查询或操作格式无效' })
         const current = caller()
         if (!current) return refuse(request, response)
-        const data = await ui.invoke(current, url.pathname.endsWith('/actions') ? 'action' : 'query', id, input as Input)
+        const data = await ui.invoke(current, url.pathname.endsWith('/actions') ? 'action' : 'query', id, input as Input,
+          { confirmation: typeof confirmation === 'string' ? confirmation : undefined })
         return json(response, 200, { data: data ?? null })
       }
       if (method === 'POST' && url.pathname === `${api}/reveal`) {
@@ -1340,9 +1342,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   options.primaryServer?.removeAllListeners('request')
   server.on('request', (request, response) => {
     void handle(request, response).catch(error => {
-      const status = operationStatus(error) ?? (error instanceof Error && error.name === 'StaleFormError' ? 409 : 400)
+      const confirmation = confirmationOf(error)
+      const status = operationStatus(error) ?? (confirmation || error instanceof Error && error.name === 'StaleFormError' ? 409 : 400)
       if (!response.headersSent && !response.destroyed) json(response, status, { error: error instanceof Error ? error.message : String(error),
-        ...fieldOf(error) })
+        ...fieldOf(error), ...confirmation && { confirmation } })
       else response.destroy()
     })
   })

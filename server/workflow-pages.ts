@@ -1,3 +1,4 @@
+import { initiatorOf } from './access.ts'
 import type { Context } from 'cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { createBlocklyProjects, createPublishedNodes } from './blockly.ts'
@@ -51,7 +52,7 @@ export function workflowPages(ctx: Context, engine: WorkflowEngine, nodes: NodeW
     'workflows.save': input => engine.save(input.workflow),
     'workflows.enable': input => engine.setEnabled(text(input, 'id', '工作流 ID'), input.enabled === true),
     'workflows.remove': input => engine.remove(text(input, 'id', '工作流 ID')),
-    'workflows.start': input => engine.start(text(input, 'id', '工作流 ID'), { threadId: text(input, 'threadId', '开始积木', false) || undefined, payload: input.payload }),
+    'workflows.start': (input, actor) => engine.start(text(input, 'id', '工作流 ID'), { threadId: text(input, 'threadId', '开始积木', false) || undefined, payload: input.payload, initiator: initiatorOf(actor) }),
     'workflows.stop': input => engine.stop(text(input, 'id', '运行 ID')),
     'workflows.retry': input => engine.retry(text(input, 'id', '运行 ID')),
     'workflows.confirm': input => engine.confirm(text(input, 'id', '运行 ID')),
