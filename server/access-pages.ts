@@ -35,8 +35,16 @@ function readBoolean(input: Input, key: string) {
   return value
 }
 
-/** `routesSet` tells whether pages were opened to or hidden from the account, possibly while its level was lower. */
-function accountWidgets(userId: string, level: number, routesSet: boolean): Component[] {
+/** Why grants of single game accounts do nothing at this level; undefined where they decide. */
+function grantsUnused({ level, allAccounts }: AccessPreset) {
+  if (level === 1) return '1 级账号不能访问游戏账号，无法授权。'
+  if (level === 2) return allAccounts ? '等级设置已允许 2 级账号访问全部游戏账号，不能逐个授权。' : undefined
+  return '3 级及以上账号可以访问全部游戏账号，不能逐个授权。'
+}
+
+/** `saved` tells whether the account has grants or page settings, possibly from when its level was another. */
+function accountWidgets(userId: string, preset: AccessPreset, saved: { hosted: boolean; routes: boolean }): Component[] {
+  const { level } = preset
   const fixed = { userId }
   const widgets: Component[] = [
     { type: 'form', title: '权限等级', action: 'access.account.level', fixed, initial: { level: String(level) },
@@ -45,18 +53,26 @@ function accountWidgets(userId: string, level: number, routesSet: boolean): Comp
       ] },
     { type: 'form', title: '重置登录密码', action: 'access.account.reset-password', fixed,
       submitLabel: '重置密码', fields: [password] },
-    { type: 'table', title: '已授权的游戏账号', query: 'access.hosted.list', queryInput: fixed,
-      columns: [{ key: 'name', label: '托管' }, { key: 'accountName', label: '游戏账号' },
-        { key: 'editable', label: '修改设置', toggle: 'access.hosted.editable' }, { key: 'runNow', label: '立即运行', toggle: 'access.hosted.run-now' }], rowActions: [
-        { id: 'access.hosted.revoke', label: '回收账号授权' },
-      ] },
+  ]
+  const unused = grantsUnused(preset)
+  const hosted: Component = { type: 'table', title: '已授权的游戏账号', query: 'access.hosted.list', queryInput: fixed,
+    columns: [{ key: 'name', label: '托管' }, { key: 'accountName', label: '游戏账号' },
+      { key: 'editable', label: '修改设置', ...unused ? {} : { toggle: 'access.hosted.editable' } },
+      { key: 'runNow', label: '立即运行', ...unused ? {} : { toggle: 'access.hosted.run-now' } }],
+    rowActions: [{ id: 'access.hosted.revoke', label: '回收账号授权' }] }
+  if (unused) {
+    widgets.push({ type: 'text', title: '游戏账号授权', text: saved.hosted
+      ? `${unused}下列授权是以前保存的，现在不起作用，账号为 2 级且等级设置关闭「可访问全部游戏账号」时恢复生效。` : unused })
+    if (saved.hosted) widgets.push(hosted)
+  } else widgets.push(
+    hosted,
     { type: 'form', title: '授权游戏账号', action: 'access.hosted.grant', fixed, submitLabel: '添加账号授权', fields: [
       field('scriptId', '托管', { kind: 'select', source: 'access.hosted.options', required: true }),
       field('accountId', '游戏账号', { kind: 'select', source: 'access.hosted.account-options', sourceBy: 'scriptId', required: true }),
       field('editable', '允许修改设置', { kind: 'boolean', default: true, hint: '包括登录凭证、专项配置、计划和单独通知。运行设备、前后脚本等宿主设置不会开放。' }),
       field('runNow', '允许立即运行', { kind: 'boolean', default: false }),
     ] },
-  ]
+  )
   if (level === 1) {
     widgets.push({ type: 'choices', title: '可见页面', items: [{ label: '游客访问设置', href: guestPath }] })
     return widgets
@@ -65,8 +81,8 @@ function accountWidgets(userId: string, level: number, routesSet: boolean): Comp
     columns: columns(['title', '页面'], ['path', '地址'], ['access', '设置']), rowActions: [{ id: 'access.routes.reset', label: '恢复默认' }] }
   if (level >= adminLevel) {
     widgets.push({ type: 'text', title: '可见页面',
-      text: routesSet ? `${fixedPages}下列设置是等级较低时保存的，现在不起作用，降到 2 级或 3 级后恢复生效。` : fixedPages })
-    if (routesSet) widgets.push(routes)
+      text: saved.routes ? `${fixedPages}下列设置是等级较低时保存的，现在不起作用，降到 2 级或 3 级后恢复生效。` : fixedPages })
+    if (saved.routes) widgets.push(routes)
     return widgets
   }
   widgets.push(
@@ -122,10 +138,17 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     return { userId: manageable(input, actor), scriptId: text(input, 'scriptId', '托管'), accountId: text(input, 'accountId', '游戏账号') }
   }
 
+  /** Grants can only be added or changed where they decide something. Revoking one is always possible. */
+  function requireGrantable(userId: string) {
+    const unused = grantsUnused(access.preset(access.accountLevel(userId)))
+    if (unused) throw new Error(unused)
+  }
+
   /** Changes one permission of an existing grant. Its row is named by `id`, see access.hosted.list. */
   async function changeGrant(input: Input, actor: AccessPrincipal | undefined, change: { runNow?: boolean; readOnly?: boolean }) {
     const [target, scriptId, accountId] = text(input, 'id', '授权').split(':')
     const userId = manageable({ userId: target }, actor)
+    requireGrantable(userId)
     const grant = access.listHostedGrants(userId).find(item => item.scriptId === scriptId && item.accountId === accountId)
     if (!grant) throw new Error('游戏账号授权已被回收')
     await access.setHostedGrant(userId, scriptId, accountId, { runNow: grant.runNow, readOnly: grant.readOnly, ...change })
@@ -222,6 +245,7 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     },
     'access.hosted.grant': (input: Input, actor?: AccessPrincipal) => {
       const { userId, scriptId, accountId } = grantIds(input, actor)
+      requireGrantable(userId)
       return access.setHostedGrant(userId, scriptId, accountId, { runNow: input.runNow === undefined ? false : readBoolean(input, 'runNow'),
         readOnly: input.editable === undefined ? false : !readBoolean(input, 'editable') })
     },
@@ -342,7 +366,9 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     const { opened, hidden } = access.routeGrants(user.id)
     return { id: 'access-user', path, nav: false, parent: accessPath, icon: 'settings', title: user.username,
       description: '管理权限等级、登录密码、游戏账号和页面授权。',
-      links: [{ label: '以该账号预览', href: `/?preview=${encodeURIComponent(user.id)}` }], components: accountWidgets(user.id, access.accountLevel(user.id), opened.length + hidden.length > 0) }
+      links: [{ label: '以该账号预览', href: `/?preview=${encodeURIComponent(user.id)}` }],
+      components: accountWidgets(user.id, access.preset(access.accountLevel(user.id)),
+        { hosted: access.listHostedGrants(user.id).length > 0, routes: opened.length + hidden.length > 0 }) }
   }, { match: path => {
     const subpage = accessSubpage(path)
     return subpage === null ? undefined : subpage === 'pages' || subpage.startsWith('levels/') ? 5 : 4
