@@ -35,4 +35,4 @@ description: 提升版本号、打包、发布 npm 包（SDK、Runtime、插件�
 - 包里不用 `autoMas.hostDependencies`，不打包 `node_modules`，预检会拒绝。
 - 社区插件上架按插件中心仓库的 `docs/listing.md`，审核过的版本记在 `reviews.json`。
 
-命令与细节见[开发文档](../../../docs/development.md#npm-可信发布)和[市场计划](../../../docs/plugin-market-plan.md)。
+命令与细节见[开发文档](../../../docs/build-and-release.md#npm-可信发布)和[市场计划](../../../docs/plugin-market-plan.md)。

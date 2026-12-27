@@ -25,7 +25,7 @@
 | `corepack yarn build`、`corepack yarn start` | 构建 `dist/web` 后从源码常规启动，默认 `http://127.0.0.1:5141`，不开热重载。 |
 | `corepack yarn build:packages`、`corepack yarn pack:plugins` | 构建本仓插件、SDK、Runtime 并在 `release/npm` 生成归档。联合外仓时加 `--from-workspaces`。 |
 
-数据目录默认 `~/.cordis-mas`，同一数据目录只能有一个后端。临时验收用独立的 `MAS_DATA_DIR` 和 `MAS_PORT`，不碰日常数据。[开发文档](../../../../docs/development.md#启动)
+数据目录默认 `~/.cordis-mas`，同一数据目录只能有一个后端。临时验收用独立的 `MAS_DATA_DIR` 和 `MAS_PORT`，不碰日常数据。[开发文档](../../../../docs/getting-started.md#启动)
 
 ## Desktop 宿主
 

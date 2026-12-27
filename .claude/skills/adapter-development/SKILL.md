@@ -7,7 +7,7 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 
 专项适配是独立插件仓（契约插件层），插件通用规则见 `auto-masc-development`。
 
-动手前读相关契约，规则以契约为准：[运行上报](../../../docs/adapter-contract.md)、[隔离](../../../docs/contracts/isolation.md)、[界面](../../../docs/contracts/ui.md)、[目标](../../../docs/contracts/targets.md)、[选项](../../../docs/contracts/options.md)、[计划表](../../../docs/contracts/plans.md)、[脚本程序](../../../docs/contracts/installations.md)、[凭据](../../../docs/contracts/credentials.md)、[通知](../../../docs/contracts/notifications.md)。接口类型在 [`server/adapters.ts`](../../../server/adapters.ts)。
+动手前读相关契约，规则以契约为准：[运行上报](../../../docs/contracts/run-reporting.md)、[隔离](../../../docs/contracts/isolation.md)、[界面](../../../docs/contracts/ui.md)、[目标](../../../docs/contracts/targets.md)、[选项](../../../docs/contracts/options.md)、[计划表](../../../docs/contracts/plans.md)、[脚本程序](../../../docs/contracts/installations.md)、[凭据](../../../docs/contracts/credentials.md)、[通知](../../../docs/contracts/notifications.md)。接口类型在 [`server/adapters.ts`](../../../server/adapters.ts)。
 
 ## 宿主已经做了的，不要再做
 
@@ -18,7 +18,7 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 ## 运行生命周期
 
 - 必做：基础运行生命周期。启动前先检查脚本更新，有更新先更新，再进入调度生命周期。查得到更新来源的专项给 `InstallationProvider` 提供 `updater`。
-- 更新逻辑放在专项自己的独立模块里：发布在 Mirror酱 或 GitHub 的用 SDK 的 `releaseUpdater()`，也可以交给脚本自己更新。脚本自己更新且需要 CDK 时，从更新上下文的 `cdk()` 取，写给脚本；写入格式先按脚本源码核实（现有专项还没有写入，待实现）。
+- 更新逻辑放在专项自己的独立模块里：发布在 Mirror酱 或 GitHub 的用 SDK 的 `releaseUpdater()`，也可以交给脚本自己更新。CDK 只在脚本运行时确实会读时才写给它：先按脚本源码核实位置和格式，运行后还原并声明明文凭据例外（现状见[脚本程序契约](../../../docs/contracts/installations.md)）。
 - 不做每天空闲时的自动检查或安装。
 - 脚本程序启动和日志跟随用 SDK 的 `server/native-program`，不在插件里另写一份。
 - 能登记脚本程序的专项尽量全部注册 `InstallationProvider`。声明了脚本程序就不在专项配置里另存程序路径。

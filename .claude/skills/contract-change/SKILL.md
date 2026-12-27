@@ -10,7 +10,7 @@ description: 修改契约或中间件（契约中心）时使用：通知中心�
 | 领域 | 契约 | 主要实现 |
 | --- | --- | --- |
 | 通知 | [notifications.md](../../../docs/contracts/notifications.md) | `server/notifications/`、`packages/plugins/notification-center` |
-| 调度与队列 | [开发文档](../../../docs/development.md#队列扩展与调度事件) | `server/scheduler.ts`、`queue-config.ts`、`queue-extensions.ts`、`packages/plugins/scheduler` |
+| 调度与队列 | [开发文档](../../../docs/scheduling.md#队列扩展与调度事件) | `server/scheduler.ts`、`queue-config.ts`、`queue-extensions.ts`、`packages/plugins/scheduler` |
 | 计划表 | [plans.md](../../../docs/contracts/plans.md) | `server/plans.ts`、`game-clock.ts`、`packages/plugins/plans` |
 | 权限 | [access.md](../../../docs/contracts/access.md) | `server/access*.ts`、`packages/plugins/auth` |
 | 访问令牌（待实现） | [tokens.md](../../../docs/contracts/tokens.md) | `server/auth.ts`、`access-pages.ts` |
@@ -21,8 +21,8 @@ description: 修改契约或中间件（契约中心）时使用：通知中心�
 | 配置隔离 | [isolation.md](../../../docs/contracts/isolation.md) | `server/managed-files.ts` |
 | 凭据 | [credentials.md](../../../docs/contracts/credentials.md) | `server/field-secrets.ts` |
 | 选项源 | [options.md](../../../docs/contracts/options.md) | `server/option-sources.ts` |
-| 运行上报 | [adapter-contract.md](../../../docs/adapter-contract.md) | `server/adapter-contract.ts`、`execution.ts` |
-| 工作流节点 | [workflow-node-contract.md](../../../docs/workflow-node-contract.md) | `server/workflow-*.ts`、`blockly*.ts`、`packages/plugins/workflow` |
+| 运行上报 | [adapter-contract.md](../../../docs/contracts/run-reporting.md) | `server/adapter-contract.ts`、`execution.ts` |
+| 工作流节点 | [workflow-node-contract.md](../../../docs/contracts/workflow-nodes.md) | `server/workflow-*.ts`、`blockly*.ts`、`packages/plugins/workflow` |
 
 总纲见 [contracts/README.md](../../../docs/contracts/README.md)。
 
@@ -39,7 +39,7 @@ description: 修改契约或中间件（契约中心）时使用：通知中心�
 - 契约中心负责去重、重试、存储、权限、限频这类共性；契约插件只实现窄接口（例如通知渠道只负责发送）。
 - 中心不认识具体插件 ID。能力靠声明，缺少贡献方时保留用户数据并说明原因，不让整体不可用。
 - 宿主给大多数插件够用的默认实现，同时允许插件自己实现。
-- 做不到的用 `ContractException`（[`server/managed-files.ts`](../../../server/managed-files.ts)）声明，种类限隔离、目标、通知、凭据、选项、计划。专项详情页展示这些例外。界面不设例外：声明式做不到时扩展通用组件。
+- 做不到的用 `ContractException`（[`server/managed-files.ts`](../../../server/managed-files.ts)）声明，种类限隔离、目标、通知、凭据、选项、计划。托管详情页展示这些例外。界面不设例外：声明式做不到时扩展通用组件。
 - 计划表是计划插件提供的功能，计划表和工作流节点的设置归插件配置层，不单独成层。
 - 工作流与 Blockly 同属核心插件 `workflow`，不分成两套边界。
 - 用户和管理员改的是同一份数据，保存后直接生效。

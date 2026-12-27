@@ -6,22 +6,22 @@
 
 | 需求 | 对照入口 |
 | --- | --- |
-| 接入新游戏或脚本 | 见 `adapter-development` skill。[适配器接口](../../../../server/adapters.ts)、[适配契约](../../../../docs/adapter-contract.md) |
+| 接入新游戏或脚本 | 见 `adapter-development` skill。[适配器接口](../../../../server/adapters.ts)、[适配契约](../../../../docs/contracts/run-reporting.md) |
 | 新通知、模拟器或主题 | 复用同类插件的服务注册，例如 Webhook、SMTP 通知、MuMu 多开和铃兰主题。多开模拟器注入 `mas.environment` 并调用 `environment.emulators.registerDriver(kind, driver)`，宿主只内置通用 ADB。[Webhook](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/main/plugins/notifications)、[SMTP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/main/plugins/notification-smtp)、[MuMu](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/main/plugins/emulator-mumu)、[铃兰主题](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/main/plugins/theme-suzuran) |
-| 共享服务或持久化 | 声明 `inject` 和 `provide`，经 Cordis 作用域访问服务。持久化用 `mas.database`：`registerModel` 声明 schema 和引用删除策略，扩充 `MasTables` 声明记录类型，给别的模型加字段用 `extend`，同步读取用 `mirror`。[数据库文档](../../../../docs/development.md#数据库存储) |
-| 配置和页面 | 导出 Schemastery `Config` 或 `schema` 生成配置表单并在后端校验。页面优先用 `mas.ui` 的声明式组件和查询、动作。任务队列和随脚本变化的设置用 `ui.formSource` 描述，由宿主绘制，不自带浏览器代码（[声明式界面契约](../../../../docs/contracts/ui.md) §2.6）。外仓页面通过插件客户端入口提供，第三方自定义页面用 `ui.client` 注册导出 `mount(element, context)` 的 ES 模块。[WebUI 接口](../../../../server/ui.ts)、[业务页面](../../../../docs/development.md#插件业务页面) |
+| 共享服务或持久化 | 声明 `inject` 和 `provide`，经 Cordis 作用域访问服务。持久化用 `mas.database`：`registerModel` 声明 schema 和引用删除策略，扩充 `MasTables` 声明记录类型，给别的模型加字段用 `extend`，同步读取用 `mirror`。[数据库文档](../../../../docs/database.md#数据库存储) |
+| 配置和页面 | 导出 Schemastery `Config` 或 `schema` 生成配置表单并在后端校验。页面优先用 `mas.ui` 的声明式组件和查询、动作。任务队列和随脚本变化的设置用 `ui.formSource` 描述，由宿主绘制，不自带浏览器代码（[声明式界面契约](../../../../docs/contracts/ui.md) §2.6）。外仓页面通过插件客户端入口提供，第三方自定义页面用 `ui.client` 注册导出 `mount(element, context)` 的 ES 模块。[WebUI 接口](../../../../server/ui.ts)、[业务页面](../../../../docs/plugin-development.md#插件业务页面) |
 
 - `ui.scope` 登记页面、查询与动作。业务状态推进放在可复用的服务里，各入口校验参数后调用。
 - 客户端用 `query`、`act` 和取消信号，卸载时清理监听与视图。
 - 权限用 `level` 声明：页面、查询、动作、下载、路由、组件、字段分组、字段和插件配置项。用户账号的业务内容（凭据、关卡、任务、通知）写 2，设备和环境档案写 3，路径、命令和前后脚本保持 4。带 `scriptId` / `accountId` 的输入由宿主自动校验归属，用别的标识时由守卫返回归属，列表查询在服务端按 `actor` 过滤。[权限等级契约](../../../../docs/contracts/access.md)
 - 直接给 HTTP 客户端调用时用同一作用域的 `ui.route` 注册带版本号的路径。宿主先校验会话、方法和路由权限。用 `MAS_TOKEN` 验证 Bearer 客户端时用隔离实例。[路由注册](../../../../server/ui.ts)、[请求分派](../../../../server/app.ts)。MCP 插件（`external/plugin-mcp`）是现成示例。
-- 插件持久目录、账号目录与临时目录通过 `mas.files` 取得，用完在 `finally` 清理。[插件管理的文件](../../../../docs/development.md#插件管理的文件)
+- 插件持久目录、账号目录与临时目录通过 `mas.files` 取得，用完在 `finally` 清理。[插件管理的文件](../../../../docs/plugin-development.md#插件管理的文件)
 
 ## 第三方插件开发与封包
 
 1. 在宿主仓根用 `corepack yarn plugin:new <名称>` 创建插件，或用 `corepack yarn workspace:new <工作区路径>` 管理一组插件。
 2. 运行开发实例，在「插件配置 → 加载插件」选择源码并确认信任。验证启用、功能、重新加载和停用。
-3. 交付独立包时运行 `npm pack`，检查归档含可运行的 JavaScript、客户端资源、包元数据和非可选运行依赖。包名用 `auto-mas-plugin-<名称>` 或 `@scope/auto-mas-plugin-<名称>`，官方插件用 `@auto-mas/auto-mas-plugin-<名称>`。[开发工作区](../../../../docs/development.md#插件开发工作区)、[市场元数据](../../../../docs/plugin-market-plan.md#插件发布元数据)、市场实现在 `external/plugin-market`。
+3. 交付独立包时运行 `npm pack`，检查归档含可运行的 JavaScript、客户端资源、包元数据和非可选运行依赖。包名用 `auto-mas-plugin-<名称>` 或 `@scope/auto-mas-plugin-<名称>`，官方插件用 `@auto-mas/auto-mas-plugin-<名称>`。[开发工作区](../../../../docs/plugin-development.md#插件开发工作区)、[市场元数据](../../../../docs/plugin-market-plan.md#插件发布元数据)、市场实现在 `external/plugin-market`。
 
 ## Ping 参考示例
 
