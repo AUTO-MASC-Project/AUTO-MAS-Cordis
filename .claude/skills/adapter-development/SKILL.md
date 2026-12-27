@@ -18,8 +18,8 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 ## 运行生命周期
 
 - 必做：用 SDK 提供的运行生命周期，不自己另做一套。启动前先检查脚本更新，有更新先更新，再进入调度生命周期。查得到更新来源的专项给 `InstallationProvider` 提供 `updater`。
-- 脚本程序独立于 MASzuran 安装（待实现）：安装时让用户选目录；安装包不便代装的，打开它自己的安装程序由用户操作。MASzuran 只需要拿到最终的安装路径。
-- 同一脚本有多种前端包的（如 MaaFramework 的 MFAA、MXU），装的是哪种就更新哪种，全新安装时让用户选（待实现）。功能对接后端，不依赖某一种前端。
+- 脚本程序独立于 MASzuran 安装：安装时让用户选目录；安装包不便代装的，声明 `setup`，打开它自己的安装程序由用户操作。MASzuran 只需要拿到最终的安装路径（[脚本程序契约](../../../docs/contracts/installations.md) §2.5）。
+- 同一脚本有多种前端包的（如 MaaFramework 的 MFAA、MXU），装的是哪种就更新哪种，全新安装时让用户选。功能对接后端，不依赖某一种前端。
 - 更新逻辑放在专项自己的独立模块里：发布在 Mirror酱 或 GitHub 的用 SDK 的 `releaseUpdater()`，也可以交给脚本自己更新。CDK 只在脚本运行时确实会读时才写给它：先按脚本源码核实位置和格式，运行后还原并声明明文凭据例外（现状见[脚本程序契约](../../../docs/contracts/installations.md)）。
 - 不做每天空闲时的自动检查或安装。
 - 脚本程序启动和日志跟随用 SDK 的 `server/native-program`，不在插件里另写一份。
