@@ -37,7 +37,7 @@ async function register() {
     <section class="auth-panel" aria-labelledby="register-heading">
       <div class="brand auth-brand">
         <img class="brand-icon" src="/masc-avatar.jpg" alt="" />
-        <div class="brand-label"><strong>MASC</strong><span>AUTO-MASC</span></div>
+        <div class="brand-label"><strong>MASzuran</strong><span>自动化控制台</span></div>
       </div>
       <div class="auth-heading">
         <h1 id="register-heading">注册超级管理员</h1>
