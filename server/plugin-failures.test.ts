@@ -40,6 +40,10 @@ test('出错原因带上原因链和聚合错误，去掉控制字符并限制�
   assert.equal(failureReason(new Error('')), 'Error')
   assert.equal(failureReason(new Error('\u0007 ')), '未提供错误信息')
   assert.equal(failureReason('plain text'), 'plain text')
+  // 按名字打码到拼接处为止，后面的原因链和其他错误留着。
+  assert.equal(failureReason(new Error('token=abc', { cause: new Error('上游拒绝 x') })), 'token=****** （原因：上游拒绝 x）')
+  assert.equal(failureReason(new AggregateError([new Error('下一条')], 'password=abc')), 'password=****** ；下一条')
+  assert.doesNotMatch(failureReason(new Error('无效 token=', { cause: new Error('private-split') })), /private-split/)
 })
 
 const schemaKey = 'masc-test-plugin-failures-schema'
@@ -113,11 +117,13 @@ export default {
   assert.equal((await detail()).data.error, undefined)
 
   await app.admin.must('plugins.save', { id: plugin.id, config: { note: 'shown-note', apiKey: 'sk-private-key' } })
-  // 保存时启动失败会退回旧配置并重新启动成功，详情里不留原因；系统日志里照样有。
+  // 保存时启动失败会退回旧配置；外部原因还在，旧配置也启动失败。
   ;(globalThis as Record<string, unknown>)[failKey] = true
   assert.equal((await app.admin.act('plugins.save', { id: plugin.id, config: { note: 'shown-note', apiKey: 'sk-private-key-2' } })).status, 400)
-  // 重新加载时出错没有旧配置可退，原因留在详情里。
-  await app.admin.act('plugins.reload', { id: plugin.id })
+  // 重新加载会再启动一次，出错原因留在详情里，返回给页面的话不带插件抛出的原文。
+  const reloaded = await app.admin.act('plugins.reload', { id: plugin.id })
+  assert.equal(reloaded.status, 400)
+  assert.doesNotMatch(reloaded.text, /sk-private-key|private-url|private-token|alice/)
   const failed = await detail()
   const reason: string = failed.data.error
   assert.equal(typeof reason, 'string', '详情里没有出错原因')
@@ -128,8 +134,8 @@ export default {
   const logs = await app.admin.query('logger.entries', {})
   assert.equal(logs.status, 200, logs.error)
   const rows = (logs.data.entries as { source: string; text: string }[]).filter(row => row.source === 'plugins' && row.text.includes(plugin.id))
-  // 日志页面输出时会再按自己的规则打一遍码，这里只看原因在不在、密钥有没有漏。保存失败和重新加载失败各记一条。
-  assert.equal(rows.filter(row => /连接 https:\/\/\S+@example\.com\/api 失败.*上游拒绝/u.test(row.text)).length, 2, JSON.stringify(rows))
+  // 日志页面输出时会再按自己的规则打一遍码，这里只看原因在不在、密钥有没有漏。保存新配置、退回旧配置、重新加载各记一条。
+  assert.equal(rows.filter(row => /连接 https:\/\/\S+@example\.com\/api 失败.*上游拒绝/u.test(row.text)).length, 3, JSON.stringify(rows))
   assert.doesNotMatch(logs.text, /sk-private-key|private-url|private-token/)
 
   // 3 级能读开放给它的配置，看不到插件在主机上的状态和出错原因。
@@ -141,9 +147,8 @@ export default {
   assert.match((await detail(await app.account('manager', 4))).data.error, /上游拒绝/)
 
   delete (globalThis as Record<string, unknown>)[failKey]
-  // 配置没变时「重新加载」不会再启动出错的插件（另行报告），这里用停用再启用。
-  await app.admin.must('plugins.toggle', { id: plugin.id, enabled: false })
-  await app.admin.must('plugins.toggle', { id: plugin.id, enabled: true })
+  // 原因排除后「重新加载」直接恢复。
+  await app.admin.must('plugins.reload', { id: plugin.id })
   assert.equal((await detail()).data.status, '已启用')
   assert.equal((await detail()).data.error, undefined, '成功启动后出错原因应清掉')
 })
@@ -153,7 +158,8 @@ test('插件模块载入出错时原因打码后进详情', { timeout: 60_000 },
   await writeFile(join(app.root, 'plugins', 'broken.mjs'), `throw new Error('载入 https://bob:private-import@example.com 失败 password=private-password')`)
   const plugin = await app.admin.must('plugins.install', { name: 'Broken fixture', source: 'broken.mjs', trusted: true })
   assert.equal((await app.admin.query('plugins.detail', { id: plugin.id })).data.error, undefined, '还没载入过')
-  await app.admin.act('plugins.toggle', { id: plugin.id, enabled: true })
+  const toggled = await app.admin.act('plugins.toggle', { id: plugin.id, enabled: true })
+  assert.doesNotMatch(toggled.text, /private-import|private-password|bob/)
   const reply = await app.admin.query('plugins.detail', { id: plugin.id })
   assert.equal(reply.status, 200, reply.error)
   assert.match(reply.data.error, /载入 https:\/\/\*{6}@example\.com 失败 password=\*{6}/)
