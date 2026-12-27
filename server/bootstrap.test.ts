@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { fork } from 'node:child_process'
+import { fork, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { access, copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
@@ -27,6 +27,12 @@ const mainEntry = fileURLToPath(new URL('./main.ts', import.meta.url))
 const token = randomBytes(24).toString('base64url')
 const headers = { authorization: `Bearer ${token}` }
 
+/** Every backend a test started, so a directory they share is removed only after all of them have exited. */
+const started = new WeakMap<TestContext, (() => Promise<void>)[]>()
+async function closeStarted(t: TestContext) {
+  await Promise.allSettled((started.get(t) ?? []).map(close => close()))
+}
+
 async function boot(t: TestContext, hmr = false, headless = false, entry = mainEntry, env: NodeJS.ProcessEnv = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'cordis-bootstrap-'))
   const child = fork(entry, hmr ? ['--hmr'] : [], {
@@ -38,12 +44,21 @@ async function boot(t: TestContext, hmr = false, headless = false, entry = mainE
   child.stderr?.on('data', chunk => { output += chunk })
   const exited = once(child, 'exit')
   const drained = Promise.all([once(child.stdout!, 'end'), once(child.stderr!, 'end')])
+  // 进程没有按时退出时（比如用例超时），结束整棵进程树，免得删掉目录后留下一直监视它的子进程。
+  const killTree = () => {
+    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    else child.kill('SIGKILL')
+  }
   const close = async () => {
     if (child.connected) child.disconnect()
+    const deadline = setTimeout(killTree, 5_000)
     const [code] = await exited
+    clearTimeout(deadline)
     await drained
     assert.equal(code, 0, output)
   }
+  started.set(t, [...started.get(t) ?? [], close])
   t.after(async () => {
     try { await close() } finally { await removeTestDirectory(dataDir) }
   })
@@ -92,7 +107,7 @@ test('the normal backend entry prints official Loader lifecycle logs and protect
   await app.close()
   assert.doesNotMatch(app.output(), /lifecycle-private-config/u)
   assert.match(app.output(), /loader unload component execution/u)
-  assert.equal(app.output().match(/\[I\] webui AUTO-MASC WebUI: .*$/gmu)?.join('\n'), `[I] webui AUTO-MASC WebUI: ${app.address}`)
+  assert.equal(app.output().match(/\[I\] webui MASzuran WebUI: .*$/gmu)?.join('\n'), `[I] webui MASzuran WebUI: ${app.address}`)
 })
 
 test('the headless backend binds without announcing an unavailable WebUI', { timeout: 15_000 }, async t => {
@@ -100,17 +115,17 @@ test('the headless backend binds without announcing an unavailable WebUI', { tim
   assert.equal((await fetch(`${app.address}/health`)).status, 200)
   assert.equal((await fetch(app.address)).status, 404)
   await app.close()
-  assert.doesNotMatch(app.output(), /AUTO-MASC WebUI:/u)
+  assert.doesNotMatch(app.output(), /MASzuran WebUI:/u)
 })
 
 test('the normal and HMR backend entries use the same default database', { timeout: 15_000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'cordis-bootstrap-'))
+  // Registered before either backend starts, so the shared home goes away even when a start times out.
+  t.after(async () => {
+    try { await closeStarted(t) } finally { await removeTestDirectory(home) }
+  })
   const env = { HOME: home, USERPROFILE: home, MAS_DATA_DIR: '' }
   const normal = await boot(t, false, false, mainEntry, env)
-  let development: Awaited<ReturnType<typeof boot>> | undefined
-  t.after(async () => {
-    try { await development?.close() } finally { await removeTestDirectory(home) }
-  })
   assert.equal((await normal.call('query', 'plugins.detail', { id: 'hmr' })).enabled, false)
   assert.doesNotMatch(normal.output(), /hmr Watching plugin modules/u)
   await normal.call('actions', 'plugins.toggle', { id: 'hmr', enabled: true })
@@ -118,9 +133,9 @@ test('the normal and HMR backend entries use the same default database', { timeo
   await normal.call('actions', 'plugins.toggle', { id: 'hmr', enabled: false })
   const script = await normal.call('actions', 'scripts.create', { name: 'Existing configuration', command: process.execPath })
   await normal.close()
-  development = await boot(t, true, false, mainEntry, env)
+  const development = await boot(t, true, false, mainEntry, env)
   assert.equal((await development.call('query', 'plugins.detail', { id: 'hmr' })).enabled, true)
-  await until(async () => /\[I\] hmr Watching plugin modules/u.test(development!.output()))
+  await until(async () => /\[I\] hmr Watching plugin modules/u.test(development.output()))
   const records = await development.call('query', 'scripts.list')
   assert.deepEqual(records.map((record: { id: string }) => record.id), [script.id])
 })
@@ -172,7 +187,7 @@ test('saving built-in plugin sources updates the live UI and preserves storage a
     assert.equal(detail.status, 200)
     return (await detail.json()).data.name === '热更新后的认证'
   })
-  assert.equal(app.output().match(/\[I\] webui AUTO-MASC WebUI:/gu)?.length, 1)
+  assert.equal(app.output().match(/\[I\] webui MASzuran WebUI:/gu)?.length, 1)
 })
 
 test('Cordis HMR replaces local and nested plugin dependencies after active runs', { timeout: 20_000 }, async t => {
