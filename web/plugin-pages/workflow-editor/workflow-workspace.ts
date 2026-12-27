@@ -184,7 +184,7 @@ function defineBlocks() {
       this.setPreviousStatement(true)
       this.setNextStatement(true)
       this.setColour(colours.action)
-      this.setTooltip('调用已发布的 Blockly 节点的指定版本。节点声明了输入字段时，每个字段一个插槽。')
+      this.setTooltip('调用已发布的自定义节点的指定版本，由工作流直接执行。节点声明了输入字段时，每个字段一个插槽。')
     },
     shape_(this: Shaped) {
       for (const input of [...this.inputList]) if (input.name === 'INPUT' || input.name.startsWith('IN_')) this.removeInput(input.name)

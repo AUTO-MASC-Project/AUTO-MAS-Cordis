@@ -1,3 +1,4 @@
+/** The revision of the node program model. A published version carries the one it was compiled with. */
 export const blocklyCompilerRevision = 1
 
 type ObjectValue = Record<string, unknown>
@@ -195,77 +196,66 @@ export function validateBlocklyProgram(raw: unknown): BlocklyProgram {
   return program
 }
 
-const helpers = {
-  dataAt: `function dataAt(value, keys) {
-  for (const key of keys) {
-    if (!value || typeof value !== 'object' || !Object.hasOwn(value, key)) return null;
-    value = value[key];
-  }
-  return value;
-}`,
-  withField: `function withField(base, key, value) {
-  if (!base || typeof base !== 'object' || Array.isArray(base)) throw new Error('对象积木需要 JSON 对象');
-  return { ...base, [key]: value };
-}`,
-  calculate: `function calculate(left, right, operator) {
-  if (!Number.isFinite(left) || !Number.isFinite(right)) throw new Error('算术积木需要数字');
-  const result = operator === 'ADD' ? left + right : operator === 'MINUS' ? left - right
-    : operator === 'MULTIPLY' ? left * right : operator === 'DIVIDE' ? left / right : left ** right;
-  if (!Number.isFinite(result)) throw new Error('算术结果无效');
-  return result;
-}`,
-  compare: `function compare(left, right, operator) {
-  if (operator === 'EQ') return left === right;
-  if (operator === 'NEQ') return left !== right;
-  if (typeof left !== typeof right || !['number', 'string'].includes(typeof left)) throw new Error('比较积木需要同类型的数字或文本');
-  return operator === 'LT' ? left < right : operator === 'LTE' ? left <= right
-    : operator === 'GT' ? left > right : left >= right;
-}`,
-  condition: `function condition(value) {
-  if (typeof value !== 'boolean') throw new Error('条件积木需要布尔值');
-  return value;
-}`,
-  message: `function message(value) {
-  return typeof value === 'string' ? value : JSON.stringify(value);
-}`,
-}
+export type BlocklyRun = { output: Json | undefined; logs: string[] }
 
-export function emitBlocklyModule(program: BlocklyProgram): string {
-  const used = new Set<keyof typeof helpers>()
-  const call = (name: keyof typeof helpers, ...args: string[]) => {
-    used.add(name)
-    return `${name}(${args.join(', ')})`
-  }
-  function value(node: Value): string {
+function text(value: unknown) { return typeof value === 'string' ? value : JSON.stringify(value) ?? 'null' }
+
+/**
+ * Runs a validated node program. A program has no loops and at most `maxBlocks` nodes, so a call is bounded by
+ * construction. `log` receives each line as it is written, so a failing call still shows what led up to it.
+ */
+export function runBlocklyProgram(program: BlocklyProgram, input: unknown, log: (line: string) => void): Json | undefined {
+  function value(node: Value): Json {
     switch (node.kind) {
-      case 'input': return 'input'
-      case 'literal': return node.value && typeof node.value === 'object'
-        ? `JSON.parse(${JSON.stringify(JSON.stringify(node.value))})` : JSON.stringify(node.value)
-      case 'path': return call('dataAt', value(node.base), JSON.stringify(node.path))
-      case 'object': return call('withField', value(node.base), JSON.stringify(node.key), value(node.value))
-      case 'array': return `[${node.items.map(value).join(', ')}]`
-      case 'math': return call('calculate', value(node.left), value(node.right), JSON.stringify(node.op))
-      case 'compare': return call('compare', value(node.left), value(node.right), JSON.stringify(node.op))
+      case 'input': return input as Json
+      case 'literal': return node.value && typeof node.value === 'object' ? structuredClone(node.value) : node.value
+      case 'path': {
+        let current: unknown = value(node.base)
+        for (const key of node.path) {
+          if (!current || typeof current !== 'object' || !Object.hasOwn(current, key)) return null
+          current = (current as ObjectValue)[key]
+        }
+        return current as Json
+      }
+      case 'object': {
+        const base = value(node.base)
+        if (!base || typeof base !== 'object' || Array.isArray(base)) throw new Error('对象积木需要 JSON 对象')
+        return { ...base, [node.key]: value(node.value) }
+      }
+      case 'array': return node.items.map(value)
+      case 'math': {
+        const left = value(node.left), right = value(node.right)
+        if (typeof left !== 'number' || typeof right !== 'number' || !Number.isFinite(left) || !Number.isFinite(right)) throw new Error('算术积木需要数字')
+        const result = node.op === 'ADD' ? left + right : node.op === 'MINUS' ? left - right
+          : node.op === 'MULTIPLY' ? left * right : node.op === 'DIVIDE' ? left / right : left ** right
+        if (!Number.isFinite(result)) throw new Error('算术结果无效')
+        return result
+      }
+      case 'compare': {
+        const left = value(node.left), right = value(node.right)
+        if (node.op === 'EQ') return left === right
+        if (node.op === 'NEQ') return left !== right
+        if (typeof left !== typeof right || (typeof left !== 'number' && typeof left !== 'string')) throw new Error('比较积木需要同类型的数字或文本')
+        return node.op === 'LT' ? left < right! : node.op === 'LTE' ? left <= right! : node.op === 'GT' ? left > right! : left >= right!
+      }
     }
   }
-  function statements(nodes: BlocklyProgram, depth: number): string[] {
-    const indent = '  '.repeat(depth)
-    return nodes.flatMap(node => {
-      if (node.kind === 'if') return [
-        ...node.branches.flatMap((branch, index) => [
-          `${indent}${index ? '} else ' : ''}if (${call('condition', value(branch.condition))}) {`,
-          ...statements(branch.body, depth + 1),
-        ]),
-        ...(node.otherwise.length ? [`${indent}} else {`, ...statements(node.otherwise, depth + 1)] : []),
-        `${indent}}`,
-      ]
-      const expression = value(node.value)
-      const statement = node.kind === 'return' ? `return ${expression}` : node.kind === 'log'
-        ? `log(${call('message', expression)}.slice(0, ${maxLogLength}))` : `throw new Error(${call('message', expression)})`
-      return [`${indent}${statement};`]
-    })
+  // `done` tells a returned null from running off the end of a branch.
+  function statements(nodes: BlocklyProgram): { done: boolean; output?: Json } {
+    for (const node of nodes) {
+      if (node.kind === 'if') {
+        const branch = node.branches.find(item => {
+          const condition = value(item.condition)
+          if (typeof condition !== 'boolean') throw new Error('条件积木需要布尔值')
+          return condition
+        })
+        const result = statements(branch ? branch.body : node.otherwise)
+        if (result.done) return result
+      } else if (node.kind === 'log') log(text(value(node.value)).slice(0, maxLogLength))
+      else if (node.kind === 'return') return { done: true, output: value(node.value) }
+      else throw new Error(text(value(node.value)))
+    }
+    return { done: false }
   }
-  const lines = statements(program, 1)
-  return ['// AUTO-MASC Blockly v1', 'export default function run({ input, signal, log }) {', '  signal.throwIfAborted();',
-    ...lines, '}', ...[...used].flatMap(name => ['', helpers[name]]), ''].join('\n')
+  return statements(program).output
 }

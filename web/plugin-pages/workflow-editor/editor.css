@@ -152,7 +152,10 @@
 .blockly-ports h3 { margin: 0; font-size: 13px; }
 .blockly-port-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 86px auto; gap: 6px; align-items: center; }
 .blockly-ports-note { margin: 0; color: var(--mas-muted); font-size: 12px; line-height: 1.6; }
-.blockly-side-body > .blockly-source { min-height: 100%; max-height: none; margin-top: -10px; }
+.blockly-trial { display: grid; gap: 10px; padding: 0 12px 12px; }
+.blockly-trial > label, .blockly-trial > h3 { margin: 0; color: var(--mas-text); font-size: 13px; font-weight: 600; }
+.blockly-trial > .management-log { max-height: 260px; margin: 0; }
+.blockly-trial-error { margin: 0; color: var(--el-color-danger); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 
 .workflow-side-note { margin: 0; padding: 0 12px 10px; color: var(--mas-muted); font-size: 12px; line-height: 1.6; }
 .workflow-variable-list { display: grid; gap: 8px; margin: 0; padding: 0 12px 10px; list-style: none; }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import { runBlocklyProgram, type BlocklyProgram } from './blockly-compiler.ts'
 import type { MasDatabase } from './database.ts'
 import { ResourceBusyError, type Run, type Runner, type Script } from './execution.ts'
 import type { QueueFinished } from './scheduler.ts'
@@ -15,7 +16,7 @@ import type { WorkflowNodeRegistry } from './workflow-nodes.ts'
 
 export type WorkflowNodeLibrary = {
   list(): { id: string; name: string; versions: number[] }[] | Promise<{ id: string; name: string; versions: number[] }[]>
-  resolve(id: string, version: number): Promise<{ modulePath: string; name: string }>
+  program(id: string, version: number): Promise<{ program: BlocklyProgram; name: string }>
 }
 
 type WorkflowEngineOptions = {
@@ -175,7 +176,7 @@ export class WorkflowEngine {
         return { id: script.id, name: script.name, adapter: script.adapter, requiresAccount: rows.length > 0,
           accounts: rows.filter(account => account.enabled !== false).map(({ id, name }) => ({ id, name })) }
       }),
-      published: available.includes('node-module') ? await this.options.library?.()?.list() ?? [] : [],
+      published: await this.options.library?.()?.list() ?? [],
       nodes: this.options.registry?.nodes() ?? [],
       triggers: this.options.registry?.triggers() ?? [],
       queues: (await this.db.list('queues', { fields: ['name'] })).map(({ id, name }) => ({ id, name: name ?? id })),
@@ -216,7 +217,6 @@ export class WorkflowEngine {
               throw new Error(`托管「${hosted.name}」的账号已停用或不存在`)
             }
           } else if (statement.kind === 'call-node') {
-            if (!library || !available.includes('node-module')) throw new Error('Node.js 执行插件未启用')
             if (!published.find(entry => entry.id === statement.nodeId)?.versions.includes(statement.version)) throw new Error('已发布节点版本不存在')
           } else if (statement.kind === 'plugin') {
             const spec = registry?.node(statement.node)
@@ -784,13 +784,11 @@ export class WorkflowEngine {
           record.input = input
           await Promise.all([store(), this.persist(run)])
           const library = this.options.library?.()
-          if (!library) throw new Error('已发布节点服务不可用')
-          const { modulePath, name } = await library.resolve(statement.nodeId, statement.version)
-          const child = await this.task(live, state, statement, record, { id: `workflow-${run.id}-${record.seq}`, name, adapter: 'node-module',
-            adapterConfig: { modulePath, nodeInput: encodeWorkflowValue(input, '节点输入') } }, store)
-          // A node is a function call: its failure fails the thread unless a try block catches it.
-          if (child.status !== 'success') throw new Error(child.error || (child.status === 'cancelled' ? '任务被取消' : '任务失败'))
-          output = child.output
+          if (!library) throw new Error('已发布节点不可用')
+          const { program } = await library.program(statement.nodeId, statement.version)
+          signal.throwIfAborted()
+          // A node is a function call, interpreted right here: its failure fails the thread unless a try block catches it.
+          output = runBlocklyProgram(program, input, line => { record.logs = [...record.logs ?? [], line.slice(0, 4000)].slice(-workflowLimits.logLines) }) ?? null
           break
         }
         case 'plugin': {

@@ -35,7 +35,7 @@ export function workflowPages(ctx: Context, engine: WorkflowEngine, nodes: NodeW
     'workflows.workspace.compile': input => ({ program: compileWorkflowWorkspace(input.workspace) }),
     'workflows.nodes.list': () => nodes.drafts.list(),
     'workflows.nodes.get': input => nodes.drafts.get(input.id),
-    'workflows.nodes.preview': input => nodes.drafts.preview(input.workspace),
+    'workflows.nodes.preview': input => nodes.drafts.preview(input.workspace, input.input),
     'workflows.nodes.published': () => nodes.published.list(),
   }, {
     // The canvas is kept next to the program it compiles to, so that the workspace can open the workflow again.

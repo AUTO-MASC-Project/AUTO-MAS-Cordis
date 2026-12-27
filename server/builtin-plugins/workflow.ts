@@ -5,7 +5,7 @@ import { database as databaseOf, runner, ui } from '../features.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
-import { WorkflowEngine, type WorkflowNodeLibrary } from '../workflow-engine.ts'
+import { WorkflowEngine } from '../workflow-engine.ts'
 import { bridgeWorkflowMethods, registerHostDataNodes } from '../workflow-host-nodes.ts'
 import { WorkflowNodeRegistry } from '../workflow-nodes.ts'
 import { workflowPages } from '../workflow-pages.ts'
@@ -23,9 +23,8 @@ const workflowConfig = Schema.object({
  * Workflows as one plugin: the engine, the node registry, both workspaces and their pages.
  * See docs/contracts/workflow-nodes.md §7.
  */
-export default function createFeature({ dataDir, publish }: FeatureRuntime): Feature {
+export default function createFeature({ publish }: FeatureRuntime): Feature {
   return { id: 'workflow', name: '工作流', description: '用积木编排托管、等待和触发，并编写可复用的自定义节点',
-    optionalServices: ['mas.published-nodes'],
     component: { Config: workflowConfig, inject: ['mas.ui', 'mas.database', 'mas.runner', 'mas.adapters', 'mas.scripts'],
       provide: ['mas.workflow', 'mas.workflow-nodes'], async apply(ctx: Context, config: ReturnType<typeof workflowConfig>) {
         const database = databaseOf(ctx)
@@ -37,9 +36,10 @@ export default function createFeature({ dataDir, publish }: FeatureRuntime): Fea
           publish()
         })
         nodes.setNoticePolicy(config.notices)
+        const published = createPublishedNodes(database)
         const engine = new WorkflowEngine(database, runner(ctx), ctx.get('mas.scripts') as ScriptManager, { changed: publish, warn, registry: nodes,
-          // Published nodes run through the Node.js module adapter. Without it the workspace still edits and publishes them.
-          library: () => ctx.get('mas.published-nodes') as WorkflowNodeLibrary | undefined })
+          // The engine interprets published custom nodes itself, so calling one depends on no other plugin.
+          library: () => published })
         // 初始化会恢复并启动未结束的运行。关闭动作先登记，启动途中停用时这些运行也一并中止。
         ctx.effect(() => () => engine.close())
         await engine.initialize()
@@ -58,6 +58,6 @@ export default function createFeature({ dataDir, publish }: FeatureRuntime): Fea
           timer.unref()
           return () => { clearInterval(timer) }
         })
-        workflowPages(ctx, engine, { drafts: createBlocklyProjects(database), published: createPublishedNodes(database, dataDir) })
+        workflowPages(ctx, engine, { drafts: createBlocklyProjects(database), published })
       } } }
 }

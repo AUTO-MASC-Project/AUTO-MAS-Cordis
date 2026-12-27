@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
-import { Delete, Document, Files, FullScreen, Plus, SetUp, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
+import { Delete, Files, FullScreen, Plus, SetUp, VideoPlay, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message-box/style/css'
 import { act, errorMessage, query, type Page } from '../api'
@@ -40,15 +40,19 @@ const actionError = ref('')
 const notice = ref('')
 const loadingProjects = ref(false)
 const libraryError = ref('')
-const preview = shallowRef<{ key: string; source: string }>()
-const visibleSource = computed(() => preview.value?.key === key.value ? preview.value.source : undefined)
+type Trial = { output: unknown; logs: string[]; error?: string }
+const trialInput = ref('{}')
+const trialInputError = ref('')
+const preview = shallowRef<{ key: string; result: Trial }>()
+// A result belongs to the blocks it was computed from. Once they change it is hidden instead of going stale.
+const trial = computed(() => preview.value?.key === key.value ? preview.value.result : undefined)
 const latestVersion = computed(() => current.value?.versions.at(-1))
 const lifetime = new AbortController()
 const side = ref('')
 const panels = computed<SidePanel[]>(() => [
   { key: 'drafts', label: '草稿', title: '节点草稿', icon: Files, badge: projects.value.length },
   { key: 'ports', label: '字段', title: '输入与输出字段', icon: SetUp, badge: ports.inputs.length + ports.outputs.length, width: 400 },
-  { key: 'source', label: '源码', title: 'Node.js 预览', icon: Document, width: 520 },
+  { key: 'trial', label: '试运行', title: '试运行', icon: VideoPlay, width: 440 },
 ])
 let libraryRequest: AbortController | undefined
 
@@ -153,17 +157,24 @@ async function saveDraft() {
   })
 }
 
-async function previewSource() {
+/** Runs the blocks on the canvas as a workflow would, without saving or publishing them. */
+async function runTrial() {
   if (busy.value || !editor.value?.size()) return
+  side.value = 'trial'
+  let input: unknown
+  try { input = JSON.parse(trialInput.value.trim() || '{}') } catch {
+    trialInputError.value = '输入不是有效的 JSON'
+    return
+  }
+  trialInputError.value = ''
   syncWorkspace()
   const snapshot = key.value
   const state = workspace.value
   preview.value = undefined
   await perform('preview', async () => {
-    const { source } = await query('workflows.nodes.preview', { workspace: state }, lifetime.signal) as { source: string }
+    const result = await query('workflows.nodes.preview', { workspace: state, input }, lifetime.signal) as Trial
     if (lifetime.signal.aborted) return
-    preview.value = { key: snapshot, source }
-    side.value = 'source'
+    preview.value = { key: snapshot, result }
   })
 }
 
@@ -210,7 +221,7 @@ onScopeDispose(() => {
       <span v-if="notice" role="status" class="blockly-notice">{{ notice }}</span>
       <div class="blockly-actions">
         <el-button :disabled="!editor || !name.trim() || !!busy || !dirty" :loading="busy === 'save'" @click="saveDraft">保存草稿</el-button>
-        <el-button :disabled="!blocks || !!busy" :loading="busy === 'preview'" @click="previewSource">预览 Node.js</el-button>
+        <el-button :disabled="!blocks || !!busy" :loading="busy === 'preview'" @click="runTrial">试运行</el-button>
         <el-button type="primary" :disabled="!current || dirty || !blocks || !!busy" :loading="busy === 'publish'" @click="publishDraft">发布节点</el-button>
       </div>
     </div>
@@ -269,9 +280,25 @@ onScopeDispose(() => {
             </template>
           </div>
         </template>
-        <template #source>
-          <pre v-if="visibleSource" class="management-log blockly-source" tabindex="0" aria-label="Node.js 源码"><code>{{ visibleSource }}</code></pre>
-          <p v-else class="blockly-library-empty">点工具条上的「预览 Node.js」生成源码。积木改动之后需要重新预览。</p>
+        <template #trial>
+          <div class="blockly-trial">
+            <p class="blockly-ports-note">用画布上现在的积木算一次，不需要先保存或发布。工作流调用这个节点时走的是同一套执行方式。</p>
+            <label for="blockly-trial-input">节点输入（JSON）</label>
+            <el-input id="blockly-trial-input" v-model="trialInput" type="textarea" :autosize="{ minRows: 3, maxRows: 10 }" spellcheck="false" />
+            <p v-if="trialInputError" role="alert" class="blockly-trial-error">{{ trialInputError }}</p>
+            <div><el-button type="primary" :icon="VideoPlay" :disabled="!blocks || !!busy" :loading="busy === 'preview'" @click="runTrial">运行</el-button></div>
+            <template v-if="trial">
+              <p v-if="trial.error" role="alert" class="blockly-trial-error">以错误结束：{{ trial.error }}</p>
+              <template v-else>
+                <h3>输出</h3>
+                <pre class="management-log" tabindex="0" aria-label="节点输出"><code>{{ JSON.stringify(trial.output, null, 2) }}</code></pre>
+              </template>
+              <h3>日志</h3>
+              <pre v-if="trial.logs.length" class="management-log" tabindex="0" aria-label="节点日志"><code>{{ trial.logs.join('\n') }}</code></pre>
+              <p v-else class="blockly-ports-note">没有写日志。</p>
+            </template>
+            <p v-else-if="preview" class="blockly-ports-note">积木已经改动，重新运行查看结果。</p>
+          </div>
         </template>
       </WorkspaceSide>
     </div>

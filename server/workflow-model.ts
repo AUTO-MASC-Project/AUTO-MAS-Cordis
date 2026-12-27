@@ -59,7 +59,7 @@ export type WorkflowStatement = { id: string } & (
    * `result` names the variable that receives a WorkflowScriptResult, `output` the one that receives only the returned value.
    */
   | { kind: 'run-script'; scriptId: string; accountId?: string; input?: WorkflowValue; output?: string; result?: string; busyWaitSeconds?: number }
-  | { kind: 'call-node'; nodeId: string; version: number; input?: WorkflowValue; output?: string; busyWaitSeconds?: number }
+  | { kind: 'call-node'; nodeId: string; version: number; input?: WorkflowValue; output?: string }
   | { kind: 'plugin'; node: string; config?: Json; input?: WorkflowValue; inputs?: Record<string, WorkflowValue>; output?: string }
   | { kind: 'set-variable'; variable: string; value: WorkflowValue }
   | { kind: 'if'; condition: WorkflowValue; then: WorkflowStatement[]; else?: WorkflowStatement[] }
@@ -307,7 +307,7 @@ function readStatement(source: unknown, reader: Reader, depth: number): Workflow
     }
     case 'call-node':
       if (typeof row.version !== 'number' || !Number.isSafeInteger(row.version) || row.version < 1) return fail('请选择已发布版本')
-      return { id, kind: 'call-node', nodeId: key(row.nodeId, '已发布节点'), version: row.version, ...optional('input'), ...variable('output', false), ...busy() } as WorkflowStatement
+      return { id, kind: 'call-node', nodeId: key(row.nodeId, '已发布节点'), version: row.version, ...optional('input'), ...variable('output', false) } as WorkflowStatement
     case 'plugin': {
       const sockets = row.inputs === undefined ? undefined : Object.entries(record(row.inputs, '节点输入'))
       if (sockets && sockets.length > 16) return fail('节点输入不能超过 16 个')
