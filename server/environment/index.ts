@@ -118,6 +118,7 @@ export class Environment {
 export function createEnvironmentFeature(files?: MasFiles): Feature {
   return { id: 'environment', name: '运行环境', description: '管理模拟器、游戏和脚本程序，并在托管运行前准备它们', required: true, component: {
     inject: ['mas.database', 'mas.ui'],
+    want: ['mas.mirrorchyan', 'mas.field-secrets', 'mas.runner'],
     provide: ['mas.environment'], async apply(ctx: Context) {
       const database = getDatabase(ctx)
       const services: InstallationServices = {
