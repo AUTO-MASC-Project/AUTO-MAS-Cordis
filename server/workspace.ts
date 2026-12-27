@@ -300,7 +300,7 @@ export function workspace(ctx: Context) {
       const account = await scripts.toggleAccount(required(input, 'id', '账号'), value)
       return { id: account.id, enabled: account.enabled !== false }
     },
-  }, { level: 3, queries: { 'scripts.permanent-changes': 4 }, actions: {
+  }, { level: 3, shared: ['accounts.create'], queries: { 'scripts.permanent-changes': 4 }, actions: {
     // Creating a 托管 picks the program and paths it runs with.
     'scripts.create': input => ({ level: input.id ? 3 : 4 }), 'scripts.import-template': 4, 'scripts.revert-changes': 4,
     'scripts.run': input => ({ level: input.overrides === undefined ? 3 : 4 }),

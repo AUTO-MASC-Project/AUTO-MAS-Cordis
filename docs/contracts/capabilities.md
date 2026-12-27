@@ -1,6 +1,6 @@
 # C11 能力清单
 
-> 状态：草案，未实现。
+> 状态：已定稿，实现中。
 > 预计涉及：`server/ui.ts`（清单、统一调用、操作说明）、`server/app.ts`（控制台接口改走统一调用）、`server/workflow-*.ts`（改用操作说明）、`external/plugin-mcp`（MCP 插件）。
 
 ## 1. 用途
@@ -56,7 +56,8 @@ ui.invoke(access: UiAccess, kind: OperationEntry['kind'], id: string, input?: In
 
 type UiAccess = {
   // ……原有字段
-  isCurrent(): boolean   // 身份、等级和授权仍与请求开始时一致
+  current?(): UiAccess | undefined   // 重新确认后的调用者；已退出、令牌失效或换了人时没有
+  settled?(): Promise<unknown>       // 热重载重建服务期间等它恢复
 }
 ```
 
@@ -142,9 +143,10 @@ type OperationRecord = {
 
 ### 2.6 页面关闭时，操作一起关闭
 
-现在给某个账号隐藏页面，或提高页面等级后，没有写 `routeId` 的操作仍可直接调用。网页上找不到入口，MCP 却能调到，两边不一致。改为：
+给某个账号隐藏页面，或提高页面等级后，网页上找不到入口，操作也不应该还能直接调用：
 
-- 与页面在同一个 `ui.scope` 里注册的查询和动作默认跟随该页面。调用者打不开这个页面，就不能调用它们。
+- 与页面在同一个 `ui.scope` 里注册的查询和动作默认跟随该页面。调用者的等级本来够打开这个页面，却因为被隐藏或等级被提高而打不开时，也不能调用它们。
+- 等级本来就不够打开页面、但守卫允许的操作不受影响，例如 2 级账号编辑自己的专属计划。
 - **只收紧，不放宽。** 单独向某个账号开放页面时，仍然只有写了 `routeId` 的操作随之开放（[access.md](access.md) §2.9 的硬底线不变）。
 - 其他页面也要用的操作写进 `shared`，不跟随页面，只按自己的守卫判断：
 
@@ -153,7 +155,7 @@ ui.scope(ctx, page, queries, actions, { level: 3, shared: ['report.options'] })
 ```
 
 - 守卫里已经写了 `routeId` 的操作按该 `routeId` 判断，不另外跟随。
-- 有替代内容（`ui.standIn`）的页面，以调用者能否打开页面本身为准，替代内容用的操作单独注册。
+- 有替代内容（`ui.standIn`）的页面，以调用者能否打开页面本身为准。替代内容用的操作单独注册，或写进 `shared`。
 
 实现时要逐页核对被别处使用的操作并写上 `shared`，否则隐藏一个页面会让别的页面缺少内容。
 

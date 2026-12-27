@@ -164,6 +164,8 @@ export async function registerHostedAccess(ctx: Context, runHistory: RunStorageQ
     },
   }, {
     level: 2,
+    // The history pages show these to accounts that own single game accounts.
+    shared: ['hosted-access.list', 'hosted-access.all-history', 'hosted-access.run-info', 'hosted-access.run-logs', 'hosted-access.run-timeline'],
     queries: {
       'hosted-access.overview': input => accountRule(input), 'hosted-access.history': input => accountRule(input),
       'hosted-access.run-info': runRequirement, 'hosted-access.run-timeline': runRequirement, 'hosted-access.run-logs': runRequirement,

@@ -73,6 +73,8 @@ export default function createFeature(): Feature {
       },
       'plugins.uninstall': input => manager.uninstall(text(input, 'id', '插件 ID')),
     }, {
+      // Other pages embed the settings of their plugin.
+      shared: ['plugins.detail', 'plugins.save'],
       // Pages of a plugin can show its settings to level 3 when it opened some of them (Schema.level).
       queries: { 'plugins.detail': input => typeof input.id === 'string' ? Math.min(manager.configLevel(input.id), 4) as AccessLevel : undefined },
       actions: { 'plugins.save': input => typeof input.id === 'string' ? manager.configLevel(input.id) : undefined },

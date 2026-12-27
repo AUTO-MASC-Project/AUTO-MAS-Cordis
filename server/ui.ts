@@ -27,7 +27,13 @@ export type UiRule = AccessLevel | AccessRequirement
  */
 export type UiGuard<T> = UiRule | ((input: T, actor?: AccessPrincipal) => UiRule | undefined)
 /** `preview` shows what another account sees: everything that changes something is refused. */
-export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRequirement) => boolean; preview?: boolean }
+export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRequirement) => boolean; preview?: boolean
+  /** The caller as it is now, or undefined once it signed out or became somebody else. Without it the access stays as given. */
+  current?(): UiAccess | undefined
+  /** Waits while a hot reload rebuilds the services behind the caller. */
+  settled?(): Promise<unknown> }
+/** What `invoke` reaches. An option source is a query that takes an OptionQuery. */
+export type OperationKind = 'query' | 'action' | 'option' | 'download'
 /** `level` sees the route by itself. `openable` routes can also be opened to single accounts below that level. */
 export type DelegatedRoute = { id: string; path: string; title: string; level?: AccessLevel; openable?: boolean }
 const pageGrantPrefix = 'page:'
@@ -50,6 +56,11 @@ type ScopeAccess = {
   page?: UiRule
   queries?: Record<string, UiGuard<Input>>
   actions?: Record<string, UiGuard<Input>>
+  /**
+   * Operations that other pages use as well. The rest closes together with the page of this scope when it is hidden from an
+   * account or its level is raised (docs/contracts/capabilities.md §2.6).
+   */
+  shared?: readonly string[]
   /**
    * Fields of the form behind an action, for forms on pages built per request. The host checks the input with them before
    * the action runs. Forms on registered pages, panels and in `detailComponents` are found without it (docs/contracts/ui.md §2.4).
@@ -142,18 +153,41 @@ function record(value: unknown): value is Input {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** Downloads take their input as search parameters, as they are plain links in the console. */
+function searchParams(input: Input) {
+  return new URLSearchParams(Object.entries(input).flatMap(([key, value]) => value === undefined || value === null ? [] : [[key, String(value)]]))
+}
+
 /** The requirement a rule stands for. */
 function requirementOf(rule: UiRule | undefined): AccessRequirement {
   return typeof rule === 'number' ? { level: rule } : rule ?? {}
 }
 
+/** `invoke` refused or did not find an operation. `status` is the HTTP status that says the same. */
+export class OperationError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'OperationError'
+    this.status = status
+  }
+}
+
+/** By name, as the registry may come from another bundle than its caller. */
+export function operationStatus(error: unknown): number | undefined {
+  return error instanceof Error && error.name === 'OperationError' ? (error as OperationError).status : undefined
+}
+
+type Download = (params: URLSearchParams, actor?: AccessPrincipal) => unknown
+type RouteHandler = (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal, access?: UiAccess) => Promise<void>
+
 export class UiRegistry {
   pages = new Map<string, Page>()
   queries = new Map<string, Handler>()
   actions = new Map<string, Handler>()
-  downloads = new Map<string, (params: URLSearchParams, actor?: AccessPrincipal) => unknown>()
+  downloads = new Map<string, Download>()
   panels = new Map<string, Component[]>()
-  routes = new Map<string, (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal) => Promise<void>>()
+  routes = new Map<string, RouteHandler>()
   private resolvers = new Map<PageResolver, ResolverAccess | undefined>()
   private readonly pageAccess = new Map<string, UiRule>()
   /** Components shown instead of a page to callers the page itself refuses, in registration order. */
@@ -163,6 +197,8 @@ export class UiRegistry {
   private readonly actionForms = new Map<string, FormFields>()
   private readonly downloadAccess = new Map<string, UiGuard<URLSearchParams>>()
   private readonly routeAccess = new Map<string, UiGuard<Input>>()
+  /** The page each query and action closes with, by operation ID. */
+  private readonly operationPages = new Map<string, string>()
   private readonly delegated = new Map<string, DelegatedRoute>()
   /** Operations that plugins opened to workflows, see WorkflowMethod. */
   readonly workflowMethods = new Map<string, WorkflowMethod>()
@@ -171,14 +207,14 @@ export class UiRegistry {
   private images = new Map<string, ClientView>()
   private readonly formSources = new Map<string, FormSourceSpec>()
   private readonly secretSources = new Map<string, SecretSourceSpec>()
-  private readonly changed: () => void
+  private readonly changed: (concerns?: ChangeScope) => void
   private readonly scripts?: () => ScriptManager | undefined
   private readonly optionSources: OptionSources
   /** Who registered what, for `levelsOf`. */
   private readonly declared = new Set<Declared>()
 
   /** `cacheDir` holds the option cache; `scripts` resolves the scriptId / accountId option queries name; `proxy` holds the proxy setting cloud options follow. */
-  constructor(changed: () => void = () => {}, options: { cacheDir?: string; scripts?: () => ScriptManager | undefined; proxy?: () => Pick<MirrorChyan, 'network'> | undefined } = {}) {
+  constructor(changed: (concerns?: ChangeScope) => void = () => {}, options: { cacheDir?: string; scripts?: () => ScriptManager | undefined; proxy?: () => Pick<MirrorChyan, 'network'> | undefined } = {}) {
     this.changed = changed
     this.scripts = options.scripts
     this.optionSources = new OptionSources({
@@ -529,7 +565,49 @@ export class UiRegistry {
     // Guests only read, and a preview never changes anything.
     if (mutation && (access.actor.level === 1 || access.preview)) return false
     const requirement = this.withOwner(this.evaluate((mutation ? this.actionAccess : this.queryAccess).get(id), input, access.actor), input)
-    return !!requirement && access.allows(requirement)
+    return !!requirement && access.allows(requirement) && !this.closedWithPage(access, id, requirement)
+  }
+
+  /**
+   * Whether the page an operation belongs to was taken away from a caller whose level is enough for it. Callers below the
+   * declared level never had the page, so what a guard opened to them on purpose stays open.
+   */
+  private closedWithPage(access: UiAccess, id: string, requirement: AccessRequirement) {
+    const pageId = this.operationPages.get(id)
+    if (pageId === undefined || requirement.routeId !== undefined || !this.pages.has(pageId)) return false
+    const page = this.pageRequirement(pageId)
+    return access.actor.level >= (page.level ?? defaultLevel) && !access.allows(page)
+  }
+
+  /** Whether the caller may use an operation with this input right now. */
+  mayInvoke(access: UiAccess, kind: OperationKind, id: string, input: Input = {}) {
+    return kind === 'download' ? this.allowsDownload(access, id, searchParams(input)) : this.allowsHandler(access, kind === 'action', id, input)
+  }
+
+  /**
+   * Runs an operation for a caller from outside: the console, MCP and other ways in all come through here
+   * (docs/contracts/capabilities.md §2.2). Do not call handlers from the maps on behalf of such a caller.
+   */
+  async invoke(access: UiAccess, kind: OperationKind, id: string, input: Input = {}): Promise<unknown> {
+    const mutation = kind === 'action'
+    const handler = kind === 'download' ? this.downloads.get(id) : (mutation ? this.actions : this.queries).get(id)
+    if (!handler && access.actor.role === 'admin') throw new OperationError(404, '当前插件未注册此操作')
+    if (!handler || !this.mayInvoke(access, kind, id, input)) {
+      throw new OperationError(403, access.preview && mutation ? '预览时不能执行操作' : '无权执行此操作')
+    }
+    const isCurrent = () => {
+      const active = access.current ? access.current() : access
+      return !!active && this.mayInvoke(active, kind, id, input)
+    }
+    // Asked before running it: the guard may look up what the action removes.
+    const concerns = mutation ? this.changesOf(access.actor, id, input) : undefined
+    const data = kind === 'download' ? await (handler as Download)(searchParams(input), access.actor) : await (handler as Handler)(input, access.actor, isCurrent)
+    if (mutation) this.changed(concerns)
+    else {
+      await access.settled?.()
+      if (!isCurrent()) throw new OperationError(403, '访问权限已变更')
+    }
+    return data
   }
 
   /**
@@ -556,6 +634,7 @@ export class UiRegistry {
     let requirement: AccessRequirement | undefined
     try { requirement = this.withOwner(this.evaluate(guard, known, access.actor), known) } catch { return true }
     if (!requirement) return typeof guard === 'function'
+    if (this.closedWithPage(access, id, requirement)) return false
     const { scriptId, accountId, permit, ...rest } = requirement
     return access.allows(scriptId || accountId ? { ...rest, permit, ...scriptId ? { scriptId } : {}, ...accountId ? { accountId } : {} } : rest)
   }
@@ -614,7 +693,7 @@ export class UiRegistry {
     })
   }
 
-  route(ctx: Context, path: string, handler: (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal) => Promise<void>,
+  route(ctx: Context, path: string, handler: RouteHandler,
     access?: UiGuard<Input>) {
     const entries: Registration[] = [[this.routes, path, handler]]
     if (access !== undefined) entries.push([this.routeAccess, path, access])
@@ -653,6 +732,12 @@ export class UiRegistry {
     }
     for (const [id, guard] of Object.entries(access?.actions ?? {})) {
       if (Object.hasOwn(actions, id)) entries.push([this.actionAccess, id, guard])
+    }
+    for (const id of access?.shared ?? []) {
+      if (!Object.hasOwn(queries, id) && !Object.hasOwn(actions, id)) throw new Error(`共用的操作不在此作用域内: ${id}`)
+    }
+    if (page) for (const id of [...Object.keys(queries), ...Object.keys(actions)]) {
+      if (!access?.shared?.includes(id)) entries.push([this.operationPages, id, page.id])
     }
     for (const [id, fields] of Object.entries(access?.forms ?? {})) {
       if (!Object.hasOwn(actions, id)) throw new Error(`表单对应的动作不在此作用域内: ${id}`)

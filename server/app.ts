@@ -25,7 +25,7 @@ import type { TableName } from './database.ts'
 import { startStorage } from './storage-runtime.ts'
 import { writeStorageFile } from './storage-config.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
-import { viewAssetPrefix, type LevelEntry, type UiAccess, type UiRegistry, type Input } from './ui.ts'
+import { operationStatus, viewAssetPrefix, type LevelEntry, type UiAccess, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
 import { FieldError } from './fields.ts'
 import type { SettingsService } from './settings.ts'
@@ -1047,13 +1047,23 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (!sameOrigin(request)) return json(response, 403, { error: '来源地址无权访问' })
     const passwordOnly = viaHttpsProxy(request)
-    const accepting = () => publishing && (!passwordOnly || auth.isEnabled() || !!registrationFor(request))
+    const accepting: () => boolean = () => publishing && (!passwordOnly || auth.isEnabled() || !!registrationFor(request))
     const unavailable = () => json(response, 503, { error: '控制台访问尚未就绪' })
     if (!accepting()) return unavailable()
     const url = new URL(request.url || '/', 'http://mas.local')
     const method = request.method
     if (method === 'GET' && url.pathname === '/health') return json(response, 200, { ok: true })
     const rebuilt = rebuildWait()
+    /** The caller of this request for `invoke` and routes, able to confirm itself again while work goes on. */
+    const caller = (): UiAccess | undefined => {
+      const access = requestAccess(request)
+      if (!access) return
+      const { role, userId } = access.actor
+      return { ...access, settled: rebuilt, current: () => {
+        const active = accepting() ? caller() : undefined
+        return active && active.actor.role === role && active.actor.userId === userId ? active : undefined
+      } }
+    }
     if (!await rebuilt() && url.pathname.startsWith('/api/')) {
       // 缺着服务认不出账号，回 503 而不是 401。重建超时后游客身份也判断不了，只放行本机可信令牌便于排查。
       const kind = auth.identity(request, passwordOnly)?.kind
@@ -1146,7 +1156,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (!registry.allowsRoute(current, url.pathname, input)) {
         return json(response, 403, { error: '无权访问此接口' })
       }
-      await extension(request, response, input, current.actor)
+      await extension(request, response, input, current.actor, caller())
       return
     }
     if (options.headless) return json(response, 404, { error: 'Web 控制台已停用' })
@@ -1198,17 +1208,17 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       }
       if (method === 'GET' && url.pathname.startsWith(`${api}/download/`)) {
         const id = url.pathname.slice(`${api}/download/`.length)
-        const download = ui.downloads.get(id)
+        const params = Object.fromEntries(url.searchParams)
+        const asked = caller()!
         const mayDownload = () => {
-          const current = requestAccess(request)
-          return current && current.actor.userId === access.actor.userId && current.actor.role === access.actor.role
-            && ui.allowsDownload(current, id, url.searchParams)
+          const current = asked.current!()
+          return !!current && ui.mayInvoke(current, 'download', id, params)
         }
-        if (!download || !mayDownload()) return json(response, 404, { error: '下载不存在' })
-        const data = await download(url.searchParams, access.actor)
-        await rebuilt()
+        // Whether a refused download exists stays untold.
+        const data = await ui.invoke(asked, 'download', id, params).catch(error => {
+          if (operationStatus(error) === undefined) throw error
+        })
         if (!accepting()) return unavailable()
-        if (!mayDownload()) return json(response, 404, { error: '下载不存在' })
         if (data === undefined) return json(response, 404, { error: '下载不存在' })
         if (DownloadFile.is(data)) {
           const input = await (data.open ? data.open() : open(data.path, 'r')).catch(() => undefined)
@@ -1237,25 +1247,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         await rebuilt()
         if (!accepting()) return unavailable()
         if (typeof id !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查询或操作格式无效' })
-        const mutation = url.pathname.endsWith('/actions')
-        const action = (mutation ? ui.actions : ui.queries).get(id)
-        const current = requestAccess(request)
+        const current = caller()
         if (!current) return refuse(request, response)
-        if (!action && current.actor.role === 'admin') return json(response, 404, { error: '当前插件未注册此操作' })
-        if (!action || !ui.allowsHandler(current, mutation, id, input as Input)) {
-          return json(response, 403, { error: current.preview && mutation ? '预览时不能执行操作' : '无权执行此操作' })
-        }
-        const isCurrent = () => {
-          if (!accepting()) return false
-          const active = requestAccess(request)
-          return !!active && active.actor.role === current.actor.role && active.actor.userId === current.actor.userId
-            && ui.allowsHandler(active, mutation, id, input as Input)
-        }
-        const concerns = mutation ? ui.changesOf(current.actor, id, input as Input) : undefined
-        const data = await action(input as Input, current.actor, isCurrent)
-        if (!mutation) await rebuilt()
-        if (!mutation && !isCurrent()) return json(response, 403, { error: '访问权限已变更' })
-        if (mutation) publish(concerns)
+        const data = await ui.invoke(current, url.pathname.endsWith('/actions') ? 'action' : 'query', id, input as Input)
         return json(response, 200, { data: data ?? null })
       }
       if (method === 'POST' && url.pathname === `${api}/reveal`) {
@@ -1332,7 +1326,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   options.primaryServer?.removeAllListeners('request')
   server.on('request', (request, response) => {
     void handle(request, response).catch(error => {
-      const status = error instanceof Error && error.name === 'StaleFormError' ? 409 : 400
+      const status = operationStatus(error) ?? (error instanceof Error && error.name === 'StaleFormError' ? 409 : 400)
       if (!response.headersSent && !response.destroyed) json(response, status, { error: error instanceof Error ? error.message : String(error),
         ...fieldOf(error) })
       else response.destroy()

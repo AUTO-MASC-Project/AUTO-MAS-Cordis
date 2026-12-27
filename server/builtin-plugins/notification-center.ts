@@ -219,7 +219,7 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
               if (!channel) throw new Error('请选择通知渠道')
               return service.test(channel, optionalText(input, 'recipient', 300))
             },
-          }, admin)
+          }, { ...admin, shared: ['notification-center.unread'] })
           registry.pageRoutes(scope, path => path !== rulesPath ? undefined : {
             id: 'notification-rules', path, view: 'builtin:notification-rules', layout: 'full', nav: false, title: '通知中心', icon: 'notifications',
             description: '选择每种通知推送到哪些渠道。', tabs, activeTab: 'rules', components: [],
