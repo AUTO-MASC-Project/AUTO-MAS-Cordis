@@ -208,9 +208,9 @@ type AdapterSpec = {
 | 专项运行时 | `options.credentials.cdk()`，取出的值在本次运行的输出里打码 |
 | 其他注入了 `mas.environment` 的代码 | `environment.installations.cdk(installationId?)` |
 
-CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契约](isolation.md)，并声明 `credential.handoff`（见[凭据契约](credentials.md) §2.4）。不得写进日志、MASC 的配置或其他位置。
+CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契约](isolation.md)，并声明 `credential.handoff`（见[凭据契约](credentials.md) §2.4）。不得写进日志、MASzuran 的配置或其他位置。
 
-只在脚本由 MASC 运行时确实会读取 CDK 的情况下才写入。各脚本按源码核对的结果（2026-12-27）：
+只在脚本由 MASzuran 运行时确实会读取 CDK 的情况下才写入。各脚本按源码核对的结果（2026-12-27）：
 
 | 脚本 | CDK 的位置 | 处理 |
 | --- | --- | --- |
