@@ -20,7 +20,7 @@ type Entry = {
   actions: { id: string; label: string; confirm?: string }[]; missingProvider: boolean; scripts: number
 }
 type Kind = { kind: string; label: string; discover: boolean }
-type Pending = { id: string; name: string; kind: string; path: string; progress?: string; error?: string }
+type Pending = { id: string; name: string; kind: string; path: string; progress?: string; error?: string; waiting?: { note: string; open: boolean; problem?: string } }
 type Mirror = CdkState & { enabled: boolean; site: string; hasGlobalCdk?: boolean }
 
 const channelLabels: Record<string, string> = { stable: '稳定版', beta: '公测版', alpha: '内测版' }
@@ -103,7 +103,20 @@ async function verifyCdk() {
   }
 }
 
+async function openSetup(item: Pending) {
+  actionError.value = ''
+  try {
+    await act('installations.open-setup', { id: item.id })
+    await loadExtras()
+  } catch (cause) {
+    actionError.value = errorMessage(cause)
+  }
+}
+
 async function dismiss(item: Pending) {
+  if (item.waiting) {
+    try { await ElMessageBox.confirm('取消后不再等待这次安装。已经装好的文件会保留，之后可以用「登记已安装的程序」添加。', '取消安装', { type: 'warning' }) } catch { return }
+  }
   try {
     await act('installations.dismiss', { id: item.id })
     await loadExtras()
@@ -228,16 +241,25 @@ async function discover(kind: Kind) {
       <li v-for="item in pending" :key="item.id" class="installation-row">
         <div class="installation-lead">
           <span class="management-icon" aria-hidden="true"><FolderOpened /></span>
-          <div class="installation-identification"><h3>{{ item.name }}</h3><p>正在安装</p></div>
+          <div class="installation-identification"><h3>{{ item.name }}</h3><p>{{ item.waiting ? '等待用户完成安装' : item.error ? '安装失败' : '正在安装' }}</p></div>
         </div>
         <dl class="installation-facts">
-          <dt>路径</dt><dd class="installation-path">{{ item.path }}</dd>
+          <template v-if="item.path"><dt>路径</dt><dd class="installation-path">{{ item.path }}</dd></template>
           <dt>状态</dt>
-          <dd><span v-if="item.error" class="installation-failed">安装失败：{{ item.error }}</span><span v-else class="installation-progress">{{ item.progress }}</span></dd>
+          <dd><span v-if="item.error" class="installation-failed">安装失败：{{ item.error }}</span><template v-else-if="item.waiting">
+            <span class="installation-progress">{{ item.waiting.open ? '安装程序已在运行 MASzuran 的电脑上打开' : '安装程序已关闭' }}</span>
+            <small>{{ item.waiting.note }}</small>
+            <small v-if="item.waiting.problem" class="installation-failed">{{ item.waiting.problem }}</small>
+          </template><span v-else class="installation-progress">{{ item.progress }}</span></dd>
         </dl>
         <span />
         <div class="management-actions installation-actions">
-          <el-button v-if="item.error" size="small" @click="dismiss(item)">关闭</el-button>
+          <template v-if="item.waiting">
+            <el-button tag="a" size="small" type="primary" plain :href="`/environment/installations/finish/${item.id}`">填写安装目录</el-button>
+            <el-button v-if="!item.waiting.open" size="small" @click="openSetup(item)">重新打开</el-button>
+            <el-button size="small" @click="dismiss(item)">取消</el-button>
+          </template>
+          <el-button v-else-if="item.error" size="small" @click="dismiss(item)">关闭</el-button>
         </div>
       </li>
     </ul>

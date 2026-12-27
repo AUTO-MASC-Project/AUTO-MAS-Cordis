@@ -187,6 +187,35 @@ async function planRelease(installation: Readonly<Installation>, resources: Reso
 
 const sourceName = (source: UpdateSource) => source === 'mirrorchyan' ? 'Mirror酱' : 'GitHub'
 
+/** Downloads the newest release of a catalog entry as a full package into the working directory. */
+export async function downloadRelease(installation: Readonly<Installation>, entry: CatalogEntry, context: UpdateWorkContext, compareVersions?: ReleaseUpdaterOptions['compareVersions']) {
+  const { check, fetch, full } = await planRelease(installation, entry, compareVersions, { ...context, current: undefined }, 'download')
+  if (!fetch) throw new Error(check.reason ?? '没有可下载的安装包')
+  context.log(`正在下载 ${entry.label} ${check.latest}（${sourceName(check.source)}）`)
+  let artifact = await fetch(context.work)
+  if (artifact.type === 'incremental') {
+    if (!full) throw new Error('Mirror酱只返回了增量包，无法全新安装')
+    artifact = await full(context.work)
+  }
+  return { check, artifact }
+}
+
+/** Installs catalog entries for providers without an updater, such as programs that update themselves. */
+export function releaseInstaller(options: Pick<ReleaseUpdaterOptions, 'requires' | 'afterUpdate' | 'compareVersions'> = {}): NonNullable<InstallationUpdater['install']> {
+  return async (installation, entry, context) => {
+    const { signal, log, work } = context
+    const { check, artifact } = await downloadRelease(installation, entry, context, options.compareVersions)
+    log('正在解压')
+    const content = await contentRoot(await extractArchive(artifact.file, join(work, 'content')))
+    await requireEntries(content, options.requires)
+    log('正在写入安装目录')
+    // The host created the directory, so its entries are copied one by one; nothing in it is overwritten.
+    for (const name of await readdir(content)) await cp(join(content, name), join(installation.path, name), { recursive: true, force: false, errorOnExist: true })
+    await options.afterUpdate?.(installation, { signal, log })
+    return { ...check, latest: artifact.version }
+  }
+}
+
 /** An updater for programs released on Mirror酱 or GitHub: checks, verified downloads, rollback and full-package fallback. */
 export function releaseUpdater(options: ReleaseUpdaterOptions): InstallationUpdater {
   const sources = [...options.mirrorchyan ? ['mirrorchyan' as const] : [], ...options.github ? ['github' as const] : []]
@@ -227,24 +256,6 @@ export function releaseUpdater(options: ReleaseUpdaterOptions): InstallationUpda
       await options.afterUpdate?.(installation, { signal, log })
       return { ...check, latest: artifact.version, updated: true }
     },
-    async install(installation, entry, context) {
-      const { signal, log, work } = context
-      const { check, fetch, full } = await planRelease(installation, entry, options.compareVersions, { ...context, current: undefined }, 'download')
-      if (!fetch) throw new Error(check.reason ?? '没有可下载的安装包')
-      log(`正在下载 ${entry.label} ${check.latest}（${sourceName(check.source)}）`)
-      let artifact = await fetch(work)
-      if (artifact.type === 'incremental') {
-        if (!full) throw new Error('Mirror酱只返回了增量包，无法全新安装')
-        artifact = await full(work)
-      }
-      log('正在解压')
-      const content = await contentRoot(await extractArchive(artifact.file, join(work, 'content')))
-      await requireEntries(content, options.requires)
-      log('正在写入安装目录')
-      // The host created the directory, so its entries are copied one by one; nothing in it is overwritten.
-      for (const name of await readdir(content)) await cp(join(content, name), join(installation.path, name), { recursive: true, force: false, errorOnExist: true })
-      await options.afterUpdate?.(installation, { signal, log })
-      return { ...check, latest: artifact.version }
-    },
+    install: releaseInstaller(options),
   }
 }

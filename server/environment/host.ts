@@ -21,6 +21,8 @@ export type EnvironmentHost = {
   terminate?(pid: number, signal: AbortSignal): Promise<void>
   /** Opens a link with the program registered for its protocol, see `launchUrl`. */
   openUrl?(url: string, signal: AbortSignal): Promise<void>
+  /** Opens a program with a user interface as Explorer does, so Windows may ask for administrator rights. Resolves when it closes. */
+  openProgram?(executable: string, signal: AbortSignal): Promise<void>
   /** Process listening on a loopback TCP port, when exactly one owns it. Windows only. */
   tcpOwner?(address: string, signal: AbortSignal): Promise<number | undefined>
   pause(ms: number, signal: AbortSignal): Promise<void>
@@ -87,6 +89,21 @@ export const host: EnvironmentHost = {
     ].join('\n')], signal, { ...process.env, MAS_TARGET_URL: url, MAS_TARGET_SCHEME: scheme })
     if (result.code === 2) throw new Error(`当前 Windows 用户没有注册 ${scheme}: 协议，请确认对应的程序已安装，并在它的设置中启用链接启动`)
     if (result.code) throw new Error(`Windows 无法打开 ${scheme}: 链接，请检查对应程序的安装和协议注册`)
+  },
+  async openProgram(executable, signal) {
+    if (process.platform !== 'win32') throw new Error('图形安装程序只能在 Windows 上打开')
+    const result = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', [
+      '$ErrorActionPreference = "Stop"',
+      '$start = [System.Diagnostics.ProcessStartInfo]::new()',
+      '$start.FileName = $env:MAS_PROGRAM',
+      '$start.WorkingDirectory = [System.IO.Path]::GetDirectoryName($env:MAS_PROGRAM)',
+      '$start.UseShellExecute = $true',
+      // 1223: the user declined the request for administrator rights.
+      'try { $process = [System.Diagnostics.Process]::Start($start) } catch { if ($_.Exception.GetBaseException().NativeErrorCode -eq 1223) { exit 3 }; exit 2 }',
+      'if ($null -ne $process) { $process.WaitForExit() }',
+    ].join('\n')], signal, { ...process.env, MAS_PROGRAM: executable }, 0)
+    if (result.code === 3) throw new Error('没有打开安装程序：未允许管理员权限')
+    if (result.code) throw new Error('Windows 无法打开安装程序')
   },
   async tcpOwner(address, signal) {
     const endpoint = /^127\.0\.0\.1:(\d{1,5})$/u.exec(address)

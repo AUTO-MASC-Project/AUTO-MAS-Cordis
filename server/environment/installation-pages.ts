@@ -85,7 +85,7 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
   const mirror = () => ctx.get('mas.mirrorchyan') as MirrorChyan | undefined
   const catalog = () => registry.kinds().flatMap(({ kind, provider }) => (provider.catalog ?? []).map(entry => ({
     kind, kindLabel: provider.label, entry: entry.id, label: entry.label, description: entry.description,
-    mirrorchyan: !!entry.mirrorchyan, github: !!entry.github,
+    mirrorchyan: !!entry.mirrorchyan, github: !!entry.github, setup: entry.setup, updatable: !!provider.updater,
   })))
   ui.scope(ctx, undefined, {
     'installations.kinds': () => registry.kinds().map(({ kind, provider }) => ({ kind, label: provider.label, discover: !!provider.discover })),
@@ -106,8 +106,9 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     },
     'installations.verify-cdk': () => registry.verifyGlobalCdk(),
     'installations.dismiss': input => registry.dismissInstall(optionalText(input.id)),
+    'installations.open-setup': input => registry.openSetup(optionalText(input.id)),
   }, { level: profileAccess, actions: { 'installations.discover': editorAccess, 'installations.action': editorAccess, 'installations.preview': editorAccess,
-    'installations.verify-cdk': editorAccess, 'installations.dismiss': editorAccess } })
+    'installations.verify-cdk': editorAccess, 'installations.dismiss': editorAccess, 'installations.open-setup': editorAccess } })
   ui.secretSource(ctx, 'installations.secret', { reveal(input) {
     const current = chosen(input)
     return secrets()?.reveal(current.update.cdk, { kind: 'installation', id: current.id }, 'cdk')
@@ -128,6 +129,9 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     return options
   } })
   const editorPath = /^\/environment\/installations\/([^/]+)\/edit$/u
+  const finishPath = /^\/environment\/installations\/finish\/([\da-f-]{36})$/u
+  const finishFields = (hint?: string): Field[] => [{ key: 'directory', label: '安装目录', kind: 'hostpath', directory: true, required: true,
+    hint: `请先在安装程序中完成安装，再选择安装时所选的目录。${hint ?? ''}` }]
   const installPath = /^\/environment\/installations\/install(?:\/([a-z][a-z\d-]{0,47})\/([^/]+))?$/u
   ui.pageRoutes(ctx, path => {
     if (path === '/environment/installations/new') {
@@ -140,9 +144,17 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
       let preset: string | undefined
       try { preset = install[1] ? `${install[1]}:${decodeURIComponent(install[2])}` : undefined } catch { return undefined }
       return { id: 'installations-install', path, parent: '/environment', nav: false, title: '安装脚本程序', icon: 'environment',
-        description: '从 Mirror酱或 GitHub 下载完整包，安装到空目录并登记为脚本程序。查询版本不消耗下载次数，下载一次计一次。',
+        description: '从 Mirror酱或 GitHub 下载完整包，安装到所选目录并登记为脚本程序。查询版本不消耗下载次数，下载一次计一次。',
         components: [{ type: 'form', title: '安装脚本程序', action: 'installations.install', fields: installFields(), initial: preset ? { entry: preset } : {},
           submitLabel: '开始安装', successHref: installationsHref }] }
+    }
+    const finish = finishPath.exec(path)
+    if (finish) {
+      const waiting = registry.pendingInstalls().find(item => item.id === finish[1] && item.waiting)
+      if (!waiting) return undefined
+      return { id: 'installations-finish', path, parent: '/environment', nav: false, title: '完成安装', icon: 'environment', description: waiting.name,
+        components: [{ type: 'form', title: '填写安装目录', action: 'installations.finish', fields: finishFields(registry.provider(waiting.kind)?.pathHint),
+          initial: waiting.path ? { directory: waiting.path } : {}, fixed: { id: waiting.id }, submitLabel: '登记', successHref: installationsHref }] }
     }
     const match = editorPath.exec(path)
     if (!match) return undefined
@@ -192,17 +204,20 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
   /** Fields of the install page: the catalog entry, an empty directory and the update settings. */
   function installFields(): Field[] {
     const entries: FieldOption[] = catalog().map(item => ({ value: `${item.kind}:${item.entry}`, label: `${item.label}（${item.kindLabel}）`, group: item.kindLabel,
-      description: [item.description, [item.mirrorchyan && 'Mirror酱', item.github && 'GitHub'].filter(Boolean).join(' / ')].filter(Boolean).join(' · ') }))
+      description: [item.description, item.setup && '需要在打开的窗口中手动完成安装', [item.mirrorchyan && 'Mirror酱', item.github && 'GitHub'].filter(Boolean).join(' / ')].filter(Boolean).join(' · ') }))
+    const idsOf = (test: (item: ReturnType<typeof catalog>[number]) => boolean) => catalog().filter(test).map(item => `${item.kind}:${item.entry}`)
+    const extracted = idsOf(item => !item.setup || !!item.setup.program)
     return [
       { key: 'entry', label: '安装来源', kind: 'select', required: true, options: entries, hint: '由已启用的专项插件提供。' },
-      { key: 'directory', label: '安装目录', kind: 'hostpath', directory: true, required: true, hint: '选择不存在或空的目录，程序会安装在这里。' },
+      { key: 'directory', label: '安装目录', kind: 'hostpath', directory: true, required: true, visibleWhen: { key: 'entry', in: extracted },
+        hint: '选择不存在或空的目录，程序会安装在这里。程序独立于 MASzuran，不能放在 MASzuran 的数据目录内。' },
       { key: 'name', label: '名称', maxLength: 100, hint: '留空时使用来源名称。' },
       { key: 'source', label: '下载来源', kind: 'select', default: 'mirrorchyan', options: updateSourceOptions(['mirrorchyan', 'github']), section: '更新',
         hint: '没有 Mirror酱 CDK 或该来源不在 Mirror酱 时改用 GitHub。' },
       { key: 'channel', label: '更新通道', kind: 'select', default: 'stable', options: channelOptions, section: '更新' },
       { key: 'cdk', label: 'Mirror酱 CDK（可选）', kind: 'password', section: '更新', visibleWhen: { key: 'source', equals: 'mirrorchyan' },
         hint: '留空使用 Mirror酱插件中的全局 CDK。安装会消耗一次下载次数。' },
-      { key: 'beforeRun', label: '运行前更新', kind: 'boolean', default: true, section: '更新' },
+      { key: 'beforeRun', label: '运行前更新', kind: 'boolean', default: true, section: '更新', visibleWhen: { key: 'entry', in: idsOf(item => item.updatable) } },
     ]
   }
 
@@ -236,10 +251,12 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     forms: {
       'installations.save': (input: Input) => fields(registry, registry.get(optionalText(input.id))),
       'installations.install': () => installFields(),
+      'installations.finish': () => finishFields(),
     },
     actions: {
       'installations.save': save,
       'installations.install': install,
+      'installations.finish': (input: Input) => registry.finishInstall(optionalText(input.id), optionalText(input.directory)),
       'installations.toggle': async (input: Input) => {
         const current = chosen(input)
         const { value } = input

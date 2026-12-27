@@ -32,7 +32,7 @@ export type { InstanceControl } from './managed-instance.ts'
 export type {
   CatalogEntry, Installation, InstallationAction, InstallationCheck, InstallationProvider, InstallationSnapshot, InstallationUpdate, UpdateResult,
 } from './installations.ts'
-export { releaseUpdater } from './release-updater.ts'
+export { releaseInstaller, releaseUpdater } from './release-updater.ts'
 export type {
   CdkCheck, InstallArtifact, InstallContext, InstallationUpdater, ReleaseUpdaterOptions, UpdateCheck, UpdateContext, UpdateSource, UpdateWorkContext,
 } from './release-updater.ts'
@@ -56,7 +56,7 @@ export class Environment {
       parts.push(emulators)
       const games = await GameRegistry.open(database)
       parts.push(games)
-      const installations = await InstallationRegistry.open(database, options.services ?? { mirrorchyan: () => undefined, revealCdk: async () => undefined }, { files: options.files })
+      const installations = await InstallationRegistry.open(database, options.services ?? { mirrorchyan: () => undefined, revealCdk: async () => undefined }, { files: options.files, host })
       return new Environment(emulators, games, installations, host, options.files)
     } catch (error) {
       for (const part of parts) part.dispose()
@@ -168,7 +168,7 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
       ui.panel(ctx, 'environment', sections.flatMap(section => section.components),
         Object.assign({}, ...sections.map(section => section.queries)), Object.assign({}, ...sections.map(section => section.actions)),
         { level: profileAccess, forms: Object.assign({}, ...sections.map(section => section.forms)), actions: Object.fromEntries(['emulators.save', 'emulators.remove', 'games.save', 'games.remove', 'installations.save',
-          'installations.install', 'installations.remove'].map(name => [name, editorAccess])) })
+          'installations.install', 'installations.finish', 'installations.remove'].map(name => [name, editorAccess])) })
     },
   } }
 }
