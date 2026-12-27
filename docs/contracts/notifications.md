@@ -478,7 +478,7 @@ export function hostNotices(service: NotificationService): {
   - 配置是 `{ channel, target?, level? }`。`level` 是 `info`、`success`、`warning`、`error` 之一，缺省为 `info`。
   - 只有声明了非 `secret` 的 `recipient` 的渠道才提供 `target` 字段，标签取 `recipient.label`。
   - 节点调用 `hostNotices(service).sendTo`，种类为 `host:workflow`，级别取 `level`，标题、正文截到 §2.2 的上限。
-  - 发送前先问工作流插件是否放行这个级别（`WorkflowNodeRegistry.allowsNotice`，见[工作流节点契约](workflow-nodes.md)的「通知级别」）。不放行时不调用 `sendTo`，不进收件箱，节点输出 `false`。
+  - 发送前先问工作流插件是否放行这个级别（`WorkflowNodeRegistry.allowsNotice`，见[工作流节点契约](workflow-nodes.md)的「通知级别」）。不放行时不调用 `sendTo`，不进收件箱，节点输出 `false` 并返回 `error`：这一步在运行记录里记为失败，线程继续。
 
 ### 2.9 界面
 

@@ -56,13 +56,14 @@ type WorkflowNodeSpec = {
     signal: AbortSignal         // 超时、停止运行、宿主退出时中止
     log(line: string): void     // 写入这一步的日志
     context: { workflowId: string; runId: string; threadId: string }
-  }): Promise<{ output?: unknown } | void>
+  }): Promise<{ output?: unknown; error?: string } | void>
 }
 ```
 
 规则：
 
 - **只有成功和失败**：返回即成功，抛错即失败，错误消息会进入步骤记录。分支由「如果」和「尝试」积木表达，节点不声明端口。
+- **没做成但不打断**：返回值里带 `error` 时，这一步在运行记录里记为失败并显示这条错误，但线程照常往下走，`output` 照常存入变量，这次运行也不因此算失败。用于「这件事没做，但不该让后面的积木停下」的情况，比如通知被设置拦下。真正的故障仍然抛错。
 - **纯声明**：编辑器根据描述生成积木，贡献方不写前端代码。`fields` 只渲染顶层的字符串、数字、布尔和常量联合字段，其余字段取默认值。
 - **选项**：`variants.list()` 在编辑器取工具箱时和每次执行前调用，返回当前可选的项。选项增减后调用 `workflowNodes(scope).refresh()`，编辑器随之更新。`config` 只保留节点自己的字段和所选选项的字段，其他选项的字段不会混进来。已保存的选项不再提供时，保存会被拒绝，运行记为 `blocked`，不会改发到别处。
 - **标识**：`id` 的冒号前后各 1 到 64 个字符，可用字母、数字、下划线、点和连字符。重复注册会抛错。
@@ -87,12 +88,9 @@ scope.effect(() => registry.registerNode({
   fields: Schema.object({ level: Schema.union([Schema.const('info').description('信息'), …]).default('info').description('级别') }),
   inputs: [{ key: 'title', label: '标题' }, { key: 'text', label: '正文' }],
   output: { label: '是否送达' },
-  async run({ config, inputs, context, log }) {
+  async run({ config, inputs, context }) {
     const { channel, target, level } = config as { channel: string; target?: string; level: WorkflowNoticeLevel }
-    if (!registry.allowsNotice(level)) {
-      log('工作流设置不允许发送这个级别的通知')
-      return { output: false }
-    }
+    if (!registry.allowsNotice(level)) return { output: false, error: '工作流设置不允许发送这个级别的通知' }
     const outcome = await host.sendTo(channel, notice(inputs, context, level), target || undefined)
     return { output: outcome !== 'skipped' }
   },
@@ -105,7 +103,7 @@ scope.effect(() => registry.registerNode({
 
 - **积木声明级别**：「发送通知」积木上有「级别」下拉，可选信息、成功、警告、错误，默认信息。它成为这条通知的 `level`，收件箱和渠道据此显示。
 - **用户决定发不发**：工作流插件的配置项「允许工作流发送的通知」（`notices`）有四档：全部级别（默认）、警告和错误、仅错误、不允许。改动保存后对之后执行的积木生效。
-- **不放行时**：这一步照常完成，「是否送达」为假，步骤日志写明原因。通知不发往渠道，也不进收件箱。
+- **不放行时**：「是否送达」为假，这一步在运行记录里记为失败并写明原因，后面的积木照常执行。通知不发往渠道，也不进收件箱。
 - **其他会对外发送的节点**同样先问 `workflowNodes(scope).allowsNotice(level)`。级别类型是 `WorkflowNoticeLevel`，与通知契约的 `NoticeLevel` 取值相同。
 
 ### 通知渠道的收件目标
