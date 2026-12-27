@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS data-management Cordis component",
+  "description": "MASzuran data-management Cordis component",
   "mas": {
     "hidden": false,
     "category": "core",

@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS scripts Cordis component",
+  "description": "MASzuran scripts Cordis component",
   "mas": {
     "hidden": false,
     "category": "game-management",

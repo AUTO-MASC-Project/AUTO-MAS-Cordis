@@ -11,7 +11,7 @@ interface SectionContribution {
 }
 
 const settingsPath = '/settings'
-const settingsDescription = '管理当前 AUTO-MASC 实例的设置'
+const settingsDescription = '管理当前 MASzuran 实例的设置'
 const tabPath = (id: string) => `${settingsPath}?tab=${id}`
 
 export class SettingsService {

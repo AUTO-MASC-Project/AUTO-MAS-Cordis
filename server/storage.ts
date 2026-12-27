@@ -48,7 +48,7 @@ export class Store {
         this.lease.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE')
       } catch (error) {
         this.lease.close()
-        if ((error as { errcode?: number }).errcode === 5) throw new Error('该数据目录已有 MAS 后端在运行')
+        if ((error as { errcode?: number }).errcode === 5) throw new Error('该数据目录已有 MASzuran 后端在运行')
         throw error
       }
     }

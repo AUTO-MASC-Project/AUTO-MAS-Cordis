@@ -140,7 +140,7 @@ export const host: EnvironmentHost = {
     if (process.platform === 'win32') {
       const result = await exec('taskkill.exe', ['/PID', String(pid), '/T', '/F'], signal)
       // 128: the process has already exited.
-      if (result.code && result.code !== 128) throw new Error(`无法结束进程 ${pid}。程序以管理员身份运行时，AUTO-MASC 也需要以管理员身份运行`)
+      if (result.code && result.code !== 128) throw new Error(`无法结束进程 ${pid}。程序以管理员身份运行时，MASzuran 也需要以管理员身份运行`)
       return
     }
     try { process.kill(pid, 'SIGTERM') } catch { /* already exited */ }

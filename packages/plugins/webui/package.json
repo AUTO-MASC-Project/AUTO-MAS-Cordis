@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS webui Cordis component",
+  "description": "MASzuran webui Cordis component",
   "mas": {
     "hidden": false,
     "category": "core",

@@ -1278,7 +1278,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         if (!accepting()) return unavailable()
         if (!current) return refuse(request, response)
         if (!mayReveal(current)) return json(response, 403, { error: current.preview ? '预览时不能查看已保存的内容' : current.actor.token ? '已保存的内容只能由本人在网页上查看，不能使用访问令牌' : '只有管理员可以查看已保存的内容' })
-        if (!trustedConnection(request)) return json(response, 403, { error: '当前连接不可信。请在运行 MASC 的电脑上打开控制台，或通过设置里登记的 HTTPS 地址访问后再查看' })
+        if (!trustedConnection(request)) return json(response, 403, { error: '当前连接不可信。请在运行 MASzuran 的电脑上打开控制台，或通过设置里登记的 HTTPS 地址访问后再查看' })
         const spec = ui.secretSourceFor(current, source)
         if (!spec) return json(response, ui.hasSecretSource(source) ? 403 : 404, { error: ui.hasSecretSource(source) ? '无权查看此内容' : '对应插件未启用' })
         const value = await spec.reveal(input as Input, current.actor)

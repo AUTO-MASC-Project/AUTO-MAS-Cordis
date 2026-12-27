@@ -68,7 +68,7 @@ function migrationPaths(script?: Script) {
 /** A one-line reminder of the paths AUTO-MAS used, shown only while an imported entry still needs its executor. */
 function migrationNote(script?: Script): Component[] {
   const paths = script?.adapter === 'legacy' ? migrationPaths(script) : []
-  return paths.length ? [{ type: 'text', title: '旧 MAS 记录的路径', text: paths.map(({ label, path }) => `${label}：${path}`).join('\n') }] : []
+  return paths.length ? [{ type: 'text', title: '旧 AUTO-MAS 记录的路径', text: paths.map(({ label, path }) => `${label}：${path}`).join('\n') }] : []
 }
 
 const closeOptions = [
@@ -111,14 +111,14 @@ function specialBehaviour(spec: AdapterSpec | undefined): Component[] {
   return lines.length ? [{ type: 'text', title: '本专项的特殊行为', text: lines.join('\n') }] : []
 }
 
-/** What MASC changed for good in the files of the adapter's script, with a way back (docs/contracts/isolation.md §2.5). */
+/** What MASzuran changed for good in the files of the adapter's script, with a way back (docs/contracts/isolation.md §2.5). */
 function permanentChanges(script: Script, spec: AdapterSpec | undefined): Component[] {
   // Changes outlive the plugin that made them, so an adapter that is not loaded still gets the table.
   if (spec ? !spec.exceptions?.some(exception => exception.kind === 'isolation.persistent') : script.adapter === 'legacy') return []
-  return [{ type: 'table', title: 'MASC 的永久改动', query: 'scripts.permanent-changes', queryInput: { scriptId: script.id }, level: 4,
+  return [{ type: 'table', title: 'MASzuran 的永久改动', query: 'scripts.permanent-changes', queryInput: { scriptId: script.id }, level: 4,
     columns: [{ key: 'file', label: '文件' }, { key: 'at', label: '首次改动时间' }, { key: 'original', label: '改动前的值' }],
     rowActions: [{ id: 'scripts.revert-changes', label: '撤销',
-      confirm: '把这个文件里 MASC 改过的设置写回改动前的值？之后在脚本里对这些设置的修改也会被覆盖。再次运行需要这项改动的托管时，MASC 会重新改动。' }] }]
+      confirm: '把这个文件里 MASzuran 改过的设置写回改动前的值？之后在脚本里对这些设置的修改也会被覆盖。再次运行需要这项改动的托管时，MASzuran 会重新改动。' }] }]
 }
 
 /** The 托管 form's「通知」values: one `notice.<kind>` select per kind. */
@@ -309,7 +309,7 @@ export function workspace(ctx: Context) {
     'accounts.create': input => ({ level: input.id ? 2 : 3, permit: 'edit', scriptId: input.scriptId as string, accountId: input.id as string | undefined }),
   }, operations: {
     'scripts.workbench': { name: '列出托管和账号', description: '全部托管和它们下面的账号，包含启用状态和计划。', output: '托管列表' },
-    'scripts.migrationPaths': { name: '查看旧 MAS 路径', description: '从旧版导入、尚未配置执行插件的托管当时使用的路径。', params: textParams({ id: '托管 ID' }) },
+    'scripts.migrationPaths': { name: '查看旧 AUTO-MAS 路径', description: '从旧版导入、尚未配置执行插件的托管当时使用的路径。', params: textParams({ id: '托管 ID' }) },
     'accounts.edits': { name: '查看账号修改记录', description: '谁在什么时候改了账号的哪些设置。', params: textParams({ accountId: '账号 ID' }) },
     'scripts.create': { name: '保存托管', description: '新建托管，或在带 id 时修改已有托管。字段由专项决定，先打开 /scripts/<托管 ID>/edit 或 /scripts/new/<专项 ID> 读取表单。',
       params: Schema.object({ id: Schema.string().description('托管 ID，留空新建'), name: Schema.string().required().description('托管名称'), adapter: Schema.string().required().description('专项 ID') }), listedFrom: 3 },

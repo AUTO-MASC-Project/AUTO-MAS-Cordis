@@ -133,7 +133,7 @@ export class Scheduler {
     const issues: QueueIssue[] = []
     const registered = this.runner.adapters().includes(script.adapter)
     if (!registered) issues.push({ kind: 'adapter', message: script.adapter === 'legacy'
-      ? '从旧 MAS 导入，尚未配置执行插件。' : `执行插件 ${script.adapter} 未加载。请检查插件状态。` })
+      ? '从旧 AUTO-MAS 导入，尚未配置执行插件。' : `执行插件 ${script.adapter} 未加载。请检查插件状态。` })
     if (script.enabled === false) issues.push({ kind: 'script', message: '托管已停用。请在配置中开启「允许调度执行」。' })
     return issues.concat(this.scripts.configurationIssues(script).filter(issue => registered || issue.kind !== 'adapter'))
   }

@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS storage Cordis component",
+  "description": "MASzuran storage Cordis component",
   "mas": {
     "hidden": false,
     "category": "core",

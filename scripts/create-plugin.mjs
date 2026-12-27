@@ -16,7 +16,7 @@ export async function hostCheckout(path) {
     const entries = await Promise.all(['scripts/dev.mjs', 'server/main.ts'].map(file => stat(join(directory, file)).catch(() => undefined)))
     if (entries.every(entry => entry?.isFile())) return directory
   }
-  throw new Error('找不到 AUTO-MASC 源码入口，请检查宿主路径。')
+  throw new Error('找不到 MASzuran 源码入口，请检查宿主路径。')
 }
 
 function pluginName(value) {
@@ -290,7 +290,7 @@ export async function mount(element: HTMLElement, { query, act, signal }: ViewCo
 .masc-plugin-sample [role="alert"] { color: var(--mas-danger); }
 .masc-plugin-sample [role="alert"]:empty { display: none; }
 `,
-    'README.md': `# ${packageName}\n\n本插件支持 Runtime ^${runtimeVersion}。普通运行库放在 dependencies 中，宿主共享的 SDK 与 Cordis 等按使用情况声明 peerDependencies。请在独立 npm 项目中使用严格 peer 校验验证归档。\n\n页面和操作默认只有管理员（4 级）可用，在 index.ts 的 ui.scope 最后一个参数修改等级。发布前在「插件详情 → 权限等级」选择「复制为发布清单」，粘贴到 package.json 的 mas.levels，并在 mas.services 列出用到的服务。规则见 AUTO-MASC 仓库的 docs/contracts/access.md。\n`,
+    'README.md': `# ${packageName}\n\n本插件支持 Runtime ^${runtimeVersion}。普通运行库放在 dependencies 中，宿主共享的 SDK 与 Cordis 等按使用情况声明 peerDependencies。请在独立 npm 项目中使用严格 peer 校验验证归档。\n\n页面和操作默认只有管理员（4 级）可用，在 index.ts 的 ui.scope 最后一个参数修改等级。发布前在「插件详情 → 权限等级」选择「复制为发布清单」，粘贴到 package.json 的 mas.levels，并在 mas.services 列出用到的服务。规则见 MASzuran 仓库的 docs/contracts/access.md。\n`,
   }
 }
 

@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS hosting service: managed scripts, accounts and run snapshots",
+  "description": "MASzuran hosting service: managed scripts, accounts and run snapshots",
   "mas": {
     "hidden": false,
     "category": "game-management",

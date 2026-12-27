@@ -153,8 +153,8 @@ export async function closeRunningPrograms(programs: readonly string[], { signal
     const other = running.filter(row => row.otherSession && !row.unreadable)
     if (other.length) throw new NonRetryableError(`${names(other)} 正在${executionTarget === 'desktop-session' ? '主桌面' : '桌面分身或其他 Windows 会话'}中运行，两边共用同一份配置，请先关闭`)
     const unreadable = running.filter(row => row.unreadable)
-    if (unreadable.length) throw new NonRetryableError(`${names(unreadable)} 已在运行，但无法确认是否为同一程序。请先关闭它，或以管理员身份运行 MASC`)
-    if (Date.now() >= deadline) throw new Error(`无法关闭正在运行的 ${names(running)}。请手动关闭；若它以管理员身份运行，MASC 也需要以管理员身份运行`)
+    if (unreadable.length) throw new NonRetryableError(`${names(unreadable)} 已在运行，但无法确认是否为同一程序。请先关闭它，或以管理员身份运行 MASzuran`)
+    if (Date.now() >= deadline) throw new Error(`无法关闭正在运行的 ${names(running)}。请手动关闭；若它以管理员身份运行，MASzuran 也需要以管理员身份运行`)
     if (!announced) log(`${names(running)} 已在运行，先关闭再重新打开`)
     announced = true
     // Without /T: the emulator or game it started keeps running.

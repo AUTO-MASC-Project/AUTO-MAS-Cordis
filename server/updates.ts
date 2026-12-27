@@ -108,7 +108,7 @@ export async function stageAsset(directory: string, asset: Asset, load = fetch, 
 }
 
 export function createUpdatesFeature(dataDir: string, installed?: string): Feature {
-  return { id: 'updates', name: '桌面端更新', description: '检查 AUTO-MASC 发布清单并验证平台安装包', component: {
+  return { id: 'updates', name: '桌面端更新', description: '检查 MASzuran 发布清单并验证平台安装包', component: {
     inject: ['mas.ui', 'mas.database'],
     apply(ctx) {
       if (!installed) return
@@ -126,14 +126,14 @@ export function createUpdatesFeature(dataDir: string, installed?: string): Featu
       }
       const check = async () => {
         const address = (await readSettings())?.url
-        if (typeof address !== 'string' || !address) throw new Error('请先配置 AUTO-MASC 发布清单')
+        if (typeof address !== 'string' || !address) throw new Error('请先配置 MASzuran 发布清单')
         return fetchRelease(address, installed, process.platform, process.arch, fetch, AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]))
       }
       ctx.effect(() => async () => { lifetime.abort(); await pending?.catch(() => {}) })
       ui.panel(ctx, 'updates', [
         { type: 'metrics', title: '版本状态', query: 'updates.status' },
         { type: 'form', title: '发布源', action: 'updates.source', query: 'updates.source', submitLabel: '保存发布源', fields: [
-          { key: 'url', label: '发布清单 HTTPS 地址', required: true, hint: '使用 AUTO-MASC 的发行清单。' },
+          { key: 'url', label: '发布清单 HTTPS 地址', required: true, hint: '使用 MASzuran 的发行清单。' },
         ] },
         { type: 'form', title: '检查新版', action: 'updates.check', result: true, submitLabel: '检查更新' },
         { type: 'form', title: '下载安装包到主机', action: 'updates.stage', result: true, submitLabel: '下载并校验' },

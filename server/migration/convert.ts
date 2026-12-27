@@ -74,7 +74,7 @@ function planRow(id: string, name: string, adapter: string, body: PlanBody): Leg
 }
 
 /**
- * Original plan tables become MASC plans of the adapter of the accounts that use them (docs/contracts/plans.md §2.9).
+ * Original plan tables become MASzuran plans of the adapter of the accounts that use them (docs/contracts/plans.md §2.9).
  * Plans that cannot be converted are dropped with a warning, and accounts lose the reference.
  */
 function convertLegacyPlans(preview: MigrationPreview, adapters: Catalog | undefined, scriptAdapters: Map<unknown, string>) {
@@ -82,7 +82,7 @@ function convertLegacyPlans(preview: MigrationPreview, adapters: Catalog | undef
   for (const row of preview.plans) {
     const name = String(row.name ?? row.id)
     const users = preview.accounts.filter(account => account.planId === row.id)
-    // An essence plan of an original MaaEnd account is converted too, but only kept: a MASC plan overrides the account's
+    // An essence plan of an original MaaEnd account is converted too, but only kept: a MASzuran plan overrides the account's
     // sanity task as well, so binding it would change the days the original ran the account's own sanity settings.
     const essenceUsers = preview.accounts.filter(account => account.planId !== row.id && essencePlanId(account) === row.id)
     const adapter = [...users, ...essenceUsers].map(account => scriptAdapters.get(account.scriptId)).find(Boolean)
@@ -92,7 +92,7 @@ function convertLegacyPlans(preview: MigrationPreview, adapters: Catalog | undef
       // Accounts of another adapter cannot use this plan.
       for (const account of users) if (scriptAdapters.get(account.scriptId) !== adapter) delete account.planId
       for (const account of essenceUsers) {
-        preview.warnings.push(`账号「${String(account.name ?? account.id)}」的基质刷取计划表「${name}」已转换为计划但未绑定：MASC 用理智任务的「当天改刷基质」安排基质刷取，请检查后手动绑定`)
+        preview.warnings.push(`账号「${String(account.name ?? account.id)}」的基质刷取计划表「${name}」已转换为计划但未绑定：MASzuran 用理智任务的「当天改刷基质」安排基质刷取，请检查后手动绑定`)
       }
       continue
     }

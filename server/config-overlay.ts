@@ -1,5 +1,5 @@
 /**
- * Template and override (docs/contracts/isolation.md §7): the script's own config is the template, MASC settings are
+ * Template and override (docs/contracts/isolation.md §7): the script's own config is the template, MASzuran settings are
  * overrides merged key by key. Shared with plugins through the SDK, so this module must not import node:*.
  */
 import type { KeyPath } from './managed-files.ts'

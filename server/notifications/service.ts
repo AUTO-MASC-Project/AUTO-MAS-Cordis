@@ -439,7 +439,7 @@ export class NotificationService {
     const value = recipient?.trim() || undefined
     if (value) this.checkRecipient(entry.channel, value)
     const time = new Date().toISOString()
-    const source: RenderSource = { id: `test:${randomUUID()}`, kind: 'host:test', kindTitle: '测试通知', source: 'host', sourceLabel: '宿主', level: 'info', title: 'AUTO-MASC 测试通知',
+    const source: RenderSource = { id: `test:${randomUUID()}`, kind: 'host:test', kindTitle: '测试通知', source: 'host', sourceLabel: '宿主', level: 'info', title: 'MASzuran 测试通知',
       body: '这是一条测试通知。收到它说明这个通知渠道可以正常发送。', context: {}, time }
     const result = await this.deliver(entry, renderNotice(source, entry.channel.capabilities, {}, true, this.template(entry.channel)), value)
     if (result === 'skipped') throw new NotificationError('没有可用的通知目标')

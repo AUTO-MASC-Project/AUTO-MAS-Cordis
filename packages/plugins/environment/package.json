@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS run environment: emulators, games, script programs and run preparation",
+  "description": "MASzuran run environment: emulators, games, script programs and run preparation",
   "mas": {
     "hidden": false,
     "category": "game-management",

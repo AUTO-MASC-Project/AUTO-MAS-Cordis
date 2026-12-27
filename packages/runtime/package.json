@@ -7,15 +7,14 @@
     "directory": "packages/runtime"
   },
   "license": "AGPL-3.0-only",
-  "description": "AUTO-MAS Web runtime and npm environment manager",
+  "description": "MASzuran Web runtime and npm environment manager",
   "type": "module",
   "exports": {
     "./desktop": "./dist/server/main.js",
     "./environment": "./dist/server/environment-install.js"
   },
   "bin": {
-    "auto-mas": "./dist/server/main.js",
-    "auto-masc": "./dist/server/main.js"
+    "maszuran": "./dist/server/main.js"
   },
   "files": [
     "dist"

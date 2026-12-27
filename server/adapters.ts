@@ -31,7 +31,7 @@ export type AccountTag = { text: string; tone?: 'info' | 'primary' | 'success' |
 /**
  * How an adapter hands its configuration to the script (docs/contracts/isolation.md):
  * - `arguments`: command line, environment or stdin only; nothing is written.
- * - `copy`: files are written only under MASC's data or work folders and the script is pointed there.
+ * - `copy`: files are written only under MASzuran's data or work folders and the script is pointed there.
  * - `managed`: the script's own folder is written, only through `options.files`, and undone when the run ends.
  */
 export type AdapterIsolation = {
@@ -160,7 +160,7 @@ export type AdapterSpec = {
   notices?: NoticeSpec[]
   /** Plan imports and conversion of original AUTO-MAS plans (docs/contracts/plans.md §2.9). */
   plans?: {
-    /** One-off imports the user starts: the script's own per-day settings become a MASC plan. */
+    /** One-off imports the user starts: the script's own per-day settings become a MASzuran plan. */
     importers?: PlanImporter[]
     /**
      * Original AUTO-MAS migration: scope 'plan' receives an old plan table (a PlanConfig entry); scope 'account' receives

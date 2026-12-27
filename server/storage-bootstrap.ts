@@ -45,8 +45,8 @@ function acquireSessionLock(dataDir: string) {
     lock.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE')
   } catch (error) {
     lock.close()
-    if ((error as { errcode?: number }).errcode === 5) throw new StorageError('该数据目录已有 MAS 后端在运行')
-    throw new StorageError('无法锁定当前 MAS 数据目录')
+    if ((error as { errcode?: number }).errcode === 5) throw new StorageError('该数据目录已有 MASzuran 后端在运行')
+    throw new StorageError('无法锁定当前 MASzuran 数据目录')
   }
   return lock
 }

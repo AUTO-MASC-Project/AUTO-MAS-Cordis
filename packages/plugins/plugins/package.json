@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS plugins Cordis component",
+  "description": "MASzuran plugins Cordis component",
   "mas": {
     "hidden": false,
     "category": "core",

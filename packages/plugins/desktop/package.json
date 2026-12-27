@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS desktop Cordis component",
+  "description": "MASzuran desktop Cordis component",
   "mas": {
     "hidden": false,
     "category": "core",

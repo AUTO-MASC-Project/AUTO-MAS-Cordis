@@ -21,7 +21,9 @@ let window
 let tray
 let quitting = false
 let stoppingBackend = false
-const appName = 'AUTO-MASC'
+// Electron 按应用名找旧版偏好设置所在的目录（见 profile.cjs），所以它是标识，不随项目名改。
+const profileName = 'AUTO-MASC'
+const appName = 'MASzuran'
 let dataDir
 const loginOptions = process.platform === 'win32' ? { path: process.execPath, args: [] } : {}
 const capabilities = createDesktopCapabilities({
@@ -72,7 +74,7 @@ function startBackend() {
       clearTimeout(timeout)
       const address = URL.parse(message.origin ?? `http://127.0.0.1:${message.port}`)
       if (!address || address.protocol !== 'http:' || Number(address.port || 80) !== message.port || address.origin !== (message.origin ?? address.origin)) {
-        reject(new Error('The AUTO-MASC Runtime reported an invalid origin.'))
+        reject(new Error('The MASzuran Runtime reported an invalid origin.'))
         return
       }
       resolve(address.origin)
@@ -134,7 +136,7 @@ async function desktopOrigin() {
       throw new Error('Unexpected backend status')
     }
   } catch {
-    throw new Error('The AUTO-MASC WebUI is unavailable at MAS_DESKTOP_URL.')
+    throw new Error('The MASzuran WebUI is unavailable at MAS_DESKTOP_URL.')
   }
   return address.origin
 }
@@ -233,7 +235,7 @@ function installTray() {
   tray = new Tray(image)
   tray.setToolTip(appName)
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开 AUTO-MASC', click: showWindow },
+    { label: '打开 MASzuran', click: showWindow },
     { label: '退出', click: () => app.quit() },
   ]))
   tray.on('double-click', showWindow)
@@ -301,7 +303,7 @@ function registerNativeActions() {
   })
 }
 
-app.setName(appName)
+app.setName(profileName)
 if (process.platform === 'win32') app.setAppUserModelId('org.cordismas.desktop')
 
 try {

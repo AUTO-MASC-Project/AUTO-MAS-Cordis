@@ -1,7 +1,7 @@
 {
   "name": "@auto-mas/plugin-sdk",
   "version": "0.4.3",
-  "description": "Public server contracts and WebUI components for AUTO-MASC plugins",
+  "description": "Public server contracts and WebUI components for MASzuran plugins",
   "license": "AGPL-3.0-only",
   "type": "module",
   "repository": {
