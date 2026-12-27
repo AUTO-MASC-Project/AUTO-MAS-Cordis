@@ -57,6 +57,7 @@ export type AdapterSpec = {
 | C10 访问令牌 | [tokens.md](tokens.md) | 程序以某个登录账号的身份访问，权限与该账号登录网页相同，令牌本身不带权限 | 草案 |
 | C11 能力清单 | [capabilities.md](capabilities.md) | 按等级和归属自动算出账号能用的页面与操作，控制台和 MCP 走同一个调用入口 | 草案 |
 | 工作流节点 | [workflow-nodes.md](workflow-nodes.md) | 插件怎么给工作流贡献节点、触发器和开放方法（不限专项） | 已实现 |
+| 依赖声明 | [dependencies.md](dependencies.md) | 插件用 `inject`、`want`、`provide` 声明依赖和提供的服务，可选依赖自动接上和撤掉（不限专项） | 已实现 |
 
 ## 2. 已定事项
 
