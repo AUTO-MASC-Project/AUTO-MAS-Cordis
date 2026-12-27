@@ -5,8 +5,10 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { createReadStream, existsSync } from 'node:fs'
 import { copyFile, lstat, mkdir, open, readFile, realpath, stat, unlink } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { Duplex } from 'node:stream'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Context, Inject, type Component } from 'cordis'
 import { Loader } from '@cordisjs/loader'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -197,6 +199,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
     return { actor, allows: requirement => access?.allows(actor, requirement) ?? actor.role === 'admin' }
   }
+  /** `requestAccess` 拒绝时的回应。认得出身份、只是无权预览所指账号时回 403；401 只表示未登录，控制台收到后会锁屏。 */
+  function refuse(request: IncomingMessage, response: ServerResponse) {
+    return !registrationFor(request) && principalFor(auth.identity(request, viaHttpsProxy(request)))
+      ? json(response, 403, { error: '无权预览该账号' }) : json(response, 401, { error: '请先登录' })
+  }
   function authStatus(request: IncomingMessage, identity = auth.identity(request, viaHttpsProxy(request))) {
     const registration = registrationFor(request)
     const principal = !registration ? principalFor(identity) : undefined
@@ -209,6 +216,13 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   let logEventTimer: ReturnType<typeof setTimeout> | undefined
   let publishing = true
   let revision = 0
+  // 热重载可能连带重建权限服务和界面注册表（改配置存储、控制台插件时如此），缺了它们就认不出账号。
+  const servicesReady = () => !!context.get('mas.ui') && !!getAccess()
+  /** 等重建结束再判身份，最多 10 秒。返回服务是否可用。 */
+  async function waitForServices() {
+    for (let waited = 0; publishing && !servicesReady() && waited < 10_000; waited += 20) await delay(20)
+    return servicesReady()
+  }
   /** Who may listen to events (docs/contracts/access.md §2.10). */
   const eventActor = (request: IncomingMessage) => {
     const access = requestAccess(request)
@@ -221,6 +235,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     return actor && actor.userId === opened.actor.userId && actor.level === opened.actor.level ? actor : undefined
   }
   const broadcast = (dataFor: (actor: AccessPrincipal) => string | undefined) => {
+    // 重建中认不出连接是谁的，不能因此关掉它。
+    if (!servicesReady()) return
     for (const client of ws.clients) {
       const actor = socketActor(client)
       if (!actor) {
@@ -236,16 +252,23 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     if (!publishing) return
     if (concerns !== undefined) pendingScopes.set(JSON.stringify(concerns), concerns)
     if (eventTimer) return
-    eventTimer = setTimeout(() => {
-      eventTimer = undefined
-      const scopes = [...pendingScopes.values()]
-      pendingScopes.clear()
-      const access = getAccess()
-      revision++
-      broadcast(actor => actor.role === 'admin' ? JSON.stringify({ type: 'changed', revision })
-        : access && scopes.some(scope => access.concerns(actor, scope)) ? '{"type":"changed"}' : undefined)
-    }, 125)
+    eventTimer = setTimeout(flushEvents, 125)
     eventTimer.unref()
+  }
+  function flushEvents() {
+    // 服务重建中先不发，等它回来。
+    if (!servicesReady()) {
+      eventTimer = setTimeout(flushEvents, 125)
+      eventTimer.unref()
+      return
+    }
+    eventTimer = undefined
+    const scopes = [...pendingScopes.values()]
+    pendingScopes.clear()
+    const access = getAccess()
+    revision++
+    broadcast(actor => actor.role === 'admin' ? JSON.stringify({ type: 'changed', revision })
+      : access && scopes.some(scope => access.concerns(actor, scope)) ? '{"type":"changed"}' : undefined)
   }
   registerAccess(context, auth, publish, storage.historyQueries)
   const publishLogs = () => {
@@ -1021,6 +1044,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const url = new URL(request.url || '/', 'http://mas.local')
     const method = request.method
     if (method === 'GET' && url.pathname === '/health') return json(response, 200, { ok: true })
+    // 服务一直回不来时回 503 而不是 401。本机可信令牌不靠权限服务认身份，界面注册表在时仍放行，便于排查。
+    if (!await waitForServices() && url.pathname.startsWith('/api/')
+      && (!getUI() || auth.identity(request, passwordOnly)?.kind !== 'trusted')) return unavailable()
+    if (!accepting()) return unavailable()
     if (!options.headless && url.pathname === '/api/auth/register') {
       if (method !== 'POST') {
         response.setHeader('allow', 'POST')
@@ -1049,6 +1076,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
           response.setHeader('set-cookie', result.cookie)
           await unlink(registrationFile).catch(() => {})
           publish()
+          await waitForServices()
           return json(response, 200, authStatus(request, result.identity))
         } catch (error) {
           if (!auth.configuration().configured) {
@@ -1075,6 +1103,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         return json(response, 429, { error: '登录尝试次数过多，请稍后重试' })
       }
       if (result.status === 401) return json(response, 401, { error: '凭据无效' })
+      await waitForServices()
       const status = authStatus(request, result.identity)
       if (!status.authenticated) return json(response, 503, { error: '当前 WebUI 未提供普通账号访问能力' })
       response.setHeader('set-cookie', result.cookie)
@@ -1092,15 +1121,16 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const extension = registry?.routes.get(url.pathname)
     if (extension) {
       const access = requestAccess(request)
-      if (!access) return json(response, 401, { error: '请先登录' })
+      if (!access) return refuse(request, response)
       if (method !== 'POST') {
         response.setHeader('allow', 'POST')
         return json(response, 405, { error: '仅支持 POST' })
       }
       const input = await body(request)
+      await waitForServices()
       if (!accepting()) return unavailable()
       const current = requestAccess(request)
-      if (!current) return json(response, 401, { error: '请先登录' })
+      if (!current) return refuse(request, response)
       if (!registry.allowsRoute(current, url.pathname, input)) {
         return json(response, 403, { error: '无权访问此接口' })
       }
@@ -1110,7 +1140,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     if (options.headless) return json(response, 404, { error: 'Web 控制台已停用' })
     if (url.pathname.startsWith('/api/')) {
       const access = requestAccess(request)
-      if (!access) return json(response, 401, { error: '请先登录' })
+      if (!access) return refuse(request, response)
       const admin = access.actor.role === 'admin' && !access.preview
       const ui = registry
       if (method === 'GET' && url.pathname === `${api}/pages`) {
@@ -1164,12 +1194,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         }
         if (!download || !mayDownload()) return json(response, 404, { error: '下载不存在' })
         const data = await download(url.searchParams, access.actor)
+        await waitForServices()
         if (!accepting()) return unavailable()
         if (!mayDownload()) return json(response, 404, { error: '下载不存在' })
         if (data === undefined) return json(response, 404, { error: '下载不存在' })
         if (DownloadFile.is(data)) {
           const input = await (data.open ? data.open() : open(data.path, 'r')).catch(() => undefined)
           const info = await input?.stat().catch(() => undefined)
+          await waitForServices()
           if (!input || !info?.isFile()) {
             await input?.close()
             return json(response, 404, { error: '下载文件不存在' })
@@ -1190,12 +1222,13 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       }
       if (method === 'POST' && [`${api}/query`, `${api}/actions`].includes(url.pathname)) {
         const { id, input = {} } = await body(request)
+        await waitForServices()
         if (!accepting()) return unavailable()
         if (typeof id !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查询或操作格式无效' })
         const mutation = url.pathname.endsWith('/actions')
         const action = (mutation ? ui.actions : ui.queries).get(id)
         const current = requestAccess(request)
-        if (!current) return json(response, 401, { error: '请先登录' })
+        if (!current) return refuse(request, response)
         if (!action && current.actor.role === 'admin') return json(response, 404, { error: '当前插件未注册此操作' })
         if (!action || !ui.allowsHandler(current, mutation, id, input as Input)) {
           return json(response, 403, { error: current.preview && mutation ? '预览时不能执行操作' : '无权执行此操作' })
@@ -1208,22 +1241,25 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         }
         const concerns = mutation ? ui.changesOf(current.actor, id, input as Input) : undefined
         const data = await action(input as Input, current.actor, isCurrent)
+        if (!mutation) await waitForServices()
         if (!mutation && !isCurrent()) return json(response, 403, { error: '访问权限已变更' })
         if (mutation) publish(concerns)
         return json(response, 200, { data: data ?? null })
       }
       if (method === 'POST' && url.pathname === `${api}/reveal`) {
         const { source, input = {} } = await body(request)
+        await waitForServices()
         if (typeof source !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查看请求格式无效' })
         const mayReveal = (caller: UiAccess) => caller.actor.role === 'admin' && !caller.preview && caller.actor.level >= adminLevel
         const current = requestAccess(request)
         if (!accepting()) return unavailable()
-        if (!current) return json(response, 401, { error: '请先登录' })
+        if (!current) return refuse(request, response)
         if (!mayReveal(current)) return json(response, 403, { error: current.preview ? '预览时不能查看已保存的内容' : '只有管理员可以查看已保存的内容' })
         if (!trustedConnection(request)) return json(response, 403, { error: '当前连接不可信。请在运行 MASC 的电脑上打开控制台，或通过设置里登记的 HTTPS 地址访问后再查看' })
         const spec = ui.secretSourceFor(current, source)
         if (!spec) return json(response, ui.hasSecretSource(source) ? 403 : 404, { error: ui.hasSecretSource(source) ? '无权查看此内容' : '对应插件未启用' })
         const value = await spec.reveal(input as Input, current.actor)
+        await waitForServices()
         const active = requestAccess(request)
         if (!accepting() || !active || !mayReveal(active) || active.actor.userId !== current.actor.userId || ui.secretSourceFor(active, source) !== spec) {
           return json(response, 403, { error: '访问权限已变更' })
@@ -1291,6 +1327,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     })
   })
   server.on('upgrade', (request, socket, head) => {
+    if (servicesReady()) return upgrade(request, socket, head)
+    // 握手还没接手，等待期间连接出错由这里处理。
+    socket.on('error', () => socket.destroy())
+    void waitForServices().then(() => { if (!socket.destroyed) upgrade(request, socket, head) })
+  })
+  function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
     const actor = options.headless || !publishing || request.url !== `${api}/events` || !sameOrigin(request) ? undefined : eventActor(request)
     if (!actor) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
@@ -1312,7 +1354,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       })
       client.send(JSON.stringify({ type: 'snapshot', ...(actor.role === 'admin' && { revision }), heartbeat: true }))
     })
-  })
+  }
 
   const announceAddress = () => {
     const address = server.address()
