@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { optionalText } from '../adapters.ts'
 import type { SealedField } from '../field-secrets.ts'
 import type { MasFiles } from '../files.ts'
@@ -297,22 +297,32 @@ export class InstallationRegistry {
     return mirror.verifyCdk(resource, { cdk: mirror.resolveCdk(), latest: probe.version, signal, fresh: true })
   }
 
-  /**
-   * Downloads a catalog release into an empty directory and registers it. Throws on failure after removing what it
-   * wrote; the failure also stays listed in `pendingInstalls` until dismissed.
-   */
-  async install(request: InstallRequest, options: { signal: AbortSignal; log(line: string): void }) {
+  /** Why a request cannot be installed is thrown before anything is written. */
+  private async installable(request: InstallRequest) {
     const provider = this.requireProvider(request.kind)
     const entry = provider.catalog?.find(item => item.id === request.entry)
     if (!entry) throw new Error('未知的安装来源')
     const { updater } = provider
     if (provider.pathKind === 'file' || !updater?.install) throw new Error(`${provider.label}只能登记已有的程序`)
-    const directory = request.directory
+    const { directory } = request
     if (!isAbsolute(directory)) throw new Error('请选择主机上的绝对路径')
     const existing = await stat(directory).catch(() => undefined)
     if (existing && (!existing.isDirectory() || (await readdir(directory)).length)) throw new Error('安装目录必须为空或尚不存在')
-    if (this.list().some(item => this.root(item).toLowerCase() === directory.toLowerCase())) throw new Error('该目录已登记为脚本程序')
-    if (this.installs.has(request.id) || this.get(request.id)) throw new Error('该安装已在进行')
+    const same = (path: string) => resolve(path).toLowerCase() === resolve(directory).toLowerCase()
+    if (this.list().some(item => same(this.root(item)))) throw new Error('该目录已登记为脚本程序')
+    const listed = this.installs.get(request.id)
+    if (listed && !listed.error || this.get(request.id)) throw new Error('该安装已在进行')
+    if ([...this.installs.values()].some(item => !item.error && same(item.path))) throw new Error('该目录正在安装其他程序')
+    return { provider, entry, updater: updater as typeof updater & { install: NonNullable<typeof updater.install> }, existing: !!existing }
+  }
+
+  /**
+   * Downloads a catalog release into an empty directory and registers it. Throws on failure after removing what it
+   * wrote; the failure also stays listed in `pendingInstalls` until dismissed.
+   */
+  async install(request: InstallRequest, options: { signal: AbortSignal; log(line: string): void }) {
+    const { provider, entry, updater, existing } = await this.installable(request)
+    const { directory } = request
     const name = optionalText(request.name) || entry.label
     const state: { id: string; name: string; kind: string; path: string; progress?: string; error?: string } = { id: request.id, name, kind: request.kind, path: directory, progress: '正在查询版本' }
     this.installs.set(request.id, state)
@@ -352,11 +362,21 @@ export class InstallationRegistry {
     }
   }
 
-  /** Starts `install` in the background; progress and failures show in `pendingInstalls`. */
-  startInstall(request: InstallRequest) {
+  /**
+   * Starts `install` in the background; progress and failures show in `pendingInstalls`. A request that cannot be installed,
+   * such as one for a directory in use, fails here so that the form shows why.
+   */
+  async startInstall(request: InstallRequest) {
+    await this.installable(request)
     const release = this.services.claim?.({ id: request.id, name: request.name ?? '', kind: request.kind, path: request.directory, enabled: true, update: request.update })
     void this.track(request.kind, AbortSignal.timeout(2 * 60 * 60_000), signal => this.install(request, { signal, log: () => {} }))
-      .catch(() => {}).finally(() => release?.())
+      .catch(error => {
+        // The directory may have been taken since the check above, before the install was listed.
+        if (this.installs.has(request.id)) return
+        this.installs.set(request.id, { id: request.id, name: optionalText(request.name) || request.entry, kind: request.kind, path: request.directory,
+          error: error instanceof Error ? error.message : String(error) })
+        this.changed()
+      }).finally(() => release?.())
     return { started: true, id: request.id }
   }
 

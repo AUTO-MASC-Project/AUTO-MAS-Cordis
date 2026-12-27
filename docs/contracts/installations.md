@@ -134,7 +134,7 @@ releaseUpdater({
 
 页面动作 `installations.install` 接收 `entry`（`<kind>:<catalogId>`）、空目录或尚不存在的目录、名称和更新设置：
 
-1. 拒绝非空目录和已登记的目录，先生成程序 ID，再按该 ID 密封单独填写的 CDK。
+1. 先生成程序 ID，再按该 ID 密封单独填写的 CDK。非空目录、已登记的目录和正在安装其他程序的目录直接拒绝，原因显示在表单上。
 2. 后台调用 `updater.install`。`releaseUpdater()` 按下载意图取完整包（Mirror酱 只给增量包时再请求一次完整包），解压后逐项复制进目录，不覆盖已有文件，然后运行 `afterUpdate`。
 3. `inspect` 必须识别成功，然后登记程序。版本取 `inspect` 的结果，识别不到时用安装包版本。
 4. 失败时删除本次创建的目录，原因留在 `installations.pending` 中，直到用户关闭。
