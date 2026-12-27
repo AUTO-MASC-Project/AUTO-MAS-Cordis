@@ -36,7 +36,7 @@ Windows 桌面安装和覆盖升级的验收流程见桌面项目。 [桌面项�
 
 「运行设置」里的「资源被占用时最多等」留空表示一直等到脚本、目录或设备空闲，「等待过期时」决定停机期间错过唤醒时刻的等待怎么处理。「等待」积木的单位可选分钟、秒和小时，「等待事件」的时限填 0 表示不限时。
 
-使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证多线程、变量类型、等待与重启、逾期策略、设备占用等待、托管结果、JSON 操作、触发器、节点贡献和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流工作区和自定义节点发布。两组测试都需要 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向 Node.js 执行和 SMTP 邮件通知插件的检出。这些用例是并入前写的，路径和操作名还没跟上，更新前不能作为通过依据。
+使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证多线程、变量类型、等待与重启、逾期策略、设备占用等待、托管结果、JSON 操作、触发器、节点贡献、节点步骤日志只保留最后 200 行和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流工作区和自定义节点发布。两组测试都需要 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 指向 Node.js 执行和 SMTP 邮件通知插件的检出。这些用例已按合并后的工作流插件（`/workflows` 路由、`workflows.nodes.*` 操作）更新。
 
 ```js
 // example.mjs

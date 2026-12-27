@@ -600,3 +600,21 @@ test('contributed nodes take named inputs and a choice with its own fields, and 
   assert.notEqual(blocked.status, 'success', 'a choice that went away does not silently send somewhere else')
   assert.match(JSON.stringify([blocked.error, blocked.stepList.map(step => step.error)]), /现在不可用/u)
 })
+
+test('a contributed node keeps only the newest lines of its step log', async t => {
+  const { create, settled, registry } = await setup(t)
+  const engine = await create()
+  const limit = 200
+  registry.registerNode({ id: 'demo:noisy', name: '大量输出', category: '示例',
+    async run({ log }: { log(line: string): void }) {
+      for (let index = 0; index < limit + 50; index++) log(`line ${index}`)
+      return { output: null }
+    } })
+  const workflow = await engine.save(definition('大量日志', program([{ id: 'main', trigger: manual, body: [{ id: 'n', kind: 'plugin', node: 'demo:noisy' }] }], [])))
+  const ran = await settled(engine, (await engine.start(workflow.id)).id)
+  assert.equal(ran.status, 'success')
+  const logs = ran.stepList[0].logs!
+  assert.equal(logs.length, limit)
+  assert.equal(logs[0], 'line 50', 'the oldest lines are dropped')
+  assert.equal(logs.at(-1), `line ${limit + 49}`, 'the last output stays visible for troubleshooting')
+})
