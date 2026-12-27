@@ -10,6 +10,8 @@ import { checkedAdb } from './connection.ts'
 import { adbKind, emulatorKey, managedEmulator, type EmulatorProfile, type EmulatorRegistry, type TargetProfile } from './emulators.ts'
 import { instanceIndex } from './managed-instance.ts'
 import type { GameProfile, GameRegistry } from './games.ts'
+import { acceptsGame, detectedIdentity, parseIdentity } from './game-catalog.ts'
+import { launchUrl } from './host.ts'
 import { starwardGames, starwardSettings } from './starward.ts'
 
 type Section = {
@@ -27,8 +29,8 @@ type Section = {
   /** Extra writes in the same transaction as a save. */
   saved?(tx: DatabaseTransaction, previous: TargetProfile | undefined, next: TargetProfile): Promise<void>
   row(profile: TargetProfile): Input | Promise<Input>
-  /** Profile key the option source can be narrowed by: `values.platforms` lists the accepted values. */
-  optionFilter?: 'platform'
+  /** Why the option source leaves a profile out for this form, from the values the form passes along. */
+  rejects?(profile: TargetProfile, values: Readonly<Input>): string | undefined
 }
 
 const makeField = (key: string, label: string, extra: FieldExtra = {}): Field => ({ key, label, ...extra })
@@ -137,6 +139,7 @@ const androidOnly = { visibleWhen: { key: 'platform', equals: 'android' } } as c
 const pcOnly = { visibleWhen: { key: 'platform', equals: 'pc' } } as const
 const exeOnly = { visibleWhen: { and: [{ key: 'platform', equals: 'pc' }, { key: 'launcher', equals: 'exe' }] } } as const
 const starwardOnly = { visibleWhen: { and: [{ key: 'platform', equals: 'pc' }, { key: 'launcher', equals: 'starward' }] } } as const
+const urlOnly = { visibleWhen: { and: [{ key: 'platform', equals: 'pc' }, { key: 'launcher', equals: 'url' }] } } as const
 const cloudOnly = { visibleWhen: { key: 'platform', equals: 'cloud' } } as const
 
 function gameExecutableName(value: unknown) {
@@ -144,6 +147,24 @@ function gameExecutableName(value: unknown) {
   if (!text) return undefined
   if (text.length > 1000 || /[\u0000-\u001f"<>|*?]/u.test(text)) throw new Error('请输入有效的游戏进程')
   if (!isAbsolute(text) && /[\\/]/u.test(text)) throw new Error('游戏进程请填写绝对路径，或只填文件名')
+  return text
+}
+
+/** A list, or a comma separated string as forms pass it. Undefined when the form does not restrict anything. */
+function listed(value: unknown) {
+  return value === undefined || value === '' ? undefined : Array.isArray(value) ? value.map(String) : String(value).split(',')
+}
+
+/** The game the user chose, refused when the program or package belongs to another one. */
+function chosenIdentity(value: unknown, game: GameProfile, stored: string | undefined, games: GameRegistry) {
+  const text = optionalText(value)
+  if (!text) return undefined
+  const chosen = parseIdentity(text)
+  if (!chosen || text !== stored && !games.identityOptions().some(option => option.value === text)) throw new Error('请选择列表中的游戏与区服')
+  const found = detectedIdentity(game, games.catalog())
+  if (found && (found.game !== chosen.game || found.server && chosen.server && found.server !== chosen.server)) {
+    throw new Error(`所填的程序或包名属于「${games.identityLabel(found)}」，与选择的「${games.identityLabel(chosen)}」不一致`)
+  }
   return text
 }
 
@@ -155,12 +176,14 @@ function gameProfile(input: Input, current: TargetProfile | undefined, games: Ga
   const base: GameProfile = { id: config.id, name: config.name, enabled: config.enabled, timeoutSeconds: config.timeoutSeconds, platform: 'android',
     settleSeconds: settle || undefined, packageName: undefined, activity: undefined, address: undefined, adbPath: undefined,
     launcher: undefined, command: undefined, args: undefined, cwd: undefined, windowExecutable: undefined, waitForWindow: undefined,
-    desktopSession: undefined, gameBiz: undefined, installPath: undefined, service: undefined }
+    desktopSession: undefined, gameBiz: undefined, installPath: undefined, url: undefined, identity: undefined, service: undefined }
+  const stored = current as GameProfile | undefined
+  const identified = (game: GameProfile) => ({ ...game, identity: chosenIdentity(Object.hasOwn(input, 'identity') ? input.identity : stored?.identity, game, stored?.identity, games) })
   if (input.platform === 'android') {
     const android = profile({ name: input.name, timeoutSeconds: input.timeoutSeconds, address: input.address, adbPath: input.adbPath }, current)
     const packageName = androidPackage(input.packageName)
-    return { ...base, platform: 'android', address: android.address, adbPath: android.adbPath, packageName,
-      activity: packageName ? androidActivity(input.activity) : undefined }
+    return identified({ ...base, platform: 'android', address: android.address, adbPath: android.adbPath, packageName,
+      activity: packageName ? androidActivity(input.activity) : undefined })
   }
   if (input.platform === 'cloud') {
     const service = optionalText(input.service)
@@ -171,42 +194,57 @@ function gameProfile(input: Input, current: TargetProfile | undefined, games: Ga
   const windowExecutable = gameExecutableName(input.windowExecutable)
   const waitForWindow = input.waitForWindow === true || undefined
   // Windows only. Elsewhere the option can be turned off but not on, and a save that does not mention it keeps the stored value.
-  const stored = (current as GameProfile | undefined)?.desktopSession === true
-  const desktopSession = (process.platform === 'win32' ? input.desktopSession === true : stored && input.desktopSession !== false) || undefined
+  const inDesktop = stored?.desktopSession === true
+  const desktopSession = (process.platform === 'win32' ? input.desktopSession === true : inDesktop && input.desktopSession !== false) || undefined
   if (input.launcher === 'starward') {
     if (process.platform !== 'win32') throw new Error('Starward 游戏启动仅适用于 Windows')
     return { ...base, platform: 'pc', launcher: 'starward', ...starwardSettings(input.gameBiz, input.installPath), windowExecutable, waitForWindow, desktopSession }
   }
+  if (input.launcher === 'url') {
+    if (process.platform !== 'win32') throw new Error('通过启动链接启动游戏仅适用于 Windows')
+    if (!windowExecutable) throw new Error('通过启动链接启动时，请填写游戏进程')
+    return identified({ ...base, platform: 'pc', launcher: 'url', url: launchUrl(input.url).url, windowExecutable, waitForWindow, desktopSession })
+  }
   if (input.launcher !== undefined && input.launcher !== 'exe') throw new Error('请选择桌面游戏的启动方式')
   const program = profile({ name: input.name, timeoutSeconds: input.timeoutSeconds, command: input.command, args: input.args, cwd: input.cwd }, current)
   if (!program.command) throw new Error('请选择桌面游戏的启动程序')
-  return { ...base, platform: 'pc', launcher: 'exe', command: program.command, args: program.args, cwd: program.cwd, windowExecutable, waitForWindow, desktopSession }
+  return identified({ ...base, platform: 'pc', launcher: 'exe', command: program.command, args: program.args, cwd: program.cwd, windowExecutable, waitForWindow, desktopSession })
 }
 
 export function gameSection(games: GameRegistry): Section {
   return {
     id: 'games', name: '游戏', reference: 'gameId', profiles: games, description: '管理安卓应用、桌面游戏和云游戏的启动配置。',
-    // Games can be narrowed to the platforms an adapter supports.
-    optionFilter: 'platform',
+    // Scripts and accounts pass what their adapter supports.
+    rejects(item, values) {
+      const game = item as GameProfile
+      const platforms = listed(values.platforms)
+      if (platforms && !platforms.includes(game.platform)) return '平台不受支持'
+      return acceptsGame(listed(values.games), games.identity(game)) ? undefined : '不是该专项的游戏'
+    },
     fields: current => [...basics, makeField('platform', '平台', { kind: 'select', required: true, default: 'android', options: [
       { label: '安卓', value: 'android' }, { label: '桌面', value: 'pc' }, { label: '云游戏', value: 'cloud' },
     ] }),
+    makeField('identity', '游戏与区服（可选）', { kind: 'select', options: games.identityOptions(),
+      visibleWhen: { or: [{ key: 'platform', equals: 'android' }, { and: [{ key: 'platform', equals: 'pc' }, { not: { key: 'launcher', equals: 'starward' } }] }] },
+      hint: '专项据此只列出自己支持的游戏。留空时按程序文件名或包名识别。' }),
     { ...addressField, ...androidOnly }, { ...adbPathField, ...androidOnly },
     makeField('packageName', '安卓应用包名', { ...androidOnly, hint: '留空时由脚本启动游戏。' }),
     makeField('activity', '安卓启动活动（可选）', { ...androidOnly, hint: '填写应用包名后生效。' }),
     makeField('launcher', '启动方式', { ...pcOnly, kind: 'select', default: 'exe', options: [
-      { label: '直接启动', value: 'exe' }, { label: 'Starward', value: 'starward' },
+      { label: '直接启动', value: 'exe' }, { label: 'Starward', value: 'starward' }, { label: '启动链接', value: 'url' },
     ] }),
     makeField('command', '启动程序', { ...exeOnly, kind: 'hostpath', required: true, hint: '游戏本体，或经启动器拉起时的启动器。' }),
     makeField('args', '启动参数（JSON 数组）', { ...exeOnly, kind: 'textarea' }),
     makeField('cwd', '工作目录', { ...exeOnly, kind: 'hostpath', directory: true,
       hint: '留空时使用数据目录内该配置的专属目录。启动程序需要从指定位置读取相对路径时，请选择该位置。' }),
+    makeField('url', '启动链接', { ...urlOnly, required: true, maxLength: 2000,
+      hint: '例如 steam://rungameid/123。对应的平台须已安装，仅适用于 Windows。' }),
     makeField('gameBiz', '游戏及区服', { ...starwardOnly, kind: 'select', required: true, options: starwardGames,
       hint: '在 Starward 的设置中启用 URL 协议。' }),
     makeField('installPath', '游戏安装目录（可选）', { ...starwardOnly, kind: 'hostpath', directory: true,
       hint: '选择游戏可执行文件所在的目录。留空使用 Starward 的配置。' }),
-    makeField('windowExecutable', '游戏进程（可选）', { ...pcOnly, maxLength: 1000,
-      hint: '游戏本体与启动程序不同时填写（经启动器拉起、Starward）。填绝对路径，或只填文件名（如 HTGame.exe）按进程名匹配。' }),
+    makeField('windowExecutable', '游戏进程', { ...pcOnly, maxLength: 1000,
+      hint: '使用启动链接时必填；经启动器或 Steam 等平台拉起时也要填写，否则会把启动器当作游戏关闭。填绝对路径，或只填文件名（如 HTGame.exe）按进程名匹配。' }),
     makeField('waitForWindow', '等待主窗口', { ...pcOnly, kind: 'boolean', hint: '游戏出现主窗口后才交给脚本，仅适用于 Windows。' }),
     ...process.platform === 'win32' ? [makeField('desktopSession', '在桌面分身中运行', { ...pcOnly, kind: 'boolean',
       hint: '游戏和使用它的脚本都在桌面分身中运行，不占用主桌面的鼠标、键盘和焦点。需先在「桌面分身」插件中完成开通，且专项支持桌面分身。' })]
@@ -222,8 +260,9 @@ export function gameSection(games: GameRegistry): Section {
       const game = item as GameProfile
       const target = game.platform === 'cloud' ? games.cloudLabel(game.service)
         : game.platform === 'pc' && game.launcher === 'starward' ? starwardGames.find(entry => entry.value === game.gameBiz)?.label ?? game.gameBiz
-          : game.platform === 'pc' ? game.command : game.address || game.packageName
-      return { platform: game.platform, launcher: game.platform === 'pc' ? game.launcher ?? 'exe' : undefined, service: game.service,
+          : game.platform === 'pc' ? game.launcher === 'url' ? game.url : game.command : game.address || game.packageName
+      const identity = games.identity(game)
+      return { platform: game.platform, identity: identity && games.identityLabel(identity), launcher: game.platform === 'pc' ? game.launcher ?? 'exe' : undefined, service: game.service,
         address: game.address, packageName: game.packageName, command: game.command, windowExecutable: game.windowExecutable, gameBiz: game.gameBiz, target,
         desktopSession: game.platform === 'pc' && game.desktopSession === true || undefined,
         version: await games.version(game).catch(() => undefined), versionAt: game.platform === 'android' ? game.versionAt : undefined }
@@ -263,17 +302,14 @@ export function profileSection(ctx: Context, database: MasDatabase, section: Sec
     ] },
   ]
   ui.optionSource(ctx, `${id}.options`, { cache: false, access: profileAccess, resolve(context) {
-    // `platforms` is a list or a comma separated string.
-    const raw = section.optionFilter ? context.values.platforms : undefined
-    const accepted = raw === undefined || raw === '' ? undefined : new Set(Array.isArray(raw) ? raw.map(String) : String(raw).split(','))
     const all = section.profiles.list()
-    const options: FieldOption[] = all.filter(row => row.enabled !== false && (!accepted || accepted.has(String(row[section.optionFilter!]))))
+    const options: FieldOption[] = all.filter(row => row.enabled !== false && !section.rejects?.(row, context.values))
       .map(row => ({ label: row.name, value: row.id }))
     // A stored selection that is no longer offered stays listed with the reason, so the editor never shows a bare id.
     for (const selected of context.selected ?? []) {
       if (typeof selected !== 'string' || !selected || options.some(option => option.value === selected)) continue
       const row = all.find(item => item.id === selected)
-      const reason = !row ? '配置已删除' : row.enabled === false ? '已停用' : '平台不受支持'
+      const reason = !row ? '配置已删除' : row.enabled === false ? '已停用' : section.rejects?.(row, context.values)
       options.push({ label: row ? row.name : selected, value: selected, description: reason, disabled: true })
     }
     return options

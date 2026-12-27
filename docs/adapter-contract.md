@@ -102,8 +102,13 @@ type NativeObservation = {
 - 同一行可能既出现在进程输出里又写进日志文件，要计数时只认一种 `source`。
 - `failed` 为真时立即停止进程。`complete` 为真后，进程默认等它自己退出。声明 `closeOnCompletion` 时到时停止，数字是宽限毫秒数，`true` 等于 1500。
 - 启动的只是启动器、真正干活的是另一个进程时，用 `linger` 报告它是否还在运行，宿主继续跟随日志直到完成、失败或它退出。
+- 启动前调用 `closeRunningPrograms(programs, { signal, log, executionTarget: script.executionTarget })`，关闭上次留下的或用户自己打开的同一个脚本程序，让脚本从刚打开的状态开始。必须在写脚本配置之前调用，否则旧进程退出时可能覆盖写入的内容。
+  - `programs` 是绝对路径，列出会读写同一份配置的全部程序（界面、后端、内置 Python）。只结束路径完全相同的进程，以及它启动的、程序也在同一目录里的子进程；它启动的模拟器和游戏不受影响。
+  - 只处理本轮所在会话的进程。另一个会话（主桌面或桌面分身）里开着同一个程序时报错，因为两边共用一份配置。
+  - 读不到路径的同名进程无法确认，15 秒内没有退出的进程无法关闭，这两种情况都报错，不启动第二个实例。
+  - 只用于运行。打开原生编辑器、更新脚本程序和还原上次中断的改动仍用 `assertWindowsProgramIdle`，发现程序开着就提示用户关闭，不替用户关。
 - `finish` 在读完最后一行后调用一次，抛错即本次运行失败。进程由宿主因 `complete` 或 `failed` 停止时没有 `processError`。用户停止或日志超时不会调用 `finish`。
-- 同一模块还提供 `windowsOnly`（用于 `AdapterSpec.supports`）、`assertWindowsProgramIdle`、`openNativeEditor`、`existingPath`、`configName`、`requiredText`、`optionalText`。
+- 同一模块还提供 `windowsOnly`（用于 `AdapterSpec.supports`）、`runningPrograms`、`assertWindowsProgramIdle`、`openNativeEditor`、`existingPath`、`configName`、`requiredText`、`optionalText`。
 
 ## 4. 运行中通知
 

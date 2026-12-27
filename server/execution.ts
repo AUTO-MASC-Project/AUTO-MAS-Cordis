@@ -1,4 +1,4 @@
-import type { TargetClose } from './adapters.ts'
+import type { TargetClose, TargetRunning } from './adapters.ts'
 import type { SealedField } from './field-secrets.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -32,8 +32,10 @@ export type Script = Row & {
   /** Emulator profile; a managed profile names the one instance it starts. */
   emulatorId?: string
   gameId?: string
-  /** Close policy for the game after the run. Unset follows the adapter's declaration. */
+  /** Close policy for the game and emulator after the run. Unset follows the adapter's declaration. */
   targetClose?: TargetClose
+  /** What to do with a pc game that already runs. Unset follows the adapter's declaration. */
+  targetRunning?: TargetRunning
   /** The resolved launch target, set by the run snapshot (ScriptManager.prepareRun). */
   target?: TargetPlan
   /** Script program (`installations` row) this script runs. */

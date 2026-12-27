@@ -1,4 +1,5 @@
 import type { TargetClose } from './adapters.ts'
+import type { GameIdentity } from './environment/game-catalog.ts'
 import type { Adapter, Script } from './execution.ts'
 import type { RunCredentials } from './field-secrets.ts'
 import type { ManagedFiles } from './managed-files.ts'
@@ -70,13 +71,13 @@ export type RunTarget =
   | { kind: 'other' }
   | { kind: 'emulator'; adb: AdbEndpoint
       emulator?: { id: string; name: string; driver: string; instance?: string }
-      app?: { gameId: string; name: string; packageName?: string; activity?: string; started: boolean } }
+      app?: { gameId: string; name: string; packageName?: string; activity?: string; identity?: GameIdentity; started: boolean } }
   | { kind: 'pc'; launch: 'host' | 'script'; close: TargetClose
-      game: { id: string; name: string; launcher: 'exe' | 'starward'; executable?: string; args: string[]; cwd?: string
-        windowExecutable?: string; installPath?: string; gameBiz?: string }
+      game: { id: string; name: string; launcher: 'exe' | 'starward' | 'url'; executable?: string; args: string[]; cwd?: string
+        windowExecutable?: string; installPath?: string; gameBiz?: string; url?: string; identity?: GameIdentity }
       process?: TargetProcess }
   | { kind: 'cloud'; launch: 'host' | 'script'; close: TargetClose
-      game: { id: string; name: string; service: string; executable?: string; args: string[] }
+      game: { id: string; name: string; service: string; executable?: string; args: string[]; identity?: GameIdentity }
       process?: TargetProcess; session?: Record<string, unknown> }
 
 export type PreparedTargets = { script: Script; target: RunTarget; close: (outcome: RunOutcome) => Promise<void> }

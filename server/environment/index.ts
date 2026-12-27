@@ -25,6 +25,7 @@ export type {
   EmulatorProfile, TargetProfile,
 } from './emulators.ts'
 export { cloudServices, gameExecutable } from './games.ts'
+export type { GameDefinition, GameIdentity } from './game-catalog.ts'
 export type { CloudProvider, GamePlatform, GameProfile, TargetPlan } from './games.ts'
 export type { Cleanup, CommandResult, DesktopProcess, EnvironmentHost, HostProcess } from './host.ts'
 export type { InstanceControl } from './managed-instance.ts'

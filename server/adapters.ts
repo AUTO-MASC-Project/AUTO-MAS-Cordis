@@ -10,6 +10,7 @@ import { contractLimits } from './adapter-contract.ts'
 import { isSealed, Redactor, type FieldSecrets, type RunCredentials } from './field-secrets.ts'
 import type { RunOptions, TargetRunOptions } from './run-lifecycle.ts'
 import type { TargetPlan } from './environment/games.ts'
+import { parseIdentity } from './environment/game-catalog.ts'
 import type { Environment } from './environment/index.ts'
 import type { InstallationSnapshot } from './environment/installations.ts'
 import type { MirrorChyan } from './mirrorchyan.ts'
@@ -41,8 +42,10 @@ export type AdapterIsolation = {
 
 /** Where a script can run, see docs/contracts/targets.md. */
 export type TargetKind = 'emulator' | 'pc' | 'cloud' | 'other'
-/** Which game processes the host closes after a run: those it started, also borrowed ones, or none. */
+/** Which game and emulator processes the host closes after a run: those it started, also ones that already ran, or none. */
 export type TargetClose = 'started' | 'always' | 'never'
+/** What the host does with a pc game that already runs when a run starts. */
+export type TargetRunning = 'restart' | 'reuse'
 
 export type TargetSupport =
   | { kind: 'emulator' }
@@ -64,9 +67,16 @@ export type AdapterTargets = {
   window?: (script: Readonly<Script>) => boolean | Promise<boolean>
   /** Close policy when the script follows the adapter. Defaults to 'started'. */
   close?: TargetClose | ((script: Readonly<Script>) => TargetClose)
+  /**
+   * What to do with a pc game that already runs, when the script follows the adapter. Defaults to 'restart', so every run
+   * starts from a fresh game. Declare 'reuse' only when the script itself gets a running game back to a usable state.
+   */
+  running?: TargetRunning | ((script: Readonly<Script>) => TargetRunning)
+  /** Games the adapter runs, as `game` or `game:server` of the catalogue (docs/contracts/targets.md §2.11). Omit to accept any. */
+  games?: readonly string[]
   /** After a successful run, how many seconds (0 to 3600) to wait for the game to exit by itself before applying the close policy. */
   exitGraceSeconds?: number | ((script: Readonly<Script>) => number)
-  /** Called right before the host launches a pc game (not when it borrows a running one). Returned `args` replace the profile's arguments. */
+  /** Called right before the host launches a pc game (not when it goes on with a running one). Returned `args` replace the profile's arguments. */
   beforeLaunch?: (plan: TargetPlan, options: TargetRunOptions) => Promise<{ args?: string[] } | void>
 }
 
@@ -225,6 +235,8 @@ export class AdapterCatalog {
       if (!supports?.length) throw new Error(`专项 ${spec.id} 声明了启动目标，但 supports 为空`)
       const grace = spec.targets.exitGraceSeconds
       if (typeof grace === 'number' && !(grace >= 0 && grace <= 3600)) throw new Error(`专项 ${spec.id} 的 exitGraceSeconds 必须介于 0 至 3600 秒`)
+      const { games } = spec.targets
+      if (games && (!games.length || games.some(game => !parseIdentity(game)))) throw new Error(`专项 ${spec.id} 的 games 须为「游戏」或「游戏:区服」标识，且不能为空`)
       const kinds = new Set<string>()
       for (const support of supports) {
         if (!['emulator', 'pc', 'cloud', 'other'].includes(support.kind)) throw new Error(`专项 ${spec.id} 声明了未知的启动目标种类：${support.kind}`)

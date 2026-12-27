@@ -386,7 +386,7 @@ export default {
 
 所有托管经同一个执行器进入「准备模拟器和游戏 → 启动脚本 → 完成脚本 → 结束任务」。在「运行历史 → 查看详情」可查看阶段、状态和时间。流程失败或取消时，未开始的阶段标记为跳过，结束阶段仍处理已取得的资源。
 
-「运行环境」插件（`environment`，服务 `mas.environment`）提供一个页面「工作区 → 运行环境」（`/environment`），以「模拟器」「游戏」「脚本程序」三个标签管理目标，新建和编辑在 `/environment/<分区>/…` 子页进行。保存目标后在托管配置中关联。三类对象的行内都显示版本。模拟器管理等待 ADB 和 Android 启动完成，游戏管理支持 ADB 应用和 Windows/Linux 前台程序。准备阶段复用已运行的目标，并清理本次启动且可确认归属的进程。已有专项可以沿用原生程序的设备和游戏配置，运行步骤会显示「上游托管」。
+「运行环境」插件（`environment`，服务 `mas.environment`）提供一个页面「工作区 → 运行环境」（`/environment`），以「模拟器」「游戏」「脚本程序」三个标签管理目标，新建和编辑在 `/environment/<分区>/…` 子页进行。保存目标后在托管配置中关联。三类对象的行内都显示版本。模拟器管理等待 ADB 和 Android 启动完成，游戏管理支持 ADB 应用、Windows/Linux 前台程序和启动链接（仅 Windows）。准备阶段复用已运行的模拟器和安卓应用；桌面游戏已在运行时默认关闭后重新打开，托管可以改为继续使用。结束后默认只关闭本次启动且可确认归属的进程。规则见 [contracts/targets.md](contracts/targets.md)。已有专项可以沿用原生程序的设备和游戏配置，运行步骤会显示「上游托管」。
 
 宿主只内置通用 ADB 模拟器。MuMu、雷电、ModAVD 等多开模拟器由驱动插件注入 `mas.environment`，调用 `environment.emulators.registerDriver(kind, driver)` 注册 `EmulatorDriver`。驱动声明管理程序字段、附加配置字段、自动发现规则、实例列表和准备流程，可选的 `maintenance` 声明实例操作和实例设置，由「管理实例」对话框通用渲染。按序号启停的驱动可直接复用 SDK `@auto-mas/plugin-sdk/server/environment` 导出的 `prepareManagedInstance()`。
 

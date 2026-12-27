@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { optionalText } from '../adapters.ts'
+import { optionalText, type TargetClose } from '../adapters.ts'
 import type { Runner } from '../execution.ts'
 import type { TargetRunOptions } from '../run-lifecycle.ts'
 import type { DatabaseMirror, MasDatabase, Row } from '../database.ts'
@@ -55,6 +55,8 @@ export type EmulatorPrepareContext = {
   signal: AbortSignal
   /** Cleanups run in reverse order when the run ends. */
   undo: Cleanup[]
+  /** Which instance the cleanup may stop. `prepareManagedInstance` applies it; a driver with its own cleanup must do so too. */
+  close: TargetClose
   options: TargetRunOptions
   /** Connects to the ADB target and reports whether Android has finished booting. */
   probeAdb(connection: EmulatorConnection, signal: AbortSignal): Promise<boolean>

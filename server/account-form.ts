@@ -183,16 +183,16 @@ export function associations(ui: UiRegistry, spec: AdapterSpec | undefined, sele
   const fields: Field[] = []
   // A managed emulator profile is one instance, so choosing the profile chooses the instance.
   if (targetSupport(targets, 'emulator')) fields.push(select('emulatorId', '关联模拟器', 'emulators.options'))
-  if (platforms) fields.push(select('gameId', '关联游戏', 'games.options', ['platforms']))
+  if (platforms) fields.push(select('gameId', '关联游戏', 'games.options', ['platforms', 'games']))
   return fields
 }
 
-/** Input of the game option source, passed through the form's fixed values: the platforms the adapter supports. */
-export function targetPlatforms(spec: AdapterSpec | undefined): { platforms?: string; kinds?: string } {
+/** Input of the game option source, passed through the form's fixed values: the platforms and games the adapter supports. */
+export function targetPlatforms(spec: AdapterSpec | undefined): { platforms?: string; games?: string; kinds?: string } {
   const targets = spec?.targets
   const kinds = spec?.installation ? { kinds: spec.installation.kinds.join(',') } : {}
   if (!targets) return kinds
-  return { ...kinds, platforms: [targetSupport(targets, 'emulator') && 'android', targetSupport(targets, 'pc') && 'pc', targetSupport(targets, 'cloud') && 'cloud'].filter(Boolean).join(',') }
+  return { ...kinds, ...targets.games ? { games: targets.games.join(',') } : {}, platforms: [targetSupport(targets, 'emulator') && 'android', targetSupport(targets, 'pc') && 'pc', targetSupport(targets, 'cloud') && 'cloud'].filter(Boolean).join(',') }
 }
 
 /** The plan select of the script and account editors (docs/contracts/plans.md §2.10). */

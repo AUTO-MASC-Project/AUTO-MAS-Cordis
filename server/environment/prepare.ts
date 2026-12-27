@@ -7,8 +7,9 @@ import type { PreparedTargets, RunOutcome, RunTarget, TargetProcess, TargetRunOp
 import { Android, androidActivity, androidPackage, launcherIntent } from './android.ts'
 import { adbEnvironment, waitReady } from './connection.ts'
 import { emulatorKey, managedEmulator, type EmulatorProfile, type EmulatorRegistry, type TargetProfile } from './emulators.ts'
+import type { GameIdentity } from './game-catalog.ts'
 import { gameExecutable, type GameProfile, type GameRegistry, type TargetPlan } from './games.ts'
-import { desktopKey, timed, type Cleanup, type EnvironmentHost, type HostProcess } from './host.ts'
+import { desktopKey, launchUrl, timed, type Cleanup, type EnvironmentHost, type HostProcess } from './host.ts'
 import type { InstallationRegistry } from './installations.ts'
 import { starwardLaunchUri } from './starward.ts'
 
@@ -27,14 +28,31 @@ function connection(emulator?: EmulatorProfile, game?: GameProfile): Connection 
 /** The plan ScriptManager.prepareRun put on the snapshot. A script without one runs without a target. */
 function planOf(script: Script): TargetPlan {
   const plan = script.target
-  return plan && typeof plan === 'object' && typeof plan.kind === 'string' ? plan : { kind: 'other', launch: 'script', close: 'started' }
+  return plan && typeof plan === 'object' && typeof plan.kind === 'string' ? plan : { kind: 'other', launch: 'script', close: 'started', running: 'restart' }
 }
 
-/** The running game process to borrow: the only one, or the only one with a window. Anything else is ambiguous. */
+/** The running game process to go on with: the only one, or the only one with a window. Anything else is ambiguous. */
 function borrowable<T extends { windowHandle?: number }>(rows: T[]): T | undefined {
   const visible = rows.filter(row => row.windowHandle)
-  if (visible.length > 1 || !visible.length && rows.length > 1) throw new Error('找到多个同名的游戏进程，无法确定要借用的实例')
+  if (visible.length > 1 || !visible.length && rows.length > 1) throw new Error('找到多个同名的游戏进程，无法确定要继续使用哪一个。请关闭多余的，或将「游戏已在运行时」改为关闭后重新打开')
   return visible[0] ?? rows[0]
+}
+
+/** How long closed processes get to disappear before the run gives up on starting the program again. */
+const restartSeconds = 15
+
+/** Ends every running process of the program and waits until they are gone, so the run starts from a fresh one. */
+async function closeRunning(runtime: EnvironmentHost, executable: string, name: string, signal: AbortSignal, log: (line: string) => void) {
+  const rows = await runtime.desktop(executable, signal)
+  if (!rows.length) return
+  if (!runtime.terminate) throw new Error('当前主机无法结束游戏进程')
+  log(`游戏 ${name} 已在运行，关闭后重新打开`)
+  for (const row of rows) await runtime.terminate(row.pid, signal)
+  const deadline = Date.now() + restartSeconds * 1000
+  while ((await runtime.desktop(executable, signal)).length) {
+    if (Date.now() >= deadline) throw new Error(`游戏 ${name} 未能关闭，请手动关闭后重试，或将「游戏已在运行时」改为继续使用`)
+    await runtime.pause(500, signal)
+  }
 }
 
 /** The adapter's exit grace for this run in whole seconds, clamped to 0..3600. */
@@ -59,7 +77,7 @@ export function resourceKeys(script: Script, installations?: InstallationRegistr
   const managed = managedEmulator(emulator?.kind)
   const android = game?.platform === 'android' ? game : undefined
   const address = connection(emulator, game).address
-  const desktop = game?.platform === 'pc' ? [game.launcher === 'starward' ? undefined : game.command, gameExecutable(game)] : []
+  const desktop = game?.platform === 'pc' ? [game.command, gameExecutable(game)] : []
   const keys = [emulator && !managed && `target:emulator:${emulator.id}`, game && !(managed && android) && `target:game:${game.id}`,
     managed && plan.instance !== undefined && emulator?.command && `target:${emulatorKey({ ...emulator, instanceIndex: Number(plan.instance) })}`,
     address && `adb:${address.toLowerCase()}`, ...desktop.map(executable => executable && `target:desktop:${desktopKey(executable)}`),
@@ -96,7 +114,7 @@ async function updateInstallation(parts: EnvironmentParts, script: Script, optio
   }
 }
 
-/** Starts or borrows the planned emulator and game, and closes them by the plan's policy when the run ends. */
+/** Starts the planned emulator and game or goes on with running ones, and closes them by the plan's policy when the run ends. */
 export async function prepareEnvironment(parts: EnvironmentParts, script: Script, options: TargetRunOptions, declaration?: AdapterTargets): Promise<PreparedTargets> {
   const targets = declaration ?? adapterTargets(undefined)
   await updateInstallation(parts, script, options)
@@ -192,7 +210,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
         const driver = parts.emulators.requireDriver(emulator.kind)
         if (plan.instance === undefined) throw new Error(`模拟器配置「${emulator.name}」未选择实例`)
         Object.assign(target, await driver.prepare({ profile: emulator, index: plan.instance, command: driver.command(emulator.command), host: runtime,
-          signal, undo, options, probeAdb: (connection, request) => new Android(connection, runtime).ready(request) }))
+          signal, undo, options, close: plan.close, probeAdb: (connection, request) => new Android(connection, runtime).ready(request) }))
         return
       }
       const android = new Android(target, runtime)
@@ -201,17 +219,24 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       let process: HostProcess | undefined
       if (initial === 'absent' && android.address === emulator.address && emulator.command) {
         process = await runtime.start(emulator.command, emulator.args ?? [], await workingDirectory(parts, 'emulators', emulator), signal)
-        undo.push(process.close)
+        if (plan.close !== 'never') undo.push(process.close)
         options.log(`已启动模拟器 ${emulator.name}`)
-      } else if (initial !== 'absent') options.log(`正在使用现有模拟器 ${emulator.name}`)
-      else throw new Error('ADB 目标当前不在线，请启动设备或为此地址配置模拟器前台程序')
+      } else if (initial !== 'absent') {
+        options.log(`正在使用现有模拟器 ${emulator.name}`)
+        const command = android.address === emulator.address ? emulator.command : undefined
+        // Without a program of its own the address may be a real device, which is never closed.
+        if (plan.close === 'always' && command && runtime.terminate) undo.push(async () => {
+          const cleanup = AbortSignal.timeout(40000)
+          for (const row of await runtime.desktop(command, cleanup)) await runtime.terminate!(row.pid, cleanup)
+        })
+      } else throw new Error('ADB 目标当前不在线，请启动设备或为此地址配置模拟器前台程序')
       if (initial !== 'ready') await waitReady(async () => await android.ready(signal) ? true : undefined, signal, runtime, process)
     })
     reachedGame = true
     await stage('game', game, async signal => {
       if (!game || game.enabled === false) throw new Error('所选游戏不存在或已停用')
       if (game.platform === 'android') {
-        appStarted = await prepareAndroidGame(game, target, !!emulator, runtime, signal, undo, options)
+        appStarted = await prepareAndroidGame(game, target, !!emulator, runtime, signal, undo, options, plan.close)
         desktop.settled = appStarted
         // The version is read along the way; a failure leaves the stored one.
         const pkg = androidPackage(game.packageName)
@@ -233,51 +258,49 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       const executable = desktop.executable
       if (plan.launch === 'script') {
         // The script starts the game; only processes that appear during the run count as started.
-        if (executable && ['win32', 'linux'].includes(runtime.platform)) desktop.before = new Set((await runtime.desktop(executable, signal)).map(row => row.pid))
+        if (executable && ['win32', 'linux'].includes(runtime.platform)) {
+          if (plan.running === 'restart') await closeRunning(runtime, executable, game.name, signal, options.log)
+          desktop.before = new Set((await runtime.desktop(executable, signal)).map(row => row.pid))
+        }
         return
       }
       if (!['win32', 'linux'].includes(runtime.platform)) throw new Error('当前主机不支持受管桌面游戏')
       const waitWindow = game.waitForWindow === true || await targets.window?.(script) === true
       if (waitWindow && runtime.platform !== 'win32') throw new Error('窗口就绪检查仅适用于 Windows')
       const windowOf = (pid: number) => waitReady(async () => (await runtime.desktop(executable!, signal)).find(item => item.pid === pid)?.windowHandle || undefined, signal, runtime)
-      if (game.launcher === 'starward') {
-        if (runtime.platform !== 'win32' || !runtime.openStarward) throw new Error('Starward 游戏启动仅适用于 Windows')
-        if (waitWindow && !executable) throw new Error('请在 Starward 游戏配置中填写游戏进程，或选择游戏安装目录')
-        const running = borrowable(executable ? await runtime.desktop(executable, signal) : [])
-        if (running) {
-          options.log(`正在使用现有游戏 ${game.name}`)
-          desktop.borrowed = running.pid
-          gameProcess = { pid: running.pid, windowHandle: waitWindow ? running.windowHandle || await windowOf(running.pid) : running.windowHandle || undefined, started: false }
-          return
-        }
+      const link = game.launcher === 'starward' ? 'Starward' : game.launcher === 'url' ? '启动链接' : undefined
+      if (link && (runtime.platform !== 'win32' || !runtime.openUrl)) throw new Error(`通过${link === 'Starward' ? ' Starward ' : link}启动游戏仅适用于 Windows`)
+      if (game.launcher === 'url' && !executable) throw new Error('请在游戏配置中填写游戏进程')
+      if (!link && (!game.command || !isAbsolute(game.command))) throw new Error('请为桌面游戏选择绝对可执行文件路径')
+      if (plan.running === 'restart') await closeRunning(runtime, executable!, game.name, signal, options.log)
+      const running = borrowable(await runtime.desktop(executable!, signal))
+      if (running) {
+        options.log(`正在使用现有游戏 ${game.name}`)
+        desktop.borrowed = running.pid
+        gameProcess = { pid: running.pid, windowHandle: waitWindow && !running.windowHandle ? await windowOf(running.pid) : running.windowHandle || undefined, started: false }
+        return
+      }
+      if (link) {
         await targets.beforeLaunch?.(plan, { ...options, signal, executionTarget: script.executionTarget })
         desktop.before = new Set()
-        await runtime.openStarward(starwardLaunchUri(game.gameBiz, game.installPath), signal)
-        options.log(`已请求 Starward 启动游戏 · ${game.name}`)
+        await runtime.openUrl!(game.launcher === 'url' ? launchUrl(game.url).url : starwardLaunchUri(game.gameBiz, game.installPath), signal)
+        options.log(`已请求${link === 'Starward' ? ' Starward ' : '通过启动链接'}启动游戏 · ${game.name}`)
         desktop.settled = true
-        if (!waitWindow || !executable) return
+        if (!waitWindow && game.launcher === 'starward') return
         const found = await waitReady(async () => {
-          const windows = (await runtime.desktop(executable, signal)).filter(item => item.windowHandle)
-          if (windows.length > 1) throw new Error('找到多个同名的 Starward 游戏窗口，无法确定要使用的窗口')
-          return windows[0]
+          const rows = (await runtime.desktop(executable!, signal)).filter(item => !waitWindow || item.windowHandle)
+          if (rows.length > 1) throw new Error('找到多个同名的游戏进程，无法确定本轮启动的实例')
+          return rows[0]
         }, signal, runtime)
         desktop.before = undefined
         desktop.owned.add(found.pid)
-        gameProcess = { pid: found.pid, windowHandle: found.windowHandle, started: true }
-        return
-      }
-      if (!game.command || !isAbsolute(game.command)) throw new Error('请为桌面游戏选择绝对可执行文件路径')
-      const existing = borrowable(await runtime.desktop(executable!, signal))
-      if (existing) {
-        options.log(`正在使用现有游戏 ${game.name}`)
-        desktop.borrowed = existing.pid
-        gameProcess = { pid: existing.pid, windowHandle: waitWindow && !existing.windowHandle ? await windowOf(existing.pid) : existing.windowHandle || undefined, started: false }
+        gameProcess = { pid: found.pid, windowHandle: found.windowHandle || undefined, started: true }
         return
       }
       const prepared = await targets.beforeLaunch?.(plan, { ...options, signal, executionTarget: script.executionTarget })
       if (prepared?.args) args = textList(prepared.args)
-      const launcher = !!game.windowExecutable && desktopKey(game.windowExecutable) !== desktopKey(game.command)
-      const process = await runtime.start(game.command, args, await workingDirectory(parts, 'games', game), signal)
+      const launcher = !!game.windowExecutable && desktopKey(game.windowExecutable) !== desktopKey(game.command!)
+      const process = await runtime.start(game.command!, args, await workingDirectory(parts, 'games', game), signal)
       desktop.launched.push(process)
       options.log(`已启动桌面游戏 ${game.name}`)
       desktop.settled = true
@@ -314,7 +337,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
     }
     const env = adbEnvironment(target.adbServerPort)
     const prepared = env ? { ...script, env: { ...script.env, ...env } } : script
-    return { script: prepared, target: runTarget(plan, target, { args, process: gameProcess, session, appStarted }), close }
+    return { script: prepared, target: runTarget(plan, target, { args, process: gameProcess, session, appStarted, identity: game && parts.games.identity(game) }), close }
   } catch (error) {
     try { await close('error') } catch (cleanup) { options.log(`目标清理失败：${cleanup instanceof Error ? cleanup.message : String(cleanup)}`) }
     if (!reachedGame) options.report?.('game', 'skipped', '模拟器准备未完成')
@@ -324,17 +347,24 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
 
 /** Starts the Android app unless it already runs, and returns whether this run started it. */
 async function prepareAndroidGame(game: GameProfile, target: Connection, emulatorReady: boolean, runtime: EnvironmentHost,
-  signal: AbortSignal, undo: Cleanup[], options: TargetRunOptions): Promise<boolean> {
+  signal: AbortSignal, undo: Cleanup[], options: TargetRunOptions, close: TargetPlan['close']): Promise<boolean> {
   const pkg = androidPackage(game.packageName)
   const activity = pkg ? androidActivity(game.activity) : undefined
   const android = new Android(target, runtime)
   if (!emulatorReady && !await android.ready(signal)) throw new Error('游戏的 ADB 设备尚未就绪')
   if (!pkg) return false
+  const user = await android.currentUser(signal)
+  /** Stops the app whoever started it. */
+  const stopAny = async () => {
+    const result = await android.run(['shell', 'am', 'force-stop', '--user', user ?? 'current', pkg], AbortSignal.timeout(8000))
+    if (result.code) throw new Error('无法停止安卓游戏')
+    options.log(`已关闭游戏 ${game.name}`)
+  }
   if ((await android.pids(pkg, signal)).length) {
     options.log(`正在使用现有游戏 ${game.name}`)
+    if (close === 'always') undo.push(stopAny)
     return false
   }
-  const user = await android.currentUser(signal)
   const launchUser = user ?? 'current'
   const component = `${pkg}/${activity || await android.launcherActivity(pkg, launchUser, signal)}`
   signal.throwIfAborted()
@@ -349,7 +379,8 @@ async function prepareAndroidGame(game: GameProfile, target: Connection, emulato
   const borrowed = /Activity not started/i.test(output)
   options.log(`${borrowed ? '正在使用现有游戏' : '已请求启动游戏'} ${game.name}`)
   let ownedIdentity = ''
-  if (!borrowed) undo.push(async () => {
+  if (close === 'always') undo.push(stopAny)
+  else if (!borrowed && close !== 'never') undo.push(async () => {
     if (!user || !ownedIdentity) return
     const cleanup = AbortSignal.timeout(8000)
     const pids = await android.pids(pkg, cleanup)
@@ -364,26 +395,30 @@ async function prepareAndroidGame(game: GameProfile, target: Connection, emulato
     return values.length ? values : undefined
   }, signal, runtime)
   if (!borrowed && !immediate.length) ownedIdentity = await android.identity(pids, AbortSignal.timeout(5000))
-  if (!borrowed && (!user || !ownedIdentity)) options.log('设备未提供可核验的游戏进程或用户标识，收尾时将保留该进程')
+  if (close === 'started' && !borrowed && (!user || !ownedIdentity)) options.log('设备未提供可核验的游戏进程或用户标识，收尾时将保留该进程')
   return !borrowed
 }
 
-function runTarget(plan: TargetPlan, adb: Connection, state: { args: string[]; process?: TargetProcess; session?: Record<string, unknown>; appStarted: boolean }): RunTarget {
+const absolute = (path: string | undefined) => path && isAbsolute(path) ? path : undefined
+
+function runTarget(plan: TargetPlan, adb: Connection, state: { args: string[]; process?: TargetProcess; session?: Record<string, unknown>; appStarted: boolean; identity?: GameIdentity }): RunTarget {
+  const identity = state.identity ? { identity: state.identity } : {}
   const { emulator, game } = plan
   if (plan.kind === 'emulator') {
     if (!adb.address) throw new Error('请选择模拟器或为安卓游戏配置唯一 ADB 地址')
     const env = adbEnvironment(adb.adbServerPort)
     return { kind: 'emulator', adb: { serial: adb.address, adbPath: adb.adbPath, ...(adb.adbServerPort !== undefined ? { serverPort: adb.adbServerPort } : {}), ...(env ? { env } : {}) },
       ...(emulator ? { emulator: { id: emulator.id, name: emulator.name, driver: emulator.kind ?? 'adb', ...(plan.instance !== undefined ? { instance: plan.instance } : {}) } } : {}),
-      ...(game ? { app: { gameId: game.id, name: game.name, packageName: game.packageName, activity: game.activity, started: state.appStarted } } : {}) }
+      ...(game ? { app: { gameId: game.id, name: game.name, packageName: game.packageName, activity: game.activity, ...identity, started: state.appStarted } } : {}) }
   }
   if (plan.kind === 'pc' && game) {
     return { kind: 'pc', launch: plan.launch, close: plan.close, game: { id: game.id, name: game.name, launcher: game.launcher ?? 'exe',
-      executable: game.launcher === 'starward' ? gameExecutable(game) : game.command, args: [...state.args], cwd: game.cwd,
-      windowExecutable: game.windowExecutable, installPath: game.installPath, gameBiz: game.gameBiz }, ...(state.process ? { process: state.process } : {}) }
+      // Links know the game only by its process; a bare name is no program a script could start.
+      executable: game.launcher === 'starward' || game.launcher === 'url' ? absolute(gameExecutable(game)) : game.command, args: [...state.args], cwd: game.cwd,
+      windowExecutable: game.windowExecutable, installPath: game.installPath, gameBiz: game.gameBiz, url: game.url, ...identity }, ...(state.process ? { process: state.process } : {}) }
   }
   if (plan.kind === 'cloud' && game) {
-    return { kind: 'cloud', launch: plan.launch, close: plan.close, game: { id: game.id, name: game.name, service: game.service ?? '', executable: game.command, args: [...state.args] },
+    return { kind: 'cloud', launch: plan.launch, close: plan.close, game: { id: game.id, name: game.name, service: game.service ?? '', executable: game.command, args: [...state.args], ...identity },
       ...(state.process ? { process: state.process } : {}), ...(state.session ? { session: state.session } : {}) }
   }
   return { kind: 'other' }

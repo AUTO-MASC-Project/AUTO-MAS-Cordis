@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
-import type { TargetClose, TargetKind } from '../adapters.ts'
+import type { TargetClose, TargetKind, TargetRunning } from '../adapters.ts'
 import type { TargetRunOptions } from '../run-lifecycle.ts'
 import type { DatabaseMirror, MasDatabase, Row } from '../database.ts'
 import type { EmulatorProfile } from './emulators.ts'
 import { fileVersion } from './file-version.ts'
+import { gameCatalog, gameIdentity, identityLabel, parseIdentity, type GameDefinition, type GameIdentity } from './game-catalog.ts'
 import { starwardExecutable } from './starward.ts'
 
 export type GamePlatform = 'android' | 'pc' | 'cloud'
@@ -15,8 +16,11 @@ export type GameProfile = Row & {
   settleSeconds?: number
   // android
   packageName?: string; activity?: string; address?: string; adbPath?: string
+  // android / pc
+  /** Which game and server the user chose, e.g. `genshin:cn`. Read it through `gameIdentity`, which also covers profiles without it. */
+  identity?: string
   // pc
-  launcher?: 'exe' | 'starward'
+  launcher?: 'exe' | 'starward' | 'url'
   /** exe: the program to start. When a launcher starts the game this is the launcher. */
   command?: string; args?: string[]; cwd?: string
   /** The game process when it differs from `command` (launcher, Starward). An absolute path, or only a file name matched by image name. */
@@ -25,6 +29,8 @@ export type GameProfile = Row & {
   /** Runs using this game take place in the Windows desktop session (docs/contracts/targets.md §2.8). */
   desktopSession?: boolean
   gameBiz?: string; installPath?: string
+  /** url: the link that starts the game, with a protocol registered for the current Windows user. */
+  url?: string
   /** Version last read from the device (Android); desktop versions are read from the files when listed. */
   version?: string; versionAt?: number
   // cloud
@@ -38,6 +44,8 @@ export type TargetPlan = {
   /** pc / cloud follow the declaration; emulator is always 'host' (the device); other is 'script'. */
   launch: 'host' | 'script'
   close: TargetClose
+  /** What to do with a pc game that already runs: close and start it again, or go on with it. */
+  running: TargetRunning
   emulator?: EmulatorProfile
   /** Instance number of a managed emulator. */
   instance?: string
@@ -57,10 +65,14 @@ export type CloudProvider = {
   prepare(profile: GameProfile, options: TargetRunOptions, undo: (() => Promise<void>)[]): Promise<{ pid?: number; windowHandle?: number; session?: Record<string, unknown> }>
 }
 
-/** The game's own process on the desktop: `windowExecutable` when set, else the started program or Starward's game file. */
+/**
+ * The game's own process on the desktop: `windowExecutable` when set, else the started program or Starward's game file.
+ * Starward without an install directory gives only the file name.
+ */
 export function gameExecutable(game: GameProfile) {
   if (game.platform !== 'pc') return undefined
-  if (game.launcher === 'starward') return game.windowExecutable || (game.installPath ? starwardExecutable(game.gameBiz, game.installPath) : undefined)
+  if (game.launcher === 'starward') return game.windowExecutable || starwardExecutable(game.gameBiz, game.installPath)
+  if (game.launcher === 'url') return game.windowExecutable
   return game.windowExecutable || game.command
 }
 
@@ -68,6 +80,7 @@ export class GameRegistry {
   private readonly database: MasDatabase
   private readonly profiles: DatabaseMirror<'games'>
   private readonly clouds = new Map<string, CloudProvider>()
+  private readonly definitions = new Map<string, GameDefinition>()
 
   /** Loads the game profiles for synchronous reads. Call `dispose` when done. */
   static async open(database: MasDatabase) {
@@ -97,7 +110,7 @@ export class GameRegistry {
   async version(game: GameProfile): Promise<string | undefined> {
     if (game.platform === 'android') return game.version
     if (game.platform !== 'pc') return undefined
-    const executable = [gameExecutable(game), game.launcher === 'starward' ? undefined : game.command].find(path => path && isAbsolute(path))
+    const executable = [gameExecutable(game), game.launcher === 'starward' || game.launcher === 'url' ? undefined : game.command].find(path => path && isAbsolute(path))
     for (const directory of [game.launcher === 'starward' ? game.installPath : undefined, executable && dirname(executable)]) {
       if (!directory) continue
       const ini = await readFile(join(directory, 'config.ini'), 'utf8').catch(() => '')
@@ -106,6 +119,27 @@ export class GameRegistry {
     }
     return executable ? fileVersion(executable) : undefined
   }
+
+  /** Adds a game the built-in catalogue does not know (docs/contracts/targets.md §2.11). */
+  registerGame(definition: GameDefinition) {
+    const ids = [definition.id, ...(definition.servers ?? []).map(server => `${definition.id}:${server.id}`)]
+    if (definition.id.includes(':') || ids.some(id => !parseIdentity(id)) || !definition.name) throw new Error(`游戏登记无效: ${definition.id}`)
+    if (this.catalog().some(item => item.id === definition.id)) throw new Error(`游戏已登记: ${definition.id}`)
+    this.definitions.set(definition.id, definition)
+    return () => { if (this.definitions.get(definition.id) === definition) this.definitions.delete(definition.id) }
+  }
+
+  /** The built-in games together with those registered by plugins. */
+  catalog(): GameDefinition[] { return [...gameCatalog, ...this.definitions.values()] }
+
+  /** Options of the「游戏与区服」select: each game, followed by its servers. */
+  identityOptions() {
+    return this.catalog().flatMap(item => [{ value: item.id, label: item.servers?.length ? `${item.name}（区服未指定）` : item.name },
+      ...(item.servers ?? []).map(server => ({ value: `${item.id}:${server.id}`, label: `${item.name} · ${server.name}` }))])
+  }
+
+  identity(game: Partial<GameProfile>) { return gameIdentity(game, this.catalog()) }
+  identityLabel(identity: GameIdentity) { return identityLabel(identity, this.catalog()) }
 
   registerCloud(provider: CloudProvider) {
     if (this.clouds.has(provider.service)) throw new Error(`云游戏服务已注册: ${provider.service}`)

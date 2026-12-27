@@ -17,7 +17,9 @@ type TargetEntry = {
   target?: string
   kind?: string
   platform?: 'android' | 'pc' | 'cloud'
-  launcher?: 'exe' | 'starward'
+  launcher?: 'exe' | 'starward' | 'url'
+  /** The game and server, when known. */
+  identity?: string
   service?: string
   windowExecutable?: string
   desktopSession?: boolean
@@ -53,7 +55,7 @@ const removalOpen = computed({
 const entries = computed(() => {
   const term = keyword.value.trim().toLowerCase()
   if (!term) return rows.value
-  return rows.value.filter(entry => [entry.name, entry.address, entry.command, entry.windowExecutable, entry.gameBiz, entry.packageName, entry.target]
+  return rows.value.filter(entry => [entry.name, entry.address, entry.command, entry.windowExecutable, entry.gameBiz, entry.packageName, entry.identity, entry.target]
     .some(value => value?.toLowerCase().includes(term)))
 })
 
@@ -63,7 +65,7 @@ function mode(entry: TargetEntry) {
     return '通用模拟器'
   }
   if (entry.platform === 'cloud') return '云游戏'
-  if (entry.platform === 'pc') return `${entry.launcher === 'starward' ? 'Starward' : '桌面'}${entry.desktopSession ? ' · 桌面分身' : ''}`
+  if (entry.platform === 'pc') return `${entry.launcher === 'starward' ? 'Starward' : entry.launcher === 'url' ? '启动链接' : '桌面'}${entry.desktopSession ? ' · 桌面分身' : ''}`
   return '安卓'
 }
 
@@ -78,6 +80,7 @@ function primaryFact(entry: TargetEntry) {
   if (emulator.value) return { label: 'ADB 地址', value: entry.address || entry.target }
   if (entry.platform === 'cloud') return { label: '云游戏服务', value: entry.target }
   if (entry.platform === 'pc' && entry.launcher === 'starward') return { label: '游戏及区服', value: entry.target }
+  if (entry.platform === 'pc' && entry.launcher === 'url') return { label: '启动链接', value: entry.target }
   if (entry.platform === 'pc') return { label: '启动程序', value: entry.command || entry.target }
   return entry.packageName ? { label: '应用包名', value: entry.packageName } : { label: '启动方式', value: '由脚本启动' }
 }
@@ -162,7 +165,7 @@ async function discovered() {
           <span class="management-icon" aria-hidden="true"><component :is="desktopIcon(entry) ? Monitor : Cellphone" /></span>
           <div class="target-identification">
             <h3>{{ entry.name }}</h3>
-            <p>{{ mode(entry) }}<template v-if="versionText(entry)"> · <span class="target-version">{{ versionText(entry) }}</span></template></p>
+            <p>{{ mode(entry) }}<template v-if="entry.identity"> · {{ entry.identity }}</template><template v-if="versionText(entry)"> · <span class="target-version">{{ versionText(entry) }}</span></template></p>
           </div>
         </div>
         <dl class="target-destination">

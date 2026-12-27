@@ -5,10 +5,10 @@ import { accountForm, accountRules, accountValues, associations, formValues, inS
 import type { FieldSecrets, SecretOwner } from './field-secrets.ts'
 import { fieldAccess, levelled } from './fields.ts'
 import { defaultGameClock, gameDay } from './game-clock.ts'
-import { AdapterCatalog, optionalText, targetSupport, type AdapterSpec } from './adapters.ts'
+import { AdapterCatalog, optionalText, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
-import { followAdapterClose, sortByOrder, type SaveCaller, type ScriptManager } from './script-manager.ts'
+import { followAdapter, offeredTargets, sortByOrder, type SaveCaller, type ScriptManager } from './script-manager.ts'
 import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
 import type { NotificationService } from './notifications/service.ts'
 
@@ -70,7 +70,7 @@ function migrationNote(script?: Script): Component[] {
 }
 
 const closeOptions = [
-  { label: '跟随专项', value: followAdapterClose }, { label: '只关闭本轮启动的', value: 'started' }, { label: '总是关闭', value: 'always' }, { label: '不关闭', value: 'never' },
+  { label: '跟随专项', value: followAdapter }, { label: '只关闭本轮启动的', value: 'started' }, { label: '总是关闭', value: 'always' }, { label: '不关闭', value: 'never' },
 ]
 
 /** The script program select, when the adapter declares `installation` (docs/contracts/installations.md). */
@@ -86,17 +86,25 @@ function installationFields(ui: UiRegistry, spec: AdapterSpec | undefined, selec
 }
 
 /** The close policy, for adapters that can run a desktop or cloud game. */
-function closeField(spec: AdapterSpec): Field[] {
-  return spec.targets && (targetSupport(spec.targets, 'pc') || targetSupport(spec.targets, 'cloud')) ? [{
-    key: 'targetClose', label: '结束后关闭游戏', kind: 'select', options: closeOptions, default: followAdapterClose,
-    hint: '跟随专项时按专项的设定，通常只关闭本轮启动的游戏。由脚本连接的云游戏不由宿主关闭。' }] : []
+const runningOptions = [
+  { label: '跟随专项', value: followAdapter }, { label: '关闭后重新打开', value: 'restart' }, { label: '继续使用', value: 'reuse' },
+]
+
+/** What happens to the game and emulator before and after a run (docs/contracts/targets.md §2.6). */
+function policyFields(spec: AdapterSpec): Field[] {
+  const offered = offeredTargets(spec)
+  return [...offered.running ? [{
+    key: 'targetRunning', label: '游戏已在运行时', kind: 'select' as const, options: runningOptions, default: followAdapter,
+    hint: '只对桌面游戏生效。跟随专项时通常关闭后重新打开，保证每次从刚打开的状态开始。' }] : [], ...offered.close ? [{
+    key: 'targetClose', label: '结束后关闭', kind: 'select' as const, options: closeOptions, default: followAdapter,
+    hint: '对关联的模拟器和游戏生效。跟随专项时通常只关闭本轮启动的。真机和由脚本连接的云游戏不会被关闭。' }] : []]
 }
 
 /** States the declared `target.self-launch` exception on the script page (docs/contracts/targets.md §2.9). */
 function selfLaunch(spec: AdapterSpec | undefined): Component[] {
   const kinds = spec?.targets?.supports.flatMap(support => support.kind !== 'emulator' && support.kind !== 'other' && support.launch === 'script'
     ? [support.kind === 'pc' ? '桌面游戏' : '云游戏'] : []) ?? []
-  return kinds.length ? [{ type: 'text', title: '游戏由脚本启动', text: `所选${kinds.join('和')}由脚本自己启动，宿主只负责互斥和结束后的关闭。` }] : []
+  return kinds.length ? [{ type: 'text', title: '游戏由脚本启动', text: `所选${kinds.join('和')}由脚本自己启动，宿主只负责互斥、运行前关闭已打开的游戏和结束后的关闭。` }] : []
 }
 
 /** Lists the declared `option.cloud` exceptions with the hosts of their sources (docs/contracts/options.md §2.10). */
@@ -318,11 +326,11 @@ export function workspace(ctx: Context) {
     // The script program comes before the adapter's fields, which often depend on it (profiles, project options).
     const fields = [...inSection('基本信息', [...basic, ...runtime.filter(field => field.key === 'enabled')]), ...inSection('脚本程序', installationFields(ui, spec, script)),
       ...inSection('专项配置', levelled(spec.scriptFields, spec.scriptSections)),
-      ...inSection('关联设备', [...associations(ui, spec, script), ...closeField(spec)]), ...plan, ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
+      ...inSection('关联设备', [...associations(ui, spec, script), ...policyFields(spec)]), ...plan, ...inSection('运行限制', runtime.filter(field => field.key !== 'enabled'))]
     const noticeFields = notifications()?.scriptFields(spec.id) ?? []
     fields.push(...inSection('通知', noticeFields))
     const stored: Input = script ? { ...script, ...legacyValues(spec, script, 'script'), ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
-      gameId: script.gameId, installationId: script.installationId, targetClose: script.targetClose ?? followAdapterClose, planId: script.planId,
+      gameId: script.gameId, installationId: script.installationId, targetClose: script.targetClose ?? followAdapter, targetRunning: script.targetRunning ?? followAdapter, planId: script.planId,
       ...scriptNoticeValues(script, noticeFields) } : { name: `新${spec.title.split(' · ', 1)[0]}托管` }
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'

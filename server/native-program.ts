@@ -1,9 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
 import { open, readdir, realpath, stat } from 'node:fs/promises'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join, win32 } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { StringDecoder } from 'node:string_decoder'
 import { runProcess, type Script } from './execution.ts'
-import type { RunOptions } from './run-lifecycle.ts'
+import { NonRetryableError, type RunOptions } from './run-lifecycle.ts'
 import type { Input } from './ui.ts'
 
 /**
@@ -63,6 +64,104 @@ export async function assertWindowsProgramIdle(command: string, signal: AbortSig
     else resolve(stdout)
   }))
   if (pidList.trim()) throw new Error(`请先关闭正在运行的 ${basename(command)}`)
+}
+
+type ProcessRow = { pid: number; parent: number; name: string; path: string; session: number; started: number }
+
+export type RunningProgram = {
+  pid: number
+  /** The listed program, or a program from the same folder that it started. */
+  name: string
+  /** Not in the session the run uses: the user's own desktop, or the split desktop. */
+  otherSession: boolean
+  /** The path cannot be read, so it is only known that the name is the same. */
+  unreadable: boolean
+}
+
+/** Which Windows session the run uses. Matches `Script.executionTarget`. */
+export type RunPlace = Script['executionTarget']
+
+const processList = [
+  '$ErrorActionPreference = "Stop"',
+  '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+  '$session = (Get-Process -Id $PID).SessionId',
+  'if ($env:MAS_RUN_PLACE -eq "desktop-session") {',
+  '  Add-Type -Namespace Mas -Name Sessions -MemberDefinition \'[DllImport("wtsapi32.dll", SetLastError = true)] public static extern bool WTSGetChildSessionId(out uint id);\'',
+  '  [uint32] $child = 0',
+  '  if (![Mas.Sessions]::WTSGetChildSessionId([ref] $child)) { throw "No child session" }',
+  '  $session = [int] $child',
+  '}',
+  '$rows = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,ExecutablePath,SessionId,CreationDate | ForEach-Object {',
+  '  $started = if ($_.CreationDate) { ([DateTimeOffset] $_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }',
+  '  [pscustomobject]@{ pid = [int64] $_.ProcessId; parent = [int64] $_.ParentProcessId; name = [string] $_.Name; path = [string] $_.ExecutablePath; session = [int] $_.SessionId; started = $started }',
+  '})',
+  'ConvertTo-Json -Compress -Depth 3 -InputObject @{ session = $session; rows = $rows }',
+].join('\n')
+
+async function processes(place: RunPlace, signal: AbortSignal) {
+  const output = await new Promise<string>((resolve, reject) => execFile('powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', processList],
+    { env: { ...process.env, MAS_RUN_PLACE: place ?? '' }, windowsHide: true, signal, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
+    (error, stdout) => error ? reject(new Error('无法检查脚本程序是否已打开', { cause: error })) : resolve(stdout)))
+  return JSON.parse(output) as { session: number; rows: ProcessRow[] }
+}
+
+/**
+ * Picks the processes of the listed programs, and those they started from the same folder. An emulator or game they
+ * started lives elsewhere and is left out.
+ */
+export function matchRunningPrograms(programs: readonly string[], { session, rows }: { session: number; rows: readonly ProcessRow[] }, self = process.pid): RunningProgram[] {
+  const fold = (path: string) => win32.normalize(path).toLowerCase()
+  const wanted = new Set(programs.map(fold))
+  const names = new Set(programs.map(path => win32.basename(path).toLowerCase()))
+  const roots = [...wanted].map(path => `${win32.dirname(path)}\\`)
+  const found = new Map(rows.filter(row => row.pid !== self && (row.path ? wanted.has(fold(row.path)) : names.has(row.name.toLowerCase())))
+    .map(row => [row.pid, row]))
+  for (let added = true; added;) {
+    added = false
+    for (const row of rows) {
+      const parent = found.get(row.parent)
+      // A parent younger than its child only reuses the number of the process that really started it.
+      if (!parent?.path || !row.path || row.pid === self || found.has(row.pid) || parent.started > row.started) continue
+      if (!roots.some(root => fold(row.path).startsWith(root))) continue
+      found.set(row.pid, row)
+      added = true
+    }
+  }
+  return [...found.values()].map(row => ({ pid: row.pid, name: row.name, otherSession: row.session !== session, unreadable: !row.path }))
+}
+
+/** The running processes of these programs. Empty outside Windows. */
+export async function runningPrograms(programs: readonly string[], { signal, executionTarget }: { signal: AbortSignal; executionTarget?: RunPlace }) {
+  signal.throwIfAborted()
+  if (process.platform !== 'win32') return []
+  const paths = await Promise.all(programs.map(path => realpath(path).catch(() => path)))
+  return matchRunningPrograms([...programs, ...paths], await processes(executionTarget, signal))
+}
+
+/**
+ * Closes a script program left open, so the run starts it fresh. Call it before writing the script's config: the old
+ * process may write its own on exit. `programs` are absolute paths of everything that uses that config.
+ */
+export async function closeRunningPrograms(programs: readonly string[], { signal, log, executionTarget }: { signal: AbortSignal; log(line: string): void; executionTarget?: RunPlace }) {
+  const deadline = Date.now() + 15_000
+  let announced = false
+  for (;;) {
+    const running = await runningPrograms(programs, { signal, executionTarget })
+    if (!running.length) return
+    const names = (rows: RunningProgram[]) => [...new Set(rows.map(row => row.name))].join('、')
+    const other = running.filter(row => row.otherSession && !row.unreadable)
+    if (other.length) throw new NonRetryableError(`${names(other)} 正在${executionTarget === 'desktop-session' ? '主桌面' : '桌面分身或其他 Windows 会话'}中运行，两边共用同一份配置，请先关闭`)
+    const unreadable = running.filter(row => row.unreadable)
+    if (unreadable.length) throw new NonRetryableError(`${names(unreadable)} 已在运行，但无法确认是否为同一程序。请先关闭它，或以管理员身份运行 MASC`)
+    if (Date.now() >= deadline) throw new Error(`无法关闭正在运行的 ${names(running)}。请手动关闭；若它以管理员身份运行，MASC 也需要以管理员身份运行`)
+    if (!announced) log(`${names(running)} 已在运行，先关闭再重新打开`)
+    announced = true
+    // Without /T: the emulator or game it started keeps running.
+    await new Promise<void>(resolve => execFile('taskkill.exe', ['/F', ...running.flatMap(row => ['/PID', String(row.pid)])],
+      { windowsHide: true, signal, timeout: 10_000 }, () => resolve()))
+    await sleep(500, undefined, { signal })
+  }
 }
 
 export async function openNativeEditor(command: string, cwd: string, close?: () => void) {

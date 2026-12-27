@@ -25,30 +25,41 @@ function sameInstance(first: EmulatorInstance | undefined, second: EmulatorInsta
 }
 
 /**
- * Reuses a running instance or starts it, waits until Android is ready and registers a cleanup that stops only an
- * instance this run started and can still identify.
+ * Reuses a running instance or starts it, waits until Android is ready and registers the cleanup `context.close` asks for:
+ * only an instance this run started and can still identify, also one that already ran, or none.
  */
 export async function prepareManagedInstance(context: EmulatorPrepareContext, control: InstanceControl): Promise<EmulatorConnection> {
-  const { profile, index, host, signal, undo, options } = context
+  const { profile, index, host, signal, undo, options, close } = context
   const initial = await control.status(index, signal)
   let owned: EmulatorInstance | undefined
-  if (initial.running) options.log(`正在使用现有模拟器实例 ${initial.name}`)
-  else {
+  if (initial.running) {
+    options.log(`正在使用现有模拟器实例 ${initial.name}`)
+    if (close === 'always') undo.push(async () => {
+      const cleanup = AbortSignal.timeout(40000)
+      if (!(await control.status(index, cleanup)).running) return
+      await control.stop(index, cleanup)
+      await waitReady(async () => (await control.status(index, cleanup)).running ? undefined : true, cleanup, host)
+      options.log(`已关闭模拟器实例 ${initial.name}`)
+    })
+  } else {
     signal.throwIfAborted()
     // A cancelled controller must not interrupt the acknowledgement of a launch it sent.
     // Until the manager confirms it, a running instance cannot safely be considered ours.
     const seconds = Number.isInteger(profile.timeoutSeconds) ? Math.max(1, Math.min(300, profile.timeoutSeconds)) : 90
     await control.start(index, AbortSignal.timeout((control.requiresBooted ? 8 : seconds + 10) * 1000))
-    undo.push(async () => {
+    if (close !== 'never') undo.push(async () => {
       const cleanup = AbortSignal.timeout(40000)
       const current = await control.status(index, cleanup)
       if (!current.running) return
-      if (!sameInstance(owned, current)) {
+      if (close !== 'always' && !sameInstance(owned, current)) {
         options.log(`未确认模拟器实例 ${current.name} 属于本轮运行，已保留现有实例`)
         return
       }
       await control.stop(index, cleanup)
-      await waitReady(async () => sameInstance(owned, await control.status(index, cleanup)) ? undefined : true, cleanup, host)
+      await waitReady(async () => {
+        const left = await control.status(index, cleanup)
+        return left.running && sameInstance(current, left) ? undefined : true
+      }, cleanup, host)
     })
     const acquired = await control.status(index, AbortSignal.timeout(5000))
     if (acquired.running && acquired.pid) owned = acquired

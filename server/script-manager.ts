@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from 'cordis'
-import { AdapterCatalog, adapterTargets, optionalText, targetSupport, textList, type AdapterSpec, type AdapterTargets, type TargetClose, type TargetKind } from './adapters.ts'
+import { AdapterCatalog, adapterTargets, optionalText, targetSupport, textList, type AdapterSpec, type AdapterTargets, type TargetClose, type TargetKind, type TargetRunning } from './adapters.ts'
 import type { DatabaseMirror, DatabaseTransaction, MasDatabase } from './database.ts'
 import type { ManagedScript } from './core-models.ts'
 import { accountTarget, forAccount, targetsFor, type Account, type AccountNotify, type Script, type ScriptNotify } from './execution.ts'
@@ -11,6 +11,8 @@ import type { Row } from './storage.ts'
 import { managedEmulator, profileInstance, type EmulatorProfile } from './environment/emulators.ts'
 import type { CloudProvider, GameProfile, TargetPlan } from './environment/games.ts'
 import type { Installation, InstallationSnapshot } from './environment/installations.ts'
+import { acceptsGame, gameCatalog, gameIdentity, identityLabel, parseIdentity, type GameDefinition } from './environment/game-catalog.ts'
+import { launchUrl } from './environment/host.ts'
 import { starwardSettings } from './environment/starward.ts'
 import { FieldError, StaleFormError, fieldAccess, fieldIssue, levelled, parseFields, visibleFields } from './fields.ts'
 import { accountRules, accountValues, changedFields, formRevision, legacyValues, mergeForLevel, revisionKey } from './account-form.ts'
@@ -22,7 +24,7 @@ import type { NotificationService } from './notifications/service.ts'
 import { parseNoticeKind } from './notifications/types.ts'
 
 type AssociationReader<T> = { get(id: string): (Partial<T> & { id: string; enabled?: boolean }) | undefined }
-type GameReader = AssociationReader<GameProfile> & { cloudProvider?(service: string | undefined): CloudProvider | undefined; cloudLabel?(service: string | undefined): string }
+type GameReader = AssociationReader<GameProfile> & { cloudProvider?(service: string | undefined): CloudProvider | undefined; cloudLabel?(service: string | undefined): string; catalog?(): GameDefinition[] }
 /** Profiles that scripts link to. Absent while the environment plugin is disabled. */
 type InstallationReader = AssociationReader<Installation> & { snapshot(installation: Installation): InstallationSnapshot; label(kind: string | undefined): string }
 type EnvironmentReader = { emulators: AssociationReader<EmulatorProfile>; games: GameReader; installations?: InstallationReader }
@@ -44,6 +46,7 @@ type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game' | 'target' | '
 
 const targetLabels: Record<TargetKind, string> = { emulator: '模拟器', pc: '桌面游戏', cloud: '云游戏', other: '其它' }
 const closePolicies: readonly TargetClose[] = ['started', 'always', 'never']
+const runningPolicies: readonly TargetRunning[] = ['restart', 'reuse']
 
 /** The target kind a game profile runs on: Android games run on an emulator. */
 export function gameTargetKind(game: Partial<GameProfile> | undefined): TargetKind | undefined {
@@ -64,11 +67,11 @@ function selectionKind(targets: AdapterTargets, emulator: Partial<EmulatorProfil
 export function offeredTargets(spec: Pick<AdapterSpec, 'targets'> | undefined) {
   const targets = spec?.targets
   const has = (kind: TargetKind) => !!targets && !!targetSupport(targets, kind)
-  return { emulator: has('emulator'), game: has('emulator') || has('pc') || has('cloud'), close: has('pc') || has('cloud') }
+  return { emulator: has('emulator'), game: has('emulator') || has('pc') || has('cloud'), close: has('emulator') || has('pc') || has('cloud'), running: has('pc') }
 }
 
-/** The「跟随专项」option of the close policy select; Element Plus treats an empty string as no value. */
-export const followAdapterClose = 'adapter'
+/** The「跟随专项」option of the target policy selects; Element Plus treats an empty string as no value. */
+export const followAdapter = 'adapter'
 
 // A managed profile is one instance, so a profile saved before that rule must be edited first.
 function assertInstance(emulator: Partial<EmulatorProfile> | undefined) {
@@ -76,9 +79,15 @@ function assertInstance(emulator: Partial<EmulatorProfile> | undefined) {
 }
 
 function targetClose(value: unknown): TargetClose | undefined {
-  if (value == null || value === '' || value === followAdapterClose) return undefined
-  if (!closePolicies.includes(value as TargetClose)) throw new Error('结束后关闭游戏的选项无效')
+  if (value == null || value === '' || value === followAdapter) return undefined
+  if (!closePolicies.includes(value as TargetClose)) throw new Error('「结束后关闭」的选项无效')
   return value as TargetClose
+}
+
+function targetRunning(value: unknown): TargetRunning | undefined {
+  if (value == null || value === '' || value === followAdapter) return undefined
+  if (!runningPolicies.includes(value as TargetRunning)) throw new Error('「游戏已在运行时」的选项无效')
+  return value as TargetRunning
 }
 
 const protectedFields = new Set([
@@ -363,6 +372,17 @@ export class ScriptManager {
     if (gameId && !game) throw new Error('关联的游戏不存在')
     const kind = selectionKind(adapterTargets(spec), emulator, game)
     if (!['emulator', 'pc', 'cloud', 'other'].includes(kind)) throw new Error(kind)
+    const wrong = this.wrongGame(adapterTargets(spec), game)
+    if (wrong) throw new Error(wrong)
+  }
+
+  /** Why the adapter cannot run this game, when it is known which one it is (docs/contracts/targets.md §2.11). */
+  private wrongGame(targets: AdapterTargets, game: Partial<GameProfile> | undefined) {
+    const catalog = this.games()?.catalog?.() ?? gameCatalog
+    const identity = game && gameIdentity(game, catalog)
+    if (!identity || acceptsGame(targets.games, identity)) return undefined
+    const accepted = targets.games!.map(value => identityLabel(parseIdentity(value)!, catalog)).join('、')
+    return `所选游戏是「${identityLabel(identity, catalog)}」，该专项只支持「${accepted}」`
   }
 
   private linkedId(input: Input, field: 'emulatorId' | 'gameId' | 'installationId', current: string | undefined, find: { get(id: string): unknown } | undefined, label: string) {
@@ -412,10 +432,11 @@ export class ScriptManager {
     const gameId = offered.game ? this.linkedId(input, 'gameId', existing?.gameId, this.games(), '游戏') : undefined
     this.checkSelection(spec, emulatorId, gameId)
     const close = !offered.close ? undefined : Object.hasOwn(input, 'targetClose') ? targetClose(input.targetClose) : existing?.targetClose
+    const running = !offered.running ? undefined : Object.hasOwn(input, 'targetRunning') ? targetRunning(input.targetRunning) : existing?.targetRunning
     const planId = this.planId(input, adapter, existing?.adapter === adapter ? existing.planId : undefined)
     const notify = scriptNotify(input, existing?.notify)
     const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds, runTimesLimit, runIdleMinutes, proxyTimesLimit,
-      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, gameId, installationId, targetClose: close, planId, notify }
+      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, gameId, installationId, targetClose: close, targetRunning: running, planId, notify }
     // An imported AUTO-MAS record is converted once. After it is saved for a real adapter only the new configuration remains.
     if (adapter !== 'legacy') delete (script as { legacy?: unknown }).legacy
     return this.database.transaction(async tx => {
@@ -763,7 +784,11 @@ export class ScriptManager {
       : support && 'launch' in support && support.launch === 'script' ? 'script' : 'host'
     const declared = typeof targets.close === 'function' ? targets.close(snapshot) : targets.close
     const close = targetClose(snapshot.targetClose) ?? (declared && closePolicies.includes(declared) ? declared : 'started')
-    const plan: TargetPlan = { kind: kind as TargetKind, launch, close }
+    const wanted = typeof targets.running === 'function' ? targets.running(snapshot) : targets.running
+    const running = targetRunning(snapshot.targetRunning) ?? (wanted && runningPolicies.includes(wanted) ? wanted : 'restart')
+    const wrong = this.wrongGame(targets, game)
+    if (wrong) throw new Error(wrong)
+    const plan: TargetPlan = { kind: kind as TargetKind, launch, close, running }
     if (emulator) {
       plan.emulator = structuredClone(emulator) as EmulatorProfile
       if (managedEmulator(emulator.kind)) {
@@ -802,6 +827,14 @@ export class ScriptManager {
     const game = gameId ? this.games()?.get(gameId) : undefined
     if (gameId && (!game || game.enabled === false)) {
       issues.push({ kind: 'game', targetId: gameId, message: game ? '关联的游戏配置已停用' : '关联的游戏配置不可用' })
+    } else if (game?.platform === 'pc' && game.launcher === 'url') {
+      try {
+        if (process.platform !== 'win32') throw new Error('通过启动链接启动游戏仅适用于 Windows')
+        launchUrl(game.url)
+        if (!game.windowExecutable) throw new Error('游戏配置缺少游戏进程')
+      } catch (error) {
+        issues.push({ kind: 'game', targetId: gameId, message: error instanceof Error ? error.message : String(error) })
+      }
     } else if (game?.platform === 'pc' && game.launcher !== 'starward' && !game.command) {
       issues.push({ kind: 'game', targetId: gameId, message: '游戏缺少桌面启动程序' })
     } else if (game?.platform === 'pc' && game.launcher === 'starward') {
@@ -816,7 +849,9 @@ export class ScriptManager {
     }
     if ((emulatorId && !emulator) || (gameId && !game)) return issues
     const kind = selectionKind(targets, emulator, game)
+    const wrong = this.wrongGame(targets, game)
     if (!['emulator', 'pc', 'cloud', 'other'].includes(kind)) issues.push({ kind: 'target', message: kind })
+    else if (wrong) issues.push({ kind: 'target', targetId: gameId, message: wrong })
     else if (kind === 'cloud' && game) {
       const support = targetSupport(targets, 'cloud')
       const launch = support && 'launch' in support ? support.launch ?? 'host' : 'host'
@@ -836,7 +871,7 @@ export class ScriptManager {
     const snapshot = this.prepareRun(script)
     const { emulator, game } = snapshot.target ?? {}
     if (emulator?.command) await checkExecutable(emulator.command, '模拟器启动程序', emulator.cwd)
-    if (game?.platform === 'pc' && game.launcher !== 'starward' && game.command && snapshot.target?.launch === 'host') {
+    if (game?.platform === 'pc' && game.command && snapshot.target?.launch === 'host') {
       await checkExecutable(game.command, '游戏启动程序', game.cwd)
     }
     const adbPath = !managedEmulator(emulator?.kind) && (emulator?.adbPath || (game?.platform === 'android' ? game.adbPath : undefined))

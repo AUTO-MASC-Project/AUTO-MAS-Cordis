@@ -40,7 +40,8 @@ const executableNames: Record<string, string> = {
   bh3_cn: 'BH3.exe', bh3_global: 'BH3.exe',
 }
 
-export function starwardExecutable(gameBiz: unknown, installPath: string) {
-  const settings = starwardSettings(gameBiz, installPath)
-  return settings.installPath ? win32.join(settings.installPath, executableNames[settings.gameBiz]) : undefined
+/** The game file Starward starts: a full path with an install directory, otherwise only the file name. */
+export function starwardExecutable(gameBiz: unknown, installPath: unknown) {
+  const name = typeof gameBiz === 'string' ? executableNames[gameBiz] : undefined
+  return name && typeof installPath === 'string' && installPath ? win32.join(installPath, name) : name
 }

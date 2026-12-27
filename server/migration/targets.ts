@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { posix, win32 } from 'node:path'
+import { launchUrl } from '../environment/host.ts'
 import { record, text, type LegacyRecord } from './source.ts'
 
 export interface LegacyEntry {
@@ -103,24 +104,30 @@ export function deviceReference(data: LegacyRecord) {
   return emulatorId ? { emulatorId, ...(/^[\w.-]{1,64}$/.test(selected) && selected !== '-' ? { index: selected } : {}) } : undefined
 }
 
+/** A launch link the game profile accepts; others are left for the user to fill in. */
+function legacyUrl(value: unknown) {
+  try { return launchUrl(value).url } catch { return '' }
+}
+
 export function gameProfile({ id, data }: LegacyEntry, scriptName: string): LegacyRecord | undefined {
   const config = record(data.Game)
   const launch = text(config.Type)
   const path = hostPath(config.Path ?? config.GamePath, hostPath(record(data.Info).RootPath))
   const packageName = text(config.PackageName ?? config.Package).trim()
   const packageId = /^[A-Za-z][\w]*(?:\.[A-Za-z][\w]*)+$/.test(packageName) ? packageName : ''
-  if (!path && !packageId && config.Enabled !== true) return undefined
-  const command = executable(path) ? path : ''
+  const url = launch === 'URL' ? legacyUrl(config.URL) : ''
+  if (!path && !packageId && !url && config.Enabled !== true) return undefined
+  const command = !url && executable(path) ? path : ''
   const idSuffix = createHash('sha256').update(id).digest('hex').slice(0, 24)
   const name = text(config.Name) || scriptName
-  const pc = !!command || launch === 'Client'
+  const pc = !!command || launch === 'Client' || launch === 'URL'
   const processName = text(config.ProcessName).trim().replace(/^[^\\/.]+$/u, bare => `${bare}.exe`)
   const windowExecutable = processName && !/[\u0000-\u001f"<>|*?]/u.test(processName) && (posix.isAbsolute(processName) || win32.isAbsolute(processName) || !/[\\/]/u.test(processName))
     ? processName : ''
   const waited = Number(config.WaitTime)
   const settleSeconds = Number.isSafeInteger(waited) && waited > 0 ? Math.min(waited, 300) : 0
   return {
-    id: `legacy-game-${idSuffix}`, name, platform: pc ? 'pc' : 'android', ...(pc ? { launcher: 'exe' } : {}), enabled: false,
+    id: `legacy-game-${idSuffix}`, name, platform: pc ? 'pc' : 'android', ...(pc ? { launcher: launch === 'URL' ? 'url' : 'exe' } : {}), ...(url ? { url } : {}), enabled: false,
     timeoutSeconds: 90, ...(settleSeconds ? { settleSeconds } : {}), ...(command ? { command, cwd: parent(command), args: [] } : {}),
     ...(pc && windowExecutable ? { windowExecutable } : {}),
     ...(packageId ? { packageName: packageId } : {}),
