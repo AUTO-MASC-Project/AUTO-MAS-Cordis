@@ -34,7 +34,7 @@ function legacyModule(path) {
     const id = basename(path, '.ts')
     if (adapterIds.includes(id)) return adapterUrl(id)
   }
-  if (path === 'maa/index.ts' || path === 'maa/project.ts') return moduleUrl('maafw', path, 'shared/' + path)
+  if (path === 'maa/project.ts') return moduleUrl('maafw', path, 'shared/' + path)
   if (path === 'system-logs.ts') return moduleUrl('logger', path, 'lib/' + path)
   if (path.startsWith('community/') && !existsSync(join(server, path))) return moduleUrl('community', path, 'lib/' + path)
 }

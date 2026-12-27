@@ -7,7 +7,6 @@ import { test, type TestContext } from 'node:test'
 import { AdapterCatalog, runtimeAdapters, type AdapterSpec } from './adapters.ts'
 import { createApp } from './app.ts'
 import type { Run } from './execution.ts'
-import { nodeModule } from './node-module.ts'
 import { ScriptManager } from './script-manager.ts'
 import { startStorage } from './storage-runtime.ts'
 import type { Page } from './ui.ts'
@@ -98,14 +97,19 @@ test('optional association managers do not gate reads or unlinking stored script
   assert.equal((await database.get('scripts', linked.id))?.emulatorId, undefined)
 })
 
-test('a one-off Node module launch can override its input with structured JSON', async t => {
-  const { root, scripts } = await fixture(t, 'mas-script-node-input-', nodeModule)
-  const modulePath = join(root, 'workflow.mjs')
-  await writeFile(modulePath, 'export default ({ input }) => input')
-  const saved = await scripts.save({ name: 'Workflow', adapter: 'node-module', modulePath, nodeInput: '{"saved":true}' })
-  const snapshot = await scripts.snapshot(saved.id, { config: { nodeInput: { values: [1, true] } } })
-  assert.deepEqual(snapshot.adapterConfig, { modulePath: saved.adapterConfig?.modulePath, nodeInput: { values: [1, true] } })
-  assert.deepEqual(scripts.get(saved.id)?.adapterConfig?.nodeInput, { saved: true })
+test('a one-off launch can override a JSON field with structured input', async t => {
+  const parsed = (value: unknown) => typeof value === 'string' ? JSON.parse(value) : value
+  const jsonInput: AdapterSpec = {
+    id: 'json-input', title: 'JSON 输入', description: '带一个 JSON 字段的专项', isolation: { mode: 'arguments' },
+    scriptFields: [{ key: 'label', label: '名称', kind: 'text' }, { key: 'payload', label: '输入', kind: 'json' }],
+    prepare: input => ({ label: input.label, payload: parsed(input.payload) }),
+    async run() {},
+  }
+  const { scripts } = await fixture(t, 'mas-script-json-input-', jsonInput)
+  const saved = await scripts.save({ name: 'Workflow', adapter: 'json-input', label: 'kept', payload: '{"saved":true}' })
+  const snapshot = await scripts.snapshot(saved.id, { config: { payload: { values: [1, true] } } })
+  assert.deepEqual(snapshot.adapterConfig, { label: 'kept', payload: { values: [1, true] } })
+  assert.deepEqual(scripts.get(saved.id)?.adapterConfig?.payload, { saved: true })
 })
 
 test('the existing browser API uses declared association options and one-off launch overrides', async () => {
