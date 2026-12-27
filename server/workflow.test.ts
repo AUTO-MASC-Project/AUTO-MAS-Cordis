@@ -42,6 +42,8 @@ test('declared pages separate adapter setup, account management and one-off runs
       assert.equal(res.status, 200, JSON.stringify(result))
       return result.data
     }
+    const scheduler = await page('/scheduler')
+    assert.equal(scheduler.links.find((link: { label: string }) => link.label === '工作流')?.href, '/workflows')
     const choices = await page('/scripts/new')
     assert(choices.components[0].items.some((choice: { href: string }) => choice.href === '/scripts/new/general'))
     const general = await page('/scripts/new/general')

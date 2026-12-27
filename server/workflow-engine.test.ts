@@ -367,6 +367,98 @@ test('triggers arm only while enabled, carry their payload, skip or queue while 
   assert.equal((await store.get('workflows', 'restored'))!.enabled, false)
 })
 
+/** Holds the final write of the chosen run until released, so a test can act while the outcome is readable but not yet stored. */
+function slowFinalWrite(store: Awaited<ReturnType<typeof setup>>['store']) {
+  const put = store.put.bind(store)
+  let target: string | undefined
+  let release!: () => void
+  const released = new Promise<void>(resolve => { release = resolve })
+  let held = false
+  store.put = async (collection, row) => {
+    const status = (row as { status?: string }).status
+    if (collection === 'workflow-runs' && row.id === target && status && ['success', 'error', 'cancelled', 'blocked', 'interrupted'].includes(status)) {
+      held = true
+      await released
+    }
+    return put(collection, row)
+  }
+  return { hold: (id: string) => { target = id }, release, held: () => held }
+}
+
+test('a trigger right after a run ends is not skipped while the last write is slow', async t => {
+  const { create, until, settled, gates, store } = await setup(t)
+  const engine = await create()
+  const write = slowFinalWrite(store)
+  // Released before teardown, which waits for the held write.
+  try {
+    const workflow = await engine.save(definition('写库较慢', program([
+      { id: 'hook', trigger: { kind: 'http', name: 'deploy' }, body: [{ id: 'h1', kind: 'run-script', scriptId: 'hold' }] },
+    ])))
+    await engine.setEnabled(workflow.id, true)
+    const path = engine.hookPath(workflow.id, 'deploy')
+    const first = await engine.hook(path, {})
+    assert.equal(first.status, 'started')
+    await until(() => gates.has('hold'), 'the first run to hold')
+    write.hold(first.id)
+    gates.get('hold')!()
+    gates.delete('hold')
+    await until(async () => (await engine.readRun(first.id)).status === 'success', 'the outcome to be readable')
+    const again = await engine.hook(path, {})
+    assert.equal(again.status, 'started', 'the workflow is free once its outcome is readable')
+    assert.equal(write.held(), true, 'the last write is still on its way')
+    assert.equal((await engine.readRun(first.id)).status, 'success', 'the outcome stays readable during the last write')
+    write.release()
+    await until(async () => (await store.get('workflow-runs', first.id))?.status === 'success', 'the last write to land')
+    await until(() => gates.has('hold'), 'the second run to hold')
+    gates.get('hold')!()
+    assert.equal((await settled(engine, again.id)).status, 'success')
+    const runs = await engine.readRuns(workflow.id)
+    assert.equal(runs.filter(run => run.status === 'skipped').length, 0)
+  } finally { write.release() }
+})
+
+test('with queueing, a queued trigger starts before a trigger that arrives during the last write', async t => {
+  const { create, until, settled, gates, store } = await setup(t)
+  const engine = await create()
+  const write = slowFinalWrite(store)
+  // Released before teardown, which waits for the held write.
+  try {
+    const payload = { id: 'seen', name: '载荷', type: 'json', initial: null }
+    const workflow = await engine.save(definition('排队写库较慢', program([
+      { id: 'hook', trigger: { kind: 'http', name: 'deploy' }, body: [
+        { id: 'h1', kind: 'set-variable', variable: 'seen', value: { kind: 'path', base: { kind: 'payload' }, path: ['branch'] } },
+        { id: 'h2', kind: 'run-script', scriptId: 'hold' }] },
+    ], [counter, payload]), { options: { retrigger: 'queue' } }))
+    await engine.setEnabled(workflow.id, true)
+    const path = engine.hookPath(workflow.id, 'deploy')
+    const head = await engine.hook(path, { branch: 'one' })
+    assert.equal(head.status, 'started')
+    await until(() => gates.has('hold'), 'the first run to hold')
+    const tail = await engine.hook(path, { branch: 'two' })
+    assert.equal(tail.status, 'queued')
+    write.hold(head.id)
+    gates.get('hold')!()
+    gates.delete('hold')
+    await until(async () => (await engine.readRun(head.id)).status === 'success', 'the outcome to be readable')
+    assert.equal((await engine.readRun(tail.id)).status, 'running', 'the queued trigger starts as soon as the outcome is readable')
+    const late = await engine.hook(path, { branch: 'three' })
+    assert.equal(late.status, 'queued', 'a later trigger waits behind the queued one')
+    assert.equal(write.held(), true, 'the last write is still on its way')
+    write.release()
+    await until(() => gates.has('hold'), 'the queued run to hold')
+    assert.equal((await engine.readRun(tail.id)).variables.seen, 'two')
+    assert.equal((await engine.readRun(late.id)).status, 'queued')
+    gates.get('hold')!()
+    gates.delete('hold')
+    assert.equal((await settled(engine, tail.id)).status, 'success')
+    await until(() => gates.has('hold'), 'the late run to hold')
+    assert.equal((await engine.readRun(late.id)).variables.seen, 'three')
+    gates.get('hold')!()
+    assert.equal((await settled(engine, late.id)).status, 'success')
+    assert.equal((await engine.readRuns(workflow.id)).filter(run => run.status === 'skipped').length, 0)
+  } finally { write.release() }
+})
+
 test('contributed nodes and triggers appear and disappear with their plugin, and event waits use the same subscriptions', async t => {
   const { create, until, settled, registry, warnings } = await setup(t)
   const engine = await create()
