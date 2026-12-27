@@ -51,13 +51,13 @@ test('find a plugin and save its conditional configuration in the MASC console',
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`${address}/plugins`)
     // The rail starts collapsed, which leaves only the avatar of the brand; pinning it shows the name as well.
-    const brand = page.getByRole('link', { name: 'AUTO-MASC 首页' })
+    const brand = page.getByRole('link', { name: 'MASzuran 首页' })
     await expect(brand.locator('img')).toHaveAttribute('src', '/masc-avatar.jpg')
 
     await page.getByRole('button', { name: '固定侧栏' }).click()
     await page.reload()
     await expect(page.getByRole('button', { name: '收起侧栏' })).toBeVisible()
-    await expect(brand.getByText('MASC', { exact: true })).toBeVisible()
+    await expect(brand.getByText('MASzuran', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '收起侧栏' }).click()
     await page.reload()
     await expect(page.getByRole('button', { name: '固定侧栏' })).toBeAttached()
