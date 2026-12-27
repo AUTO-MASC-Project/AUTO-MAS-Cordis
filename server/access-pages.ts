@@ -7,6 +7,7 @@ import { columns, database as getDatabase, field, text, ui } from './features.ts
 import type { ScriptManager } from './script-manager.ts'
 import type { SettingsService } from './settings.ts'
 import type { RunStorageQueries } from './storage.ts'
+import { ownTokensPath, raiseWarning, registerTokenPages, tokenAccountWidgets, tokenSwitch } from './token-pages.ts'
 import type { Component, FieldOption, Input, Page } from './ui.ts'
 
 const accessPath = '/settings/accounts'
@@ -15,12 +16,13 @@ const accountPath = `${accessPath}/users`
 const presetPath = `${accessPath}/levels`
 const guestPath = `${accessPath}/guest`
 const pagesPath = `${accessPath}/pages`
+const tokensPath = `${accessPath}/tokens`
 const historyPath = `${accessPath}/history`
 const fixedPages = '4 级及以上账号能看到哪些页面只由等级决定，不能单独放行或隐藏。'
 const password = field('password', '密码', { kind: 'password', required: true })
 
 function accessSubpage(path: string) {
-  const match = /^(?:\/settings\/accounts|\/access)(?:\/(guest|pages|history(?:\/[\w-]+)?|levels\/[1-5]|users\/[\w-]+))?$/u.exec(path)
+  const match = /^(?:\/settings\/accounts|\/access)(?:\/(guest|pages|tokens|history(?:\/[\w-]+)?|levels\/[1-5]|users\/[\w-]+))?$/u.exec(path)
   return match && (match[1] ?? '')
 }
 
@@ -42,17 +44,20 @@ function grantsUnused({ level, allAccounts }: AccessPreset) {
   return '3 级及以上账号可以访问全部游戏账号，不能逐个授权。'
 }
 
-/** `saved` tells whether the account has grants or page settings, possibly from when its level was another. */
-function accountWidgets(userId: string, preset: AccessPreset, saved: { hosted: boolean; routes: boolean }): Component[] {
+/** `saved` tells whether the account has grants or page settings, possibly from when its level was another, and how many tokens work. */
+function accountWidgets(userId: string, preset: AccessPreset, saved: { hosted: boolean; routes: boolean; tokens: number }): Component[] {
   const { level } = preset
   const fixed = { userId }
   const widgets: Component[] = [
     { type: 'form', title: '权限等级', action: 'access.account.level', fixed, initial: { level: String(level) },
       submitLabel: '保存等级', fields: [
         field('level', '等级', { kind: 'select', source: 'access.levels.options', required: true, hint: '只能选择低于自己的等级。' }),
+        ...saved.tokens && level < adminLevel ? [field('acknowledged', `我已了解：此账号的 ${saved.tokens} 个访问令牌会立即获得管理员权限`, {
+          kind: 'boolean', default: false, visibleWhen: { key: 'level', equals: String(adminLevel) }, hint: raiseWarning })] : [],
       ] },
     { type: 'form', title: '重置登录密码', action: 'access.account.reset-password', fixed,
-      submitLabel: '重置密码', fields: [password] },
+      submitLabel: '重置密码', fields: [password], ...saved.tokens ? { text: '重置后，此账号的访问令牌全部失效。' } : {} },
+    ...level >= 2 ? tokenAccountWidgets(userId, level) : [],
   ]
   const unused = grantsUnused(preset)
   const hosted: Component = { type: 'table', title: '已授权的游戏账号', query: 'access.hosted.list', queryInput: fixed,
@@ -220,6 +225,9 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
       const userId = manageable(input, actor)
       const level = readLevel(input.level)
       if (!access.manages(actor, level)) throw new Error('只能授予低于自己的等级')
+      if (level >= adminLevel && access.accountLevel(userId) < adminLevel && auth.tokens.active(userId).length && input.acknowledged !== true) {
+        throw new Error('此账号有有效的访问令牌，提升为管理员前请先确认风险')
+      }
       return access.setAccountLevel(userId, level)
     },
     'access.account.reset-password': (input: Input, actor?: AccessPrincipal) => auth.resetAccountPassword(manageable(input, actor), readPassword(input)),
@@ -267,7 +275,7 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
   const page: Page = {
     id: 'access', path: accessPath, title: '账号与权限', icon: 'settings', nav: false, parent: settingsAccessPath,
     parentNavFallback: true,
-    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: pagesPath, label: '页面等级' }, { href: historyPath, label: '旧历史归属' }],
+    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: pagesPath, label: '页面等级' }, { href: tokensPath, label: '访问令牌' }, { href: historyPath, label: '旧历史归属' }],
     components: [
       { type: 'table', title: '登录账号', query: 'access.accounts', columns: [
         { key: 'username', label: '用户名' }, { key: 'levelName', label: '等级' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },
@@ -280,7 +288,10 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     ],
   }
   registry.scope(ctx, page, queries, actions, { level: 4,
-    queries: { 'access.pages.list': 5 }, actions: { 'access.levels.save': 5, 'access.pages.set': 5, 'access.pages.reset': 5 } })
+    queries: { 'access.pages.list': 5 }, actions: { 'access.levels.save': 5, 'access.pages.set': 5, 'access.pages.reset': 5,
+      // New ways to sign in would outlive a token that was revoked.
+      'access.account.create': { level: 4, interactive: true }, 'access.account.reset-password': { level: 4, interactive: true } } })
+  registerTokenPages(ctx, auth, access)
   const options: Record<string, (values: Input, actor?: AccessPrincipal) => FieldOption[] | Promise<FieldOption[]>> = {
     'access.levels.options': (_values, actor) => access.presets().filter(({ level }) => access.manages(actor, level)).map(({ level, name }) => ({ value: String(level), label: `${level} 级 · ${name}` })),
     'access.pages.options': () => registry.delegatedRoutes().map(({ id, title, path, level = defaultLevel, openable }) => ({
@@ -346,6 +357,8 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
           ] },
         ] }
     }
+    if (path === tokensPath) return { id: 'access-tokens', path, nav: false, parent: accessPath, title: '访问令牌', level: 5,
+      description: 'Agent 和脚本用访问令牌以某个登录账号的身份访问。', links: [{ href: ownTokensPath, label: '我的令牌' }], components: [tokenSwitch(auth)] }
     if (path === guestPath) {
       const { enabled, routes } = access.guestSettings()
       const options = guestRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` }))
@@ -368,9 +381,10 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
       description: '管理权限等级、登录密码、游戏账号和页面授权。',
       links: [{ label: '以该账号预览', href: `/?preview=${encodeURIComponent(user.id)}` }],
       components: accountWidgets(user.id, access.preset(access.accountLevel(user.id)),
-        { hosted: access.listHostedGrants(user.id).length > 0, routes: opened.length + hidden.length > 0 }) }
+        { hosted: access.listHostedGrants(user.id).length > 0, routes: opened.length + hidden.length > 0,
+          tokens: auth.tokens.active(user.id).length }) }
   }, { match: path => {
     const subpage = accessSubpage(path)
-    return subpage === null ? undefined : subpage === 'pages' || subpage.startsWith('levels/') ? 5 : 4
+    return subpage === null ? undefined : subpage === 'pages' || subpage === 'tokens' || subpage.startsWith('levels/') ? 5 : 4
   } })
 }

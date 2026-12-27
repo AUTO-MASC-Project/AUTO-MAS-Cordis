@@ -593,6 +593,9 @@ export class UiRegistry {
     const handler = kind === 'download' ? this.downloads.get(id) : (mutation ? this.actions : this.queries).get(id)
     if (!handler && access.actor.role === 'admin') throw new OperationError(404, '当前插件未注册此操作')
     if (!handler || !this.mayInvoke(access, kind, id, input)) {
+      if (mutation && access.actor.token && this.evaluate(this.actionAccess.get(id), input, access.actor)?.interactive) {
+        throw new OperationError(403, '此操作需要本人在网页上完成，不能使用访问令牌')
+      }
       throw new OperationError(403, access.preview && mutation ? '预览时不能执行操作' : '无权执行此操作')
     }
     const isCurrent = () => {

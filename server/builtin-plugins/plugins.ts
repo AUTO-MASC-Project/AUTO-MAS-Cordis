@@ -6,6 +6,8 @@ import type { AccessLevel } from '../access-policy.ts'
 
 type PluginManager = {
   list(): Row[]; toggle(id: string, enabled?: boolean): Promise<unknown>;
+  /** Plugins that decide who owns the host, such as the login. */
+  ownerOnly(id: string): boolean;
   /** The lowest level that sees anything of a plugin's settings. */
   configLevel(id: string): AccessLevel;
   detail(id: string, level?: AccessLevel): Promise<unknown>; save(id: string, config: unknown, profileId?: string, level?: AccessLevel): Promise<unknown>;
@@ -77,7 +79,12 @@ export default function createFeature(): Feature {
       shared: ['plugins.detail', 'plugins.save'],
       // Pages of a plugin can show its settings to level 3 when it opened some of them (Schema.level).
       queries: { 'plugins.detail': input => typeof input.id === 'string' ? Math.min(manager.configLevel(input.id), 4) as AccessLevel : undefined },
-      actions: { 'plugins.save': input => typeof input.id === 'string' ? manager.configLevel(input.id) : undefined },
+      actions: {
+        'plugins.save': input => typeof input.id !== 'string' ? undefined
+          : manager.ownerOnly(input.id) ? { level: 5, interactive: true } : manager.configLevel(input.id),
+        'plugins.toggle': input => typeof input.id !== 'string' ? undefined
+          : manager.ownerOnly(input.id) ? { level: 5, interactive: true } : 4,
+      },
     })
   } } }
 }

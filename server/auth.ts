@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { isIP } from 'node:net'
+import { AccessTokens, accessTokenPrefix, type TokenState } from './access-tokens.ts'
 import type { DatabaseTransaction, MasDatabase } from './database.ts'
 import { isLoopback } from './runtime-listener.ts'
 import { Schema } from './schema.ts'
@@ -14,7 +15,7 @@ type Session = { expiry: number; userId?: string }
 type LoginResult = { status: 200; cookie: string; identity: AuthIdentity } | { status: 401 } | { status: 429; retryAfter: number }
 type AuthOptions = { token?: string; desktopToken?: string; secure?: boolean; changed?: () => void; now?: () => number }
 type SavedSession = { id: string; expiry?: unknown; userId?: unknown; stamp?: unknown }
-type AuthState = { credentials?: Credentials; users: UserCredentials[]; sessions: SavedSession[] }
+type AuthState = { credentials?: Credentials; users: UserCredentials[]; sessions: SavedSession[]; tokens?: TokenState }
 
 declare module './database.ts' {
   interface MasTables {
@@ -24,7 +25,8 @@ declare module './database.ts' {
   }
 }
 
-export type AuthIdentity = { kind: 'trusted' } | { kind: 'account'; userId: string; username: string }
+/** `token` names the access token a program signed in with (docs/contracts/tokens.md); the console has none. */
+export type AuthIdentity = { kind: 'trusted' } | { kind: 'account'; userId: string; username: string; token?: { id: string; name: string } }
 export type AuthAccount = { id: string; username: string; enabled: boolean }
 export type AuthStatus = { required: boolean; authenticated: boolean; methods: { password: boolean; token: boolean } }
 
@@ -39,12 +41,17 @@ const ATTEMPT_WINDOW = 60_000
 
 // A reverse proxy on this machine appends the client it saw as the last X-Forwarded-For entry, so that entry can be
 // trusted. Any other peer may have written the header itself; those attempts stay limited per account.
-function proxyAttemptKey(request: RequestAuth, username?: string) {
+function proxiedClient(request: RequestAuth) {
   const forwarded = request.headers['x-forwarded-for']
   const client = (Array.isArray(forwarded) ? forwarded.join(',') : forwarded)?.split(',').at(-1)?.trim()
   const peer = request.socket.remoteAddress
-  return client && isIP(client) && peer && isLoopback(peer) ? `proxy-address:${client}` : `proxy-account:${username ?? ''}`
+  return client && isIP(client) && peer && isLoopback(peer) ? client : undefined
 }
+function proxyAttemptKey(request: RequestAuth, username?: string) {
+  const client = proxiedClient(request)
+  return client ? `proxy-address:${client}` : `proxy-account:${username ?? ''}`
+}
+const bearerOf = (request: RequestAuth) => request.headers.authorization?.match(/^Bearer (.+)$/iu)?.[1]
 const LOCAL_ATTEMPTS = 8
 const GLOBAL_ATTEMPTS = 80
 const dummySalt = randomBytes(16)
@@ -122,12 +129,13 @@ export class WebAuth {
   private readonly attempts = new Map<string, Attempt>()
   private globalAttempts: Attempt = { count: 0, until: 0 }
   private verifying = 0
+  readonly tokens: AccessTokens
 
   static async load(database: MasDatabase, options: AuthOptions = {}) {
-    const [credentials, users, sessions] = await Promise.all([
-      database.get('auth', primaryAccountId), database.list(userCollection), database.list(sessionCollection),
+    const [credentials, users, sessions, tokens] = await Promise.all([
+      database.get('auth', primaryAccountId), database.list(userCollection), database.list(sessionCollection), AccessTokens.read(database),
     ])
-    return new WebAuth(database, options, { credentials, users, sessions })
+    return new WebAuth(database, options, { credentials, users, sessions, tokens })
   }
 
   /** Prefer `WebAuth.load`, which reads `state` from the database. */
@@ -143,6 +151,7 @@ export class WebAuth {
     if (saved && !validCredentials(saved)) throw new Error('保存的超级管理员凭据无法读取，请从备份恢复认证配置。')
     this.credentials = saved
     this.savedSessions = state.sessions
+    this.tokens = new AccessTokens(database, state.tokens ?? { tokens: [], enabled: true }, { now: this.now, stampOf: userId => this.sessionStamp(userId) })
   }
 
   private savedSessions?: SavedSession[]
@@ -236,6 +245,7 @@ export class WebAuth {
       if (registering) await tx.put('plugins', { id: 'auth', enabled: true })
       return tx.put('auth', credentials)
     })
+    if (credentials.verifier !== previous?.verifier) await this.tokens.dropStale(primaryAccountId)
     if (this.enabled) {
       if (credentials.username !== previous?.username || credentials.verifier !== previous.verifier) this.invalidate()
       else this.changed()
@@ -293,10 +303,33 @@ export class WebAuth {
     const previous = this.userCredentials(id)
     if (!previous) throw new Error('用户不存在')
     const update = await passwordCredentials(password)
-    return this.changeAccount(id, user => {
+    const account = await this.changeAccount(id, user => {
       if (user.salt !== previous.salt || user.verifier !== previous.verifier) throw new Error('用户凭据已发生变化，请重试')
       return { ...user, ...update }
     })
+    await this.tokens.dropStale(id)
+    return account
+  }
+
+  /** Asks for the password of a signed-in account again before something that outlives its session. */
+  async confirmPassword(userId: string, password: unknown) {
+    if (!this.enabled) throw new Error('请先启用控制台认证')
+    if (typeof password !== 'string' || !password) throw new Error('请输入登录密码')
+    const key = `confirm:${userId}`
+    if (this.countAttempt(key) !== undefined) throw new Error('密码尝试次数过多，请稍后重试')
+    if (this.verifying >= 4) throw new Error('正在核对其他登录，请稍后重试')
+    const credentials = userId === primaryAccountId ? this.credentials : this.userCredentials(userId)
+    if (!await this.verifyPassword(credentials, password)) throw new Error('登录密码不正确')
+    this.attempts.delete(key)
+  }
+
+  /** Counts an attempt under `key`. Returns the seconds to wait once there were too many. */
+  private countAttempt(key: string) {
+    const now = this.now()
+    for (const [other, attempt] of this.attempts) if (attempt.until <= now) this.attempts.delete(other)
+    const attempt = this.attempts.get(key) ?? { count: 0, until: now + ATTEMPT_WINDOW }
+    if (attempt.count >= LOCAL_ATTEMPTS) return Math.ceil((attempt.until - now) / 1000)
+    this.attempts.set(key, { ...attempt, count: attempt.count + 1 })
   }
 
   async setAccountEnabled(id: string, enabled: boolean): Promise<AuthAccount> {
@@ -350,7 +383,7 @@ export class WebAuth {
   }
 
   bearer(request: RequestAuth) {
-    const bearer = request.headers.authorization?.match(/^Bearer (.+)$/iu)?.[1]
+    const bearer = bearerOf(request)
     if (!bearer) return false
     const allowed = !this.enabled || this.desktopAutoLogin()
     if (request.headers['x-mas-desktop'] === '1' && !allowed) return false
@@ -370,11 +403,30 @@ export class WebAuth {
   }
 
   sessionExpiry(request: RequestAuth, passwordOnly = false) {
-    if (!passwordOnly && this.bearer(request)) return undefined
+    if (this.presentsToken(request) || !passwordOnly && this.bearer(request)) return undefined
     return this.session(request)?.expiry
   }
 
+  /** Whether the request carries an access token, valid or not. Nothing else is looked at then, neither cookie nor guest access. */
+  presentsToken(request: RequestAuth) {
+    return !!bearerOf(request)?.startsWith(accessTokenPrefix)
+  }
+
+  private tokenIdentity(request: RequestAuth): AuthIdentity | undefined {
+    const token = this.enabled ? this.tokens.find(bearerOf(request)!) : undefined
+    const account = token && this.account(token.userId)
+    if (!token || !account?.enabled) return
+    this.tokens.used(token.id, proxiedClient(request) ?? request.socket.remoteAddress)
+    return { kind: 'account', userId: account.id, username: account.username, token: { id: token.id, name: token.name } }
+  }
+
+  /** Counts a refused token by where it came from, apart from logins. Returns the seconds to wait once there were too many. */
+  refusedToken(request: RequestAuth) {
+    return this.countAttempt(`token:${proxiedClient(request) ?? request.socket.remoteAddress ?? 'unknown'}`)
+  }
+
   identity(request: RequestAuth, passwordOnly = false): AuthIdentity | undefined {
+    if (this.presentsToken(request)) return this.tokenIdentity(request)
     if (passwordOnly && !this.enabled) return
     if (!passwordOnly && this.bearer(request)) return { kind: 'trusted' }
     const session = this.session(request)

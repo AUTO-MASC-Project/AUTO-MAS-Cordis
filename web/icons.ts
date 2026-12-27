@@ -1,5 +1,5 @@
 import {
-  Bell, Box, Calendar, Collection, Connection, DataAnalysis, Download, FolderOpened, Grid, Histogram, Iphone,
+  Bell, Box, Calendar, Collection, Connection, DataAnalysis, Download, FolderOpened, Grid, Histogram, Iphone, Key,
   List, Medal, Monitor, Operation, Setting, ShoppingBag, Tickets, Timer, VideoPlay, Wallet,
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
@@ -34,6 +34,7 @@ const icons: Record<string, Component> = {
   setting: Setting,
   settings: Setting,
   timer: Timer,
+  tokens: Key,
   updates: Download,
 }
 

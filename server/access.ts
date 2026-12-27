@@ -4,7 +4,9 @@ import type { DatabaseMirror, DatabaseTransaction, MasDatabase } from './databas
 
 export type { AccessLevel, AccessPreset }
 /** `role` is 'admin' from level 4 on. */
-export type AccessPrincipal = { role: 'admin' | 'user'; userId?: string; username?: string; level: AccessLevel }
+export type AccessPrincipal = { role: 'admin' | 'user'; userId?: string; username?: string; level: AccessLevel
+  /** The access token a program uses for the account. Only for records of who did something, never to decide what is allowed. */
+  token?: { id: string; name: string } }
 /**
  * What an operation asks of the caller (docs/contracts/access.md). Level and ownership are independent and both must hold.
  */
@@ -21,6 +23,10 @@ export type AccessRequirement = {
   permit?: 'edit' | 'run'
   /** A route an administrator can open to single accounts below `level`, or hide from accounts at `level`. */
   routeId?: string
+  /** The caller must be a login account. The tokens of the host itself, `MAS_TOKEN` and the desktop's, name nobody. */
+  account?: true
+  /** Only the person at the console may do this, no access token (docs/contracts/tokens.md §2.4). */
+  interactive?: true
 }
 /** `readOnly` grants show the account without letting its owner change it. */
 export type HostedGrant = { scriptId: string; accountId: string; runNow: boolean; readOnly?: boolean }
@@ -173,7 +179,9 @@ export class AccessService {
     if (this.disposed || !identity) return
     if (identity.kind === 'trusted') return { role: 'admin', level: 5 }
     if (!this.activeAccount(identity.userId, identity.username)) return
-    return this.principalOf(identity.userId, identity.username)
+    const principal = this.principalOf(identity.userId, identity.username)
+    if (!identity.token) return principal
+    return principal.level >= 2 ? { ...principal, token: identity.token } : undefined
   }
 
   /** The principal a login account acts as, whether or not it can sign in right now. */
@@ -201,6 +209,7 @@ export class AccessService {
 
   allows(principal: AccessPrincipal | undefined, requirement: AccessRequirement = {}): boolean {
     const own = this.levelOf(principal)
+    if (requirement.account && principal?.userId === undefined || requirement.interactive && principal?.token) return false
     return own !== undefined && this.permits(own, principal!.userId, requirement)
   }
 

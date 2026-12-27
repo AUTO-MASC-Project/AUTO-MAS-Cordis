@@ -188,7 +188,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   function requestAccess(request: IncomingMessage): UiAccess | undefined {
     if (registrationFor(request)) return
     const access = getAccess()
-    const actor = principalFor(auth.identity(request, viaHttpsProxy(request)))
+    const identity = auth.identity(request, viaHttpsProxy(request))
+    // A refused access token does not turn into a guest.
+    const actor = identity || !auth.presentsToken(request) ? principalFor(identity) : undefined
     if (!actor) return
     // Administrators may look at the console the way an account below their level sees it. Nothing can be changed then.
     const previewed = request.headers['x-mas-preview']
@@ -201,6 +203,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   }
   /** `requestAccess` 拒绝时的回应。认得出身份、只是无权预览所指账号时回 403；401 只表示未登录，控制台收到后会锁屏。 */
   function refuse(request: IncomingMessage, response: ServerResponse) {
+    if (auth.presentsToken(request)) {
+      response.setHeader('www-authenticate', 'Bearer')
+      return json(response, 401, { error: '访问令牌无效、已过期或已停用' })
+    }
     return !registrationFor(request) && principalFor(auth.identity(request, viaHttpsProxy(request)))
       ? json(response, 403, { error: '无权预览该账号' }) : json(response, 401, { error: '请先登录' })
   }
@@ -639,9 +645,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       await database.transaction(tx => saveDisplayPreferences(tx, id, { label }))
       publish()
     },
-    /** The lowest level that sees anything of a plugin's settings. Those of `auth` and `setup` decide who owns the host. */
+    /** Plugins that decide who owns the host. Only the owner in person changes or switches them. */
+    ownerOnly: (id: string) => id === 'auth' || id === 'setup',
+    /** The lowest level that sees anything of a plugin's settings. */
     configLevel(id: string): AccessLevel {
-      if (id === 'auth' || id === 'setup') return 5
+      if (this.ownerOnly(id)) return 5
       const schema = schemas.get(id)
       const level = schema && schemaLevel(describeSchema(schema))
       return level === undefined || level > adminLevel ? adminLevel : level
@@ -1058,10 +1066,10 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const caller = (): UiAccess | undefined => {
       const access = requestAccess(request)
       if (!access) return
-      const { role, userId } = access.actor
+      const { role, userId, token } = access.actor
       return { ...access, settled: rebuilt, current: () => {
         const active = accepting() ? caller() : undefined
-        return active && active.actor.role === role && active.actor.userId === userId ? active : undefined
+        return active && active.actor.role === role && active.actor.userId === userId && active.actor.token?.id === token?.id ? active : undefined
       } }
     }
     if (!await rebuilt() && url.pathname.startsWith('/api/')) {
@@ -1070,6 +1078,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (kind === 'account' || servicesBuilt && (kind !== 'trusted' || !getUI())) return unavailable()
     }
     if (!accepting()) return unavailable()
+    if (auth.presentsToken(request) && servicesReady() && !requestAccess(request)) {
+      const wait = auth.refusedToken(request)
+      if (wait === undefined) return refuse(request, response)
+      response.setHeader('retry-after', String(wait))
+      return json(response, 429, { error: '访问令牌无效的请求过多，请稍后重试' })
+    }
     if (!options.headless && url.pathname === '/api/auth/register') {
       if (method !== 'POST') {
         response.setHeader('allow', 'POST')
@@ -1256,11 +1270,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const { source, input = {} } = await body(request)
         await rebuilt()
         if (typeof source !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查看请求格式无效' })
-        const mayReveal = (caller: UiAccess) => caller.actor.role === 'admin' && !caller.preview && caller.actor.level >= adminLevel
+        const mayReveal = (caller: UiAccess) => caller.actor.role === 'admin' && !caller.actor.token && !caller.preview && caller.actor.level >= adminLevel
         const current = requestAccess(request)
         if (!accepting()) return unavailable()
         if (!current) return refuse(request, response)
-        if (!mayReveal(current)) return json(response, 403, { error: current.preview ? '预览时不能查看已保存的内容' : '只有管理员可以查看已保存的内容' })
+        if (!mayReveal(current)) return json(response, 403, { error: current.preview ? '预览时不能查看已保存的内容' : current.actor.token ? '已保存的内容只能由本人在网页上查看，不能使用访问令牌' : '只有管理员可以查看已保存的内容' })
         if (!trustedConnection(request)) return json(response, 403, { error: '当前连接不可信。请在运行 MASC 的电脑上打开控制台，或通过设置里登记的 HTTPS 地址访问后再查看' })
         const spec = ui.secretSourceFor(current, source)
         if (!spec) return json(response, ui.hasSecretSource(source) ? 403 : 404, { error: ui.hasSecretSource(source) ? '无权查看此内容' : '对应插件未启用' })
