@@ -1,55 +1,16 @@
 # C7 计划表契约
 
 > 所属契约体系与例外原则见 [README.md](README.md)。
-> 状态：已实现。§1 的现状数据来自 2026-12-17 对 server/、web/ 与 external/plugin-* 最新代码的审计，§2、§3 描述实现后的代码。
+> 状态：已实现。
 > 目标读者：宿主（server/、web/）与所有专项适配插件（external/plugin-*）的维护者。
 
 ## 0. 一句话
 
 **"哪天刷什么"只在 MASC 里配一次：计划挂在账号、托管或队列上，宿主按游戏日算出当天的有效配置，合并进运行快照交给专项；专项只把当天的值按脚本格式交出去。脚本看不到周计划，MASC 运行时也不再执行脚本自带的周计划。**
 
-## 1. 现状与问题
+## 1. 用途
 
-### 1.1 宿主自带的计划
-
-- `server/builtin-plugins/plans.ts:28–42`：计划只有"通用任务列表 + 周日至周六各一份任务列表"，只能换"要跑哪些任务"，换不了关卡、次数、队伍等参数。
-- `server/run-policy.ts:19–26` 的 `planTasks` 按 UTC+4（北京时间 04:00）取星期，`server/execution.ts:110–117` 的 `forAccount` 用结果整体替换 `script.tasks`。
-- 只有声明 `usesPlan` 的专项（`server/adapters.ts:80`，maafw、m9a、mss）在账号表单里出现「任务计划」（`server/workspace.ts:383`）。而 maafw 运行时先把 `adapterConfig` 铺在 `script` 上（`plugin-maafw/src/shared/adapters.ts:165`），托管填了 `tasks` 时计划实际不生效。
-- 只能挂在账号上（`Account.planId`，`execution.ts:84`），不能挂托管或队列。
-- 计划页 `web/plugin-pages/PlansPage.vue` 只是一张任务名列表；编辑页是十个 textarea（`plans.ts:53–54`）。
-
-### 1.2 专项各自的计划表
-
-| 专项 | 位置 | 形式 | 换日 |
-|---|---|---|---|
-| okww | `okww-plans.ts`（177 行，集合 `okww-plans`） | 全部 / 按周 / 轮换 N 天，每天一组账号字段覆写；托管详情页里用"选日期 → 编辑"表单逐格编辑；账号字段 `okwwPlan` 绑定（`okww-settings.ts:124`），`okww-run.ts:84` 运行时取当天 | `okww-plans.ts:22` UTC+4 |
-| oknte | `oknte-config.ts:39–80`、`oknte-ui.ts:17–30, 105–130, 173`（集合 `oknte-plans`） | 同上，但槽位是两个原生 JSON 文件的补丁，另有自由 JSON "补充覆写"；`oknte-run.ts:37–39` 取当天 | `oknte-config.ts:48–49` UTC+3（北京时间 05:00）；`每周开始运行日` 另做本地 / 游戏日对齐（:66） |
-| maaend | `lib/maaend/plans.ts`（183 行，集合 `maaend-plans`） | 同上，槽位是原版的 `PlanKey`；账号的 `sanityPlan`、`essencePlan` 两个字段各引用一张计划表（`settings.ts:78、90`），`overlay.ts:196–198` 取当天 | `constants.ts:84–97` UTC+4 |
-| mss | `lib/game-plugins/mss.ts:13–52, 115–119` | 账号上三个字段：模式、轮换天数、`planSlots` 文本框（每行 `Monday=关卡\|难度\|次数\|是否\|是否`） | `mss.ts:45` UTC+4 |
-| maafw、m9a、mss、maafw-projects（各自一份 shared/maa） | `shared/maa/task-queue.ts:7, 46–50`；编辑器 `client/task-queue.js:185` | 任务实例队列的每一项带 `weekdays` | `task-queue.ts:46` **本地** `getDay()` |
-| 同上 | `shared/maa/period.ts:5, 15–25` | 每日 / 每周 / 每月只跑一次的任务记录 | UTC+4 |
-| bettergi（执行层） | `bettergi-plan.ts:67–89`；注入 BetterGI 的 `resources/MASOneDragon/main.js:82–194` | 执行计划 JSON 里秘境的 `weeklyDomain`、地脉花的 `weeklyLeyLine` 按星期取值，地脉花另有"当天是否执行" | **本地** `getDay()`（`bettergi-plan.ts:67`、`main.js:89`） |
-| bettergi（脚本自带） | BetterGI `OneDragonFlowConfig.cs:322–386`；MASC 账号覆盖 `od_WeeklyDomainEnabled`（`bettergi-queue.ts:15`） | 一条龙档案里每周秘境（周一至周日的秘境、队伍、奖励）和地脉花每天是否运行 | BetterGI 按服务器时间 04:00 |
-| maa | `maa-managed-tasks.ts:33–46`（编辑器 JSON 里的 `stage`、`medicine`、`series`） | 没有按天变化；迁移时只认原版的固定关卡，计划表模式直接丢弃（:192–211） | — |
-| hsr | M7A `config.yaml` 的 `instance_type`、`instance_names`、`power_plan`（M7A `assets/config/config.example.yaml:118–140`） | MASC 没有暴露副本选择；周常进度按 `hsr-log.ts:156` 的 `gameWeek` | UTC+4 |
-
-原版 AUTO-MAS 的模型（`app/models/config/plan.py:56–80`）：`ALL / Weekly / Rotate`，轮换按 `date.toordinal() % N`；MAA 计划表每天一组 `MedicineNumb / SeriesNumb / Stage / Stage_1..3 / Stage_Remain`，运行时变成 MAA 的 `StagePlan` 备选关卡列表（`plugins/script_maa/.../AutoProxy.py:664–709`）；通用脚本计划表按天换整份原生配置，换日时间可设（`plan.py:213–243`）。MASC 现在把这些拆成了上面 6 份实现，MAA 那份已经丢了。
-
-### 1.3 换日时间
-
-| 位置 | 规则 |
-|---|---|
-| `run-policy.ts:12`（账号"今日代理"计数）、宿主计划、okww、maaend、mss、period.ts、hsr 周常 | UTC+4 写死 |
-| oknte | UTC+3 写死 |
-| 调度器：队列项星期（`scheduler.ts:139`）、定时时刻星期（:61、:443） | 本地 0 点 |
-| MaaFramework 任务实例星期、BetterGI 执行层 | 本地 0 点 |
-| BetterGI、MAA 自身 | 按服务器（国际服、美服、欧服不同） |
-
-### 1.4 根本原因
-
-- 宿主的计划只认"任务列表"，专项要按天换参数只能自己做一套，于是有了 4 份存储、4 套编辑界面和 3 种换日规则。
-- 没有"游戏日"的概念，每处都自己写 `+4h` 或 `getDay()`。账号的服务器不同，换日时间也不同，现在全被当成北京时间。
-- 专项把计划翻译成脚本自带的周计划（BetterGI 执行层）或在脚本里自己判断星期，和宿主的星期判断不一致。
+有些设置要按天变化，例如当天打哪个关卡、跑不跑某项任务。本契约让用户只在 MASC 里排一次，由宿主按游戏日算出当天的值交给专项。
 
 ## 2. 契约
 
@@ -355,7 +316,7 @@ export type PlanImporter = {
 | server/migration/convert.ts、index.ts | §2.9 的旧计划转换 |
 | server/hosted-access.ts、shared-hosted-pages.ts | 计划名称同时取托管与账号的绑定；文案改为「计划表」 |
 | 前端 | `PlansPage.vue` 重写；新增 `PlanEditorPage.vue` 并在 `plugin-views.ts` 登记；从 `WidgetSection.vue` 抽出单字段控件 `FieldInput.vue`；`QueueEditorPage.vue` 增加计划选择；`navigation.ts` 的离开守卫与 `App.vue` 的导航、`desktop/main.cjs` 的 `will-prevent-unload`；新文案进 `locale.ts` |
-| SDK | 新入口 `server/game-clock`、`server/plans`；版本升至 0.1.6 |
+| SDK | 新入口 `server/game-clock`、`server/plans` |
 | 通用脚本（`general`） | 托管字段 `dayReset`（`dayResetField()`），`gameClock` 由它给出；账号字段 `configSource` 标 `plannable`（对应原版通用脚本计划表"按天换整份配置"） |
 | 文档 | 本文；README.md 的 C7 行；`adapter-contract.md` 中 `usesPlan` / `script.tasks` 的说明 |
 

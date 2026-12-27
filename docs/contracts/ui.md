@@ -2,76 +2,15 @@
 
 > 所属契约体系与例外原则见 [README.md](README.md)。
 > 状态：已实现（宿主与各插件，2026-12-16）。下文接口以代码为准。
-> 现状数据来自 2026-12-16 对 server/、web/ 与 external/plugin-* 最新代码的审计。
 > 目标读者：宿主（server/、web/、packages/plugin-sdk）与所有专项适配插件（external/plugin-*）的维护者。
 
 ## 0. 一句话
 
 **专项用 `Field` 声明设置项，由宿主统一渲染、统一校验，浏览器和服务端用同一份规则。** 内容要到运行时才知道的子表单和任务队列也用声明式：插件登记表单源，宿主绘制（§2.6）。现有组件做不到又确实需要的，给宿主补一种通用的声明式组件，再由插件声明使用；插件不能自带字段编辑器，本契约也没有可声明的例外。
 
-## 1. 现状与问题
+## 1. 用途
 
-本节是契约实施前（2026-12-16）的审计记录，用来说明为什么这样定，不代表现在的代码。
-
-### 1.1 三套字段系统
-
-| 系统 | 用在哪里 | 位置 |
-|---|---|---|
-| `Field` | 托管、账号、插件面板、设置页表单 | `server/ui.ts:41`，前端副本 `web/api.ts:14` |
-| Schemastery | 插件配置、工作流节点、`json-object` 的动态表单 | `server/schema.ts`，`docs/workflow-node-contract.md` |
-| `QueueExtensionField` | 队列编辑页的扩展设置 | `server/queue-extensions.ts:2`，前端副本 `web/plugin-pages/QueueEditorPage.vue:30` |
-
-`QueueExtensionField` 是 `Field` 的一个子集，却单独定义了类型、单独写了校验（`queue-extensions.ts:53`），分组用 `group` 而不是 `section`。plugin-desktop-session 用 `Array<Record<string, unknown>>` 绕开类型登记（`plugin-desktop-session/src/index.ts:9`）。
-
-### 1.2 `kind` 没有类型
-
-- 服务端 `Field.kind` 是 `string`（`server/ui.ts:41`）。前端联合类型（`web/api.ts:18`）漏了实际在用的 `archive`（plugin-market `market.ts:799`，`WidgetSection.vue:634` 已经在处理），却包含宿主专为 MAA 加的 `maa-task-settings`。
-- 插件自带编辑器全靠一个隐式约定：插件注册 id 为 `builtin:field.<kind>` 的浏览器模块，宿主在 `describePage` 里按 `kind` 拼出 `editorModule`（`server/ui.ts:192`）。字段的 `kind` 因此同时承担"值是什么形状"和"用哪个编辑器"两件事，宿主不知道这类字段存的是什么值，也无法校验。
-- 实际在用的插件编辑器（审计结果）：
-
-| `kind` | 插件 | 注册位置 | 字段 |
-|---|---|---|---|
-| `maa-task-settings` | maa | **宿主** `server/builtin-loader.ts:34`、`:44`，仅打包版 | 账号 `taskSettings`（`plugin-maa/src/shared/game-plugins/maa.ts:346`） |
-| `bettergi-queue` | bettergi | `plugin-bettergi/src/index.ts:21` | 详情页表单 `queue`（`bettergi.ts:142`） |
-| `baah-account-profile` | baah | `plugin-baah/src/index.ts:21` | 账号 `profile`（`baah.ts:278`） |
-| `oknte-config-editor` | oknte | `oknte-settings.ts:122` | 详情页表单 `configPatch`（`oknte-settings.ts:106`） |
-| `<id>-task-queue` | maafw、m9a、mss | `shared/maa/form-options.ts:90` | 托管 / 账号 `taskQueue`（`shared/maa/task-queue.ts:16`） |
-
-### 1.3 校验
-
-- 服务端只有 `pickFields`（`server/script-manager.ts:84`）：必填、`number` 是数字、`boolean` 是布尔，其余只看是不是字符串。没有范围、步长、长度、正则，也不检查 `select` / `multiselect` 的取值在不在选项里。
-- 运行级覆盖另有一套 `overrideValue`（`script-manager.ts:107`），里面按**字段键名**硬编码了 `nodeInput`（node-module）和 `projectOptions`（maafw 系）两个特例，`adapterValues`（`:125`）也一样。
-- 前端只在提交时检查必填（`web/WidgetSection.vue:487`），数字框不传 `min` / `max`，输入时没有任何即时反馈。
-- 只有队列扩展字段检查了 `min` / `max` 和选项成员（`queue-extensions.ts:53`），规则和措辞都和别处不一样。
-- plugin-theme-custom 的数字项把范围写在 `hint` 里（"0 至 32 像素"，`index.ts:268`），只有服务端在保存时报错。
-
-### 1.4 `visibleWhen` 只能等值判断
-
-- 类型是 `{ key, equals }`（`server/ui.ts:41`）。前端三处各自实现：`WidgetSection.vue:68`、`RowActionButtons.vue:16`、`QueueEditorPage.vue:37`。服务端完全不看 `visibleWhen`：隐藏的必填字段会让保存报"请填写…"。
-- 表达不了组合条件，专项只好绕：
-  - maaend 的 `gated`（`plugin-maaend/src/lib/maaend/settings.ts:64`）写成 `{ visibleWhen: quickConfigGate, ...field }`，字段自己的 `visibleWhen` 会覆盖掉"覆写常规配置"这个总开关，后面 10 余个字段（`settings.ts:76` 起）在总开关关闭时仍按各自条件显示。
-  - maafw 系自动更新的 `mirrorCdk` 只能跟着"更新前检查"显示，表达不了"并且更新源是 Mirror 酱"（`shared/maa/auto-update.ts:29`）。
-
-### 1.5 宿主为 MAA 硬编码
-
-- `server/builtin-loader.ts:34`、`:44`：按插件 id `'maa'` 判断，替 MAA 注册 `builtin:field.maa-task-settings`。
-- `web/WidgetSection.vue:18`、`:604`、`:630`：源码运行时回退到宿主里的 `web/plugin-pages/MaaTaskOverrides.vue`。这份副本 166 行，插件里的正本 240 行（`plugin-maa/client/MaaTaskOverrides.vue`），缺原生模式（用 MAA 编辑、恢复备份），连战次数上限的判断也不一样。
-- `server/script-manager.ts:10`、`:373`、`:383`、`:410`：共享托管页的"业务参数"编辑只认 `boolean`、`select` 和 `maa-task-settings`，MAA 的值用宿主自带的 `server/game-plugins/maa-managed-tasks.ts`（286 行）读写。插件里的正本已有 391 行，多了剩余理智关卡和剿灭作战，宿主副本已经过时。
-- `server/hosted-access.ts:34`：`structuredFields` 里也写死了 `maa-task-settings`。
-
-### 1.6 插件间复制
-
-| 文件 | 份数 | 说明 |
-|---|---|---|
-| `shared/game-plugins/native-config.ts` | 7 | bettergi、maaend、oknte、okww、src、whimbox 六份相同；baah 是超集（`extras` 额外目录、`archiveNativeConfiguration` 运行前归档、`describe` 备份预览、只保留最近 10 份、内容相同不重复备份、按时间排序） |
-| `shared/game-plugins/profile-options.ts` | 7 | baah、bettergi、hsr、maa、maaend、zenless、maa-updates 完全相同；maa-updates 里那份没人引用（maa-updates 已于 0.12.0 删除） |
-| `client/task-queue.js` | 3 | maafw、m9a、mss 完全相同，随 `shared/maa/*` 一起复制，属于 MaaFramework 运行时的整体复制 |
-
-`native.ts`（12 份，进程启动、日志跟随、空闲检查）已合并为宿主的 `server/native-program.ts`，见[专项适配契约](../adapter-contract.md) §3.1。
-
-### 1.7 设置层级没有成文
-
-托管、账号、运行覆盖、队列、工作流节点、插件配置各有各的声明方式和存储位置，没有一处文档说清楚。专项作者常常不知道一个设置该放在哪一层。
+托管、账号、运行、队列等各层设置用同一套字段声明。本契约规定字段怎么声明、怎么渲染、怎么校验，插件不为表单单独写前端。
 
 ## 2. 契约
 
@@ -507,7 +446,7 @@ export type ListItemField = Field & {
 | `server/builtin-loader.ts` | 删除 MAA 分支 |
 | `server/native-config.ts`、`server/profile-options.ts`（新） | 见 §2.5 |
 | `server/app.ts` | 错误响应附带 `FieldError.field` |
-| SDK | 新入口 `server/fields`、`server/field-forms`、`server/native-config`、`server/profile-options`；`build.mjs` 的浏览器源码改写同时处理 `../server/fields`；版本升至 0.1.4 |
+| SDK | 新入口 `server/fields`、`server/field-forms`、`server/native-config`、`server/profile-options`；`build.mjs` 的浏览器源码改写同时处理 `../server/fields` |
 | `server/adapters.ts`、`server/workspace.ts` | `AdapterSpec.links` 声明托管编辑页的附加链接，删除按 maafw、m9a、mss 写死的「预览项目」 |
 | `server/workflow-engine.ts` | 「运行托管」的 JSON 输入改为写入专项唯一的 `json` 字段，走运行级覆盖（§2.2） |
 | 前端 | `web/api.ts` 转出共享类型；`WidgetSection.vue` 改用共享的可见性与校验，删除 MAA 分支，新增 `json` 控件；`RowActionButtons.vue`、`QueueEditorPage.vue` 改用共享条件求值；删除插件编辑器的加载和绘制；新增 `DeclaredForm.vue`、`DeclaredList.vue`、`DeclaredFields.vue`、`OrderedRows.vue` 绘制 `form` / `list` |

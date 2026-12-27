@@ -10,7 +10,7 @@
 | 触发器 | 描述一块开始积木，并在事件发生时通知 | 工作流启用时开始监听，触发时起一次运行，也可用作「等待事件」 | `registerTrigger` |
 | 开放方法 | 在注册查询或动作时加一项声明 | 把这个操作生成一块积木，以管理员身份调用原处理函数 | `scope(…, { workflow })` |
 
-类型来自 `@auto-mas/plugin-sdk/server/workflow`（SDK 0.1.3 起）：`WorkflowNodeSpec`、`WorkflowNodeVariant`、`WorkflowTriggerSpec`、`WorkflowScriptResult`、`workflowNodes`。注册表的实现在 `server/workflow-nodes.ts`。
+类型来自 `@auto-mas/plugin-sdk/server/workflow`：`WorkflowNodeSpec`、`WorkflowNodeVariant`、`WorkflowTriggerSpec`、`WorkflowScriptResult`、`workflowNodes`。注册表的实现在 `server/workflow-nodes.ts`。
 
 ## 1. 接入
 

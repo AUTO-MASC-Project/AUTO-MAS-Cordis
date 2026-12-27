@@ -1,78 +1,16 @@
 # C6 选项源契约
 
 > 所属契约体系与例外原则见 [README.md](README.md)。
-> 状态：已实现。§1 的现状数据来自 2026-12-16 对 server/、web/ 与 external/plugin-* 最新代码的审计。
+> 状态：已实现。
 > 目标读者：宿主（server/、web/）与所有专项适配插件（external/plugin-*）的维护者。
 
 ## 0. 一句话
 
 **下拉框的选项一律来自登记过的选项源：专项从脚本安装目录或云端读取，宿主统一负责缓存、失效、兜底、过期提示、手动刷新和保存时的取值校验。脚本更新后下拉框跟着变，读不到时已保存的值原样保留。**
 
-## 1. 现状与问题
+## 1. 用途
 
-### 1.1 宿主的机制
-
-- 字段有 `source` / `sourceBy` / `sourceInputs`（server/fields.ts:47）。`source` 就是一个普通查询的 id，查询返回裸列表 `{ label, value }[]`，或 `null` 表示"此字段不适用"。
-- 宿主不知道哪些查询是选项源。专项字段的权限靠 webui.ts:23 的推断：取 `id.split('.')[0]` 当专项 id，再看它的字段里有没有这个 `source`，有就按 `workspace.manage` 放行（ui.ts:310）。这是宿主里按专项 id 推断的硬编码。
-- 前端（web/WidgetSection.vue）：
-  - 选项只存 `{ label, value }`（:44、:438），没有分组、说明、停用项，也没有来源、时间、是否过期。
-  - 任一来源字段的输入变化，`sourceKey`（:577）整体变化，`refreshData` 重查**全部**选项源（:429）；查询共用一个 `loading`（:628）。
-  - 任一选项源出错，整张表单顶部一条错误横幅（:445），不知道是哪个字段。
-  - 没有"刷新"入口；存量值不在选项里时，`el-select` 只显示裸值。
-- 服务端不校验来自选项源的取值：`optionIssue` 遇到 `source` 直接跳过（fields.ts:117）。选项源返回 `null` 只影响前端显示（C2 §2.3）。
-- 宿主和前端都不缓存。只有 maa（云端 + 30 分钟内存缓存 + 内置常驻关卡兜底，plugin-maa/src/stage-options.ts:22）和 maaend（`interface.json` 的 mtime + 30 秒，plugin-maaend/src/lib/maaend/resources.ts:93）自己做了缓存。
-- `scopedProfileOptions`（server/profile-options.ts:14）把"按托管 ID 取已保存配置、核对托管属于本专项"做成了公共函数，但它用整份已保存配置**替换**输入，表单里未保存的值和其余输入都丢掉。maafw 系为此又写了一套 `accountInput`（plugin-maafw/src/shared/maa/form-options.ts:104），并把每个选项源复制成 `.account.*` 版本。
-- 为了让已删除、已停用的设备在下拉框里显示原因，C3 在宿主里加了 `selectedEmulatorId` / `selectedGameId` 两个专用输入（server/workspace.ts:144、server/targets.ts:1110）。
-
-### 1.2 选项提供者清单
-
-宿主：
-
-| 选项源 | 位置 | 数据 | 说明 |
-|---|---|---|---|
-| `emulators.options`、`games.options` | targets.ts:1102（`${id}.options`），字段 workspace.ts:128、:134 | 数据库 | 靠 `selected*Id` 列出失效的存量值 |
-| `emulators.form-instances` | environment/index.ts，字段 environment/pages.ts（模拟器配置的「模拟器实例」） | 调用多开器命令行 | `cache: false`，按 `<驱动>:command` 列出；同一多开器已被其他配置占用的实例标 `disabled` |
-| `accounts.plans` | workspace.ts:244，字段 :380 | 数据库 | |
-| `queues.scripts` | run-pages.ts:162，字段 :26；QueueEditorPage.vue:78 直接调用 | 数据库 | |
-| `scripts.options`、`scripts.adapters` | workspace.ts:243、:245 | 数据库 / 目录 | 没有任何地方使用 |
-| `history.options` | builtin-plugins/history.ts:80 | 数据库 | |
-| `access.levels.options`、`access.hosted.options`、`access.hosted.account-options`、`access.routes.options` | access-pages.ts:131–146 | 数据库 / 注册表 | |
-| `<专项>.native.snapshots` | native-config.ts:277，字段 :208 | 备份集合 | baah、oknte、bettergi 等在详情页表单里复用 |
-
-插件（全部经 `ui.scope` 或 `scopedProfileOptions` 注册为普通查询）：
-
-| 插件 | 选项源 | 数据来自 | 问题 |
-|---|---|---|---|
-| appearance | `theme.options`（index.ts:20） | 主题注册表 | — |
-| maa | `maa.profiles`（index.ts:21） | MAA `profiles/` 目录 | — |
-| | `maa.stage.options`（index.ts:58，编辑器 client/maa-task-settings.js:78 调用） | 云端 `api.maa.plus/.../StageActivityV2.json` + 写死的 16 个常驻关卡（stage-options.ts:2） | 绕开选项源，自定 `{ options, stale }` 格式；编辑器用一个 `$stage` 伪字段拼出"从列表选择" |
-| bettergi | `bettergi.profiles`、`bettergi.groups`（index.ts:15–16） | `User/OneDragon/`、`User/ScriptGroup/` | — |
-| | 无 | 秘境名在 BetterGI 安装目录 `GameTask/AutoTrackPath/Assets/tp.json`（BetterGI MapLazyAssets.cs:44–51 按 `BlessDomain` / `ForgeryDomain` / `MasteryDomain` 取） | 账号覆盖 `od_DomainName` 和队列编辑器的「秘境名称」是手填文本（bettergi-queue.ts:12） |
-| | 无 | 战斗策略在 `User/AutoFight/`（BetterGI CombatStrategyCatalog.cs:24） | 「通用战斗策略」`autoBossStrategyName` 手填（bettergi-account.ts:36） |
-| hsr | `hsr.sra-profiles`、`hsr.account.{m7a,sra,combined}`（index.ts:25–27） | SRA 配置目录；三份写死的任务列表 | 任务列表是 MASC 自己的运行模式（M7A 命令行动作），不是脚本数据 |
-| | `hsr.m7a-accounts`（index.ts:59） | 运行 `m7a --status` | 每次打开表单都启动 M7A 进程 |
-| | `hsr.accounts`（index.ts:58） | MASC 账号 | — |
-| src | `src.profiles`（index.ts:28） | SRC `config/` | — |
-| | 无 | 关卡 | 整份关卡表写死在 src-stages.ts:2（116 行），账号字段（src-account.ts:24）和原生设置表单（src-settings.ts:7）各拼一次；SRC 自己的选项在 `module/config/argument/args.json` |
-| okww | `okww.plans`、`okww.plan.options`（okww-plans.ts:132–133） | 插件计划表 | 选项里混着值为空串的"新建 / 不绑定"哨兵项 |
-| | 无 | 无音区、凝素领域、周常首领等只是序号（okww-settings.ts:52–53、:64–66），首领名写死（:67） | OK-WW 配置只存序号和英文名，脚本没有可读的名称表 |
-| oknte | `oknte.native.task-configs`（oknte-settings.ts:129）、`oknte.config.targets` / `.files`（oknte-ui.ts:159–161）、`oknte.plan.options` / `.choices`（:175–176） | 原生配置目录、配置副本、计划表 | 计划表选项同样混着哨兵项 |
-| zenless | `zenless.instances`、`zenless.apps`（index.ts:8–9） | 一条龙实例配置；解析 `src/zzz_od/application/**` 的 Python 常量声明（zenless-catalog.ts:97） | 解析 Python 源码，格式随上游变化 |
-| | `zenless.native.apps`、`zenless.native.instances`（zenless-configuration.ts:205–206） | 同上 | `zenless.native.apps` 与 `zenless.apps` 完全重复；`native.instances` 取值是字符串、过滤规则不同，是另一份数据 |
-| maaend | `maaend.instances`、`maaend.opt.<7 种>`（index.ts:24–28） | MaaEnd 实例；`interface.json` 里的 MaaEnd 专有选项名（resources.ts） | 武器选项把"分组 · 名称"拼进标签（runtime.ts:120），没有分组 |
-| | `maaend.native.tasks`（index.ts:33）、`maaend.plans.{pick,sanity,essence}`（plans.ts:121–123） | 原生配置、计划表 | 计划表选项混着 `Fixed` / `Native` 哨兵项 |
-| maafw、m9a、mss（各自一份 shared/maa） | `<id>.{controllers,resources,presets,tasks,options}` 与 `<id>.account.{…}`（form-options.ts:80–122），`mss.account.tribulation-stages`（:118） | ProjectInterface `interface.json` | 每个选项源复制成托管、账号两份；`tribulation-stages` 依赖 MSS 专有的"悬赏试炼关卡"选项名 |
-| maafw-projects | `maafw.managed.options` / `.revisions` / `.release-assets`（index.ts:70–76） | 项目副本库；GitHub Release | `release-assets` 每次查询都访问 GitHub |
-| whimbox | `whimbox.native.steps`、`whimbox.account.settings`（index.ts:20–21） | 原生一条龙配置；`python-embedded/.../whimbox/assets/*.json`（whimbox-settings.ts:44） | 后者返回 `SchemaNode`，读取奇想盒包内的私有资源 |
-| baah | `baah.profiles`（index.ts:13）、`baah.pipelines`（:29）、`baah.account.profiles`（:30，编辑器 client/baah-account-profile.js:51 调用） | BAAH `BAAH_CONFIGS/` 与其中的流程键 | `baah.account.profiles` 与 `baah.profiles` 数据相同；`baahPipelines` 吞掉所有错误返回空列表（baah.ts:152–157） |
-
-此外 M7A 的副本选择（`assets/config/instance_names.json`，按"副本类型 → 副本名"组织）目前完全没有暴露。它属于"每天刷什么"，由 C7 计划表连同写入方式一起处理，见 §4。
-
-### 1.3 根本原因
-
-- 选项源只是"返回列表的查询"，宿主无法区分它和别的查询，于是缓存、过期、出错、权限、校验都没有地方统一做。
-- 读脚本本地数据要自己写"按托管取配置、找安装目录、读文件、缓存"，成本高，很多专项就直接写死或让用户手填。
-- 存量值失效、云端不可用这些情况，各家要么不处理，要么自定格式（MAA 的 `stale`、C3 的 `selected*Id`）。
+下拉框的内容来自脚本的本地文件或云端。本契约规定选项源怎么登记、缓存、兜底和校验已保存的值。
 
 ## 2. 契约
 
@@ -396,7 +334,7 @@ export type CloudFetch = {
 | server/workspace.ts | 删除 `selectedEmulatorId` / `selectedGameId`；`accounts.plans` 改为选项源；删除无人使用的 `scripts.options`、`scripts.adapters`；托管详情页列出 `option.cloud` 例外 |
 | server/run-pages.ts、access-pages.ts、builtin-plugins/history.ts、native-config.ts | 各自的选项查询改为 `cache: false` 选项源，沿用原守卫 |
 | 前端 | web/api.ts 新增 `options()`（校验返回格式）并转出新类型；WidgetSection.vue 按 §2.7 改；QueueEditorPage.vue 改用 `options()`；新文案进 locale.ts |
-| SDK | 新入口 `server/option-sources`；`profile-options` 转出改为 `profileOption, profilesIn, profileSource`；版本升至 0.1.5 |
+| SDK | 新入口 `server/option-sources`；`profile-options` 转出改为 `profileOption, profilesIn, profileSource` |
 | 文档 | 本文；README.md 的 C6 行；ui.md §2.5 档案选项一节改指向本文 |
 
 ### 3.2 各插件
@@ -418,7 +356,7 @@ export type CloudFetch = {
 | whimbox | `whimbox.native.steps`（watch 原生配置文件）；`whimbox.account.settings`（`output: 'schema'`，watch 三个资源文件，`localFormat`） | 声明 `option.local-format` |
 | baah | `baah.profiles`（`profileSource`，守卫带 `scriptId`）；`baah.pipelines`（`localFormat`） | 删除 `baah.account.profiles`，账号 `profile` 改为 `select` 加 `source: 'baah.profiles'`；`baahPipelines` 不再吞掉错误；声明 `option.local-format` |
 | appearance | `theme.options`（`cache: false`） | 改为 `ui.optionSource` |
-| 用到新 API 的插件 | — | `@auto-mas/plugin-sdk` 升至 `~0.1.5`，`@auto-mas/runtime` 升至 `^0.11.6` |
+| 用到新 API 的插件 | — | 抬高 SDK 与 Runtime 的版本下限 |
 
 ## 4. 将来 / 待定
 

@@ -2,70 +2,15 @@
 
 > 所属契约体系与例外原则见 [README.md](README.md)。
 > 状态：已实现
-> §1 的现状数据来自 2026-12-17 对 server/、web/ 与 external/plugin-* 最新代码的审计（改造前）；宿主、专项与渠道插件的改动见 §3。
 > 目标读者：宿主（server/、web/）、专项适配插件和通知渠道插件（external/plugin-*）的维护者。
 
 ## 0. 一句话
 
 **专项和插件只说"发生了什么"：一条有类型、有级别、有稳定 key 的通知；宿主负责脱敏、存进收件箱、按用户的规则分发到渠道，并记录每个渠道的送达结果。渠道插件只负责"怎么送"，宿主里不再出现任何渠道 id。**
 
-## 1. 现状与问题
+## 1. 用途
 
-### 1.1 专项发出的通知
-
-- 运行中通知只有 `RunNotice { key, title, text, failed? }`（server/run-lifecycle.ts:148），没有级别、字段、附件，`failed` 是唯一的分类。宿主按 `key` 在一次运行内去重，每次运行最多 10 条（server/execution.ts:433、467-476；server/adapter-contract.ts:7-9、99-103）。
-- 宿主把它包装成 `type: 'task'` 的通知（server/notifications/digest.ts:104-107）。"仅失败时发送"的渠道因此会把喜报类通知一起过滤掉。
-- key 由各处自己起，没有命名空间，也没有目录可供用户开关：
-
-| 发出方 | key | 位置 |
-|---|---|---|
-| maa | `six-star`（两处重复实现） | plugin-maa/src/native-maa.ts:232、src/shared/game-plugins/maa.ts:415 |
-| bettergi | `fatal`、`party:<队伍名>`、`combat-script`、`back-to-main`、`task-lock`、`missing:<uid>` | plugin-bettergi/src/lib/game-plugins/bettergi-report.ts:84-89、97、121、124、127、129、188 |
-| whimbox | `whimbox-update-failed` | plugin-whimbox/src/lib/game-plugins/whimbox.ts:198 |
-| 宿主·配置隔离 | `managed-files-restore` | server/adapters.ts:247 |
-| 宿主·账号前后脚本 | `user-script:<label>` | server/execution.ts:488-494 |
-| 宿主·通用脚本推送日志 | `push:<整行前 200 字>` | server/general-result.ts:90 |
-
-- 其他专项（baah、hsr、m9a、maaend、maafw、mss、node-module、oknte、okww、src、zenless）不发运行中通知，只靠运行结果。`RunResult.notify: 'suppress'` 没有任何专项使用。
-
-### 1.2 运行结果和队列汇总
-
-- `runNotification`、`queueNotification`（digest.ts:93-102、118-135）是纯函数，已经按 `RunResult` 与 `QueueFinished` 生成正文，`payload.type` 区分 `run.finished` / `run.notice` / `queue.finished`。
-- 只有一个账号的队列会收到两条（账号级 + 队列级），文档让渠道自己按 `payload.type` 过滤（docs/adapter-contract.md §5），但没有渠道这样做。
-- 队列前后脚本失败是另一条硬编码的 `task` 通知（server/builtin-plugins/notification-center.ts:31-32）。
-- 运行抛出的错误信息没有经过 C5 的脱敏表：`withCredentials` 只包装了 `log / task / result / notice / output`（server/adapters.ts:301-308），`run.error` 原样进入通知。
-
-### 1.3 用户级设置和账号路由
-
-- 每个渠道插件的配置里各有三个开关：`task`、`community`、`failureOnly`（各插件 shared/notifications/channel.ts:8-12）。用户无法按专项、按条目开关，也无法让某个渠道"只收失败 + 六星"。
-- 账号上有四个硬编码字段：`notifyEnabled`、`notifyEmail`、`notifyServerChan`、`notifyWebhook`（server/execution.ts:102-108；server/workspace.ts:52-57）。
-  - 路由时宿主按渠道 id 写死映射：`notification-smtp`、`notification-serverchan`、`notifications`（digest.ts:84-91）。
-  - Server 酱 SendKey 由宿主专门密封和解密（server/script-manager.ts:182-185、334-339、522；notification-center.ts:19-27）。
-  - QQ、Satori 明明能指定接收方，账号却用不了。
-  - 账号级路由的通知会忽略渠道自己的事件开关（service.ts:127-136）。
-- 原版 AUTO-MAS 的语义（D:/Dev/AUTO-MAS/app/models/config/setting.py:263-300、shared.py:153-170、app/core/notify/manager.py:414-470）如下：
-  - 全局"任务结果推送时机"有三档：不推送 / 任何时刻 / 仅失败时。
-  - 全局另有"发送统计信息"和"发送六星喜报"两个开关。
-  - 每个用户单独有"启用、统计、六星、邮件收件地址、Server 酱 Key"几项。
-  - MASC 丢掉了"按条目开关"这层语义。
-
-### 1.4 通知中心与渠道插件
-
-- `NotificationService`（server/notifications/service.ts）只负责分发，没有收件箱、历史和已读状态。去重靠一个最多 1000 项的内存表（service.ts:119-125），重启就清空。发送失败只在"最近发送"一栏留一行，不能重发。
-- 渠道接口只有 `send(notification, signal, target?)`，没有能力声明（Markdown、图片、长度上限），各插件各自截断：QQ 截到 1500 字（qqbot.ts:188-189），中国移动按 2000 字分段。
-- SDK 只导出 `Notification` 和 `NotificationService` 类型，没有导出 `NotificationChannel`（packages/plugin-sdk/src/server/notifications/service.ts:1）。各插件只能用 `as Parameters<NotificationService['register']>[1]` 绕过类型检查。
-- `channel.ts` 被复制了 6 份，已经分叉：smtp、satori、serverchan 有 `target`，cmcc、qqbot、windows 没有。qqbot 没有用 `channelFeature`，而是自己注册（plugin-notification-qqbot/src/index.ts:33-41）。
-- 测试发送由每个插件自己挂一个动作。
-- Webhook 插件（plugin-notifications/src/lib/integrations.ts）：
-  - 有自己的一套目标表和过滤（每个目标各有 `failureOnly`、`community`，见 :63-73）。
-  - 发送的是 `message.payload ?? message`（:69），格式没有文档。
-  - 还留着旧版明文 URL 的迁移代码（:31-42）。
-- 游戏社区签到汇总走专门的 `mas/community-signed` 事件（service.ts:176；plugin-community/src/lib/community/index.ts:839-840、910-912），自己拼 `Notification` 对象。
-- 工作流节点 `notification-center:send` 可以把任意 `target` 明文写进工作流配置，包括 Server 酱 SendKey（notification-center.ts:35-60）。
-
-### 1.5 根本原因
-
-通知没有"目录"。宿主不知道某个专项会发哪些通知、默认该不该发、严重到什么程度，于是只能用 `task / community / failed` 三个粗粒度的维度去过滤。渠道也没有类型化的接口，宿主只好按渠道 id 硬编码账号路由。
+专项和插件只上报事件。本契约规定通知种类怎么声明，宿主怎么脱敏、入箱和按用户规则发送，渠道插件怎么接入。
 
 ## 2. 契约
 
@@ -612,7 +557,7 @@ export function hostNotices(service: NotificationService): {
 | server/workspace.ts | 删除 `accountNotifyFields`；账号表单的「单独通知」和托管表单的「通知」分组改用服务给出的字段（服务不存在时不显示这两个分组）；`initial` 填 `notify` 的值，`markSaved` 标记已密封的接收方 |
 | server/builtin-plugins/scheduler.ts、server/workflow-host-nodes.ts | 删除对 `accountNotifyFields` 的引用；`maskRecord` 遇到任何 `isSealed` 的值一律打码；`unmaskRecord` 保留草稿省略的已密封值（如 `notify.to` 里的接收方），不只是凭据字段名 |
 | server/managed-files.ts | 不变（`ContractException.kind` 已包含 `notice`） |
-| SDK | 新入口 `server/notifications/channel`（在 package.json 的 `exports` 登记）；`server/notifications/service` 导出新类型（`NoticeEmitter`、`SourceNotice`、`NotificationChannel`、`ChannelCapabilities`、`ChannelRecipient`、`OutgoingNotification`、`NoticeLevel`、`NoticeSpec`、`NoticeInput`、`NoticeAttachment`、`RunNotice` 等）；`server/run-lifecycle` 导出新的 `RunNotice`；版本升到 0.1.7 |
+| SDK | 新入口 `server/notifications/channel`（在 package.json 的 `exports` 登记）；`server/notifications/service` 导出新类型（`NoticeEmitter`、`SourceNotice`、`NotificationChannel`、`ChannelCapabilities`、`ChannelRecipient`、`OutgoingNotification`、`NoticeLevel`、`NoticeSpec`、`NoticeInput`、`NoticeAttachment`、`RunNotice` 等）；`server/run-lifecycle` 导出新的 `RunNotice` |
 | server/desktop-host.ts、desktop/ | `DesktopHost.notify` 增加 `path`；主进程处理通知点击，经 `mas-desktop:navigate` 让控制台跳转（`window.masDesktop.onNavigate`） |
 | 前端 | 新增 `web/plugin-pages/NotificationsPage.vue`、`NotificationRulesPage.vue`，在 `plugin-views.ts` 登记；`App.vue` 加铃铛；新文案进 `locale.ts` |
 | 文档 | 本文；README.md 的 C4 行和 §4 第 3 条；`adapter-contract.md` 的 §4、§5 和"数据归属"改为指向本文 |
@@ -639,7 +584,7 @@ export function hostNotices(service: NotificationService): {
 | notification-cmcc | `capabilities: { format: 'text' }`，保留按 2000 字分段（改用 `splitText`，它不会把代理对拆到两段）；无接收方 |
 | notification-windows | `capabilities: { format: 'text', maxTitle: 64, maxBody: 200 }`；无接收方；配置 `Schema.object({})`；把 `message.path` 交给桌面端，点击通知打开对应条目 |
 
-所有渠道插件都删除 `src/shared/notifications/channel.ts`，从 SDK 导入，SDK 依赖升到 `~0.1.7`。
+所有渠道插件都删除 `src/shared/notifications/channel.ts`，从 SDK 导入。
 
 ## 4. 将来 / 待定
 
