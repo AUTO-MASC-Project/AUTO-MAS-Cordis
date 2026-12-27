@@ -772,9 +772,9 @@ onUnmounted(() => {
               <dd v-if="detail.dependsOn?.length"><code v-for="name in detail.dependsOn" :key="name">{{ name }}</code></dd>
               <dd v-else>无</dd>
             </div>
-            <div v-if="detail.optionalServices?.length">
-              <dt>可选关联</dt>
-              <dd><code v-for="name in detail.optionalServices" :key="name">{{ name }}</code></dd>
+            <div v-if="detail.want?.length">
+              <dt>可选依赖</dt>
+              <dd><code v-for="name in detail.want" :key="name">{{ name }}</code></dd>
             </div>
           </dl>
           <el-alert v-if="actionError || detailError || detail.configError || detail.configValidationError" class="plugin-detail-alert"

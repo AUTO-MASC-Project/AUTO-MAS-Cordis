@@ -1,6 +1,6 @@
 # 宿主壳化：现状盘点、热重载审计与迁移方案
 
-目标来自契约问卷：宿主只是装配插件的壳，功能由内置插件提供；插件按 Cordis 范式开发，支持热重载。本文是盘点和方案。第 3 节的热重载缺口已经修复，其余章节仍是基准提交时的现状，相应代码未按本文改动。
+目标来自契约问卷：宿主只是装配插件的壳，功能由内置插件提供；插件按 Cordis 范式开发，支持热重载。本文是盘点和方案。第 3 节的热重载缺口、1.4 的重复实现、安装向导的专项清单和可选依赖声明已经处理，各处有说明；其余内容仍是基准提交时的现状。
 
 - **基准**：提交 `26bc56e8`。主仓行号以该提交为准，外部插件以各仓当时的 HEAD 为准。
 - **进行中的改动**：另一会话正在把 Blockly 与工作流合并为内置插件 `workflow`（未提交）。工作流相关文件本文只列现状，不另给方案。
@@ -13,7 +13,7 @@
 2. 「壳」还差得远：18 个主仓核心插件的实现全部写在 `server/` 里，`packages/plugins/<ID>/` 只有清单；宿主入口直接认识执行器、调度器、工作流和若干插件 ID。
 3. 越界最重的是社区插件的验证页面：由宿主构建、托管并单独设置 CSP。其次是 Starward 启动器和通用脚本专项写在宿主里。
 4. 审计出的 5 类热重载缺口已处理：1 至 4 类复现后修复，第 5 类按例外声明（见 3.2）。
-5. 可选依赖普遍用 `ctx.get` 读取而没有声明。
+5. 可选依赖已统一用 `want` 声明（见 3.3），运行环境插件和部分外部插件还没补。
 
 ## 1. `server/` 分层归类
 
@@ -54,15 +54,9 @@
 | Starward 启动器 | `environment/starward.ts` 及调用处 | 游戏启动器驱动插件 |
 | 社区验证页面 | 见第 2 节 | `plugin-community` |
 
-### 1.4 已无运行时引用的重复实现（应删除）
+### 1.4 已无运行时引用的重复实现（已删除）
 
-| 文件 | 依据 | 删除时要处理 |
-| --- | --- | --- |
-| `node-module.ts`、`node-module-worker.ts` | 只有测试导入；`plugin-node-module` 自带一份 | `blockly.test.ts:7`、`node-module.test.ts:6`、`script-manager.test.ts:10` |
-| `maa/project.ts`、`maa/managed-project-path.ts` | 只有 `maa/project.test.ts` 使用；`plugin-maafw` 有更新的版本 | 随测试一起删或搬走；`scripts/legacy-plugin-imports.mjs` |
-| `blockly-compiler.ts`、`blockly.ts` 的项目与发布逻辑 | 编译器与 `plugin-blockly` 的副本一致；宿主运行时只用集合名 | 等工作流合并完成后处理 |
-
-`maa/process.ts` 仍在用（SDK 的 `readLines`），但它是通用工具，应移出 `maa/`。
+`node-module.ts`、`node-module-worker.ts`、`maa/project.ts`、`maa/managed-project-path.ts` 已删除，测试随实现搬到对应插件仓；`maa/process.ts` 只保留 `readLines`，移到 `server/read-lines.ts`。`blockly-compiler.ts`、`blockly.ts` 现在由工作流引擎和 `workflow` 插件在运行时使用，不再算重复实现。
 
 ### 1.5 打包现状
 
@@ -85,7 +79,8 @@
 | 控制台识别 Starward | `web/plugin-pages/TargetList.vue:20`、`66`、`80` |
 | 云游戏列表写死 | `server/environment/games.ts:49-51` |
 | 官方插件 ID 表（含全部专项和渠道） | `server/builtin-sources.ts:12-29`、`56-57`、`81` |
-| Runtime 安装向导的专项清单 | `packages/runtime/package.json:23` 起的 `autoMasRuntime.adapters`，经 `server/environment-options.ts:64` 读取 |
+
+Runtime 安装向导原先带的专项清单（`autoMasRuntime.adapters`）已删除，改为到软件源查找官方专项。
 
 `community/vault.ts:14` 的字符串参与解密，改动会让已保存的凭据读不出来。建议只移动文件，保留字符串并注明原因。
 
@@ -136,24 +131,24 @@
 
 行为变化：停用或改配置重启专项插件、运行环境时，进行中的下载、更新和维护动作会中止。
 
-### 3.3 没有声明的可选依赖
+### 3.3 可选依赖声明
 
-| 插件 | 读取的服务 | 位置 |
-| --- | --- | --- |
-| `hosting` | `mas.ui`、`mas.environment`、`mas.notifications` | `server/script-manager.ts:835-842` |
-| `environment` | `mas.mirrorchyan`、`mas.field-secrets`、`mas.runner` | `server/environment/index.ts:119-130`、`162` |
-| `execution` | `mas.desktop-session` | `builtin-plugins/execution.ts:30` |
-| `scheduler` | `mas.desktop-session`、`mas.published-nodes` | `builtin-plugins/scheduler.ts:43-56` |
-| `desktop` | `mas.market.upgrades` | `builtin-plugins/desktop.ts:46` |
-| `data-management` | `mas.adapters`、`mas.scripts` | `builtin-plugins/data-management.ts:41-42` |
-| `notification-center` | `mas.field-secrets` | `builtin-plugins/notification-center.ts:107` |
-| `plans` | `mas.access` | `builtin-plugins/plans.ts:152` |
-| `webui` | `mas.scripts` | `builtin-plugins/webui.ts:23` |
-| `desktop-session` | `mas.scheduler`、`mas.runner` | 该仓 `src/index.ts:48`、`55-56`、`81` |
-| `maa` | `mas.runner` | 该仓 `src/index.ts:82`、`93` |
-| `mcp` | `mas.access` | 该仓 `src/lib/mcp.ts:36`、`41` |
+写法见[依赖声明契约](contracts/dependencies.md)：可选依赖写进 `want`。缺少 `mas.access` 时一律按只有管理员可用处理。主仓插件里只有 `environment`（`mas.mirrorchyan`、`mas.field-secrets`、`mas.runner`）还没补。
 
-这些多数是调用时现取，服务重载后能拿到新实例，问题在于插件中心看不到依赖关系。建议规则：调用时现取可以保留，但必须写进 `optionalServices`；需要在对方身上注册东西时用 `ctx.inject`。`mas.access` 由宿主提供（`server/app.ts:216`），实际总是存在；万一缺失，`plans.ts:152` 按允许处理、`mcp.ts:41` 按拒绝处理，两处应统一为拒绝。
+外部插件仓还没声明的：
+
+| 插件 | 可选服务 |
+| --- | --- |
+| `baah`、`bettergi`、`hsr`、`m9a`、`maa`、`maaend`、`maafw`、`mss`、`oknte`、`src`、`zenless` | `mas.scripts`（经 `adapterFeature` 的 `options.want` 声明） |
+| `maaend` | `mas.database` |
+| `oknte` | `mas.files` |
+| `appearance`、`notifications` | `mas.settings` |
+| `notification-qqbot` | `mas.ui`、`mas.settings` |
+| `community` | `mas.notifications` |
+| `virtual-display` | `mas.ui` |
+| `desktop-session` | `mas.scheduler`、`mas.runner`、`mas.queue-extensions` |
+| `mcp` | `mas.access` |
+| `blockly`（已弃用） | `optionalServices` 改为 `component.want` |
 
 ## 4. 分阶段迁移方案
 
@@ -164,10 +159,9 @@
 | 项 | 内容 | 建议会话 |
 | --- | --- | --- |
 | 0.1–0.4 | 热重载缺口，已完成（见 3.2） | — |
-| 0.5 | 补 `optionalServices` | 各插件所有者 |
-| 0.6 | 删除 1.4 的重复实现和 2.2 的旧名称、旧跳转 | Adapter、Webui |
+| 0.5 | 补 `want` 声明（主仓只差运行环境，外部插件见 3.3） | 各插件所有者 |
+| 0.6 | 删除 2.2 的旧名称、旧跳转（1.4 已完成） | Adapter、Webui |
 
-- **依赖**：1.4 中 Blockly 部分等工作流合并；删除前先定测试去向（见待决问题 2）。
 - **风险**：低。删旧服务名后，很旧的存储插件版本无法加载（测试阶段允许）。
 - **验证**：`yarn typecheck`、`yarn test`。缺口 1 至 4 的回归用例尚未入库，由 E2E 会话补充：在 `apply` 期间停用插件，断言没有残留镜像、模型和未处理的拒绝。
 
@@ -219,8 +213,8 @@
 ## 5. 待决问题
 
 1. 问卷 Y2 要求版本检查、更新、运行前更新由专项适配的模块做，现在下载、校验、解压的编排在运行环境服务里。建议：编排留在运行环境中心，专项模块决定是否和如何更新。是否认可？
-2. 问卷 H6（重复实现一律删除）和 L12（主仓保留遗留测试）冲突：删掉宿主旧实现后，相关测试是否搬到对应插件仓？
+2. 问卷 H6（重复实现一律删除）和 L12（主仓保留遗留测试）冲突：删掉宿主旧实现后，相关测试是否搬到对应插件仓？（已定：搬。）
 3. 「壳化」是否要求源码物理迁入各插件包（阶段 3）？建议先做逻辑边界（阶段 0 到 2），阶段 3 单独决定。
-4. 可选依赖是否按 3.3 的建议规则写进开发范式？
+4. 可选依赖是否写进开发范式？（已定：用 `want` 声明，见 3.3。）
 5. 数据库驱动不支持热切换，现已按例外声明处理。是否认可，还是另立任务支持热切换？
-6. `autoMasRuntime.adapters` 这类打包元数据里的专项清单，是否算「宿主出现专项 ID」？
+6. `autoMasRuntime.adapters` 这类打包元数据里的专项清单，是否算「宿主出现专项 ID」？（已定：算，已移出。）

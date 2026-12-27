@@ -18,7 +18,7 @@ function historyBoundary(value: unknown) {
 }
 
 export default function createFeature({ dataDir, historyQueries }: FeatureRuntime): Feature {
-  return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.database'], apply(ctx) {
+  return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.database'], want: ['mas.access'], apply(ctx) {
     const database = databaseOf(ctx)
     const executor = runner(ctx)
     const access = historyAccess(ctx, executor)

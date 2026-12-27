@@ -67,7 +67,7 @@ export interface PluginDetail extends PluginSummary {
   credentialConfigured?: boolean
   provides?: string[]
   dependsOn?: string[]
-  optionalServices?: string[]
+  want?: string[]
   levels?: LevelEntry[]
   panels?: Widget[]
 }

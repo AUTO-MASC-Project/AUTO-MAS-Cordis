@@ -17,7 +17,7 @@ import { createBuiltinLoader } from './builtin-loader.ts'
 import { checkRuntimePeer, runtimeVersion } from './plugin-compatibility.ts'
 import { builtinPackageName, builtinPluginGroup, builtinPluginId, pluginPackagePrefix } from './builtin-sources.ts'
 import type { DesktopHost } from './desktop-host.ts'
-import type { Feature } from './features.ts'
+import { wantedServices, type Feature, type Want } from './features.ts'
 import type { Runner } from './execution.ts'
 import type { Scheduler } from './scheduler.ts'
 import type { WorkflowEngine } from './workflow-engine.ts'
@@ -77,11 +77,12 @@ async function body(request: IncomingMessage): Promise<Input> {
   return result as Input
 }
 
-function declaredServices(component?: Pick<Component, 'provide' | 'inject'>) {
+function declaredServices(component?: Pick<Component, 'provide' | 'inject'> & { want?: Want }) {
   const offer = component?.provide
   return {
     provides: (Array.isArray(offer) ? offer : [offer]).filter((name): name is string => typeof name === 'string' && !!name),
     dependsOn: Object.keys(Inject.resolve(component?.inject)),
+    want: wantedServices(component?.want),
   }
 }
 
@@ -677,12 +678,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const staticServices = pluginServices(id)
       const provides = [...new Set([...(staticServices?.provides ?? []), ...Array.from(fiber?.provisions ?? [], service => service.name)])].sort()
       const dependsOn = [...new Set([...(staticServices?.dependsOn ?? []), ...Object.keys(fiber?.inject ?? {})])].sort()
-      const optionalServices = [...new Set(catalog.get(id)?.optionalServices ?? [])].filter(name => !dependsOn.includes(name)).sort()
+      const want = [...new Set(staticServices?.want ?? [])].filter(name => !dependsOn.includes(name)).sort()
       const levels: LevelEntry[] = [
         ...fiber ? getUI().levelsOf(fiber) : [],
         ...declared ? schemaLevels(declared).map(({ key, ...item }): LevelEntry => ({ kind: 'config', label: key, ...item })) : [],
       ]
-      return { ...summary, href, provides, dependsOn, optionalServices, levels, panels: placement ? [] : getUI().panels.get(id) ?? [],
+      return { ...summary, href, provides, dependsOn, want, levels, panels: placement ? [] : getUI().panels.get(id) ?? [],
         profiles: configError ? undefined : profiles,
         credentialConfigured: credential?.configured, ...settings,
         canInspect: external.has(id) && !inspected.has(id) && !configError }

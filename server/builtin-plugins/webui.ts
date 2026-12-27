@@ -20,7 +20,7 @@ declare module 'cordis' {
 
 export default function createFeature({ dataDir, publish }: FeatureRuntime): Feature {
   return { id: 'webui', name: 'Web 控制台', description: '同源 API、声明式配置、插件页面和主题插槽', required: true,
-    component: { inject: ['mas.database'], provide: ['mas.ui', 'mas.theme'], async apply(ctx) {
+    component: { inject: ['mas.database'], provide: ['mas.ui', 'mas.theme'], want: ['mas.scripts', 'mas.mirrorchyan'], async apply(ctx) {
       ctx.provide('mas.ui', new UiRegistry(publish, { cacheDir: dataDir, scripts: () => ctx.get('mas.scripts') as ScriptManager | undefined,
         proxy: () => ctx.get('mas.mirrorchyan') as MirrorChyan | undefined }))
       const themes = await owned(ctx, () => ThemeService.create(database(ctx), publish), opened => opened.dispose())

@@ -21,7 +21,7 @@ declare module './database.ts' {
     'plugin-config': { id: string; secret?: EncryptedCredential }
     /** Configuration schema of an external plugin, kept for the console while the plugin is not loaded. */
     'plugin-schema': { id: string; schema: SchemaNode }
-    'plugin-services': { id: string; provides: string[]; dependsOn: string[] }
+    'plugin-services': { id: string; provides: string[]; dependsOn: string[]; want?: string[] }
     'external-plugins': ExternalPlugin
     'plugin-display': Display
     'plugin-groups': { id: string }

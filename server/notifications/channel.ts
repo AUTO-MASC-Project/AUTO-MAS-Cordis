@@ -1,5 +1,5 @@
 import type { Context } from 'cordis'
-import type { Feature } from '../features.ts'
+import { definePlugin, type Feature } from '../features.ts'
 import type { Schema } from '../schema.ts'
 import type { SettingsService } from '../settings.ts'
 import { NotificationError, type ChannelRecipient, type DeliveryOutcome, type NotificationService } from './service.ts'
@@ -24,17 +24,18 @@ export function channelFeature<C extends Schema<any, any>>(options: {
   send(config: ReturnType<C>, message: OutgoingNotification, context: { signal: AbortSignal; recipient?: string }): Promise<DeliveryOutcome>
 }): Feature {
   const { id, name, description, config } = options
-  return { id, name, description, component: { Config: config, inject: ['mas.notifications'], apply(ctx: Context, current: ReturnType<C>) {
+  return { id, name, description, component: definePlugin({ Config: config, inject: ['mas.notifications'], apply(ctx: Context, current: ReturnType<C>) {
     const notifications = ctx.get('mas.notifications') as NotificationService
     options.prepare?.(ctx, current)
     const unavailable = options.available?.(current)
     notifications.register(ctx, { id, label: name, capabilities: options.capabilities, ...options.recipient ? { recipient: options.recipient } : {},
       unavailable: () => unavailable, send: (message, context) => options.send(current, message, context) })
-    ctx.inject(['mas.settings'], scope => {
+  }, want: {
+    'mas.settings': scope => {
       const settings = scope.get('mas.settings') as SettingsService
       settings.section(scope, 'notifications', { title: '通知', order: 10, components: [{ type: 'plugin-config', title: name, fixed: { id } }] })
-    })
-  } } }
+    },
+  } }) }
 }
 
 /** Splits text into parts of at most `limit` characters, breaking at newlines first and inside a line only when it is too long. */

@@ -887,7 +887,7 @@ export class ScriptManager {
 
 export function createHostingFeature(): Feature {
   return { id: 'hosting', name: '托管服务', description: '提供托管、账号和执行快照', required: true, component: {
-    inject: ['mas.database', 'mas.field-secrets'], provide: ['mas.scripts', 'mas.adapters', 'mas.plans'],
+    inject: ['mas.database', 'mas.field-secrets'], provide: ['mas.scripts', 'mas.adapters', 'mas.plans'], want: ['mas.ui', 'mas.environment', 'mas.notifications'],
     async apply(ctx: Context) {
       const adapters = new AdapterCatalog()
       const database = ctx.get('mas.database') as MasDatabase
