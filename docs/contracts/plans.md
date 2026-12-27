@@ -16,12 +16,12 @@
 
 ### 2.1 规则
 
-1. **计划只在 MASC 里。** 宿主唯一保存计划（集合 `plans`）。专项不得有自己的计划存储、计划页面或计划选项源；现有的 4 份全部删除（§3）。
+1. **计划只在 MASC 里。** 宿主唯一保存计划（集合 `plans`）。专项不得有自己的计划存储、计划页面或计划选项源；
 2. **交给脚本的只有当天。** 宿主在运行快照里把当天的值合并进托管 / 账号配置；专项按读普通配置的方式读取，再按 C1 的隔离方式写给脚本。不得把整张计划写进脚本（例外见 §2.12 `plan.native`）。
 3. **一律按游戏日。** "今天是周几、是第几天、本周 / 本月是哪一期"只能来自宿主的游戏时钟（§2.2）。插件代码里不得出现 `getDay()`、`+4 * 3600_000` 之类的换日计算。
 4. **能排期的字段由专项声明。** 只有标了 `plannable` 的托管 / 账号字段能出现在计划里，计划里的值和账号上的值走同样的控件、选项源和校验。
 5. **MASC 运行时停用脚本自带的周计划。** 脚本自己也有按天切换的设置时（BetterGI 每周秘境、地脉花每天是否运行；M7A 体力计划），专项在运行期间把它关掉，由 MASC 的当天值接管，避免两套换日规则打架。单独打开脚本时一切照旧（C1）。
-6. **删除宿主里的专项硬编码。** `usesPlan` 和"计划 = 任务列表"的特殊处理一并删除。
+6. **宿主没有专项硬编码。** 计划槽位的含义由专项声明的字段决定，宿主不解释。
 
 ### 2.2 游戏时钟（server/game-clock.ts）
 
@@ -81,6 +81,23 @@ export type AdapterSpec = {
 
 - 宿主提供 `PlanService.clockFor(script)` / `dayFor(script, now)`：对一个运行目标（含 `accountId`）求时钟和游戏日。函数时钟抛错或返回不合法值时，该目标的运行（及其预检）失败并提示"专项给出的游戏时钟无效"；调度器判断队列项星期、每日次数上限时改用缺省时钟，不让一个目标的时钟拖垮整个队列（§2.7）。
 - 运行快照带上当天：`script.day: GameDay`（§2.6）。专项运行时只用它；状态页等运行之外的地方用 `gameDay(clock, now)`。
+
+各专项的时钟：
+
+| 专项 | 时钟 |
+|---|---|
+| maa | 按任务设置里开始唤醒的 `client_type`：官服、B 服、繁中服 UTC+8，国际服 UTC−7，日服、韩服 UTC+9，均 04:00 |
+| maafw、m9a、mss（maafw-projects 同 maafw） | maafw 用托管字段 `dayReset`；m9a、mss 北京时间 04:00 |
+| okww | 北京时间 04:00 |
+| oknte | 北京时间 05:00 |
+| maaend | 北京时间 04:00 |
+| bettergi | 按账号 `server`：官服、B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00 |
+| hsr | 按账号 `server`：国服 / B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00；缺省国服。该字段只决定换日，不改三月七或 SRA 的设置 |
+| src | 按账号 `server`：美服 UTC−5，欧服 UTC+1，其余 UTC+8，均 04:00 |
+| zenless | 按账号区服 `gameRegion`：国服、B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00；留空按国服（不读实例里已有的区服） |
+| whimbox | 北京时间 04:00 |
+| baah | 按托管的「游戏服务器」：国服 UTC+8，日服、国际服 UTC+9，均 04:00 |
+| 通用脚本（`general`） | 托管字段 `dayReset`（`dayResetField()`） |
 
 ### 2.3 可排期字段
 
@@ -292,52 +309,6 @@ export type PlanImporter = {
 | `plan.native` | 把整张计划翻译成脚本自带的周计划格式交给脚本，由脚本自己按天切换 | 只在脚本必须这样才能工作时使用；脚本的换日规则必须与专项声明的 `gameClock` 一致；仍走 C1 隔离；`scope` 写被翻译的字段键 | 无 |
 | `plan.script-calendar` | 脚本自己还会按日期做决定，MASC 无法关闭（例如"每周从哪天开始"） | `summary` 写清脚本按什么时间判断；专项尽量用 `script.day` 把交给脚本的值对齐到游戏日；`scope` 写脚本的设置键 | oknte：`DailyRoutineTaskConfigs.json` 的 `anomaly_pilgrimage.每周开始运行日`（OK-NTE 按本地星期判断） |
 
-## 3. 迁移计划
-
-不做数据迁移，也不留兼容层：现有的宿主计划（任务列表形态）、okww / oknte / maaend 的计划表集合、mss 的计划文本框、MaaFramework 任务实例的 `weekdays` 都直接作废，用户在新编辑器里重建或用导入器导入。原版 AUTO-MAS 的迁移按 §2.9 走新模型。
-
-### 3.1 宿主
-
-| 范围 | 改动 |
-|---|---|
-| server/game-clock.ts（新） | §2.2 的类型与函数 |
-| server/plans.ts（新） | `Plan`、`PlanSlot`、`PlanCycle`、`PlanBody`、`PlanTrace`、`PlanImporter`；`planSlots`、`anchorFromOrdinal`；`PlanService`（`fields`、`clockFor`、`dayFor`、`resolve`、`apply`、保存校验、导入）作为服务 `mas.plans` 提供 |
-| server/fields.ts | `Field.plannable` 与 `checkFields` 的检查 |
-| server/adapters.ts | `AdapterSpec.gameClock`、`AdapterSpec.plans`；删除 `usesPlan`；`register` 校验可排期字段、导入器 id、静态时钟；运行包装写"今日计划"日志行 |
-| server/run-policy.ts | 删除 `planTasks`、`PlanTasks`；计数函数改收游戏日 |
-| server/execution.ts | `Script.planId / queueId / runOverrides / day / plan`；`forAccount` 不再读计划；新增 `scriptPlanReference` |
-| server/queue-config.ts、run-pages.ts | `Queue.planIds`、`queuePlanReference`；队列保存校验每个专项至多一个计划；"指定星期"文案 |
-| server/script-manager.ts | 删除 `configuredScript` 与计划一致性检查里的计划部分；托管 / 账号保存接受 `planId` 并校验专项；`snapshot` 记录 `runOverrides`；`prepareRun` 调用 `PlanService.apply` |
-| server/scheduler.ts | 队列目标带 `queueId`；队列项星期与 `run === false` 按游戏日跳过；`limitReached` 用账号时钟 |
-| server/builtin-plugins/execution.ts | `applyRun` 用账号的游戏日 |
-| server/workspace.ts | 删除 `accounts.plans`；账号与托管表单的「计划表」分组；"今日代理"按账号时钟 |
-| server/builtin-plugins/plans.ts | 重写：列表、编辑页路由、查询 `plans.list / plans.get / plans.adapters / plans.context / plans.preview`、动作 `plans.save / copy / delete / import`、选项源 `plans.options` |
-| server/storage-runtime.ts | 注册三条计划引用 |
-| server/migration/convert.ts、index.ts | §2.9 的旧计划转换 |
-| server/hosted-access.ts、shared-hosted-pages.ts | 计划名称同时取托管与账号的绑定；文案改为「计划表」 |
-| 前端 | `PlansPage.vue` 重写；新增 `PlanEditorPage.vue` 并在 `plugin-views.ts` 登记；从 `WidgetSection.vue` 抽出单字段控件 `FieldInput.vue`；`QueueEditorPage.vue` 增加计划选择；`navigation.ts` 的离开守卫与 `App.vue` 的导航、`desktop/main.cjs` 的 `will-prevent-unload`；新文案进 `locale.ts` |
-| SDK | 新入口 `server/game-clock`、`server/plans` |
-| 通用脚本（`general`） | 托管字段 `dayReset`（`dayResetField()`），`gameClock` 由它给出；账号字段 `configSource` 标 `plannable`（对应原版通用脚本计划表"按天换整份配置"） |
-| 文档 | 本文；README.md 的 C7 行；`run-reporting.md` 中 `usesPlan` / `script.tasks` 的说明 |
-
-### 3.2 各专项
-
-| 专项 | 时钟 | 可排期字段 | 删除 / 改动 |
-|---|---|---|---|
-| maa | 按 `taskSettings` 里开始唤醒的 `client_type`：官服、B 服、繁中服 UTC+8，国际服 UTC−7，日服、韩服 UTC+9，均 04:00 | 新增声明式账号字段「理智作战」：`fightStage`、`fightStage1..3`（备选关卡，均 `source: 'maa.stages'` + `allowCustom`）、`fightMedicine`、`fightSeries`、`fightRemainStage`、`fightAnnihilation`，全部 `plannable` | 这些参数移出 `maa-task-settings` 编辑器；运行时按 `script.day.weekday` 取第一个今天开放的关卡（开放日来自 `maa.stages`），恢复原版备选关卡含义；`fromLegacy` 转换原版 `MaaPlanConfig` 与账号的固定关卡。迁移只在账号有固定关卡时打开理智作战；计划表模式的账号不打开（计划可能转换或绑定失败，否则会去刷上次的关卡），由用户核对计划后打开 |
-| maafw、m9a、mss（shared/maa 一致） | maafw：`dayResetField()`；m9a、mss：北京时间 04:00 | 托管与账号的 `preset`、`tasks`、`taskQueue`、`projectOptions` | 删除任务实例的 `weekdays`（类型、校验、`activeMaaTaskQueue` 的星期过滤、编辑器的星期复选框）；仍保存着 `weekdays` 的队列运行时写一行日志提示改用计划表（`staleWeekdayWarning`）；`period.ts` 改用 `script.day`，`MaaRunScope.day` 必填、运行快照缺少时运行失败；删除 `usesPlan`；旧版 `taskSchedules` 由 `fromLegacy(…, 'account')` 转成按星期的计划：只写与全部实例不同的星期，当天有启用实例时覆盖 `taskQueue`，没有时只写 `run: false`（不写空队列） |
-| mss | 同上 | 新增 `tribulationDifficulty`、`tribulationTimes`、`tribulationSkipDifficulty`、`tribulationConsumeAll`，连同 `tribulationStage` 均 `plannable` | 删除 `planMode`、`rotateDays`、`planSlots` 与 `parseMssPlan`、`currentMssSlot` |
-| maafw-projects | — | — | shared/maa 与 maafw 保持一致 |
-| okww | 北京时间 04:00 | 原 `okwwPlanDayFields` 全部 `plannable` | 删除 `okww-plans.ts`、`okwwPlan` 字段、`okww.plans` 选项源、托管详情页的计划表组件；`OkwwPlanConfig` 走 `fromLegacy` |
-| oknte | 北京时间 05:00 | 原计划表单的体力任务字段改成账号字段并 `plannable`，"补充覆写"改为账号字段 `routinePatch`（`plannable`） | 删除计划存储、`oknte.plans`、计划表单、`currentSlot` / `planPatch` 的换日；`每周开始运行日` 用 `script.day` 对齐并声明 `plan.script-calendar`；`OkNtePlanConfig` 走 `fromLegacy` |
-| maaend | 北京时间 04:00 | 理智、基质、采集等现有账号字段 `plannable`；`sanityTaskType` 增加"当天改刷基质"（总会运行基质刷取任务，`essenceMode` 为沿用实例时用实例自己的基质设置） | 删除 `lib/maaend/plans.ts`、`maaend-plans`、`maaend.plans`、`sanityPlan`；`essencePlan` 改为 `essenceMode`（固定 / 沿用实例）；删除 `constants.ts` 的 `gameClock` / `ordinal` / `weekdayName`；`MaaEndPlanConfig` 走 `fromLegacy` |
-| bettergi | 按账号 `server`：官服、B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00 | 队伍、策略、`od_*` 覆盖、`disabledTasks`、执行计划 `executionPlan`（`plan` 是宿主保留键，§2.3）；新增地脉花 `leyLineOutcropType`、`leyLineCountry` | 运行时在临时一条龙档案里关闭 `WeeklyDomainEnabled` 和 `LeyLineRun*`；删除 `od_WeeklyDomainEnabled`；执行计划去掉 `weeklyDomain` / `weeklyLeyLine`，`main.js` 删除 `runDayKey` 与全部按星期的逻辑；当天的执行计划仍在使用这些按星期的表时运行失败（`NonRetryableError`），提示用导入器转成计划；导入器：一条龙档案的每周秘境与地脉花、旧执行计划里的按星期设置；`fromLegacy(…, 'account')` 把原版账号执行计划里的按星期设置转成同样的计划 |
-| hsr | 按账号 `server`：国服 / B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00；缺省国服。该字段只决定换日，不改三月七或 SRA 的设置 | 新增 M7A 副本类型、副本名（选项源读 `assets/config/instance_names.json`，按类型分组）、挑战次数；`sraProfile`、`task`、`sraTask`、`steps` | 写 M7A `config.yaml` 改为 C1 托管会话（隔离改为 `managed`），计划有副本值时临时清空 `power_plan`；周常进度改用游戏日的 `week`；各副本类型的挑战次数上限（凝滞虚影 8，侵蚀隧洞、饰品提取 6）在预检和运行时检查，不合法时不重试（`NonRetryableError`） |
-| src | 按账号 `server`：美服 UTC−5，欧服 UTC+1，其余 UTC+8，均 04:00 | `stageOverride` 与全部关卡覆写字段 | 运行时由合并后的字段求 `srcAccount` |
-| zenless | 按账号区服 `gameRegion`：国服、B 服、亚服、港澳台服 UTC+8，欧服 UTC+1，美服 UTC−5，均 04:00；留空按国服（不读实例里已有的区服） | `instance`、`apps`、`afterDone` | 无 |
-| whimbox | 北京时间 04:00 | `configSource`、`runAllAccounts`、`oneDragon` | 运行时读合并后的值 |
-| baah | 托管新增「游戏服务器」：国服 UTC+8，日服、国际服 UTC+9，均 04:00 | 账号 `profile`（每天换一份 BAAH 配置） | 无 |
-
-## 4. 将来 / 待定
+## 3. 将来 / 待定
 
 1. **按活动日历自动生成指定日期**：例如从 MAA 云端活动数据生成"活动期间刷活动关卡"的指定日期。需要先有可靠的活动日期来源。

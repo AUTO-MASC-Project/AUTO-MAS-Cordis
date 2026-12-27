@@ -155,6 +155,8 @@ options.notice?.({ key: 'message', title: '基建提醒', body: '有干员心情
   - `message` 只读（如 `AbortSignal.timeout` 抛出的 `DOMException`），或抛出的不是 `Error`（如字符串）时，抛出新的 `Error`：信息是打码后的文本，`cause` 是原错误，并带上原错误的 `retryable`。
 - `RunResult.notify: 'suppress'` 保留：运行结束通知照常进收件箱，但不往外推送。
 
+非专项插件用 `catalog(ctx, 来源, 种类列表, { label })` 声明种类，只能用返回的发射器发送。例如游戏社区的签到汇总 `community:sign.finished`，级别按结果计算：有失败为 `error`，需要验证为 `warning`，否则为 `success`。
+
 ### 2.4 宿主自带的种类（来源 `host`）
 
 | kind | 名称 | 级别 | 来自 |
@@ -461,7 +463,7 @@ export function hostNotices(service: NotificationService): {
   - 原 `channel.ts` 里的 `httpAddress`、`postJson`、`NotificationHttpError`、`notificationJson`、`jsonObject`。
   - 新增 `splitText(text, limit)`，按换行优先分段。
   - `templateValues(message, message.text)`、`parseJsonTemplate(text)`、`fillJsonTemplate(template, values)`：渠道自己的 JSON 模板，占位符与 §2.7 相同。只替换字符串值，替换后的内容不会改变 JSON 结构。
-  - 删除 `eventFields` 和 `notificationText`，渠道改用 `message.text`。
+  - 渠道插件从 SDK 导入这些函数，不自己复制一份；通知正文用 `message.text`。
 - **账号表单**：「单独通知」分组的字段由 `accountFields(adapter)` 生成：
   - `notifyEnabled`：布尔。
   - `notifyKinds`：多选，选项是本专项和宿主的运行级种类（`hostRunKeys`），再加上非专项插件（如游戏社区）的通用消息，默认值取各自的 `account` 默认，通用消息默认不选。非专项插件的消息要在 `context.accountId` 写明账号，才会发给该账号的接收方。保存规则见 §2.6 第 3 步。
@@ -490,7 +492,7 @@ export function hostNotices(service: NotificationService): {
 - **我的通知**（`/my-notifications`，页面 id `my-notifications`，等级 2）：与通知中心共用视图 `builtin:notifications`，去掉清空、删除、重试、「仅投递失败」和推送规则。能打开通知中心的人访问这个地址时，直接显示通知中心，导航里也只列通知中心。
 - **推送规则**（`/notification-center/rules`，视图 `builtin:notification-rules`，两页用 `Page.tabs` 切换）：
   - 画布是矩阵：行是种类（按来源分组，每行带全局开关和冷却时间），列是参与共享分发的渠道。通用消息的行带「通用消息」标记，并说明关闭后任何渠道都不推送。
-  - 列头显示渠道名、可用状态、启用开关、最低级别、"队列内只发汇总"、「测试」和「模板」按钮。「模板」打开弹层，可以插入占位符并预览示例通知，确定后随规则一起保存。测试按钮打开弹层，可以填一个临时接收方（不保存）。
+  - 列头显示渠道名、可用状态、最近一次发送的结果和时间（集合 `notification-channel-results`）、启用开关、最低级别、"队列内只发汇总"、「测试」和「模板」按钮。「模板」打开弹层，可以插入占位符并预览示例通知，确定后随规则一起保存。测试按钮打开弹层，可以填一个临时接收方（不保存）。
   - 单元格三态：按级别 / 总是 / 从不。
   - 右侧栏默认收起：说明、清理失效项。
 - **铃铛**：`App.vue` 顶栏在 `connection` 状态点旁加一个铃铛按钮。页面列表里有 `notification-inbox` 时指向通知中心，徽标取 `notification-center.unread`；没有它但有 `my-notifications` 时指向「我的通知」，徽标取 `my-notifications.unread`；两者都没有时不显示。页面刷新时一并刷新：收到 `changed` 事件时，以及非管理员的定时刷新（[访问契约](access.md) §2.10）。账号的通知存入后，宿主通知能访问该账号的登录账号。
@@ -525,68 +527,7 @@ export function hostNotices(service: NotificationService): {
 
 渠道插件和非专项插件（游戏社区）不是专项，不使用例外：它们分别通过 `register`、`catalog` 返回的发射器使用契约。
 
-## 3. 迁移计划
-
-不做数据迁移，也不留兼容层：
-
-- 账号的 `notifyEnabled / notifyEmail / notifyServerChan / notifyWebhook` 和渠道配置里的 `task / community / failureOnly` 直接作废，用户在新表单里重新填写一次。
-- Webhook 目标上的 `failureOnly`、`community` 一并作废。
-- 旧的 `notification-channel-results` 集合保留，用作规则页的"最近发送"。
-
-### 3.1 宿主
-
-| 范围 | 改动 |
-|---|---|
-| server/notifications/types.ts（新） | §2.2 的类型；`noticeKey` 格式校验 |
-| server/notifications/rules.ts（新） | `ChannelRoute`、`NotificationRules`、`routeNotice` 纯函数（§2.6） |
-| server/notifications/template.ts（新） | §2.7 的模板：占位符、校验、替换，以及渠道用的 JSON 模板 |
-| server/notifications/inbox.ts（新） | `InboxEntry`、`Delivery`、存取、附件文件、启动时把 `pending` 改为 `failed` |
-| server/notifications/inbox-input.ts（新） | 通知中心和「我的通知」共用的请求参数校验 |
-| server/notifications/my-notices.ts（新） | §2.5.1 的页面、查询、动作和下载 |
-| server/notifications/render.ts（新） | §2.7 的渲染与截断 |
-| server/notifications/service.ts | 重写：§2.8 的 `NotificationService`、`catalog` 返回的发射器和 `hostNotices`；`prepare` 用 `normalizeNotice` 校验每条通知；删除 `Notification`、`NotificationType`、`routes`、`channels`、`failureOnly`、`routable`、`target`、内存去重表和 `mas/community-signed` 事件 |
-| server/notifications/channel.ts（新） | `channelFeature` 与 HTTP 帮助函数（从插件的 `channel.ts` 收拢），加上 `splitText` |
-| server/notifications/digest.ts | 改成生成 `NoticeInput`：`runNotice(run, script, account)`、`queueNotice(event)`、`scriptFailureNotice(event)`，负责算级别、加日志附件；删除 `accountRoutes` 和 `noticeNotification` |
-| server/builtin-plugins/notification-center.ts | 重写：提供服务；监听 `mas/run-finished`、`mas/run-notice`、`mas/queue-finished`、`mas/queue-script-failed` 并经 `hostNotices(service).emit` 存入收件箱；登记宿主种类；工作流节点（§2.8）；页面、查询、动作、下载（§2.5、§2.9）；设置分组 |
-| server/run-lifecycle.ts | `RunNotice` 换成新形状（从 types.ts 重新导出）；`RunNoticeEvent = RunNotice & { kind; source; runId; name; scriptId; accountId?; adapter; at }` |
-| server/adapter-contract.ts | `normalizeNotice` 校验新形状与附件上限，`host` 选项放宽宿主自己生成的通知（§2.2）；`contractLimits` 增加附件、`instance`、字段上限 |
-| server/adapters.ts | `AdapterSpec.notices`，注册时校验并登记目录；`withCredentials` 的 `notice` 包装（§2.3）；`spec.run` 抛错时用 `maskedError` 脱敏；`managed-files-restore` 改用 `host:` 前缀和 `body` |
-| server/execution.ts | 只接受带前缀的 kind，按 `kind + instance` 去重；`user-script` 改为 `host:user-script` 加 `instance`；`Account` 删除四个 `notify*` 字段，新增 `notify?: AccountNotify`；`Script.notify?: ScriptNotify` |
-| server/general-result.ts、adapters.ts 的 `general` | `general` 声明 `notices: [{ key: 'push', … }]`，推送改用 `key: 'push'`、`instance` |
-| server/script-manager.ts | 删除 `sealServerChan` 和 `notify*` 字段的解析；按 `mas.notifications` 提供的字段解析、密封 `notify`；托管保存解析 `notice.<kind>` 到 `Script.notify.kinds`；`freshAccount` 对 `notify.to` 重新密封 |
-| server/workspace.ts | 删除 `accountNotifyFields`；账号表单的「单独通知」和托管表单的「通知」分组改用服务给出的字段（服务不存在时不显示这两个分组）；`initial` 填 `notify` 的值，`markSaved` 标记已密封的接收方 |
-| server/builtin-plugins/scheduler.ts、server/workflow-host-nodes.ts | 删除对 `accountNotifyFields` 的引用；`maskRecord` 遇到任何 `isSealed` 的值一律打码；`unmaskRecord` 保留草稿省略的已密封值（如 `notify.to` 里的接收方），不只是凭据字段名 |
-| server/managed-files.ts | 不变（`ContractException.kind` 已包含 `notice`） |
-| SDK | 新入口 `server/notifications/channel`（在 package.json 的 `exports` 登记）；`server/notifications/service` 导出新类型（`NoticeEmitter`、`SourceNotice`、`NotificationChannel`、`ChannelCapabilities`、`ChannelRecipient`、`OutgoingNotification`、`NoticeLevel`、`NoticeSpec`、`NoticeInput`、`NoticeAttachment`、`RunNotice` 等）；`server/run-lifecycle` 导出新的 `RunNotice` |
-| server/desktop-host.ts、desktop/ | `DesktopHost.notify` 增加 `path`；主进程处理通知点击，经 `mas-desktop:navigate` 让控制台跳转（`window.masDesktop.onNavigate`） |
-| 前端 | 新增 `web/plugin-pages/NotificationsPage.vue`、`NotificationRulesPage.vue`，在 `plugin-views.ts` 登记；`App.vue` 加铃铛；新文案进 `locale.ts` |
-| 文档 | 本文；README.md 的 C4 行和 §2 第 3 条；`run-reporting.md` 的 §4、§5 和"数据归属"改为指向本文 |
-
-### 3.2 专项
-
-| 专项 | 改动 |
-|---|---|
-| maa | 声明 `notices: [{ key: 'six-star', title: '公招出六星', level: 'success' }]`；两处发送改为 `body` |
-| bettergi | 声明 `fatal`（error）、`party`（warning，`instance` 为队伍名）、`combat-script`（warning）、`back-to-main`（warning）、`task-lock`（error）、`missing`（error，`instance` 为 uid）；`RunReport.hint` 改成传 `key / instance / level`，不再传 `failed` |
-| whimbox | 声明 `update-failed`（warning）；key 从 `whimbox-update-failed` 改为 `update-failed`（前缀由宿主加） |
-| 其余专项 | 无需改动（不发运行中通知） |
-
-### 3.3 其他插件
-
-| 插件 | 改动 |
-|---|---|
-| community | 用 `catalog(ctx, 'community', [{ key: 'sign.finished', title: '游戏社区签到汇总', level: 'success' }], { label: '游戏社区' })` 声明；签到汇总改为用返回的发射器 `emit`（不写 `source`），级别按结果计算（有失败为 `error`，需验证为 `warning`，否则为 `success`），`fields` 放各项计数；删除 `mas/community-signed` 和 `Notification` 的使用 |
-| notifications（Webhook） | 每个启用的目标注册一个渠道 `notifications.<目标 id>`，目标可以编辑、删除和填写 JSON 模板（§2.10）；另有渠道 `notifications`，`shared: false`：`capabilities: { format: 'text' }`，接收方为「Webhook 目标」（`source: 'notifications.targets'`，由插件注册选项源；指名的目标即使没有启用也照常发送）；`unavailable()` 只在一个目标都没有时报告，没有指名且没有启用的目标时返回 `'skipped'`；载荷按 §2.10；删除目标上的 `failureOnly / community` 和旧版 URL 迁移；目标表的「测试」改为调用 `notifications.test('notifications', 目标 id)` |
-| notification-smtp | `channelFeature`；`capabilities: { format: 'text', images: true, texts: true }`，按「发送附件」开关把图片和文本作为邮件附件发送，按「显示日志预览」开关把文本折叠显示在邮件里；接收方「收件邮箱」（带 `pattern`） |
-| notification-serverchan | `capabilities: { format: 'markdown', maxTitle: 32, maxBody: 30000 }`；接收方「接收方 SendKey」，`secret: true`；正文使用 `markdown ?? text` |
-| notification-satori | `capabilities: { format: 'text', maxBody: 4000 }`；接收方「频道 ID」 |
-| notification-qqbot | 直接 `register`（保留自己的扫码页）；`capabilities: { format: 'text', maxTitle: 100, maxBody: 1399 }`，删除自己的截断（发送的是「标题、换行、正文」，合计不超过 QQ 的 1500 字）；接收方「群 OpenID」（单聊写成 `user:<OpenID>`）；扫码页的测试改为调用 `notifications.test(id)` |
-| notification-cmcc | `capabilities: { format: 'text' }`，保留按 2000 字分段（改用 `splitText`，它不会把代理对拆到两段）；无接收方 |
-| notification-windows | `capabilities: { format: 'text', maxTitle: 64, maxBody: 200 }`；无接收方；配置 `Schema.object({})`；把 `message.path` 交给桌面端，点击通知打开对应条目 |
-
-所有渠道插件都删除 `src/shared/notifications/channel.ts`，从 SDK 导入。
-
-## 4. 将来 / 待定
+## 3. 将来 / 待定
 
 1. **图片化正文**：原版可以把通知渲染成图片（app/core/notify/image.py），MASC 暂不提供。
 2. **Webhook 请求方式**：目前只支持 POST JSON，不支持 GET 和自定义请求头。

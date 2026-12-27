@@ -176,7 +176,7 @@ export type PreparedTargets = { script: Script; target: RunTarget; close: (outco
 
 1. **专项只读 `options.target`。** 不再读 `script.address`、`script.adbPath`、`script.windowHandle`、`script.emulator`、`script.game`，也不在自己的字段里保存 ADB 地址或窗口句柄。`mas/before-targets` 监听者可以读 `script.target`（计划，尚未启动）。
 2. **宿主不再写两处。** `selectedScript` 删除；唯一保留的写入是把 `adb.env`（非默认 ADB 服务端口）合并进 `script.env`，让专项启动的任何进程都连到同一个 ADB 服务。
-3. **`launch: 'script'` 时**宿主不启动游戏，但照常解析游戏配置、加互斥键、按关闭策略收尾；`game` 里的路径、程序和参数照常交付，专项必须把脚本能接收的部分交给它，而不是另存一份；§3.3 列出各专项交了什么。脚本接收不了的部分（例如三月七不接受启动参数）在 `target.self-launch` 例外里写明，运行时游戏配置填了这样的内容就在运行日志里记一行。只在本轮生效：写脚本自己的配置要走 `options.files`，结束后还原。同理，maaend 选模拟器时宿主只启动并占用设备，MaaEnd 按实例自己的设备设置连接，说明里要求两者指向同一设备。
+3. **`launch: 'script'` 时**宿主不启动游戏，但照常解析游戏配置、加互斥键、按关闭策略收尾；`game` 里的路径、程序和参数照常交付，专项必须把脚本能接收的部分交给它，而不是另存一份；§2.12 列出各专项交了什么。脚本接收不了的部分（例如三月七不接受启动参数）在 `target.self-launch` 例外里写明，运行时游戏配置填了这样的内容就在运行日志里记一行。只在本轮生效：写脚本自己的配置要走 `options.files`，结束后还原。同理，maaend 选模拟器时宿主只启动并占用设备，MaaEnd 按实例自己的设备设置连接，说明里要求两者指向同一设备。
 4. **互斥键只由宿主计算**（`Games.resourceKeys`，基于 `TargetPlan`）。execution.ts 里按 `address` / `windowHandle` 临时算键的代码删除。新增 `target:cloud:<service>`；`windowExecutable` 也生成 `target:desktop:` 键。
 5. **重试不重新准备目标**，和现在一样。
 
@@ -222,7 +222,7 @@ export class Games {
 - 游戏配置页的"云游戏"平台列出 `cloudServices` 与已注册服务的并集。
 - 专项声明 `{ kind: 'cloud', launch: 'host' }` 而所选服务没有已注册的提供方时，`configurationIssues` 报"云游戏「X」没有可用的启动插件"。
 - `launch: 'script'`（例如三月七自己连云·星铁）不需要提供方，宿主只加 `target:cloud:<service>` 互斥键。
-- 目前没有云游戏提供方插件，见 §4。
+- 目前没有云游戏提供方插件，见 §3。
 
 ### 2.8 桌面分身
 
@@ -243,8 +243,8 @@ export class Games {
 - 宿主默认的 `desktop()` 只返回本会话的进程，主桌面与分身互不借用、互不关闭对方的游戏。互斥键不区分会话，同一游戏不会在两边同时运行。
 - `beforeLaunch` 的 `options.executionTarget` 表示游戏将在哪里启动。专项自己结束进程时只处理运行所在会话的进程，主桌面和分身中的同名程序互不影响。
 - 分身由桌面分身插件创建和注销，专项和它运行的脚本只在其中运行。插件只接管和注销自己创建的分身；其他程序（例如 BetterGI）创建的分身存在时运行报错，不借用。
+- 三月七在分身中经 `options.launchProcess` 执行，要求 MASC 以管理员身份运行；非管理员时三月七经自己的计划任务启动工作进程，会落在主桌面。
 - 分身中的运行不触发 `mas/before-targets`，虚拟显示器等针对主桌面的准备不适用于分身。
-- 宿主删除 server/desktop-session.ts 中未使用的 `WindowsDesktopSession` 和 server/desktop-session-native.ts，只保留 `DesktopSession` 接口。
 
 ### 2.9 可声明的例外
 
@@ -288,45 +288,7 @@ export type GameDefinition = {
 - 专项声明了 `games` 时：认得出且不在其中的游戏从下拉框去掉，选中时不能保存、不能运行；未知的游戏照常列出和运行，专项仍可在 `validateRun` 里检查。声明限定了区服而配置的区服未知时放行。
 - 结果放进 `options.target` 的 `identity`，专项不自己从路径猜区服。
 
-## 3. 迁移计划
-
-不做兼容层和数据迁移：游戏配置要按新平台重新保存，专项里删掉的游戏字段需要用户改为选择游戏配置。
-
-### 3.1 宿主
-
-- server/adapters.ts：新增 `AdapterTargets` 等类型、注册检查和 `desktopSessionIssue`；删除 `usesAccountAdbTarget`；`general` 声明 `supports: emulator / pc / cloud / other`、`desktopSession: true`。
-- server/targets.ts：新 `GameProfile`、`TargetPlan`、`CloudProvider`、`registerCloud`、`cloudServices`；`prepare(script, options, targets?)` 返回 `RunTarget`；`windowExecutable` / 按名匹配 / `settleSeconds` / `beforeLaunch` / 关闭策略 / `exitGraceSeconds`；删除 `selectedScript`、`explicit`、`starwardWindow` 的 id 列表、`stage` 的 id 列表。游戏配置表单按平台重排。
-- server/script-manager.ts：删除 `supportsAccountEmulator`；账号 `gameId`；按声明校验；`prepareRun` 生成 `script.target`；`configurationIssues` 增加 `target` 问题。
-- server/execution.ts：`forAccount` 覆盖 `gameId`；删除按 `address` / `windowHandle` 算键；`target` 交给专项；`close(outcome)`。
-- server/workspace.ts：托管与账号的"关联设备"按声明显示字段，新增"游戏已在运行时"和"结束后关闭"。
-- server/builtin-plugins/execution.ts、server/builtin-plugins/scheduler.ts（队列预检）、server/desktop-session.ts：见 §2.8。
-- server/migration/targets.ts：导入生成新形态的游戏配置（原版 `Client` → `pc` / `exe`，`ProcessName` → `windowExecutable`，`WaitTime` → `settleSeconds`，`IfForceClose` → 托管 `targetClose: 'always'`）。
-- web/plugin-pages/TargetsPage.vue：按 `platform` / `launcher` 显示。
-- SDK：`packages/plugin-sdk/src/server/targets.ts`、`adapters.ts`、`run-lifecycle.ts` 导出新类型。
-
-### 3.2 专项
-
-每个专项都用 `games` 声明自己运行的游戏（§2.11）：maa `arknights`、baah `blue-archive`、src 和 hsr `starrail`、maaend `endfield`、m9a `reverse-1999`、mss `stella-sora`、okww `wuthering-waves`、oknte `neverness-to-everness`、bettergi `genshin`、zenless `zenless`、whimbox `infinity-nikki`。maafw 和通用脚本不限定游戏。没有专项声明 `running: 'reuse'`：安卓专项的模拟器本来就会复用，桌面专项都从刚打开的游戏开始。
-
-| 专项 | 声明 | 改动 |
-|---|---|---|
-| maa | emulator、other（note：由 MAA 按自身设备配置连接） | `--addr` 和原生模式的连接地址改读 `options.target.adb.serial` |
-| maafw、m9a、mss | emulator、pc、other；`window` 按控制器是否为 Win32 判断（mss 只支持 Win32 控制器，恒为 true）；`desktopSession: true` | 删除托管与账号的 `address`、`adbPath`、`windowHandle` 字段，改读 `options.target`（`adb`、`process.windowHandle`）；`fromLegacy` 不再映射设备字段 |
-| baah | emulator、other | 删除 `usesAccountAdbTarget`；设备地址读 `options.target` |
-| src | emulator、other | 删除 `usesAccountAdbTarget` 和保存在托管里的 `address`；`before-targets` 改读 `script.target`；运行时地址读 `options.target` |
-| maaend | emulator、pc（script）、other；`target.self-launch`；`desktopSession: true` | 启动器路径按 §3.3 交给 MaaEnd。MaaEnd 没有接收设备的接口，说明中写明所选模拟器须与 MaaEnd 实例指向同一设备 |
-| okww | pc（host）、other；`window: () => true`；`beforeLaunch` 追加 `-krqlv=hd`；`exitGraceSeconds: 90`；`desktopSession: true` | 删除 `gameEnabled` 等四个字段与 `startGame` / 收尾逻辑；`validateRun` 检查所选游戏是 `Client-Win64-Shipping.exe`；说明建议「就绪后等待」60 秒（原 `gameWait` 默认值） |
-| oknte | pc（host）、other；`window: () => true`；`beforeLaunch` 关掉常驻启动器、追加 `/autoplay`；`exitGraceSeconds` 在账号带 `-e`（exitOnFinish）时为 90，否则为 0；`desktopSession: true`；不支持 Starward 和启动链接，因为启动器需要参数 | 删除六个游戏字段和 `launchGame` / `settleGame`；用户建游戏配置：启动程序选启动器，游戏进程填 `HTGame.exe`，「就绪后等待」建议 60 秒；`other` 目标且带 `-e` 时插件自己等游戏退出 |
-| bettergi | pc（host）、other；`close: 'always'`；`beforeLaunch` 关掉同一会话中路径不同的原神客户端，在分身中补充无边框 1920×1080 参数；`desktopSession: true`，分身中以 `--instance childSession` 启动（BetterGI 0.63 以上） | 删除账号 `gamePath`、托管 `closeGame` 字段和 `ensureGame`；混服账号改为账号单独选游戏配置；`other` 目标结束后插件自己关闭原神客户端 |
-| zenless | pc（script）、other；`close` 随 `afterDone`；`target.self-launch`；`desktopSession: true` | 删除账号 `gamePath`，`game_path` 改写 `options.target.game.executable`；`validateRun` 检查所选游戏配置指向 `ZenlessZoneZero.exe`，原生配置模式拒绝选择游戏配置；兜底 taskkill 只在 `other` 目标时保留 |
-| hsr | pc（script）、cloud（script）、other；`perAccount: false`；`target.self-launch`；`desktopSession: true` | 游戏路径按 §3.3 交给三月七和 SRA；三月七在分身中经 `options.launchProcess` 执行，且要求 MASC 以管理员身份运行（非管理员时三月七经自己的计划任务启动工作进程，会落在主桌面） |
-| whimbox | pc（script）、other；`perAccount: false`；`target.self-launch` | 启动器路径按 §3.3 交给奇想盒 |
-| desktop-session | — | `ready()` 删除专项 id 与目标检查；提供 `open()` 与 `host()` |
-| virtual-display | — | 改读 `script.target?.kind === 'pc'` |
-| node-module | 不声明（等于只支持 other，不显示目标选择） | 无 |
-| emulator-mumu / ldplayer / modavd、maafw-projects | — | 无（驱动接口不变） |
-
-### 3.3 由脚本启动时交给脚本的内容
+### 2.12 由脚本启动时交给脚本的内容
 
 | 专项 | 路径和程序 | 启动参数 |
 |---|---|---|
@@ -336,7 +298,7 @@ export type GameDefinition = {
 | maaend | 启动程序是 `Launcher.exe` 时写进「启动游戏」前置任务的启动器路径 | MaaEnd 经启动器界面启动，不接受 |
 | whimbox | 启动程序是 `launcher.exe` 时写进 `config.json` 的 `launcher_path` | 奇想盒经启动器界面启动，不接受 |
 
-## 4. 将来 / 待定
+## 3. 将来 / 待定
 
 - **云游戏提供方插件**：本契约只定义 `CloudProvider` 和互斥键。第一个提供方（例如米哈游云游戏 PC 客户端）要解决登录态、排队和时长，单独立项。
 - **启动器识图登录**：OK-NTE 经启动器界面登录、OK-WW 经官方启动器进入都依赖 OCR，不在宿主范围内。

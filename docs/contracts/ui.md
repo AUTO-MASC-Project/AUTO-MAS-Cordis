@@ -31,7 +31,7 @@
 
 1. **宿主不合并层级。** 运行时专项拿到的是 `script.adapterConfig`（托管级，含运行级覆盖）和 `script.accountConfig`（账号级），两者键名各自独立，由专项决定谁优先（`server/execution.ts:103`）。
 2. **同一个设置只放一层。** 账号之间会不同的放账号级；整台机器只需设一次的（程序路径、更新通道）放托管级；与托管无关、整个插件共用的放插件配置。不要在托管和账号上各放一个同名字段再自己合并。
-3. **插件配置和工作流节点继续用 Schemastery**（README §4.1）。`json-object` 字段可以用 `source` 返回一份 `SchemaNode`，由宿主渲染成子表单，这是两套模型之间唯一的桥。
+3. **插件配置和工作流节点继续用 Schemastery**（[README.md](README.md) §2 第 1 条）。`json-object` 字段可以用 `source` 返回一份 `SchemaNode`，由宿主渲染成子表单，这是两套模型之间唯一的桥。
 4. 队列扩展字段只允许 `text`、`number`、`boolean`、`select` 四种 `kind`，分组用 `section`。
 
 ### 2.2 字段模型
@@ -186,6 +186,8 @@ export function visibleFields(fields: readonly Field[], values: Readonly<Record<
 
 #### 规则
 
+- 只声明服务端已经强制的约束。插件的 `prepare` / `validateAccount` 强制的范围、长度、格式，同样写到字段的 `min` / `max` / `step` / `maxLength` / `pattern` 上。
+- 给原来常显的字段加更严的 `visibleWhen` 前，先确认隐藏时存默认值不会覆盖用户的设置。
 - 只校验**可见**字段。隐藏字段不检查必填和约束，保存时也不保留提交值，只在有 `default` 时存默认值。这与现在"前端不提交隐藏字段、服务端补默认值"的结果相同。
 - 空值（`undefined`、`null`、空白字符串、空数组）只检查 `required`；非空值交给种类注册表的 `check`。
 - 字段有 `form` 时，先做 `kind` 的基础校验，再调用表单源的 `parse`（§2.6）。
@@ -428,54 +430,7 @@ export type ListItemField = Field & {
 
 宿主里不出现任何专项的插件 id 或专项值格式。托管编辑页的附加链接由 `AdapterSpec.links` 声明（maafw、m9a、mss 用它链到 maafw-projects 的项目预览）。
 
-## 3. 迁移计划
-
-不做数据迁移，也不留兼容层。普通字段的存储形状不变。原来由插件编辑器编辑的字段改用表单源后，`form` / `list` 的值是 §2.6 的统一形状，旧值不做迁移。
-
-### 3.1 宿主
-
-| 范围 | 改动 |
-|---|---|
-| `server/fields.ts`（新） | 字段类型、种类注册表、条件求值、`visibleFields`、`fieldIssue`、`formIssues`、`parseFields`、`checkFields`、`FieldError` |
-| `server/ui.ts` | `Field` 等类型改为从 `fields.ts` 转出；`rowActions[].visibleWhen` 用 `FieldCondition`；新增 `formSource`、`hooksFor` |
-| `server/field-forms.ts`（新） | 子表单和列表的类型、检查和取值函数（§2.6） |
-| `server/script-manager.ts` | `pickFields`、`overrideValue` 换成 `parseFields`；删除 `nodeInput`、`projectOptions` 键名特例；按等级拆分的值走 `hooksFor(field).level`；删除对 `maa-managed-tasks.ts` 的引用 |
-| `server/adapters.ts` | `AdapterCatalog.register` 调用 `checkFields` |
-| `server/hosted-access.ts` | 去掉 `maa-task-settings`，按字段等级判断 |
-| `server/queue-extensions.ts` | `QueueExtensionField` 改为限定四种 `kind` 的 `Field`，`group` 改为 `section`，校验用 `parseFields` |
-| `server/builtin-loader.ts` | 删除 MAA 分支 |
-| `server/native-config.ts`、`server/profile-options.ts`（新） | 见 §2.5 |
-| `server/app.ts` | 错误响应附带 `FieldError.field` |
-| SDK | 新入口 `server/fields`、`server/field-forms`、`server/native-config`、`server/profile-options`；`build.mjs` 的浏览器源码改写同时处理 `../server/fields` |
-| `server/adapters.ts`、`server/workspace.ts` | `AdapterSpec.links` 声明托管编辑页的附加链接，删除按 maafw、m9a、mss 写死的「预览项目」 |
-| `server/workflow-engine.ts` | 「运行托管」的 JSON 输入改为写入专项唯一的 `json` 字段，走运行级覆盖（§2.2） |
-| 前端 | `web/api.ts` 转出共享类型；`WidgetSection.vue` 改用共享的可见性与校验，删除 MAA 分支，新增 `json` 控件；`RowActionButtons.vue`、`QueueEditorPage.vue` 改用共享条件求值；删除插件编辑器的加载和绘制；新增 `DeclaredForm.vue`、`DeclaredList.vue`、`DeclaredFields.vue`、`OrderedRows.vue` 绘制 `form` / `list` |
-| `server/migration/index.ts` | 删除导入原版 MAA 账号时生成 `taskSettings` 的分支（依赖 `maa-managed-tasks.ts`），以及 OK-WW（依赖 `okww-settings.ts`）、OK-NTE 的账号分支；改由 plugin-maa、plugin-okww、plugin-oknte 的 `fromLegacy` 转换，它们已有同样的逻辑 |
-| `server/node-module.ts` | 宿主内的 node-module 专项：`nodeInput` 改为 `kind: 'json'` |
-| 宿主表单 | 服务端已强制的范围和长度写到字段上：超时、运行次数、日志超时、代理次数、剩余天数、队列间隔、端口、就绪超时、历史清理天数、备注和通知字段长度等 |
-| 删除 | `web/plugin-pages/MaaTaskOverrides.vue`、`server/game-plugins/maa-managed-tasks.ts`、`server/game-plugins/okww-settings.ts` |
-| 文档 | 本文；`README.md` 的 C2 行；`run-reporting.md` §9 的表单说明；`docs/scheduling.md` 的队列扩展说明 |
-
-### 3.2 各插件
-
-| 插件 | 改动 |
-|---|---|
-| maa | `taskSettings` 改为 `kind: 'form'`，用 `ui.formSource` 登记 `maa.task.settings`；删除 `client/` 和 `build.mjs` 里的 Vite 构建；改用宿主 `profile-options` |
-| bettergi | `queue` 改为 `kind: 'form'`，登记 `bettergi.queue`；改用宿主 `native-config`、`profile-options` |
-| baah | `profile` 改为 `select` 加选项源，「生成推荐配置」用字段的 `actions`；改用宿主 `native-config`（本仓库的超集版本即宿主版本）、`profile-options`。更新相关字段不需要组合条件：BAAH 两个更新通道都走 Mirror 酱，`mirrorCdk` 只跟着"接管更新"显示即可 |
-| oknte | 任务配置改为 `kind: 'form'`，登记 `oknte.native.task-form`、`oknte.config.task-form`；改用宿主 `native-config` |
-| maafw、m9a、mss | `taskQueue` 改为 `kind: 'list'`，登记 `<id>.task-queue`，删除 `client/task-queue.js`；自动更新的 `mirrorCdk` 用组合条件；用 `links` 声明「预览项目」 |
-| okww、src、whimbox | 改用宿主 `native-config` |
-| maaend | 改用宿主 `native-config`、`profile-options`；`gated` 改为与字段自身条件 `and` 组合 |
-| hsr、zenless | 改用宿主 `profile-options` |
-| maa-updates | 删除没人引用的 `profile-options.ts` 等 MAA 副本 |
-| node-module | `nodeInput` 改为 `kind: 'json'` |
-| desktop-session | 队列扩展字段的 `group` 改为 `section`，改用 SDK 的类型登记 |
-| theme-custom | 数字项补上 `min` / `max`，获得即时反馈（服务端接受小数，所以不声明 `step`） |
-| 全部专项 | 审一遍自己的数字、文本字段：`prepare` / `validateAccount` 已经强制的范围、长度、格式，同样写到字段的 `min` / `max` / `step` / `maxLength` / `pattern` 上。只声明服务端已经强制的约束；给原来常显的字段加更严的 `visibleWhen` 前，先确认隐藏时存默认值不会覆盖用户的设置（例如 src 的 `stageFuelReserve` 保持只随"关卡覆写"显示） |
-| 用到新 API 的插件 | 在 `peerDependencies` 声明 `@auto-mas/plugin-sdk` 的 `~0.4.0` 和 `@auto-mas/runtime` 的 `^0.14.0`，让版本检查拦住缺少新入口的宿主 |
-
-## 4. 将来 / 待定
+## 3. 将来 / 待定
 
 1. **选项源**（C6）：选项的来源、过期、分组、`allowCustom`、存量值失效提示。本分册只做静态选项的成员检查。
-2. **凭据引用**：`credential-ref` 种类只预留、未实现，规则见 C5 §4。
+2. **凭据引用**：`credential-ref` 种类只预留、未实现，规则见 C5 §3。

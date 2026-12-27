@@ -99,25 +99,14 @@ ui.secretSource(ctx, 'demo.token', {
 
 不可信时「查看」按钮仍然显示，点击后说明原因和办法。保存、清除密码不受影响。
 
-## 3. 迁移结果
+### 2.7 不在本契约范围内
 
-不做迁移和兼容层：旧版本专项自己保存的 `*Secret` 值不再识别，用户需要重新填写一次。
-
-| 专项 | 字段 |
-|---|---|
-| 宿主 | 账号 Server 酱 SendKey |
-| zenless | `gameLogin`、`gamePassword`（账号） |
-| bettergi | `gameAccount`、`gamePassword`（账号） |
-
-Mirror酱 CDK 登记在脚本程序上（见 [installations.md](installations.md)）。
-
-不在本契约范围内的：
-
-- 插件配置（Schemastery）已由宿主整体加密，查看见 §2.5。
+- 插件配置（Schemastery）由宿主整体加密，查看见 §2.5。
 - 插件自己的数据表（如 Webhook 目标）由插件自行加密，要能查看时登记密文源（§2.5）。
-- 设置页里"用了就丢"的一次性密码输入（如 zenless 的原生配置编辑）不保存，不受影响。
+- 设置页里"用了就丢"的一次性密码输入（如 zenless 的原生配置编辑）不保存。
+- Mirror酱 CDK 登记在脚本程序上，见 [installations.md](installations.md)。
 
-## 4. 预留：跨插件凭据引用
+## 3. 预留：跨插件凭据引用
 
 只预留名称和规则，**没有实现**：宿主没有 `credential-ref` 种类，字段写了它不会生效，专项现在不要使用。
 

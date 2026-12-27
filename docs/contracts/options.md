@@ -172,6 +172,7 @@ export type AdapterSpec = {
 }
 ```
 
+- 专项的选项源优先写在 `AdapterSpec.optionSources`。`maafw`、`m9a`、`mss` 共用的 `shared/maa` 保持一致。
 - 需要插件运行时资源（插件存储、服务）的选项源，可以在 `apply` 里直接调用 `ui.optionSource`，带上 `adapter` 和需要的 `exceptions`。
 - 非专项插件（appearance、maafw-projects）和宿主功能同样用 `ui.optionSource`。
 
@@ -314,51 +315,11 @@ export type CloudFetch = {
 | `option.local-format` | 解析脚本的私有文件格式，脚本更新可能读不出来 | 登记检查同上（对应 `localFormat: true`）；读取失败时按 §2.5 用上次成功的结果并标为过期 | bettergi `tp.json`、首领路线文件名；src `args.json`；zenless Python 常量声明；maaend 专有选项名；mss "悬赏试炼关卡"；whimbox 包内资源；baah 流程键 |
 | `option.hardcoded` | 脚本没有可读数据，列表写死在插件里 | 有 `fallback` 的选项源必须声明，`scope` 含选项源名；写死的静态 `options`（游戏内容，而非 MASC 自己的模式）也要声明，`scope` 写字段键 | maa 常驻关卡（兜底）；src 旧版关卡表（兜底）；okww 首领名 `echoBoss`；bettergi 合成台 / 冒险家协会地区（账号覆盖 `od_CraftingBenchCountry`、`od_AdventurersGuildCountry` 与队列编辑器） |
 
-## 3. 迁移计划
+### 2.11 MAA 的「活动倒一」关卡
 
-不做数据迁移，也不留兼容层：所有字段的存储值不变；被取代的查询直接删除。
+MAA 的各关卡字段带静态哨兵项「活动倒一 / 倒二 / 倒三」。运行时取账号所属区服当前开放活动的第 1 / 2 / 3 个关卡，按活动数据的原有顺序，不含 `SSReopen-*`。没有开放的活动、活动关卡不够或读不到活动数据时改用备选关卡。
 
-### 3.1 宿主
-
-| 范围 | 改动 |
-|---|---|
-| server/fields.ts | `FieldOption` 加 `group` / `description` / `disabled`；`Field.allowCustom`；`OptionQuery`、`OptionResult`；`checkFields` 增加 §2.2 的检查 |
-| server/option-sources.ts（新） | `OptionContext`、`OptionSourceSpec`、`CloudFetch`；解析输入、缓存（内存 + 磁盘）、指纹、并发合并、超时、兜底、云端读取；`checkSourcedValues` 的规则 |
-| server/ui.ts | `optionSource` / `resolveOptions` / `checkSourcedValues`；构造参数用 `{ cacheDir, scripts }` 取代 `fieldOption`，`allowsHandler` 删除 `fieldOption` 分支 |
-| server/builtin-plugins/webui.ts | 删除按专项 id 推断的 `fieldOption`；传入缓存目录与 `mas.scripts` 的取值函数 |
-| server/adapters.ts | `AdapterSpec.optionSources`；`adapterFeature` 注入 `mas.ui` 并用 `spec.exceptions` 登记这些选项源 |
-| server/script-manager.ts | 托管保存、账号保存、运行级覆盖在 `parseFields` 前调用 `checkSourcedValues`（运行级覆盖用 `keys`） |
-| server/native-config.ts | `edit` 可写成 `{ fields, apply }`，`native.edit` 在 `apply` 前校验来源值 |
-| server/profile-options.ts | 删除 `scopedProfileOptions`，新增 `profileSource` |
-| server/targets.ts | `emulators.options`、`games.options` 改为 `cache: false` 选项源，失效的存量值改用 `context.selected` 列出并标 `disabled`、在 `description` 写原因；`emulators.instances` 缓存 30 秒（key 为模拟器 id） |
-| server/workspace.ts | 删除 `selectedEmulatorId` / `selectedGameId`；`accounts.plans` 改为选项源；删除无人使用的 `scripts.options`、`scripts.adapters`；托管详情页列出 `option.cloud` 例外 |
-| server/run-pages.ts、access-pages.ts、builtin-plugins/history.ts、native-config.ts | 各自的选项查询改为 `cache: false` 选项源，沿用原守卫 |
-| 前端 | web/api.ts 新增 `options()`（校验返回格式）并转出新类型；WidgetSection.vue 按 §2.7 改；QueueEditorPage.vue 改用 `options()`；新文案进 locale.ts |
-| SDK | 新入口 `server/option-sources`；`profile-options` 转出改为 `profileOption, profilesIn, profileSource` |
-| 文档 | 本文；README.md 的 C6 行；ui.md §2.5 档案选项一节改指向本文 |
-
-### 3.2 各插件
-
-各插件的 `optionSources` 优先写在 `AdapterSpec` 里；"数据来自"一列是读取位置，key / watch 按 §2.5 给出。
-
-| 插件 | 选项源 | 改动 |
-|---|---|---|
-| maa | `maa.profiles`（`profileSource`）；`maa.stages`（输入 `server`，`cloud: ['api.maa.plus']`，`fallback` 为常驻关卡，按"活动关卡 / 常驻关卡"分组，常驻关卡的开放日写进 `description`） | 删除 stage-options.ts 的自建请求和缓存及 `maa.stage.options`；编辑器用 `context.render` 的 `source: 'maa.stages'` + `allowCustom` 字段取代 `$stage` 伪字段，「剩余理智关卡」同样接入；各关卡字段带静态哨兵项「活动倒一 / 倒二 / 倒三」，运行时取账号所属区服当前开放活动的第 1 / 2 / 3 个关卡（按活动数据的原有顺序，不含 `SSReopen-*`），没有开放的活动、活动关卡不够或读不到活动数据时改用备选关卡；声明 `option.cloud`、`option.hardcoded` |
-| bettergi | `bettergi.profiles`、`bettergi.groups`（watch 对应目录）；新增 `bettergi.domains`（`tp.json`，按国家分组，`localFormat`）、`bettergi.strategies`（`User/AutoFight/` 文件名）、`bettergi.bosses`（`GameTask/AutoBoss/Assets/Pathing/` 的「<首领>前往.json」「<首领>键鼠前往.json」，watch 该目录，`localFormat`） | 账号覆盖「秘境名称」`od_DomainName` 改为 `select` + `bettergi.domains` + `allowCustom`；「通用战斗策略」`autoBossStrategyName` 改为 `select` + `bettergi.strategies` + `allowCustom`；队列编辑器的「秘境名称」「首领讨伐策略」同样用这两个选项源（`clearable`）；账号覆盖和队列编辑器的「首领名称」用 `bettergi.bosses` + `allowCustom`；声明 `option.local-format`，地区列表声明 `option.hardcoded` |
-| hsr | `hsr.sra-profiles`（watch SRA 配置目录，引擎为 m7a 时不适用）；`hsr.m7a-accounts`（key 为 M7A 程序路径，ttl 5 分钟）；`hsr.account.{m7a,sra,combined}`、`hsr.accounts`（`cache: false`） | 删除 `scopedProfileOptions` 用法；任务列表是 MASC 的运行模式，保持静态 |
-| src | `src.profiles`（watch `config/`）；新增 `src.stages.<relic,materials,ornament,echo,universe>`（读 `module/config/argument/args.json` 中 `Dungeon.Dungeon.Name`、`Ornament.Ornament.Dungeon`、`Weekly.Weekly.Name`、`Rogue.RogueWorld.World` 的 `option`，标签取 `module/config/i18n/zh-CN.json`，英文标签取同目录的 `en-US.json`，按副本类型分组；`localFormat`；`fallback` 为现有 src-stages.ts 的对应部分） | 账号「关卡覆写」各字段和原生设置表单改为 `source` + 静态哨兵项，原生设置编辑以 `{ fields, apply }` 登记，由宿主校验关卡；声明 `option.local-format`、`option.hardcoded` |
-| okww | `okww.plans`（`cache: false`） | `okww.plans` 与 `okww.plan.options` 合并为一个选项源，"不绑定 / 新建"改为各字段的静态哨兵项；`echoBoss` 声明 `option.hardcoded`；序号字段保持数字，说明里写明是游戏 F2 列表从上到下第几项（脚本只认序号，也没有名称表） |
-| oknte | `oknte.native.task-configs`、`oknte.config.files`（watch 目录）；`oknte.config.targets`、`oknte.plans`（`cache: false`） | `oknte.plan.options` 与 `oknte.plan.choices` 合并，哨兵项移到字段 |
-| zenless | `zenless.instances`（数值）、`zenless.native.instances`（字符串，原生配置表单用）、`zenless.apps`（`localFormat`，ttl 10 分钟并 watch 应用目录） | 删除重复的 `zenless.native.apps`，原生表单改用 `zenless.apps`；声明 `option.local-format` |
-| maaend | `maaend.instances`；`maaend.opt.<名称>`（watch `interface.json`，`localFormat`，武器、采集路线按组返回 `group`）；`maaend.native.tasks`；`maaend.plans`（`cache: false`） | 三个计划表选项源合并，`Fixed` / `Native` 移到字段静态选项；声明 `option.local-format` |
-| maafw、m9a、mss | `<id>.controllers` / `.resources` / `.presets` / `.tasks` / `.options`（schema），key 为项目目录 + 控制器 + 资源，watch 项目读取的全部文件（托管副本记录、`interface.json`、它 `import` 的片段和翻译文件）；项目带 `en_us` 翻译时一并给出英文标签；mss 另有 `mss.tribulation-stages`（`localFormat`） | 三个插件的 shared/maa 保持一致：`maaOptionSources(id, supportsTask)` 写进 `AdapterSpec.optionSources`，`registerMaaTaskQueue` 只登记编辑器和唯一的 `<id>.task-queue.catalog`（输入按 `OptionContext.config` 的规则叠加）；删除全部 `<id>.account.*` 副本，账号字段直接用同名选项源（`sourceBy: 'scriptId'`，账号上的控制器、资源作为 `sourceInputs`）；mss 在自己的 spec 里加 `mss.tribulation-stages` 并声明 `option.local-format` |
-| maafw-projects | `maafw.managed.options`、`.revisions`（`cache: false`）；`.release-assets`（即时型云端） | `ui.optionSource` 登记，`release-assets` 带 `option.cloud` 例外 |
-| whimbox | `whimbox.native.steps`（watch 原生配置文件）；`whimbox.account.settings`（`output: 'schema'`，watch 三个资源文件，`localFormat`） | 声明 `option.local-format` |
-| baah | `baah.profiles`（`profileSource`，守卫带 `scriptId`）；`baah.pipelines`（`localFormat`） | 删除 `baah.account.profiles`，账号 `profile` 改为 `select` 加 `source: 'baah.profiles'`；`baahPipelines` 不再吞掉错误；声明 `option.local-format` |
-| appearance | `theme.options`（`cache: false`） | 改为 `ui.optionSource` |
-| 用到新 API 的插件 | — | 抬高 SDK 与 Runtime 的版本下限 |
-
-## 4. 将来 / 待定
+## 3. 将来 / 待定
 
 1. **按天变化的选择**：M7A 的副本类型和副本名（`instance_names.json`）、BetterGI 每周秘境、MAA 备选关卡等"今天刷什么"，连同写入脚本的方式归 C7 计划表；届时它们的选项源按本契约登记。
 2. **OK-WW 序号的名称**：OK-WW 的无音区、凝素领域、周常首领等只认游戏 F2 列表里的序号，它的代码和翻译文件里都没有名称表。上游提供数据文件后再接入。

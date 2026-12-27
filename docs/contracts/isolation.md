@@ -222,25 +222,7 @@ export async function assertIsolation(input: {
 
 `mode: 'arguments'` / `'copy'` 也跑同一套测试，额外断言运行期间安装目录没有任何写入（快照前后一致，且没有调用 `files`）。
 
-## 5. 迁移结果（2026-12-15）
-
-不做兼容层，旧的各自实现全部删除。旧版本留在用户机器上的专项自带日志（如 `maaend-overlay/`、Whimbox 的 `configs/.masc-config-overlay.json`）不再识别。
-
-| 适配器 | 声明 | 改动 |
-|---|---|---|
-| 宿主 | — | `server/managed-files.ts`；`adapterFeature` 负责启动恢复、运行前恢复、会话、结束还原；`isolation` 未声明时拒绝登记；通用脚本的账号配置换入改用 `swap` |
-| zenless | managed + `isolation.plaintext`、`credential.handoff` | 运行时写入一条龙实例 YAML 改走 `patch`，结束后还原，脚本目录不留账号密码；运行日志打码。设置页里用户主动修改一条龙配置的操作不受影响 |
-| okww | managed + `isolation.persistent` | 打包版配置改走 `patch`，进程检查迁到 `idle`；`app.json` 的 `auto_start`、`update_method` 走 `persist`。源码版只写 MASC 工作目录 |
-| oknte | managed | 逐文件 `swap`（不回存）+ 计划覆盖走 `patch`；成功后的回写保持原有显式逻辑 |
-| maaend | managed + `isolation.tool-state` | 覆盖改走 `patch`。清日志开关与原版 AUTO-MAS 一致（打包成功后让 MaaEnd 启动时清日志），保留并声明为例外 |
-| whimbox | managed | 改走 `patch`，删除写在脚本目录里的日志 |
-| src | managed | JSON 档案改走 `patch`，补上运行检查；原 deploy.yaml 文本替换从未被调用，已删除 |
-| baah | managed | 托管键改走 `patch`，BOM 由宿主还原 |
-| bettergi | managed + `isolation.tool-state` | 改走 `patch` + `track`，删除 `bettergi-session.ts`；切号脚本的订阅保留，声明为例外 |
-| maa、maafw、m9a、mss、hsr | copy | 只补声明 |
-| node-module | arguments | 只补声明 |
-
-已知限制：
+## 5. 已知限制
 
 - 被整体替换的数组或对象叶子，还原后按 jsonc 的格式重新排版，内容一致但不一定逐字节一致。
 - 运行时新建的空文件夹（如原本不存在的 `configs/`）还原后可能留下空目录。
