@@ -337,7 +337,7 @@ export type AccountNotify = {
 
 - `text`：纯文本。依次是正文、字段（`键：值` 每行一项）、`sections`（`【标题】` 加行，与 `describeResult` 共用实现），最后一行是上下文（`托管 · 账号`）。
 - `markdown`：只给 `format: 'markdown'` 的渠道。字段用列表，节标题加粗。
-- 超过 `maxTitle` / `maxBody` 时截断，正文末尾加「…（内容过长，完整内容见 AUTO-MASC 通知中心）」。
+- 超过 `maxTitle` / `maxBody` 时截断，正文末尾加「…（内容过长，完整内容见 MASzuran 通知中心）」。
 - 图片附件只交给 `images: true` 的渠道，文本附件（如运行日志）的内容只交给 `texts: true` 的渠道，其余渠道只收到附件的名称和大小。文本附件在存入收件箱前已经脱敏。是否真正发出由渠道的配置决定。
 - `path` 是这条通知在通知中心的地址（`/notification-center?id=<条目 id>`），供桌面通知点击后打开。发给账号接收方的通知和测试通知没有 `path`：账号的主人不一定能打开通知中心。
 
@@ -529,5 +529,5 @@ export function hostNotices(service: NotificationService): {
 
 ## 3. 将来 / 待定
 
-1. **图片化正文**：原版可以把通知渲染成图片（app/core/notify/image.py），MASC 暂不提供。
+1. **图片化正文**：原版可以把通知渲染成图片（app/core/notify/image.py），MASzuran 暂不提供。
 2. **Webhook 请求方式**：目前只支持 POST JSON，不支持 GET 和自定义请求头。

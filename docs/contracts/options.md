@@ -17,7 +17,7 @@
 ### 2.1 规则
 
 1. **`Field.source` 只能指向登记过的选项源。** 选项源用 `ui.optionSource` 登记，或写在 `AdapterSpec.optionSources` 里由 `adapterFeature` 登记。普通查询不再能当选项源用；登记的选项源也是查询（同一个 id），但输入、输出由宿主定义。
-2. **脚本数据从脚本里读。** 关卡、副本、秘境、任务、配置档等随脚本或游戏版本变化的列表，必须从脚本安装目录（或云端）读取。脚本确实没有可读数据时才允许写死，并声明 `option.hardcoded`（§2.10）。MASC 自己的运行模式（如 M7A 的命令行动作、"沿用原生配置"这类哨兵项）不是脚本数据，用静态 `options` 即可。
+2. **脚本数据从脚本里读。** 关卡、副本、秘境、任务、配置档等随脚本或游戏版本变化的列表，必须从脚本安装目录（或云端）读取。脚本确实没有可读数据时才允许写死，并声明 `option.hardcoded`（§2.10）。MASzuran 自己的运行模式（如 M7A 的命令行动作、"沿用原生配置"这类哨兵项）不是脚本数据，用静态 `options` 即可。
 3. **只存 `value`。** 标签、分组、说明只用于显示，存储值不变，所以本契约不涉及数据迁移。
 4. **读不到不丢数据。** 选项源失败或存量值不在选项里时，已保存的值原样保留并在表单上标注；只有用户**新选**的值才需要在选项里。
 5. **宿主里不再按专项 id 推断。** 删除 webui.ts 的 `fieldOption` 推断和 C3 的 `selected*Id` 专用输入。
@@ -313,7 +313,7 @@ export type CloudFetch = {
 |---|---|---|---|
 | `option.cloud` | 选项来自网络 | 登记检查：选项源写了 `cloud` 就必须有此例外且 `scope` 含选项源名；`context.fetch` 只放行 `cloud` 列出的主机；托管详情页的「本专项的特殊行为」在该例外后列出所访问的主机 | maa `maa.stages`（`api.maa.plus`）；maafw-projects `maafw.managed.release-assets`（即时型，GitHub） |
 | `option.local-format` | 解析脚本的私有文件格式，脚本更新可能读不出来 | 登记检查同上（对应 `localFormat: true`）；读取失败时按 §2.5 用上次成功的结果并标为过期 | bettergi `tp.json`、首领路线文件名；src `args.json`；zenless Python 常量声明；maaend 专有选项名；mss "悬赏试炼关卡"；whimbox 包内资源；baah 流程键 |
-| `option.hardcoded` | 脚本没有可读数据，列表写死在插件里 | 有 `fallback` 的选项源必须声明，`scope` 含选项源名；写死的静态 `options`（游戏内容，而非 MASC 自己的模式）也要声明，`scope` 写字段键 | maa 常驻关卡（兜底）；src 旧版关卡表（兜底）；okww 首领名 `echoBoss`；bettergi 合成台 / 冒险家协会地区（账号覆盖 `od_CraftingBenchCountry`、`od_AdventurersGuildCountry` 与队列编辑器） |
+| `option.hardcoded` | 脚本没有可读数据，列表写死在插件里 | 有 `fallback` 的选项源必须声明，`scope` 含选项源名；写死的静态 `options`（游戏内容，而非 MASzuran 自己的模式）也要声明，`scope` 写字段键 | maa 常驻关卡（兜底）；src 旧版关卡表（兜底）；okww 首领名 `echoBoss`；bettergi 合成台 / 冒险家协会地区（账号覆盖 `od_CraftingBenchCountry`、`od_AdventurersGuildCountry` 与队列编辑器） |
 
 ### 2.11 MAA 的「活动倒一」关卡
 

@@ -23,7 +23,7 @@ profiles:
 MySQL 使用相同的连接字段，默认端口为 3306。MySQL 和 PostgreSQL 支持 `ssl: true`，也可使用 `userEnv` 引用用户名。MongoDB 使用 `backend: mongodb`，连接参数为 `uriEnv`、`database` 和可选的 `namespace`。每个后端进程需要能读取配置引用的环境变量。切回本地时使用 `target: sqlite`。
 
 - 迁移进行中、失败或等待覆盖确认时，「全局设置 → 服务与访问 → 数据库与迁移」显示当前后端、目标和迁移结果。数据库正常连接时不显示。
-- 目标命名空间已有 MAS 数据时，把该页面显示的覆盖确认值填入顶层 `confirmOverwrite` 后重启。MAS 会在目标内建立新的数据版本。源数据与目标旧版本会保留，重复切换应重新核对确认值。
+- 目标命名空间已有 MASzuran 数据时，把该页面显示的覆盖确认值填入顶层 `confirmOverwrite` 后重启。MASzuran 会在目标内建立新的数据版本。源数据与目标旧版本会保留，重复切换应重新核对确认值。
 - 恢复旧数据时，把 `target` 设为保留版本所在的配置，在顶层设置 `restoreGeneration: <版本 ID>` 后重启。使用「数据库与迁移」或启动日志提供的确认值再重启一次。恢复会把指定旧版本复制到一个新版本，当前数据仍保留。完成后可删除 `restoreGeneration` 和 `confirmOverwrite`。历次切换保留的版本信息在 `storage-snapshots/`。
 - 迁移按集合校验记录数量和 SHA-256 摘要，再提交本地的 `storage-state.json`。目标连接或校验失败时，Runtime 继续使用上次成功的数据库。已生效的数据库无法连接时，Runtime 会报告启动失败。切回 SQLite 时，新数据版本存放于同一数据目录。
 - 数据目录中的加密密钥和数据库状态文件应和数据库一起备份。保持源、目标配置引用的环境变量可用，直到迁移完成。

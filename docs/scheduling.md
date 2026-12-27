@@ -14,7 +14,7 @@
 
 Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺序保证的扩展可使用 `mas/before-script` 和 `mas/after-script`，后置钩子运行时设备锁仍然有效。旧的 `mas/run-finished` 在结束阶段和结果落库后触发。专项适配上报动作和结果的约定见[专项适配契约](contracts/run-reporting.md)。
 
-在「新建托管」中选择「Node.js 工作流节点」，填写本机模块和 JSON 输入，可加入队列或工作流。手工添加的模块以 AUTO-MASC 后端账户的权限运行，应使用受信任的本机代码。
+在「新建托管」中选择「Node.js 工作流节点」，填写本机模块和 JSON 输入，可加入队列或工作流。手工添加的模块以 MASzuran 后端账户的权限运行，应使用受信任的本机代码。
 
 ## 队列扩展与调度事件
 
