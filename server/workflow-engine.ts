@@ -745,6 +745,8 @@ export class WorkflowEngine {
     }
     try {
       let output: unknown
+      // Set by a node that did not do its job and says so without stopping the thread.
+      let failure: string | undefined
       switch (statement.kind) {
         case 'run-script': {
           const input = read(statement.input)
@@ -798,7 +800,9 @@ export class WorkflowEngine {
           if (input !== undefined) record.input = input
           else if (Object.keys(inputs).length) record.input = inputs
           await Promise.all([store(), this.persist(run)])
-          output = await this.pluginNode(live, state, statement, record, input, inputs)
+          const result = await this.pluginNode(live, state, statement, record, input, inputs)
+          output = result?.output
+          failure = result?.error
           break
         }
         case 'wait':
@@ -818,7 +822,8 @@ export class WorkflowEngine {
       if (output !== undefined) record.output = copyWorkflowValue(output, '节点输出')
       const target = 'output' in statement ? statement.output : undefined
       if (target) this.assign(run, target, output ?? null)
-      record.status = 'success'
+      record.status = failure === undefined ? 'success' : 'error'
+      if (failure !== undefined) record.error = String(failure).slice(0, 4000) || '节点报告失败'
     } catch (error) {
       // A wait cut off by shutdown is still waiting and resumes from storage.
       if (signal.aborted && live.reason === 'close' && state.status === 'waiting') throw error
@@ -897,7 +902,7 @@ export class WorkflowEngine {
         log: line => { step.logs = [...step.logs ?? [], String(line).slice(0, 4000)].slice(-workflowLimits.logLines) },
         context: { workflowId: live.run.workflowId, runId: live.run.id, threadId: state.id },
       }))])
-      return result?.output
+      return result
     } finally { signal.removeEventListener('abort', abort) }
   }
 

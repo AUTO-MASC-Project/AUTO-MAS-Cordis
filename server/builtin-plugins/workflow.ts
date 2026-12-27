@@ -16,7 +16,7 @@ const workflowConfig = Schema.object({
   notices: Schema.union([
     Schema.const('all').description('全部级别'), Schema.const('warning').description('警告和错误'),
     Schema.const('error').description('仅错误'), Schema.const('off').description('不允许'),
-  ]).default('all').role('radio').description('允许工作流发送的通知。「发送通知」积木的级别不在这一档之内时不发送，积木的「是否送达」为假。'),
+  ]).default('all').role('radio').description('允许工作流发送的通知。「发送通知」积木的级别不在这一档之内时不发送，也不进收件箱：积木的「是否送达」为假，这一步在运行记录里记为失败，后面的积木照常执行。'),
 }).description('通知')
 
 /**

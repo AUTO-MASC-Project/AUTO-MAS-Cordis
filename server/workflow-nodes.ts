@@ -28,7 +28,8 @@ export type WorkflowNodeSpec = {
   run(args: {
     config: unknown; input: unknown; inputs: Record<string, unknown>; signal: AbortSignal; log(line: string): void
     context: { workflowId: string; runId: string; threadId: string }
-  }): Promise<{ output?: unknown } | void>
+    /** Returning `error` records the step as failed with that message while the thread goes on and `output` is still stored. */
+  }): Promise<{ output?: unknown; error?: string } | void>
 }
 
 export type WorkflowNodeVariant = { value: string; label: string; fields?: Schema }
