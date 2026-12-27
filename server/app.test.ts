@@ -148,7 +148,7 @@ test('single process owns the data directory until its storage closes', async ()
   const root = await mkdtemp(join(tmpdir(), 'cordis-mas-lock-'))
   try {
     const first = new Store(root)
-    try { assert.throws(() => new Store(root), /已有 MAS 后端/) } finally { first.close() }
+    try { assert.throws(() => new Store(root), /已有 MASzuran 后端/) } finally { first.close() }
     new Store(root).close()
   } finally { await rm(root, { recursive: true, force: true }) }
 })

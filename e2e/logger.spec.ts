@@ -66,7 +66,7 @@ test('show Cordis startup and live plugin logs, then remove the console on disab
     await expect(page.getByRole('heading', { name: '系统日志', exact: true })).toBeVisible()
     const console = page.getByRole('region', { name: '日志输出' })
     await expect(console).toContainText('apply component')
-    await expect(console).toContainText(`AUTO-MASC WebUI: ${origin}`)
+    await expect(console).toContainText(`MASzuran WebUI: ${origin}`)
 
     const initial = await call<LogBatch>('query', 'logger.entries')
     expect(initial.entries).toEqual(expect.arrayContaining([

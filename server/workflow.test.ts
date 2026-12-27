@@ -172,7 +172,7 @@ test('queue scope explains blocked entries and links to the configuration that c
   const items = blocked.components.find(component => component.type === 'choices')?.items
   assert(items)
   assert.deepEqual(items.map(item => item.href), ['/scripts/migrated/reconfigure', '/scripts/stopped/edit', '/scripts/no-accounts', '/plugins?plugin=custom', '/queues/old/edit'])
-  assert.match(items[0].description ?? '', /旧 MAS.*执行插件.*停用.*账号/)
+  assert.match(items[0].description ?? '', /旧 AUTO-MAS.*执行插件.*停用.*账号/)
   assert.match(items[1].description ?? '', /托管已停用/)
   assert.match(items[2].description ?? '', /没有启用的账号/)
   assert.match(items[3].description ?? '', /custom.*未加载/)

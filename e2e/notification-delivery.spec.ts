@@ -198,7 +198,7 @@ test('webhook targets, cooldowns, channel templates and the desktop click path',
     expect((await get(id)).title).toBe('{level}')
     await app.action('notification-center.test', { channel: 'fx-md' })
     const tested = (await app.action<Sent[]>('fx.sent'))[0]
-    expect(tested.title).toBe('[信息] AUTO-MASC 测试通知')
+    expect(tested.title).toBe('[信息] MASzuran 测试通知')
     expect(tested.path).toBeUndefined()
 
     // The Windows channel hands the desktop host the page to open when the notification is clicked.
