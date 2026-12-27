@@ -27,7 +27,7 @@
     "plugin:version": "node scripts/plugin-version.mjs",
     "workspace:new": "node scripts/create-workspace.mjs",
     "typecheck": "tsc -p tsconfig.server.json",
-    "test": "node --import ./scripts/legacy-plugin-imports.mjs --test",
+    "test": "node --import ./scripts/legacy-plugin-imports.mjs --test \"server/**/*.test.ts\" \"scripts/**/*.test.mjs\" \"desktop/**/*.test.cjs\"",
     "test:browser": "playwright test",
     "prepare:plugins": "node scripts/prepare-plugins.mjs"
   },

@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Context } from 'cordis'
-import { Store } from './storage.ts'
+import { startStorage } from './storage-runtime.ts'
 import { ThemeService, themeAssetPrefix, type ThemeManifest } from './theme.ts'
 
 const manifest: ThemeManifest = {
@@ -19,13 +19,15 @@ async function fixture(t: TestContext) {
   const base = await realpath(tmpdir())
   const temporary = await mkdtemp(join(base, 'masc-theme-'))
   const root = join(temporary, 'assets')
-  const store = new Store(join(temporary, 'database'))
+  const storage = await startStorage(join(temporary, 'database'))
+  const database = storage.database
   const ctx = new Context()
   let changes = 0
-  const service = new ThemeService(store, () => changes++)
+  const service = await ThemeService.create(database, () => changes++)
   t.after(async () => {
     try { await ctx.fiber.dispose() } finally {
-      store.close()
+      service.dispose()
+      await storage.close()
       const target = await realpath(temporary)
       const local = relative(base, target)
       assert(local.startsWith('masc-theme-') && !isAbsolute(local) && !local.includes(sep))
@@ -34,18 +36,18 @@ async function fixture(t: TestContext) {
   })
   await mkdir(join(root, 'images'), { recursive: true })
   await writeFile(join(root, 'images', 'avatar.png'), image)
-  return { ctx, root, store, service, changes: () => changes }
+  return { ctx, root, database, service, changes: () => changes }
 }
 
 test('theme selection persists and scoped resources disappear with their plugin', async t => {
-  const { ctx, root, store, service, changes } = await fixture(t)
+  const { ctx, root, database, service, changes } = await fixture(t)
   assert.deepEqual(service.snapshot().preference, { themeId: 'default', mode: 'light' })
   assert.deepEqual(service.snapshot().themes, [{ id: 'default', label: '内置默认', palettes: {}, assets: {} }])
   const plugin = { apply(scope: Context) { service.register(scope, manifest, { root }) } }
   const fiber = await ctx.plugin(plugin).await()
-  const appearance = service.select({ themeId: manifest.id, mode: 'dark' })
+  const appearance = await service.select({ themeId: manifest.id, mode: 'dark' })
   assert.deepEqual(appearance.preference, { themeId: manifest.id, mode: 'dark' })
-  assert.equal(service.select(appearance.preference).revision, appearance.revision)
+  assert.equal((await service.select(appearance.preference)).revision, appearance.revision)
   const theme = appearance.themes.find(theme => theme.id === manifest.id)!
   assert.equal(theme.palettes.dark?.primary, '#AABBCC')
   assert.equal(Object.hasOwn(theme, 'surfaces'), false)
@@ -57,10 +59,12 @@ test('theme selection persists and scoped resources disappear with their plugin'
   await fiber.dispose()
   assert.equal(await service.asset(url), undefined)
   assert.deepEqual(service.snapshot().preference, { themeId: 'default', mode: 'dark' })
-  const restarted = new ThemeService(store, () => {})
-  restarted.register(ctx, manifest, { root })
-  assert.deepEqual(restarted.snapshot().preference, { themeId: manifest.id, mode: 'dark' })
-  assert.notEqual(restarted.snapshot().themes.at(-1)?.assets['brand.avatar'], url)
+  const restarted = await ThemeService.create(database, () => {})
+  try {
+    restarted.register(ctx, manifest, { root })
+    assert.deepEqual(restarted.snapshot().preference, { themeId: manifest.id, mode: 'dark' })
+    assert.notEqual(restarted.snapshot().themes.at(-1)?.assets['brand.avatar'], url)
+  } finally { restarted.dispose() }
   assert(changes() >= 3)
 })
 
@@ -93,8 +97,8 @@ test('themes reject malformed and out-of-range surface settings', async t => {
 
 test('themes reject invalid declarations and serve only declared images from their asset root', async t => {
   const { ctx, root, service } = await fixture(t)
-  assert.throws(() => service.select({ themeId: 'missing', mode: 'light' }))
-  assert.throws(() => service.select({ themeId: 'default', mode: 'blue' }))
+  await assert.rejects(service.select({ themeId: 'missing', mode: 'light' }))
+  await assert.rejects(service.select({ themeId: 'default', mode: 'blue' }))
   assert.throws(() => service.register(ctx, { ...manifest, palettes: { light: { primary: 'url(x)' } } }, { root }))
   assert.throws(() => service.register(ctx, { ...manifest, assets: { 'brand.avatar': '../outside.png' } }, { root }))
   assert.throws(() => service.register(ctx, { ...manifest, assets: { 'brand.avatar': 'images/avatar.svg' } }, { root }))
