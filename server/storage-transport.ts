@@ -14,9 +14,11 @@ export type StorageCommand =
   | { kind: 'commitBatch'; reads: StorageRead[]; writes: StorageWrite[] }
   | { kind: 'close' }
 
+/** A record, a whole collection, or the rows of a collection matching `where` sorted by ID, as a transaction read them. */
 export type StorageRead =
   | { collection: string; id: string; row: Row | undefined }
   | { collection: string; rows: Row[] }
+  | { collection: string; where: DatabaseWhere; rows: Row[] }
 
 export type StorageWrite = { collection: string; id: string; row?: Row }
 

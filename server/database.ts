@@ -258,8 +258,11 @@ class DatabaseView {
     return queryRows(await this.candidates(collection, query?.where as DatabaseWhere | undefined), query) as Filtered<K, Q>[]
   }
 
-  protected candidates(collection: string, _where: DatabaseWhere | undefined): Promise<Row[]> {
-    return this.session.list(collection)
+  /** A filtered read goes to `query`, so inside a transaction it conflicts only with changes to the rows it matched. */
+  private candidates(collection: string, where: DatabaseWhere | undefined): Promise<Row[]> {
+    return where && Object.keys(where).length && this.session.query
+      ? this.session.query(collection, where)
+      : this.session.list(collection)
   }
 
   /** Validates the record against its model, stores it and returns the stored value with defaults applied. */
@@ -314,12 +317,6 @@ export class MasDatabase extends DatabaseView {
         try { listener(changes) } catch (error) { console.error('数据库变更监听失败', error) }
       }
     })
-  }
-
-  protected override candidates(collection: string, where: DatabaseWhere | undefined) {
-    return where && Object.keys(where).length && this.connection.query
-      ? this.connection.query(collection, where)
-      : this.connection.list(collection)
   }
 
   private model(collection: string) {

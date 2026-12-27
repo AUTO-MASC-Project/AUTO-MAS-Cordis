@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { parentPort, workerData } from 'node:worker_threads'
 import { DatabaseConflictError, DatabaseReferenceError, queryRows, type DatabaseChange } from './database.ts'
 import { referenceTransactions } from './storage-references.ts'
+import { matching } from './storage-transaction.ts'
 import { filterRunHistory, type RunStorageQueries } from './storage.ts'
 import type { PackageRelease } from './plugin-releases.ts'
 import { loadStorageDriver } from './storage-driver-loader.ts'
@@ -41,7 +42,9 @@ async function start() {
           for (const read of command.reads) {
             const same = 'id' in read
               ? isDeepStrictEqual(await tx.get(read.collection, read.id), read.row)
-              : isDeepStrictEqual(await tx.list(read.collection), read.rows)
+              : 'where' in read
+                ? isDeepStrictEqual(matching(await (tx.query ? tx.query(read.collection, read.where) : tx.list(read.collection)), read.where), read.rows)
+                : isDeepStrictEqual(await tx.list(read.collection), read.rows)
             if (!same) throw new DatabaseConflictError()
           }
           for (const write of command.writes) {
