@@ -13,6 +13,8 @@ description: 修改契约或中间件（契约中心）时使用：通知中心�
 | 调度与队列 | [开发文档](../../../docs/development.md#队列扩展与调度事件) | `server/scheduler.ts`、`queue-config.ts`、`queue-extensions.ts`、`packages/plugins/scheduler` |
 | 计划表 | [plans.md](../../../docs/contracts/plans.md) | `server/plans.ts`、`game-clock.ts`、`packages/plugins/plans` |
 | 权限 | [access.md](../../../docs/contracts/access.md) | `server/access*.ts`、`packages/plugins/auth` |
+| 访问令牌（待实现） | [tokens.md](../../../docs/contracts/tokens.md) | `server/auth.ts`、`access-pages.ts` |
+| 能力清单与 MCP（待实现） | [capabilities.md](../../../docs/contracts/capabilities.md) | `server/ui.ts`、`external/plugin-mcp` |
 | 运行目标 | [targets.md](../../../docs/contracts/targets.md) | `server/environment/games.ts`、`emulators.ts` |
 | 脚本程序 | [installations.md](../../../docs/contracts/installations.md) | `server/environment/installations.ts` |
 | 声明式界面 | [ui.md](../../../docs/contracts/ui.md) | `server/fields.ts`、`ui.ts`、`web/` |
