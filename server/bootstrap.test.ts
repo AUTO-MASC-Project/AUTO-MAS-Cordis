@@ -28,6 +28,9 @@ const token = randomBytes(24).toString('base64url')
 const headers = { authorization: `Bearer ${token}` }
 
 /** Every backend a test started, so a directory they share is removed only after all of them have exited. */
+// 单独跑时后端几秒就能起来；全套测试并行时几十个后端同时启动，要留足余量。
+const startTimeout = 30_000
+const testTimeout = 90_000
 const started = new WeakMap<TestContext, (() => Promise<void>)[]>()
 async function closeStarted(t: TestContext) {
   await Promise.allSettled((started.get(t) ?? []).map(close => close()))
@@ -63,7 +66,7 @@ async function boot(t: TestContext, hmr = false, headless = false, entry = mainE
     try { await close() } finally { await removeTestDirectory(dataDir) }
   })
   const [message] = await Promise.race([
-    once(child, 'message', { signal: AbortSignal.timeout(8_000) }),
+    once(child, 'message', { signal: AbortSignal.timeout(startTimeout) }),
     exited.then(async ([code]) => { await drained; assert.fail(`Backend exited before listening (${code})\n${output}`) }),
   ])
   assert.equal(message.type, 'mas-listening', output)
@@ -87,14 +90,14 @@ async function boot(t: TestContext, hmr = false, headless = false, entry = mainE
 }
 
 async function until(callback: () => Promise<boolean>) {
-  for (let attempts = 0; attempts < 100; attempts += 1) {
+  for (let attempts = 0; attempts < 400; attempts += 1) {
     if (await callback()) return
     await delay(50)
   }
   assert.fail('The expected update did not arrive')
 }
 
-test('the normal backend entry prints official Loader lifecycle logs and protects plugin configuration', { timeout: 15_000 }, async t => {
+test('the normal backend entry prints official Loader lifecycle logs and protects plugin configuration', { timeout: testTimeout }, async t => {
   const app = await boot(t)
   await until(async () => /loader apply component execution/u.test(app.output()))
   await app.call('actions', 'plugins.save', { id: 'scheduler', config: { checkIntervalMs: 1250 } })
@@ -110,7 +113,7 @@ test('the normal backend entry prints official Loader lifecycle logs and protect
   assert.equal(app.output().match(/\[I\] webui MASzuran WebUI: .*$/gmu)?.join('\n'), `[I] webui MASzuran WebUI: ${app.address}`)
 })
 
-test('the headless backend binds without announcing an unavailable WebUI', { timeout: 15_000 }, async t => {
+test('the headless backend binds without announcing an unavailable WebUI', { timeout: testTimeout }, async t => {
   const app = await boot(t, false, true)
   assert.equal((await fetch(`${app.address}/health`)).status, 200)
   assert.equal((await fetch(app.address)).status, 404)
@@ -118,7 +121,7 @@ test('the headless backend binds without announcing an unavailable WebUI', { tim
   assert.doesNotMatch(app.output(), /MASzuran WebUI:/u)
 })
 
-test('the normal and HMR backend entries use the same default database', { timeout: 15_000 }, async t => {
+test('the normal and HMR backend entries use the same default database', { timeout: testTimeout }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'cordis-bootstrap-'))
   // Registered before either backend starts, so the shared home goes away even when a start times out.
   t.after(async () => {
@@ -140,7 +143,7 @@ test('the normal and HMR backend entries use the same default database', { timeo
   assert.deepEqual(records.map((record: { id: string }) => record.id), [script.id])
 })
 
-test('saving built-in plugin sources updates the live UI and preserves storage and authentication', { timeout: 20_000 }, async t => {
+test('saving built-in plugin sources updates the live UI and preserves storage and authentication', { timeout: testTimeout }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'cordis-bootstrap-'))
   const source = fileURLToPath(new URL('../', import.meta.url))
   await cp(join(source, 'server'), join(root, 'server'), { recursive: true })
@@ -190,7 +193,7 @@ test('saving built-in plugin sources updates the live UI and preserves storage a
   assert.equal(app.output().match(/\[I\] webui MASzuran WebUI:/gu)?.length, 1)
 })
 
-test('Cordis HMR replaces local and nested plugin dependencies after active runs', { timeout: 20_000 }, async t => {
+test('Cordis HMR replaces local and nested plugin dependencies after active runs', { timeout: testTimeout }, async t => {
   const app = await boot(t, true)
   const plugins = join(app.dataDir, 'plugins')
   // plugins/market/ 留给插件市场管理的 npm 包，这里用另一个子目录验证嵌套模块的依赖。
@@ -261,7 +264,7 @@ test('Cordis HMR replaces local and nested plugin dependencies after active runs
   assert.doesNotMatch(app.output(), /^\[Cordis HMR\]/mu)
 })
 
-test('HMR rotates a plugin page module URL when only its browser bundle changes', { timeout: 15_000 }, async t => {
+test('HMR rotates a plugin page module URL when only its browser bundle changes', { timeout: testTimeout }, async t => {
   const app = await boot(t, true)
   const plugins = join(app.dataDir, 'plugins')
   const client = join(plugins, 'browser')
@@ -292,7 +295,7 @@ test('HMR rotates a plugin page module URL when only its browser bundle changes'
   assert.match(await (await fetch(app.address + after.replace('entry.mjs', 'theme.css'), { headers })).text(), /color: blue/u)
 })
 
-test('a theme JSON can hot-reload through Cordis during a running task', { timeout: 15_000 }, async t => {
+test('a theme JSON can hot-reload through Cordis during a running task', { timeout: testTimeout }, async t => {
   const app = await boot(t, true)
   const plugins = join(app.dataDir, 'plugins')
   const folder = join(plugins, 'theme-fixture')
@@ -328,7 +331,7 @@ test('a theme JSON can hot-reload through Cordis during a running task', { timeo
   } finally { await app.call('actions', 'runs.stop', { id }) }
 })
 
-test('HMR keeps separately exported Config, refreshes details and guards concurrent starts and plugin mutations', { timeout: 15_000 }, async t => {
+test('HMR keeps separately exported Config, refreshes details and guards concurrent starts and plugin mutations', { timeout: testTimeout }, async t => {
   const app = await boot(t, true)
   const plugins = join(app.dataDir, 'plugins')
   const entry = join(plugins, 'schema.mjs')
