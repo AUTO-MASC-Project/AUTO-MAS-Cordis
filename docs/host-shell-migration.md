@@ -100,7 +100,6 @@
 | 主题分组的名称前缀（含旧前缀） | `server/app.ts:442` |
 | 调度器、社区的首次启动标志 | `server/app.ts:259-268` |
 | 共享页面的社区、Blockly 占位 | `server/shared-hosted-pages.ts:37-46`、`101`、`117-119` |
-| 工作流页面查询 `blockly.workflow` | `server/workflow-pages.ts:21` |
 | `plans`、`history` 页面的共享视图 | `server/builtin-loader.ts:40` |
 | 执行位置 `desktop-session` | `builtin-plugins/execution.ts:69`、`96`；`web/plugin-pages/QueueEditorPage.vue:340-342`、`SchedulerPage.vue:498`、`scheduler-model.ts:12` |
 | 旧路由跳转表 | `web/App.vue:245-247`（问卷 U17 要保留的只有 `/notifications`） |

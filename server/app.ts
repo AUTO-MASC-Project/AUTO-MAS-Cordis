@@ -247,7 +247,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }, 125)
     eventTimer.unref()
   }
-  registerAccess(context, publish, storage.historyQueries)
+  registerAccess(context, auth, publish, storage.historyQueries)
   const publishLogs = () => {
     if (!publishing || logEventTimer || !ws.clients.size) return
     logEventTimer = setTimeout(() => {
