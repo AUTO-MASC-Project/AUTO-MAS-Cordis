@@ -4,6 +4,6 @@ export {
   type WorkflowStep, type WorkflowThread, type WorkflowTrigger, type WorkflowValue, type WorkflowVariable, type WorkflowVariableType, type WorkflowWait,
 } from '../../../../server/workflow-model.ts'
 export {
-  workflowNodes, type WorkflowNodeRegistry, type WorkflowNodeSpec, type WorkflowNodeSummary, type WorkflowNodeVariant, type WorkflowTriggerSpec,
-  type WorkflowTriggerSummary,
+  workflowNodes, type WorkflowNodeRegistry, type WorkflowNodeSpec, type WorkflowNodeSummary, type WorkflowNodeVariant, type WorkflowNoticeLevel,
+  type WorkflowTriggerSpec, type WorkflowTriggerSummary,
 } from '../../../../server/workflow-nodes.ts'

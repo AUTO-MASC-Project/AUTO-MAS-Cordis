@@ -890,10 +890,8 @@ export class WorkflowEngine {
     try {
       const result = await Promise.race([aborted.promise, Promise.resolve().then(() => spec.run({
         config, input, inputs, signal,
-        log: line => {
-          const logs = step.logs ?? []
-          if (logs.length < workflowLimits.logLines) step.logs = [...logs, String(line).slice(0, 4000)]
-        },
+        // A failing step explains itself at the end, so the tail is what stays.
+        log: line => { step.logs = [...step.logs ?? [], String(line).slice(0, 4000)].slice(-workflowLimits.logLines) },
         context: { workflowId: live.run.workflowId, runId: live.run.id, threadId: state.id },
       }))])
       return result?.output
