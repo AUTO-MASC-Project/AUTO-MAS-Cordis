@@ -1,5 +1,5 @@
 import type { Context } from 'cordis'
-import { accessLevels, defaultLevel, guestQueueRoute, levelScopes, readLevel } from './access-policy.ts'
+import { accessLevels, adminLevel, defaultLevel, guestQueueRoute, levelScopes, readLevel } from './access-policy.ts'
 import type { AccessLevel, AccessPreset, AccessPrincipal, AccessService } from './access.ts'
 import { confirmHistoryOwnership, historyOwnershipCandidates } from './hosted-run-history.ts'
 import { primaryAccountId, type WebAuth } from './auth.ts'
@@ -16,6 +16,7 @@ const presetPath = `${accessPath}/levels`
 const guestPath = `${accessPath}/guest`
 const pagesPath = `${accessPath}/pages`
 const historyPath = `${accessPath}/history`
+const fixedPages = '4 级及以上账号能看到哪些页面只由等级决定，不能单独放行或隐藏。'
 const password = field('password', '密码', { kind: 'password', required: true })
 
 function accessSubpage(path: string) {
@@ -34,7 +35,8 @@ function readBoolean(input: Input, key: string) {
   return value
 }
 
-function accountWidgets(userId: string, level: number): Component[] {
+/** `routesSet` tells whether pages were opened to or hidden from the account, possibly while its level was lower. */
+function accountWidgets(userId: string, level: number, routesSet: boolean): Component[] {
   const fixed = { userId }
   const widgets: Component[] = [
     { type: 'form', title: '权限等级', action: 'access.account.level', fixed, initial: { level: String(level) },
@@ -59,9 +61,16 @@ function accountWidgets(userId: string, level: number): Component[] {
     widgets.push({ type: 'choices', title: '可见页面', items: [{ label: '游客访问设置', href: guestPath }] })
     return widgets
   }
+  const routes: Component = { type: 'table', title: '单独设置的页面', query: 'access.routes.list', queryInput: fixed,
+    columns: columns(['title', '页面'], ['path', '地址'], ['access', '设置']), rowActions: [{ id: 'access.routes.reset', label: '恢复默认' }] }
+  if (level >= adminLevel) {
+    widgets.push({ type: 'text', title: '可见页面',
+      text: routesSet ? `${fixedPages}下列设置是等级较低时保存的，现在不起作用，降到 2 级或 3 级后恢复生效。` : fixedPages })
+    if (routesSet) widgets.push(routes)
+    return widgets
+  }
   widgets.push(
-    { type: 'table', title: '单独设置的页面', query: 'access.routes.list', queryInput: fixed,
-      columns: columns(['title', '页面'], ['path', '地址'], ['access', '设置']), rowActions: [{ id: 'access.routes.reset', label: '恢复默认' }] },
+    routes,
     { type: 'form', title: '放行或隐藏页面', action: 'access.routes.set', fixed, submitLabel: '保存页面设置', fields: [
       field('access', '设置', { kind: 'select', required: true, default: 'opened', options: [
         { value: 'opened', label: '放行', description: '等级不足也能打开' }, { value: 'hidden', label: '隐藏', description: '等级足够也看不到' }] }),
@@ -126,6 +135,7 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
   /** Pages worth opening to an account whose level is too low, or worth hiding from one that sees them. */
   const routeChoices = (userId: string, setting: 'opened' | 'hidden') => {
     const level = access.accountLevel(userId)
+    if (level >= adminLevel) throw new Error(fixedPages)
     return registry.delegatedRoutes().filter(route => {
       const required = access.routeLevel(route.id, route.level ?? defaultLevel)
       return setting === 'hidden' ? level >= required : route.openable && level < required
@@ -329,9 +339,10 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     const match = /^users\/([\w-]+)$/u.exec(subpage)
     const user = match && account(match[1])
     if (!user) return
+    const { opened, hidden } = access.routeGrants(user.id)
     return { id: 'access-user', path, nav: false, parent: accessPath, icon: 'settings', title: user.username,
       description: '管理权限等级、登录密码、游戏账号和页面授权。',
-      links: [{ label: '以该账号预览', href: `/?preview=${encodeURIComponent(user.id)}` }], components: accountWidgets(user.id, access.accountLevel(user.id)) }
+      links: [{ label: '以该账号预览', href: `/?preview=${encodeURIComponent(user.id)}` }], components: accountWidgets(user.id, access.accountLevel(user.id), opened.length + hidden.length > 0) }
   }, { match: path => {
     const subpage = accessSubpage(path)
     return subpage === null ? undefined : subpage === 'pages' || subpage.startsWith('levels/') ? 5 : 4
