@@ -40,6 +40,7 @@ test('find a plugin and save its conditional configuration in the MASC console',
       ])
       export const inject = ['mas.ui']
       export const provide = ['sample.service']
+      export const want = ['sample.optional']
       export function apply(ctx) { ctx.provide('sample.service', {}) }
     `)
     const installed = await page.request.post(`${address}/api/ui/v1/actions`, { data: {
@@ -74,6 +75,9 @@ test('find a plugin and save its conditional configuration in the MASC console',
     await group.click()
     await plugin.click()
     await page.getByRole('button', { name: '读取配置声明' }).click()
+    // Once its declaration is read, an optional dependency is listed even while the plugin is disabled.
+    const optional = page.locator('dt', { hasText: '可选依赖' }).locator('xpath=..')
+    await expect(optional.getByText('sample.optional', { exact: true })).toBeVisible()
 
     const editor = page.getByRole('region', { name: '配置项' })
     const shared = editor.getByRole('textbox', { name: 'shared' })
@@ -102,6 +106,8 @@ test('find a plugin and save its conditional configuration in the MASC console',
     await expect(page.getByText('提供服务', { exact: true })).toBeVisible()
     await expect(page.getByText('sample.service', { exact: true })).toBeVisible()
     await expect(page.getByText('mas.ui', { exact: true })).toBeVisible()
+    // A missing optional dependency does not keep the plugin from running.
+    await expect(optional.getByText('sample.optional', { exact: true })).toBeVisible()
 
     await page.reload()
     await search.fill('sample-config')
