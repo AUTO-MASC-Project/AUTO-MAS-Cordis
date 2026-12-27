@@ -343,7 +343,7 @@ export type GameDefinition = {
 - server/targets.ts：新 `GameProfile`、`TargetPlan`、`CloudProvider`、`registerCloud`、`cloudServices`；`prepare(script, options, targets?)` 返回 `RunTarget`；`windowExecutable` / 按名匹配 / `settleSeconds` / `beforeLaunch` / 关闭策略 / `exitGraceSeconds`；删除 `selectedScript`、`explicit`、`starwardWindow` 的 id 列表、`stage` 的 id 列表。游戏配置表单按平台重排。
 - server/script-manager.ts：删除 `supportsAccountEmulator`；账号 `gameId`；按声明校验；`prepareRun` 生成 `script.target`；`configurationIssues` 增加 `target` 问题。
 - server/execution.ts：`forAccount` 覆盖 `gameId`；删除按 `address` / `windowHandle` 算键；`target` 交给专项；`close(outcome)`。
-- server/workspace.ts：托管与账号的"关联设备"按声明显示字段，新增"结束后关闭游戏"。
+- server/workspace.ts：托管与账号的"关联设备"按声明显示字段，新增"游戏已在运行时"和"结束后关闭"。
 - server/builtin-plugins/execution.ts、server/builtin-plugins/scheduler.ts（队列预检）、server/desktop-session.ts：见 §2.8。
 - server/migration/targets.ts：导入生成新形态的游戏配置（原版 `Client` → `pc` / `exe`，`ProcessName` → `windowExecutable`，`WaitTime` → `settleSeconds`，`IfForceClose` → 托管 `targetClose: 'always'`）。
 - web/plugin-pages/TargetsPage.vue：按 `platform` / `launcher` 显示。
