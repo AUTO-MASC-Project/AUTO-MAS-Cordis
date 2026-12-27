@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { applyEdits, modify, parse as parseJsonc, type ParseError } from 'jsonc-parser'
-import { isScalar, parseDocument } from 'yaml'
+import { isScalar, parseDocument, stringify } from 'yaml'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 
 /**
@@ -107,23 +107,44 @@ async function writeAtomic(file: string, content: string | Uint8Array) {
   try { await rename(temporary, file) } catch (error) { await rm(temporary, { force: true }); throw error }
 }
 
-/** Parsed value and an editor for one document; JSON keeps its layout, YAML keeps comments through the Document API. */
+/** The value of a one-line scalar in the quoting of the scalar it replaces, or undefined when it does not fit on the line. */
+function yamlScalar(value: unknown, type: unknown) {
+  if (value !== null && typeof value === 'object') return undefined
+  const style = type === 'QUOTE_DOUBLE' || type === 'QUOTE_SINGLE' || type === 'PLAIN' ? type : undefined
+  const text = style && stringify(value, { defaultStringType: style, lineWidth: 0 }).replace(/\n$/u, '')
+  return text && !text.includes('\n') ? text : undefined
+}
+
+/** Parsed value and an editor for one document; JSON keeps its layout, YAML keeps comments. */
 function open(format: ManagedFormat, text: string) {
   if (format === 'yaml') {
     // Some tools (OneDragon) leave NUL padding behind after a crash; the tool itself ignores it, so it is dropped here too.
     const clean = text.replace(/\u0000+/gu, '')
-    const document = parseDocument(clean.trim() ? clean : '{}')
+    const crlf = clean.includes('\r\n')
+    let current = clean.trim() ? clean : '{}'
+    let document = parseDocument(current)
     if (document.errors.length) throw new Error(`YAML 无法读取：${document.errors[0]!.message}`)
+    const rewrite = () => {
+      const text = String(document)
+      current = crlf ? text.replace(/\r?\n/gu, '\r\n') : text
+      document = parseDocument(current)
+    }
     return {
       value: () => document.toJS() as unknown,
       set(path: (string | number)[], value: unknown) {
-        if (value === undefined) { document.deleteIn(path); return }
-        // Updating a scalar in place keeps the comment at the end of its line.
-        const node = document.getIn(path, true)
-        if (isScalar(node) && (value === null || typeof value !== 'object')) node.value = value
+        const node = value === undefined ? undefined : document.getIn(path, true)
+        // Writing a whole document moves comments and line breaks, so a scalar is replaced within its line when that gives the same result.
+        const written = isScalar(node) && node.range && !/[\r\n]/u.test(current.slice(node.range[0], node.range[1])) ? yamlScalar(value, node.type) : undefined
+        const edited = written !== undefined ? current.slice(0, (node as { range: number[] }).range[0]) + written + current.slice((node as { range: number[] }).range[1]) : undefined
+        if (value === undefined) document.deleteIn(path)
+        else if (isScalar(node) && (value === null || typeof value !== 'object')) node.value = value
         else document.setIn(path, document.createNode(value))
+        const checked = edited === undefined ? undefined : parseDocument(edited)
+        if (edited === undefined || !checked || checked.errors.length || !same(checked.toJS(), document.toJS())) { rewrite(); return }
+        current = edited
+        document = checked
       },
-      text: () => String(document),
+      text: () => current,
     }
   }
   let current = text.trim() ? text : '{}'
