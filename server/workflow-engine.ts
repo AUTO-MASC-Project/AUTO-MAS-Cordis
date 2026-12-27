@@ -97,6 +97,8 @@ export class WorkflowEngine {
   }
   private readonly pending = new Map<string, { kind: WorkflowTrigger['kind']; hits: Map<string, Json> }>()
   private readonly writes = new Map<string, Promise<unknown>>()
+  /** Runs whose outcome is decided and whose last write is still on its way, by run ID. */
+  private readonly settling = new Map<string, Live>()
   private tickTask?: Promise<void>
   private hooksListener?: () => void
   private closing = false
@@ -156,7 +158,7 @@ export class WorkflowEngine {
   }
 
   async readRun(id: string) {
-    const run = this.liveRun(id)?.run ?? await this.db.get('workflow-runs', id)
+    const run = (this.liveRun(id) ?? this.settling.get(id))?.run ?? await this.db.get('workflow-runs', id)
     if (!run || !isWorkflowRun(run)) throw new Error('工作流运行记录不存在')
     const steps = (await this.db.list('workflow-steps', { where: { runId: id } })).sort((first, second) => first.seq - second.seq)
     return { ...structuredClone(run), stepList: steps }
@@ -506,11 +508,15 @@ export class WorkflowEngine {
         run.error ??= message(error)
         this.options.warn(error)
       }
-      try { await this.finish(live) } catch (error) { this.options.warn(error) } finally {
-        this.active.delete(run.workflowId)
+      this.finish(live)
+      // The outcome can be read from here on, so the workflow is free from here on: a trigger reacting to it must not be skipped as a rerun.
+      this.active.delete(run.workflowId)
+      this.settling.set(run.id, live)
+      this.startQueued(run.workflowId)
+      try { await this.persist(run) } catch (error) { this.options.warn(error) } finally {
+        this.settling.delete(run.id)
         this.writes.delete(run.id)
         this.options.changed()
-        this.startQueued(run.workflowId)
       }
     })()
   }
@@ -519,7 +525,7 @@ export class WorkflowEngine {
     live.run.status = live.run.threads.some(thread => thread.status === 'running') ? 'running' : 'waiting'
   }
 
-  private async finish(live: Live) {
+  private finish(live: Live) {
     const { run } = live
     const threads = run.threads
     if (run.status === 'blocked') run.finished = timestamp()
@@ -537,7 +543,6 @@ export class WorkflowEngine {
       } else run.status = 'success'
       run.finished = timestamp()
     }
-    await this.persist(run)
   }
 
   private async thread(live: Live, state: WorkflowThreadState) {
@@ -1031,7 +1036,7 @@ export class WorkflowEngine {
     this.closing = true
     for (const id of [...this.armed.keys()]) this.disarm(id)
     this.hooksListener?.()
-    const runs = [...this.active.values()]
+    const runs = [...this.active.values(), ...this.settling.values()]
     for (const live of runs) {
       live.reason ??= 'close'
       live.controller.abort()
