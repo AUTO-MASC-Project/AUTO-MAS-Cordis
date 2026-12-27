@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { access, copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,9 +8,11 @@ import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import test, { type TestContext } from 'node:test'
+import { AdapterCatalog } from './adapters.ts'
 import { Runner, type Script } from './execution.ts'
 import { Scheduler, type Queue } from './scheduler.ts'
-import { Store } from './storage.ts'
+import { ScriptManager } from './script-manager.ts'
+import { startStorage } from './storage-runtime.ts'
 
 async function removeTestDirectory(dataDir: string) {
   const path = await realpath(dataDir)
@@ -20,11 +23,15 @@ async function removeTestDirectory(dataDir: string) {
 
 const mainEntry = fileURLToPath(new URL('./main.ts', import.meta.url))
 
+// 新数据目录先要注册超级管理员才能调用接口。注册后可信令牌按管理员访问，测试的请求都带上它。
+const token = randomBytes(24).toString('base64url')
+const headers = { authorization: `Bearer ${token}` }
+
 async function boot(t: TestContext, hmr = false, headless = false, entry = mainEntry, env: NodeJS.ProcessEnv = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'cordis-bootstrap-'))
   const child = fork(entry, hmr ? ['--hmr'] : [], {
     execArgv: ['--expose-internals'], silent: true,
-    env: { ...process.env, MAS_DATA_DIR: dataDir, MAS_HOST: '127.0.0.1', MAS_PORT: '0', MAS_HEADLESS: headless ? '1' : '0', MAS_TOKEN: '', ...env },
+    env: { ...process.env, MAS_DATA_DIR: dataDir, MAS_HOST: '127.0.0.1', MAS_PORT: '0', MAS_HEADLESS: headless ? '1' : '0', MAS_TOKEN: token, ...env },
   })
   let output = ''
   child.stdout?.on('data', chunk => { output += chunk })
@@ -46,9 +53,16 @@ async function boot(t: TestContext, hmr = false, headless = false, entry = mainE
   ])
   assert.equal(message.type, 'mas-listening', output)
   const address = `http://127.0.0.1:${message.port}`
+  if (!headless) {
+    const registered = await fetch(`${address}/api/auth/register`, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'Masc-test-Admin-1!' }),
+    })
+    // 409 表示沿用的数据目录里已经注册过。
+    assert(registered.status === 200 || registered.status === 409, await registered.text())
+  }
   async function call(kind: 'actions' | 'query', id: string, input = {}, expected = 200) {
     const response = await fetch(`${address}/api/ui/v1/${kind}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, input }),
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ id, input }),
     })
     const body = await response.json()
     assert.equal(response.status, expected, JSON.stringify(body))
@@ -117,12 +131,16 @@ test('saving built-in plugin sources updates the live UI and preserves storage a
   await cp(join(source, 'server'), join(root, 'server'), { recursive: true })
   await copyFile(join(source, 'package.json'), join(root, 'package.json'))
   await symlink(join(source, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+  // 从源码运行时，宿主在 ../packages/ 和 ../dist/official-plugins/ 里找内置和官方插件包。
+  await symlink(join(source, 'packages'), join(root, 'packages'), process.platform === 'win32' ? 'junction' : 'dir')
+  await mkdir(join(root, 'dist'))
+  await symlink(join(source, 'dist', 'official-plugins'), join(root, 'dist', 'official-plugins'), process.platform === 'win32' ? 'junction' : 'dir')
   const app = await boot(t, true, false, join(root, 'server', 'main.ts'))
   t.after(async () => {
     try { await app.close() } finally { await removeTestDirectory(root) }
   })
   const pages = async () => {
-    const response = await fetch(`${app.address}/api/ui/v1/pages`)
+    const response = await fetch(`${app.address}/api/ui/v1/pages`, { headers })
     return response.ok ? (await response.json()).pages : []
   }
   const scheduler = async () => (await pages()).find((page: { id: string }) => page.id === 'queues')
@@ -157,10 +175,11 @@ test('saving built-in plugin sources updates the live UI and preserves storage a
   assert.equal(app.output().match(/\[I\] webui AUTO-MASC WebUI:/gu)?.length, 1)
 })
 
-test('Cordis HMR replaces local and market plugin dependencies after active runs', { timeout: 20_000 }, async t => {
+test('Cordis HMR replaces local and nested plugin dependencies after active runs', { timeout: 20_000 }, async t => {
   const app = await boot(t, true)
   const plugins = join(app.dataDir, 'plugins')
-  await mkdir(join(plugins, 'market'))
+  // plugins/market/ 留给插件市场管理的 npm 包，这里用另一个子目录验证嵌套模块的依赖。
+  await mkdir(join(plugins, 'nested'))
   const module = (query: string, expression: string) => `export default { inject: ['mas.ui'], apply(ctx) {
     ctx.get('mas.ui').scope(ctx, undefined, { '${query}': () => ${expression} });
   } }`
@@ -169,24 +188,24 @@ test('Cordis HMR replaces local and market plugin dependencies after active runs
   const local = await app.call('actions', 'plugins.install', { name: 'sample', source: 'sample.mts', trusted: true })
   await app.call('actions', 'plugins.toggle', { id: local.id, enabled: true })
   assert.equal(await app.call('query', 'hmr.local'), 1)
-  await writeFile(join(plugins, 'market', 'version.json'), '{"version":1}')
-  await writeFile(join(plugins, 'market', 'sample.mjs'), `import data from './version.json' with { type: 'json' }; ${module('hmr.market', 'data.version')}`)
-  const market = await app.call('actions', 'plugins.install', { name: 'market sample', source: 'market/sample.mjs', trusted: true })
-  await app.call('actions', 'plugins.toggle', { id: market.id, enabled: true })
-  assert.equal(await app.call('query', 'hmr.market'), 1)
+  await writeFile(join(plugins, 'nested', 'version.json'), '{"version":1}')
+  await writeFile(join(plugins, 'nested', 'sample.mjs'), `import data from './version.json' with { type: 'json' }; ${module('hmr.nested', 'data.version')}`)
+  const nested = await app.call('actions', 'plugins.install', { name: 'nested sample', source: 'nested/sample.mjs', trusted: true })
+  await app.call('actions', 'plugins.toggle', { id: nested.id, enabled: true })
+  assert.equal(await app.call('query', 'hmr.nested'), 1)
 
   const script = await app.call('actions', 'scripts.create', {
     name: 'HMR busy', command: process.execPath, args: JSON.stringify(['-e', 'setTimeout(() => {}, 30000)']),
   })
   const run = await app.call('actions', 'scripts.run', { id: script.id })
   await writeFile(join(plugins, 'value.mts'), 'export const version: number = 2')
-  await writeFile(join(plugins, 'market', 'version.json'), '{"version":2}')
+  await writeFile(join(plugins, 'nested', 'version.json'), '{"version":2}')
   await until(async () => /\[I\] hmr Reload deferred while tasks are active/u.test(app.output()))
   assert.equal(await app.call('query', 'hmr.local'), 1)
-  assert.equal(await app.call('query', 'hmr.market'), 1)
+  assert.equal(await app.call('query', 'hmr.nested'), 1)
   await app.call('actions', 'runs.stop', { id: run.id })
   await until(async () => await app.call('query', 'hmr.local') === 2)
-  await until(async () => await app.call('query', 'hmr.market') === 2)
+  await until(async () => await app.call('query', 'hmr.nested') === 2)
 
   await writeFile(join(plugins, 'value.mts'), 'invalid export hmr_private_source')
   await until(async () => /\[W\] hmr A changed module could not be imported/u.test(app.output()))
@@ -207,12 +226,12 @@ test('Cordis HMR replaces local and market plugin dependencies after active runs
 
   const accounts = await app.call('query', 'accounts.list', { scriptId: script.id })
   const workflow = await app.call('actions', 'workflows.save', { workflow: {
-    name: 'HMR workflow', revision: 0, entry: 'node', nodes: [{
-      id: 'node', label: 'Hold for reload', position: { x: 0, y: 0 }, kind: 'script', scriptId: script.id, accountId: accounts[0].id,
-    }],
+    name: 'HMR workflow', revision: 0, enabled: true, program: { revision: 1, variables: [], threads: [{
+      id: 'main', trigger: { kind: 'manual' }, body: [{ id: 'node', kind: 'run-script', scriptId: script.id, accountId: accounts[0].id }],
+    }] },
   } })
   const flowRun = await app.call('actions', 'workflows.start', { id: workflow.id })
-  await until(async () => (await app.call('query', 'workflows.run', { id: flowRun.id })).steps[0].status === 'running')
+  await until(async () => (await app.call('query', 'workflows.run', { id: flowRun.id })).stepList[0]?.status === 'running')
   const deferred = () => app.output().match(/\[I\] hmr Reload deferred while tasks are active/gu)?.length ?? 0
   const beforeWorkflowEdit = deferred()
   await writeFile(join(plugins, 'value.mts'), 'export const version: number = 6')
@@ -245,7 +264,7 @@ test('HMR rotates a plugin page module URL when only its browser bundle changes'
   const plugin = await app.call('actions', 'plugins.install', { name: 'Browser page', source: 'browser-page.mjs', trusted: true })
   await app.call('actions', 'plugins.toggle', { id: plugin.id, enabled: true })
   const descriptor = async () => {
-    const response = await fetch(`${app.address}/api/ui/v1/page?path=/browser-page`)
+    const response = await fetch(`${app.address}/api/ui/v1/page?path=/browser-page`, { headers })
     return (await response.json()).page
   }
   // Let the module watcher settle the earlier creation of the plugin's Node entry.
@@ -254,8 +273,8 @@ test('HMR rotates a plugin page module URL when only its browser bundle changes'
   await writeFile(join(client, 'theme.css'), '.test { color: blue }')
   await until(async () => (await descriptor()).viewModule !== before)
   const after = (await descriptor()).viewModule
-  assert.equal((await fetch(app.address + before)).status, 404)
-  assert.match(await (await fetch(app.address + after.replace('entry.mjs', 'theme.css'))).text(), /color: blue/u)
+  assert.equal((await fetch(app.address + before, { headers })).status, 404)
+  assert.match(await (await fetch(app.address + after.replace('entry.mjs', 'theme.css'), { headers })).text(), /color: blue/u)
 })
 
 test('a theme JSON can hot-reload through Cordis during a running task', { timeout: 15_000 }, async t => {
@@ -285,7 +304,7 @@ test('a theme JSON can hot-reload through Cordis during a running task', { timeo
     await until(async () => (await app.call('query', 'runs.logs', { id })).includes('waiting on theme'))
     await writeFile(manifest, contents('#447722'))
     await until(async () => {
-      const response = await fetch(`${app.address}/api/ui/v1/pages`)
+      const response = await fetch(`${app.address}/api/ui/v1/pages`, { headers })
       const { appearance } = await response.json()
       return appearance.revision !== before.revision && appearance.preference.themeId === 'fixture' &&
         appearance.themes.find((theme: { id: string }) => theme.id === 'fixture')?.palettes.light.primary === '#447722'
@@ -345,29 +364,36 @@ test('HMR keeps separately exported Config, refreshes details and guards concurr
 
 test('suspending starts for HMR keeps the scheduler startup slot pending', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'cordis-bootstrap-'))
-  const store = new Store(dataDir)
-  const runner = new Runner(store, () => {})
-  const scheduler = new Scheduler(store, runner)
+  const storage = await startStorage(dataDir)
+  const database = storage.database
+  const adapters = new AdapterCatalog()
+  adapters.register({ id: 'fake', title: '示例', description: '测试专项', isolation: { mode: 'arguments' }, scriptFields: [], run: async () => {} })
+  const scripts = await ScriptManager.create(database, adapters)
+  const runner = new Runner(database, storage.historyQueries, () => {}, () => {}, {}, { snapshot: script => scripts.prepareRun(script) })
+  const scheduler = new Scheduler(database, runner, scripts)
   t.after(async () => {
     await scheduler.close()
     await runner.close()
-    store.close()
+    scripts.dispose()
+    await storage.close()
     await removeTestDirectory(dataDir)
   })
-  const script = store.put<Script>('scripts', { id: 'script', name: 'script', adapter: 'fake' })
-  const queue = store.put<Queue>('queues', { id: 'queue', name: 'queue', mode: 'startup', scriptIds: [script.id] })
+  const script: Script = { id: 'script', name: 'script', adapter: 'fake' }
+  const queue: Queue = { id: 'queue', name: 'queue', mode: 'startup', scriptIds: [script.id] }
+  await database.put('scripts', script)
+  await database.put('queues', queue)
   let runs = 0
   runner.register('fake', async () => { ++runs })
 
   const release = runner.pauseStarts()
   assert.throws(() => scheduler.run(queue), /热重载/u)
-  assert.throws(() => runner.start(script), /热重载/u)
-  scheduler.tick()
-  assert.equal(store.get('schedule', queue.id), undefined)
+  await assert.rejects(runner.startAsync(script), /热重载/u)
+  await scheduler.tick()
+  assert.equal(await database.get('schedule', queue.id), undefined)
   release()
-  scheduler.tick()
-  await until(async () => !!store.get('queue-results', queue.id))
+  await scheduler.tick()
+  await until(async () => !!await database.get('queue-results', queue.id))
   assert.equal(runs, 1)
-  scheduler.tick()
+  await scheduler.tick()
   assert.equal(scheduler.busy(), false)
 })

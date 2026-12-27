@@ -5,6 +5,11 @@ import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import type { Script } from '../execution.ts'
 import { validateZenlessRun, zenless, zenlessLaunch } from './zenless.ts'
+// @ts-expect-error The loader is plain JavaScript; it resolves the same plugin build the adapter import uses.
+import { moduleUrl } from '../../scripts/legacy-plugin-imports.mjs'
+
+// Completion is followed by the adapter's log reader rather than a launch pattern.
+const { ZenlessLog } = await import(moduleUrl('zenless', 'game-plugins/zenless-log.ts', 'lib/game-plugins/zenless-log.ts'))
 
 const accounts = [
   'instance_list:',
@@ -34,31 +39,38 @@ async function install() {
 test('Zenless verifies a named instance and follows only its one-dragon completion log', async t => {
   const app = await install()
   t.after(app.close)
-  const saved = await zenless.prepare!({ command: app.command, instance: 1 })
-  const launch = await zenlessLaunch(saved, {})
+  // The launcher folder comes from the selected script program; the config keeps only the instance settings.
+  const installation = { path: app.root }
+  const saved = await zenless.prepare!({ command: app.command, instance: 1 }, undefined, { installation })
+  const launch = await zenlessLaunch(saved, {}, installation)
   assert.deepEqual(launch.args, ['-o', '-c', '-i', '1'])
-  assert.deepEqual((await zenlessLaunch(saved, { instance: 2 })).args, ['-o', '-c', '-i', '2'])
+  assert.deepEqual((await zenlessLaunch(saved, { instance: 2 }, installation)).args, ['-o', '-c', '-i', '2'])
   assert.equal(launch.cwd, await realpath(app.root))
   assert.equal(launch.logs.directory, join(launch.cwd, '.log'))
   assert(launch.logs.filenames.test('log.txt'))
-  assert(launch.logs.success.test('[ 一条龙 ] 执行成功 返回状态 全部结束'))
-  assert(!launch.logs.success.test('[ 运行应用组 ] 执行成功 返回状态 全部结束'))
-  await assert.rejects(() => zenlessLaunch(saved, { instance: 3 }), /实例 3 不存在/)
-  await assert.rejects(() => zenlessLaunch(saved, { instance: '1,2' }), /实例编号/)
+  const other = new ZenlessLog(new Set(), (idx: number) => `实例 ${idx}`, 1)
+  other.line('指令[ 运行应用组 ] 执行成功 返回状态 全部结束')
+  assert.equal(other.success, false)
+  const done = new ZenlessLog(new Set(), (idx: number) => `实例 ${idx}`, 1)
+  done.line('指令[ 一条龙 ] 执行成功 返回状态 全部结束')
+  assert.equal(done.success, true)
+  await assert.rejects(() => zenlessLaunch(saved, { instance: 3 }, installation), /实例 3 不存在/)
+  await assert.rejects(() => zenlessLaunch(saved, { instance: '1,2' }, installation), /实例编号/)
 })
 
 test('Zenless prevents launcher fallback when the installation only runs its active instance', async t => {
   const app = await install()
   t.after(app.close)
   await writeFile(app.yaml, `${accounts}\ninstance_run: 仅运行当前\n`)
-  assert.deepEqual((await zenlessLaunch({ command: app.command, instance: 1 }, {})).args, ['-o', '-c', '-i', '1'])
-  await assert.rejects(() => zenlessLaunch({ command: app.command, instance: 2 }, {}), /仅运行当前/)
+  assert.deepEqual((await zenlessLaunch({ command: app.command, instance: 1 }, {}, { path: app.root })).args, ['-o', '-c', '-i', '1'])
+  await assert.rejects(() => zenlessLaunch({ command: app.command, instance: 2 }, {}, { path: app.root }), /仅运行当前/)
 })
 
 test('Zenless preflight detects a detached UAC launcher without starting any process', async t => {
   const app = await install()
   t.after(app.close)
-  const script: Script = { id: 'zenless', name: '示例', adapter: 'zenless', adapterConfig: { command: app.command, instance: 1 } }
+  const script: Script = { id: 'zenless', name: '示例', adapter: 'zenless',
+    adapterConfig: { command: app.command, instance: 1 }, installation: { path: app.root } } as Script
   const { signal } = new AbortController()
   await assert.rejects(() => validateZenlessRun(script, signal, async probeSignal => {
     assert.equal(probeSignal, signal)

@@ -3,29 +3,78 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { gameAdapters } from './index.ts'
-import { nativeAdapter } from './native.ts'
+import { officialPluginIds, builtinPluginGroup } from '../builtin-sources.ts'
+import type { Script } from '../execution.ts'
+import { runObservedProcess, type NativeObservation } from '../native-program.ts'
 import { blueArchiveLaunch } from './baah.ts'
 import { betterGiLaunch } from './bettergi.ts'
-import { maa, maaLaunch } from './maa.ts'
+import { createMaa } from './maa.ts'
+
+const adapterIds = officialPluginIds.filter(id => builtinPluginGroup(id) === 'adapter')
+const maa = createMaa({} as Parameters<typeof createMaa>[0], async () => { throw new Error('原生 MAA 不在本测试范围') })
+
+/**
+ * Each adapter module exports its specification, or a factory taking the plugin's private files. The specification is all
+ * the catalog test needs, so the factories get no usable files.
+ */
+async function adapterSpecs() {
+  return Promise.all(adapterIds.map(async id => {
+    const module: Record<string, unknown> = await import(`./${id}.ts`)
+    const factory = Object.entries(module).find(([name]) => name.toLowerCase() === `create${id}`)?.[1]
+    const spec = (typeof factory === 'function' ? factory({}, async () => '') : module[id]) as { id: string } | undefined
+    assert.ok(spec, `专项 ${id} 没有导出规格或工厂`)
+    return spec
+  }))
+}
+
+type Rules = { success: RegExp; failure?: RegExp; successClearsFailure?: boolean }
+
+/**
+ * The completion rules the removed nativeAdapter applied, now written as an observation: a run succeeds only on a completion
+ * line written after the start, a failure line fails it unless a later success clears it.
+ */
+function observation({ success, failure, successClearsFailure }: Rules): NativeObservation {
+  let complete = false
+  let failed: string | undefined
+  return {
+    get complete() { return complete },
+    consume(line) {
+      if (failure?.test(line)) failed = line
+      if (success.test(line)) {
+        complete = true
+        if (successClearsFailure) failed = undefined
+      }
+    },
+    finish(processError) {
+      if (failed) throw new Error(failed)
+      if (processError) throw processError
+      if (!complete) throw new Error('程序退出但未报告完成')
+    },
+  }
+}
+
+function launcher(root: string, args: string[]): Script {
+  return { id: 'test', name: 'test', adapter: 'test', command: process.execPath, cwd: root, args } as Script
+}
 
 async function workspace(callback: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'cordis-mas-game-'))
   try { await callback(root) } finally { await rm(root, { recursive: true, force: true }) }
 }
 
-test('game adapter entries use unique ids and distinct upstream options', () => {
-  assert.equal(new Set(gameAdapters.map(adapter => adapter.id)).size, gameAdapters.length)
-  assert.ok(gameAdapters.length >= 5)
-  assert.deepEqual(maaLaunch({ command: 'maa', installRoot: 'config-root', task: 'daily' }, { profile: 'alt' }).args,
-    ['run', 'daily', '--batch', '--profile', 'alt'])
+test('game adapter entries use unique ids and distinct upstream options', async () => {
+  const specs = await adapterSpecs()
+  assert.deepEqual(specs.map(spec => spec.id), adapterIds)
+  assert.equal(new Set(specs.map(spec => spec.id)).size, specs.length)
+  assert.ok(specs.length >= 5)
+  // The maa-cli command line (`run <task> --batch --profile …`) is checked by the per-account run in maa.test.ts.
 })
 
-test('the optional MAA executable round-trips through its editor as a blank path', async () => {
-  const config = await maa.prepare!({ task: 'daily' })
-  assert.equal(config.command, '')
-  assert.equal(maaLaunch(config, {}).command, 'maa')
-  assert.deepEqual(await maa.prepare!(config), config)
+test('the optional MAA directories round-trip through its editor as blank paths', async () => {
+  // The maa-cli executable is now the selected script program; the remaining optional paths stay blank.
+  const config = await maa.prepare!({}, undefined, undefined)
+  assert.deepEqual(config, { mode: 'cli', configRoot: '', dataRoot: '', profile: '' })
+  assert.deepEqual(await maa.prepare!(config, config, undefined), config)
 })
 
 test('native profile selection verifies account overrides without falling back', async () => {
@@ -47,22 +96,17 @@ test('a GUI launcher must emit a fresh completion record even when it exits with
   await workspace(async root => {
     const path = join(root, 'task.log')
     await writeFile(path, 'DONE\n')
-    let extra = ''
-    const adapter = nativeAdapter(() => ({
-      command: process.execPath,
-      cwd: root,
-      args: ['-e', `require('node:fs').appendFileSync(process.argv[1], ${JSON.stringify(extra)})`, path],
-      logs: { directory: root, filenames: /^task\.log$/u, success: /DONE/u, failure: /FAILED/u },
-    }))
+    const files = { directory: root, filenames: /^task\.log$/u }
+    const rules = { success: /DONE/u, failure: /FAILED/u }
+    const run = (extra: string) => runObservedProcess(
+      launcher(root, ['-e', `require('node:fs').appendFileSync(process.argv[1], ${JSON.stringify(extra)})`, path]),
+      options, files, observation(rules))
     const lines: string[] = []
-    const script = { id: 'test', name: 'test', adapter: 'test' }
     const options = { signal: new AbortController().signal, log: (line: string) => lines.push(line) }
-    await assert.rejects(() => adapter(script, options), /未报告完成/)
+    await assert.rejects(() => run(''), /未报告完成/)
     await appendFile(path, 'DONE\n')
-    extra = 'FAILED\nDONE\n'
-    await assert.rejects(() => adapter(script, options), /FAILED/)
-    extra = '启动任务\nDONE\n'
-    await adapter(script, options)
+    await assert.rejects(() => run('FAILED\nDONE\n'), /FAILED/)
+    await run('启动任务\nDONE\n')
     assert.ok(lines.includes('启动任务'))
   })
 })
@@ -70,24 +114,20 @@ test('a GUI launcher must emit a fresh completion record even when it exits with
 test('a native process can report recovery after retrying its own task', async () => {
   await workspace(async root => {
     const path = join(root, 'task.log')
-    const adapter = nativeAdapter(() => ({
-      command: process.execPath,
-      cwd: root,
-      args: ['-e', `require('node:fs').writeFileSync(process.argv[1], 'FAILED\\nDONE\\n')`, path],
-      logs: { directory: root, filenames: /^task\.log$/u, success: /DONE/u, failure: /FAILED/u, successClearsFailure: true },
-    }))
-    await adapter({ id: 'test', name: 'test', adapter: 'test' }, { signal: new AbortController().signal, log: () => {} })
+    await runObservedProcess(
+      launcher(root, ['-e', `require('node:fs').writeFileSync(process.argv[1], 'FAILED\\nDONE\\n')`, path]),
+      { signal: new AbortController().signal, log: () => {} },
+      { directory: root, filenames: /^task\.log$/u },
+      observation({ success: /DONE/u, failure: /FAILED/u, successClearsFailure: true }))
   })
 })
 
 test('a native launcher that stays open is stopped after its fresh completion log', async () => {
   await workspace(async root => {
-    const adapter = nativeAdapter(() => ({
-      command: process.execPath,
-      cwd: root,
-      args: ['-e', "require('node:fs').writeFileSync('task.log', 'DONE\\n'); setInterval(() => {}, 1000)"],
-      logs: { directory: root, filenames: /^task\.log$/u, success: /DONE/u, closeOnCompletion: true },
-    }))
-    await adapter({ id: 'test', name: 'test', adapter: 'test' }, { signal: AbortSignal.timeout(7000), log: () => {} })
+    await runObservedProcess(
+      launcher(root, ['-e', "require('node:fs').writeFileSync('task.log', 'DONE\\n'); setInterval(() => {}, 1000)"]),
+      { signal: AbortSignal.timeout(7000), log: () => {} },
+      { directory: root, filenames: /^task\.log$/u },
+      observation({ success: /DONE/u }), { closeOnCompletion: true })
   })
 })

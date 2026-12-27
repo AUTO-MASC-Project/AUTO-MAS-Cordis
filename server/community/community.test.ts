@@ -3,7 +3,7 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { Store } from '../storage.ts'
+import { startStorage } from '../storage-runtime.ts'
 import { CommunitySignIn } from './index.ts'
 import { CredentialVault } from './vault.ts'
 
@@ -13,7 +13,8 @@ const packet = (data: unknown) => Response.json({ retcode: 0, message: 'OK', dat
 
 test('shares one channel credential across game roles and rejects the wrong owner or channel', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-community-shared-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   const secret = 'shared-channel-secret-fixture'
   const requests: { uid: string | null; server: string | null; game: string | null; cookie: string | null }[] = []
   const transport: typeof fetch = async (input, init) => {
@@ -26,10 +27,10 @@ test('shares one channel credential across game roles and rejects the wrong owne
       game: headers.get('x-rpc-signgame'), cookie: headers.get('cookie') })
     return packet({ is_sign: true })
   }
-  const community = new CommunitySignIn(root, store, transport, at)
+  const community = await CommunitySignIn.open(root, store, transport, at)
   try {
-    const owner = community.saveUser({ name: '共享凭据用户' })
-    const other = community.saveUser({ name: '其他用户' })
+    const owner = await community.saveUser({ name: '共享凭据用户' })
+    const other = await community.saveUser({ name: '其他用户' })
     const saved = await community.saveCredential({ userId: owner.id, channelId: 'miyoushe', name: '米游社',
       credential: `account_id_v2=123; cookie_token_v2=${secret}` })
     const genshinRole = { profileId: 'miyoushe-genshin', roleUid: '123456789', server: 'cn_gf01' }
@@ -47,7 +48,7 @@ test('shares one channel credential across game roles and rejects the wrong owne
     assert.deepEqual(community.list().map(row => row.id), [genshin.id, starRail.id])
     const publiclyVisible = [saved, community.credentials(), community.credential(saved.id), community.list(), community.users()]
     assert.doesNotMatch(JSON.stringify(publiclyVisible), /shared-channel-secret-fixture|"(?:cipher|nonce|tag)":/)
-    assert.doesNotMatch(JSON.stringify(store.list('community-credentials')), /shared-channel-secret-fixture/)
+    assert.doesNotMatch(JSON.stringify(await store.list('community-credentials')), /shared-channel-secret-fixture/)
     assert.equal(requests.length, 0)
 
     assert.equal((await community.run(genshin.id)).status, 'already')
@@ -58,14 +59,14 @@ test('shares one channel credential across game roles and rejects the wrong owne
     ])
     assert.match(requests[0].cookie ?? '', /(?:^|; )cookie_token=shared-channel-secret-fixture(?:;|$)/)
     assert.equal(requests[0].cookie, requests[1].cookie)
-    community.remove(genshin.id)
-    community.remove(starRail.id)
+    await community.remove(genshin.id)
+    await community.remove(starRail.id)
     assert.equal(community.credential(saved.id)?.roleCount, 0)
     await community.removeCredential(saved.id)
     assert.deepEqual(community.credentials(owner.id), [])
   } finally {
     await community.close()
-    store.close()
+    await storage.close()
     const directory = await realpath(root)
     assert.equal(dirname(directory), await realpath(tmpdir()))
     await rm(directory, { recursive: true, force: true })
@@ -74,7 +75,8 @@ test('shares one channel credential across game roles and rejects the wrong owne
 
 test('serializes shared credential rotation with active roles and retains their history', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-community-rotation-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   const entered = Promise.withResolvers<void>()
   const released = Promise.withResolvers<void>()
   const cookies: string[] = []
@@ -94,18 +96,18 @@ test('serializes shared credential rotation with active roles and retains their 
     await released.promise
     return packet({ current_stamina: 45, max_stamina: 240 })
   }
-  const community = new CommunitySignIn(root, store, transport, at)
+  const community = await CommunitySignIn.open(root, store, transport, at)
   try {
-    const owner = community.saveUser({ name: '凭据更新用户' })
+    const owner = await community.saveUser({ name: '凭据更新用户' })
     const saved = await community.saveCredential({ userId: owner.id, channelId: 'miyoushe', name: '米游社',
       credential: credential('previous-token-fixture') })
     const first = await community.save({ credentialId: saved.id, name: '原神', profileId: 'miyoushe-genshin', roleUid: '123', server: 'cn_gf01' })
     const second = await community.save({ credentialId: saved.id, name: '星穹铁道', profileId: 'miyoushe-hsr', roleUid: '456', server: 'prod_gf_cn' })
-    community.schedule(first.id, '09:00')
-    community.schedule(second.id, '12:00')
+    await community.schedule(first.id, '09:00')
+    await community.schedule(second.id, '12:00')
     assert.equal((await community.run(first.id)).status, 'already')
     assert.equal((await community.run(second.id)).status, 'already')
-    const savedResults = store.list('community-results')
+    const savedResults = await store.list('community-results')
     const firstSnapshot = await community.refreshActivity(first.id)
     const pending = community.refreshActivity(second.id)
     await Promise.race([entered.promise, pending.then(() => assert.fail('the provider request must stay in flight'))])
@@ -119,7 +121,7 @@ test('serializes shared credential rotation with active roles and retains their 
 
     await community.saveCredential(rotation)
     assert.deepEqual(community.list().map(role => role.dailyAt), ['09:00', '12:00'])
-    assert.deepEqual(store.list('community-results'), savedResults)
+    assert.deepEqual(await store.list('community-results'), savedResults)
     assert.deepEqual(community.activity(first.id), firstSnapshot)
     assert.deepEqual(community.activity(second.id), secondSnapshot)
     assert.equal((await community.refreshActivity(first.id)).status, 'success')
@@ -127,7 +129,7 @@ test('serializes shared credential rotation with active roles and retains their 
   } finally {
     released.resolve()
     await community.close()
-    store.close()
+    await storage.close()
     const directory = await realpath(root)
     assert.equal(dirname(directory), await realpath(tmpdir()))
     await rm(directory, { recursive: true, force: true })
@@ -136,7 +138,8 @@ test('serializes shared credential rotation with active roles and retains their 
 
 test('migrates old encrypted roles with their original IDs, schedules and results', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-community-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   let controller: CommunitySignIn | undefined
   try {
     const calls: string[] = []
@@ -157,16 +160,16 @@ test('migrates old encrypted roles with their original IDs, schedules and result
     }
     const id = 'legacy-cloud-role-fixture'
     const originalCredential = await new CredentialVault(root).seal(id, token)
-    store.put('community-accounts', { id, name: 'Fixture', enabled: true, dailyAt: '13:45', credential: originalCredential })
+    await store.put('community-accounts', { id, name: 'Fixture', enabled: true, dailyAt: '13:45', credential: originalCredential })
     const previousTime = '2026-11-25T02:00:00Z'
     const previousResult = { id, day: '2026-11-25', time: previousTime, status: 'success', message: '签到成功', gainSeconds: 300 }
     const previousActivity = { id, time: previousTime, snapshotTime: previousTime, status: 'success',
       metrics: [{ label: '剩余免费时长', value: '5 分钟' }] }
-    store.put('community-results', previousResult)
-    store.put('community-activity', previousActivity)
+    await store.put('community-results', previousResult)
+    await store.put('community-activity', previousActivity)
     assert.equal((await readFile(join(root, '.community-key'))).length, 32)
 
-    controller = new CommunitySignIn(root, store, transport, at, async () => {})
+    controller = await CommunitySignIn.open(root, store, transport, at, async () => {})
     const [account] = controller.list()
     assert.equal(account.id, id)
     assert.equal(account.profileId, 'cloud-genshin')
@@ -175,14 +178,14 @@ test('migrates old encrypted roles with their original IDs, schedules and result
     assert.equal(account.enabled, true)
     assert.equal(controller.user(id)?.name, 'Fixture')
     assert.equal(controller.user(id)?.credentialCount, 1)
-    assert.equal(store.get('community-accounts', id)?.credential, undefined)
-    assert.deepEqual(store.get('community-credentials', account.credentialId)?.credential, originalCredential)
+    assert.equal((await store.get('community-accounts', id))?.credential, undefined)
+    assert.deepEqual((await store.get('community-credentials', account.credentialId))?.credential, originalCredential)
     const shared = await controller.saveCredential({ userId: id, channelId: 'cloud-genshin', name: '共享云原神', credential: token })
     const attached = await controller.save({ id, name: account.name, credentialId: shared.id })
     assert.equal(attached.id, id)
     assert.equal(attached.credentialId, shared.id)
     assert.equal(attached.dailyAt, '13:45')
-    assert.deepEqual(store.get('community-results', id), previousResult)
+    assert.deepEqual(await store.get('community-results', id), previousResult)
     assert.deepEqual(controller.activity(id), previousActivity)
     const completed = await controller.run(id)
     assert.equal(completed.status, 'success')
@@ -194,14 +197,15 @@ test('migrates old encrypted roles with their original IDs, schedules and result
     assert.doesNotMatch(JSON.stringify(controller.list()), /placeholder-only/)
   } finally {
     await controller?.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('groups multiple providers under one community user and moves an entry with its schedule and results', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-community-users-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   const credential = JSON.stringify({
     cookie: 'account_id_v2=123; cookie_token_v2=group-sign-fixture; stoken=v2_group-notes-fixture; mid=group-user-fixture',
     deviceId: 'group-device-fixture', deviceFp: 'group-fp-fixture',
@@ -216,7 +220,7 @@ test('groups multiple providers under one community user and moves an entry with
     assert.equal(url.pathname, '/game_record/app/genshin/api/dailyNote')
     return packet({ current_resin: 50, max_resin: 200 })
   }
-  let community = new CommunitySignIn(root, store, fetchFixture, at)
+  let community = await CommunitySignIn.open(root, store, fetchFixture, at)
   try {
     const first = await community.saveUser({ name: '测试账号组' })
     const second = await community.saveUser({ name: '次账号组' })
@@ -238,11 +242,11 @@ test('groups multiple providers under one community user and moves an entry with
     assert.equal(community.user(first.id)?.name, '修改后的账号组')
     assert.equal(community.user(first.id)?.credentialCount, 2)
 
-    community.schedule(genshin.id, '09:30')
+    await community.schedule(genshin.id, '09:30')
     assert.equal((await community.run(genshin.id)).status, 'already')
-    const signResult = store.get('community-results', genshin.id)
+    const signResult = await store.get('community-results', genshin.id)
     const activity = await community.refreshActivity(genshin.id)
-    const encrypted = store.get('community-credentials', genshin.credentialId)?.credential
+    const encrypted = (await store.get('community-credentials', genshin.credentialId))?.credential
     assert.ok(signResult)
     assert.ok(encrypted)
     assert.equal(requests, 2)
@@ -255,50 +259,52 @@ test('groups multiple providers under one community user and moves an entry with
     assert.equal(moved.dailyAt, '09:30')
     assert.equal(community.user(first.id)?.credentialCount, 1)
     assert.equal(community.user(second.id)?.credentialCount, 1)
-    assert.deepEqual(store.get('community-credentials', moved.credentialId)?.credential, encrypted)
-    assert.deepEqual(store.get('community-results', genshin.id), signResult)
+    assert.deepEqual((await store.get('community-credentials', moved.credentialId))?.credential, encrypted)
+    assert.deepEqual(await store.get('community-results', genshin.id), signResult)
     assert.deepEqual(community.activity(genshin.id), activity)
     assert.equal(requests, 2)
 
     await community.close()
-    community = new CommunitySignIn(root, store, fetchFixture, at)
+    community = await CommunitySignIn.open(root, store, fetchFixture, at)
     assert.equal(community.list().find(entry => entry.id === genshin.id)?.userId, second.id)
     assert.equal(community.user(second.id)?.credentialCount, 1)
     assert.equal((await community.run(genshin.id)).status, 'already')
     assert.equal(requests, 2)
-    community.remove(cloud.id)
+    await community.remove(cloud.id)
     await community.removeUser(first.id)
     assert.equal(community.user(first.id), undefined)
     assert.equal(community.user(second.id)?.credentialCount, 1)
   } finally {
     await community.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('rejects an in-flight credential write after its empty community user is removed', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-community-owner-race-'))
-  const store = new Store(root)
-  const community = new CommunitySignIn(root, store, async () => assert.fail('credential storage must stay local'), at)
+  const storage = await startStorage(root)
+  const store = storage.database
+  const community = await CommunitySignIn.open(root, store, async () => assert.fail('credential storage must stay local'), at)
   try {
-    const owner = community.saveUser({ name: '待删除用户' })
+    const owner = await community.saveUser({ name: '待删除用户' })
     const pending = community.save({ name: '待保存凭据', credential: token, userId: owner.id })
     // Save yields to the credential vault before inserting the attached entry.
-    community.removeUser(owner.id)
+    await community.removeUser(owner.id)
     await assert.rejects(pending, /用户不存在/)
     assert.equal(community.user(owner.id), undefined)
     assert.deepEqual(community.list(), [])
   } finally {
     await community.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('dispatches community profiles independently and keeps the latest good snapshot until the role changes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-community-activity-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   const credential = JSON.stringify({
     cookie: 'account_id_v2=123; cookie_token_v2=sign-fixture; stoken=v2_notes-fixture; mid=notes-user-fixture',
     deviceId: 'device-id-fixture', deviceFp: 'device-fp-fixture',
@@ -318,7 +324,7 @@ test('dispatches community profiles independently and keeps the latest good snap
       ? Response.json({ message: credential }, { status: 429 })
       : packet({ current_resin: 0, max_resin: 200, finished_task_num: 4, total_task_num: 4, private_data: credential })
   }
-  let community = new CommunitySignIn(root, store, transport, () => now)
+  let community = await CommunitySignIn.open(root, store, transport, () => now)
   try {
     const cloud = await community.save({ name: '云原神测试', credential: token })
     const genshin = await community.save({ name: '原神测试', credential, profileId: 'miyoushe-genshin', roleUid: '123456', server: 'cn_gf01' })
@@ -333,7 +339,7 @@ test('dispatches community profiles independently and keeps the latest good snap
     assert.equal(calls.length, 3)
 
     await community.close()
-    community = new CommunitySignIn(root, store, transport, () => now)
+    community = await CommunitySignIn.open(root, store, transport, () => now)
     assert.deepEqual(community.activity(genshin.id), first[0])
     now = new Date(now.getTime() + 60000)
     blocked = true
@@ -342,7 +348,7 @@ test('dispatches community profiles independently and keeps the latest good snap
     assert.equal(stale.snapshotTime, first[0].snapshotTime)
     assert.notEqual(stale.time, stale.snapshotTime)
     assert.deepEqual(stale.metrics, first[0].metrics)
-    assert.doesNotMatch(JSON.stringify([community.list(), ...store.list('community-activity')]), /notes-fixture|device-fp-fixture/)
+    assert.doesNotMatch(JSON.stringify([community.list(), ...await store.list('community-activity')]), /notes-fixture|device-fp-fixture/)
 
     await community.save({ id: genshin.id, name: genshin.name, roleUid: '987654' })
     assert.equal(community.activity(genshin.id), undefined)
@@ -350,16 +356,17 @@ test('dispatches community profiles independently and keeps the latest good snap
     assert.equal(community.activity(cloud.id)?.status, 'success')
   } finally {
     await community.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('stops on a provider challenge without retrying or recording upstream credential text', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-community-verification-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   let count = 0
-  const controller = new CommunitySignIn(root, store, async () => {
+  const controller = await CommunitySignIn.open(root, store, async () => {
     count++
     return Response.json({ challenge: true, message: token }, { status: 429 })
   }, at)
@@ -369,34 +376,35 @@ test('stops on a provider challenge without retrying or recording upstream crede
     assert.equal(result.status, 'verification')
     assert.equal(count, 1)
     assert.doesNotMatch(JSON.stringify(result), /placeholder-only/)
-    assert.doesNotMatch(JSON.stringify(store.list('community-results')), /placeholder-only/)
-    controller.toggle(account.id)
+    assert.doesNotMatch(JSON.stringify(await store.list('community-results')), /placeholder-only/)
+    await controller.toggle(account.id)
     await assert.rejects(controller.run(account.id), /停用/)
-    controller.remove(account.id)
+    await controller.remove(account.id)
     assert.deepEqual(controller.list(), [])
   } finally {
     await controller.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('daily schedules opt in, run in Shanghai time, and record failed attempts across restarts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-community-schedule-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   let now = new Date('2026-11-26T01:00:00.000Z')
   let count = 0
   const transport: typeof fetch = async () => {
     count++
     return Response.json({ challenge: true }, { status: 429 })
   }
-  let controller = new CommunitySignIn(root, store, transport, () => now)
+  let controller = await CommunitySignIn.open(root, store, transport, () => now)
   try {
     const account = await controller.save({ name: 'Fixture', credential: token })
     await controller.tickSchedule()
     assert.equal(count, 0)
-    assert.throws(() => controller.schedule(account.id, '24:00'), /时间/)
-    controller.schedule(account.id, '09:15')
+    await assert.rejects(controller.schedule(account.id, '24:00'), /时间/)
+    await controller.schedule(account.id, '09:15')
     await controller.tickSchedule()
     assert.equal(count, 0)
 
@@ -406,7 +414,7 @@ test('daily schedules opt in, run in Shanghai time, and record failed attempts a
     assert.equal(controller.list()[0].status, '需要验证')
     await controller.close()
 
-    controller = new CommunitySignIn(root, store, transport, () => now)
+    controller = await CommunitySignIn.open(root, store, transport, () => now)
     now = new Date('2026-11-26T06:00:00.000Z')
     await controller.tickSchedule()
     assert.equal(count, 1)
@@ -415,13 +423,13 @@ test('daily schedules opt in, run in Shanghai time, and record failed attempts a
     now = new Date('2026-11-27T06:00:00.000Z')
     await controller.tickSchedule()
     assert.equal(count, 3)
-    controller.schedule(account.id)
+    await controller.schedule(account.id)
     now = new Date('2026-11-28T06:00:00.000Z')
     await controller.tickSchedule()
     assert.equal(count, 3)
   } finally {
     await controller.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })

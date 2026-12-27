@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,8 @@ import type { DesktopHost, DesktopPreferences, DesktopStatus } from './desktop-h
 async function serve(t: TestContext, desktopHost?: DesktopHost) {
   const temp = await realpath(tmpdir())
   const dataDir = await mkdtemp(join(temp, 'masc-desktop-test-'))
-  const app = await createApp({ dataDir, desktopHost })
+  const token = randomBytes(24).toString('base64url')
+  const app = await createApp({ dataDir, desktopHost, token })
   t.after(async () => {
     try { await app.close() } finally {
       const path = await realpath(dataDir)
@@ -24,8 +26,14 @@ async function serve(t: TestContext, desktopHost?: DesktopHost) {
   const bound = app.server.address()
   assert(bound && typeof bound === 'object')
   const api = `http://127.0.0.1:${bound.port}/api/ui/v1`
+  // 新数据目录先要注册超级管理员才能调用接口。注册后可信令牌按管理员访问。
+  const headers = { authorization: `Bearer ${token}` }
+  const registered = await fetch(`http://127.0.0.1:${bound.port}/api/auth/register`, {
+    method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'Masc-test-Admin-1!' }),
+  })
+  assert.equal(registered.status, 200, await registered.text())
   return async (kind: 'query' | 'actions', id: string, input?: unknown, expected = 200) => {
-    const response = await fetch(`${api}/${kind}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, input }) })
+    const response = await fetch(`${api}/${kind}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ id, input }) })
     const reply = await response.json() as { data?: unknown; error?: string }
     assert.equal(response.status, expected, JSON.stringify(reply))
     return reply.data

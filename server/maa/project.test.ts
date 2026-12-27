@@ -103,12 +103,15 @@ test('inspects and applies explicit ProjectInterface option values', async (t) =
     ...input, options: { Global: { name: 'override' }, Choice: 'B', Toggle: true, Multiple: ['Second', 'First'], Fields: { count: '7' } },
   });
   assert.deepEqual(plan.tasks[0].override, { Start: { name: 'override', select: true, enabled: true, order: 2, count: 7 } });
-  assert.deepEqual(JSON.parse(plan.pretasks[0].optionArgument!), { Toggle: 'Yes', Fields: { count: '7' } });
+  // A password input has no default; at run time it carries the revealed value, otherwise an empty string.
+  assert.deepEqual(JSON.parse(plan.pretasks[0].optionArgument!), { Toggle: 'Yes', Fields: { count: '7', password: '' } });
   assert.throws(() => planRun(project, { ...input, options: { Unknown: true } }), /unknown option/i);
   assert.throws(() => planRun(project, { ...input, options: { Choice: true } }), /case name/i);
   assert.throws(() => planRun(project, { ...input, options: { Multiple: ['Unknown'] } }), /unknown case/i);
   assert.throws(() => planRun(project, { ...input, options: { Multiple: 'First' } }), /array of case names/i);
   assert.throws(() => planRun(project, { ...input, options: { Fields: { extra: 'no' } } }), /unknown input/i);
   assert.throws(() => planRun(project, { ...input, options: { Fields: { count: 'abc' } } }), /needs a value/i);
-  assert.throws(() => planRun(project, { ...input, options: { Fields: { password: 'placeholder' } } }), /password storage/i);
+  // Passwords are sealed by the plugin and revealed only for a run, so planRun accepts the revealed value.
+  const revealed = planRun(project, { ...input, options: { Fields: { password: 'placeholder' } } });
+  assert.deepEqual(JSON.parse(revealed.pretasks[0].optionArgument!).Fields, { count: '1', password: 'placeholder' });
 });

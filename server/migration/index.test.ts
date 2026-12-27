@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { restoreBackup } from '../backup.ts'
-import { Store } from '../storage.ts'
+import { startStorage } from '../storage-runtime.ts'
 import { migrationBackup, previewMigration } from './index.ts'
 
 test('previews active YAML, archived JSON, and SQLite without changing the source', async () => {
@@ -170,26 +170,28 @@ data:
 
 test('migration backup adds new rows without replacing saved rows on repeat', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-repeat-migration-'))
-  const store = new Store(join(root, 'destination'))
+  const storage = await startStorage(join(root, 'destination'))
+  const store = storage.database
   try {
     await mkdir(join(root, 'config'))
     await writeFile(join(root, 'config', 'scripts.yaml'), 'order: [{uid: script-one, type: GeneralConfig}]\ndata: {script-one: {Info: {Name: Source}}}\n')
     const preview = await previewMigration(root, { includeHistory: false })
     const payload = JSON.stringify(migrationBackup(preview))
-    assert.equal(restoreBackup(store, payload).inserted.scripts, 1)
-    store.put('scripts', { ...store.get('scripts', 'script-one'), id: 'script-one', name: 'Locally edited', enabled: true })
-    assert.equal(restoreBackup(store, payload).inserted.scripts, 0)
-    assert.equal(store.get('scripts', 'script-one')?.name, 'Locally edited')
-    assert.equal(store.get('scripts', 'script-one')?.enabled, true)
+    assert.equal((await restoreBackup(store, payload)).inserted.scripts, 1)
+    await store.put('scripts', { ...(await store.get('scripts', 'script-one'))!, id: 'script-one', name: 'Locally edited', enabled: true })
+    assert.equal((await restoreBackup(store, payload)).inserted.scripts, 0)
+    assert.equal((await store.get('scripts', 'script-one'))?.name, 'Locally edited')
+    assert.equal((await store.get('scripts', 'script-one'))?.enabled, true)
   } finally {
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('migrates MAA display remarks and login selectors independently', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-account-migration-'))
-  const store = new Store(join(root, 'destination'))
+  const storage = await startStorage(join(root, 'destination'))
+  const store = storage.database
   try {
     await mkdir(join(root, 'config'))
     await writeFile(join(root, 'config', 'scripts.yaml'), `order: [{uid: maa, type: MaaConfig}, {uid: general, type: GeneralConfig}]
@@ -215,10 +217,10 @@ data:
 
     const payload = JSON.stringify(migrationBackup(preview))
     assert.doesNotMatch(payload, /00012345678|TEST-ACCOUNT-PASSWORD/)
-    assert.equal(restoreBackup(store, payload).inserted.accounts, 4)
-    assert.deepEqual(store.list('accounts').map(({ name, loginAccount }) => [name, loginAccount]), expected)
+    assert.equal((await restoreBackup(store, payload)).inserted.accounts, 4)
+    assert.deepEqual((await store.list('accounts')).map(({ name, loginAccount }) => [name, loginAccount]), expected)
   } finally {
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })

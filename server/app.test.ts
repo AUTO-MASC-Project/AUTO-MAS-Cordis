@@ -4,12 +4,24 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { randomBytes } from 'node:crypto'
 import { createApp } from './app.ts'
 import { Store } from './storage.ts'
 
+// 新数据目录先要注册超级管理员才能调用接口。注册后可信令牌按管理员访问，测试的请求都带上它。
+async function registerAdmin(origin: string, token: string) {
+  const headers = { authorization: `Bearer ${token}` }
+  const response = await fetch(`${origin}/api/auth/register`, {
+    method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'Masc-test-Admin-1!' }),
+  })
+  assert.equal(response.status, 200, await response.text())
+  return headers
+}
+
 test('browser API can persist a script, run it, and retrieve its result without Electron', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cordis-mas-'))
-  const app = await createApp({ dataDir: root })
+  const token = randomBytes(24).toString('base64url')
+  const app = await createApp({ dataDir: root, token })
   try {
     app.server.listen(0, '127.0.0.1')
     await once(app.server, 'listening')
@@ -17,15 +29,16 @@ test('browser API can persist a script, run it, and retrieve its result without 
     assert(address && typeof address === 'object')
     const origin = `http://127.0.0.1:${address.port}`
     const route = '/api/ui/v1'
+    const headers = await registerAdmin(origin, token)
     const send = async (kind: string, id: string, input?: unknown) => {
       const response = await fetch(`${origin}${route}/${kind}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, input }),
+        method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ id, input }),
       })
       const result = await response.json()
       assert.equal(response.status, 200, JSON.stringify(result))
       return result.data
     }
-    const pages = await (await fetch(origin + route + '/pages')).json()
+    const pages = await (await fetch(origin + route + '/pages', { headers })).json()
     assert(pages.pages.some((page: { id: string }) => page.id === 'scripts'))
     const script = await send('actions', 'scripts.create', {
       name: 'Smoke test', command: process.execPath, args: JSON.stringify(['-e', 'console.log("MAS smoke complete")']),
@@ -41,12 +54,12 @@ test('browser API can persist a script, run it, and retrieve its result without 
     assert.equal(history[0]?.status, 'success')
     assert.match((await send('query', 'runs.logs', { id: run.id })).join('\n'), /MAS smoke complete/)
     await send('actions', 'plugins.toggle', { id: 'home', enabled: false })
-    const updated = await (await fetch(origin + route + '/pages')).json()
+    const updated = await (await fetch(origin + route + '/pages', { headers })).json()
     assert(!updated.pages.some((page: { id: string }) => page.id === 'dashboard'))
     const systemPlugins = await send('query', 'plugins.list')
-    assert(systemPlugins.some((item: { packageName: string; group: string }) => item.packageName === '@auto-masc/scheduler' && item.group === 'workspace'))
-    assert(systemPlugins.some((item: { id: string; packageName: string }) => item.id === 'maa' && item.packageName === '@auto-masc/adapter-maa'))
-    assert(systemPlugins.some((item: { id: string; packageName: string }) => item.id === 'notifications' && item.packageName === '@auto-masc/notification-webhook'))
+    assert(systemPlugins.some((item: { packageName: string; group: string }) => item.packageName === '@auto-mas/auto-mas-plugin-scheduler' && item.group === 'workspace'))
+    assert(systemPlugins.some((item: { id: string; packageName: string }) => item.id === 'maa' && item.packageName === '@auto-mas/auto-mas-plugin-adapter-maa'))
+    assert(systemPlugins.some((item: { id: string; packageName: string }) => item.id === 'notifications' && item.packageName === '@auto-mas/auto-mas-plugin-notification-webhook'))
     const scheduler = await send('query', 'plugins.detail', { id: 'scheduler' })
     assert.equal(scheduler.schema.type, 'intersect')
     await send('actions', 'plugins.save', { id: 'scheduler', config: { checkIntervalMs: 1250, startupQueues: 'skip', excludedStartupQueues: ['out'] } })
@@ -59,7 +72,7 @@ test('browser API can persist a script, run it, and retrieve its result without 
     } }`)
     const plugin = await send('actions', 'plugins.install', { name: 'Smoke extension', source: 'smoke.mjs', trusted: true })
     await send('actions', 'plugins.toggle', { id: plugin.id })
-    assert((await (await fetch(origin + route + '/pages')).json()).pages.some((page: { id: string }) => page.id === 'external-smoke'))
+    assert((await (await fetch(origin + route + '/pages', { headers })).json()).pages.some((page: { id: string }) => page.id === 'external-smoke'))
     const schema = await send('query', 'plugins.detail', { id: plugin.id })
     assert.equal(schema.schema.dict.prefix.type, 'array')
     assert.doesNotMatch(JSON.stringify(schema), /SECRET-MARKER/)
@@ -69,14 +82,14 @@ test('browser API can persist a script, run it, and retrieve its result without 
     await send('actions', 'plugins.save', { id: plugin.id, config: { prefix: ['%'], password: '' } })
     assert.deepEqual(await send('query', 'smoke.config'), { prefix: ['%'], ready: false })
     assert.doesNotMatch(JSON.stringify(await send('query', 'plugins.detail', { id: plugin.id })), /NEW-MARKER/)
-    const rejected = await fetch(origin + route + '/actions', { method: 'POST', headers: { 'content-type': 'application/json' },
+    const rejected = await fetch(origin + route + '/actions', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify({ id: 'plugins.save', input: { id: plugin.id, config: { prefix: ['reject'], password: 'REJECTED-MARKER' } } }) })
     assert.equal(rejected.status, 400)
     assert.doesNotMatch(await rejected.text(), /REJECTED-MARKER/)
     assert.deepEqual(await send('query', 'smoke.config'), { prefix: ['%'], ready: false })
     await send('actions', 'plugins.uninstall', { id: plugin.id })
-    assert(!(await (await fetch(origin + route + '/pages')).json()).pages.some((page: { id: string }) => page.id === 'external-smoke'))
-    const backup = await (await fetch(origin + route + '/download/backup')).json()
+    assert(!(await (await fetch(origin + route + '/pages', { headers })).json()).pages.some((page: { id: string }) => page.id === 'external-smoke'))
+    const backup = await (await fetch(origin + route + '/download/backup', { headers })).json()
     assert.equal(backup.data.scripts[0].id, script.id)
     assert.equal((await send('actions', 'backup.restore', { file: JSON.stringify(backup), confirmed: true })).inserted.scripts, 0)
     const modulePath = join(root, 'smoke-node.mjs')
@@ -96,7 +109,7 @@ test('browser API can persist a script, run it, and retrieve its result without 
     assert(stages.some((row: { stage: string; status: string }) => row.stage === 'emulator' && row.status === 'skipped'))
     assert(stages.some((row: { stage: string; status: string }) => row.stage === 'finish-task' && row.status === 'completed'))
     const mcp = await fetch(origin + '/mcp', {
-      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
     })
     assert.equal(mcp.status, 200)
@@ -113,14 +126,16 @@ test('an unreadable plugin configuration does not block the console from startin
     const store = new Store(root)
     try { store.put('plugin-config', { id: 'scheduler', secret: { version: 1, nonce: '', cipher: '', tag: '' } }) }
     finally { store.close() }
-    const app = await createApp({ dataDir: root })
+    const token = randomBytes(24).toString('base64url')
+    const app = await createApp({ dataDir: root, token })
     try {
       app.server.listen(0, '127.0.0.1')
       await once(app.server, 'listening')
       const address = app.server.address()
       assert(address && typeof address === 'object')
+      const headers = await registerAdmin(`http://127.0.0.1:${address.port}`, token)
       const result = await fetch(`http://127.0.0.1:${address.port}/api/ui/v1/query`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
         body: JSON.stringify({ id: 'plugins.detail', input: { id: 'scheduler' } }),
       })
       assert.equal(result.status, 200)

@@ -4,9 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { loadProject } from '../maa/project.ts'
-import { gameAdapters } from './index.ts'
-import { m9aInput } from './m9a.ts'
-import { mssInput } from './mss.ts'
+import { createM9a, m9aInput } from './m9a.ts'
+import { createMss, mssInput } from './mss.ts'
 
 async function withProject(doc: Record<string, unknown>, callback: (path: string) => Promise<void>) {
   const path = await mkdtemp(join(tmpdir(), 'cordis-mas-flavor-'))
@@ -68,6 +67,14 @@ test('MSS requires a desktop controller and places selected activity ahead of tr
   })
 })
 
+// `usesPlan` was removed by the plans contract (docs/contracts/plans.md): an adapter takes part in plans through a game
+// clock and plannable fields. Both flavours plan the account task queue on Beijing time.
 test('both dedicated MaaFramework types participate in account queue plans', () => {
-  for (const id of ['m9a', 'mss']) assert.equal(gameAdapters.find(adapter => adapter.id === id)?.usesPlan, true)
+  const files = {} as Parameters<typeof createM9a>[0]
+  for (const [id, spec] of [['m9a', createM9a(files)], ['mss', createMss(files)]] as const) {
+    assert.equal(spec.id, id)
+    assert.ok(spec.gameClock, `${id} 声明游戏时钟`)
+    const plannable = new Set((spec.accountFields ?? []).filter(field => field.plannable).map(field => field.key))
+    for (const key of ['preset', 'tasks', 'projectOptions']) assert.ok(plannable.has(key), `${id} 账号字段 ${key} 可排期`)
+  }
 })

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { Store } from '../storage.ts'
+import { startStorage } from '../storage-runtime.ts'
 import { desEncryptBlock, encryptDesEcbBase64 } from './des.ts'
 import { CommunitySignIn } from './index.ts'
 import { encodeQrMatrix, renderQrSvgDataUrl } from './qrcode.ts'
@@ -48,7 +48,8 @@ test('pure TypeScript QR encoder produces valid matrices and SVG data URLs acros
 
 test('MiYouShe App QR login derives full tokens and deviceFp, seals locally, and enables sign-in and notes without leaking secrets', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-qr-miyoushe-app-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   let pollStep = 0
   let capturedDevice = ''
   const requests: string[] = []
@@ -101,9 +102,9 @@ test('MiYouShe App QR login derives full tokens and deviceFp, seals locally, and
     }
     throw new Error(`Unexpected request: ${url.href}`)
   }
-  const community = new CommunitySignIn(root, store, transport, () => new Date('2026-11-27T04:00:00.000Z'))
+  const community = await CommunitySignIn.open(root, store, transport, () => new Date('2026-11-27T04:00:00.000Z'))
   try {
-    const owner = community.saveUser({ name: '扫码用户' })
+    const owner = await community.saveUser({ name: '扫码用户' })
     const started = await community.startQrLogin({ userId: owner.id, channelId: 'miyoushe', name: '扫码米游社' })
     assert.equal(started.channelId, 'miyoushe')
     assert.match(started.qrImage, /^data:image\/svg\+xml;base64,/)
@@ -115,7 +116,7 @@ test('MiYouShe App QR login derives full tokens and deviceFp, seals locally, and
     assert.equal(confirmed.status, 'confirmed')
     assert.equal(confirmed.credentialName, '扫码米游社')
     assert.doesNotMatch(JSON.stringify(confirmed), /secret-|38d7fa104e999/)
-    assert.doesNotMatch(JSON.stringify(store.list('community-credentials')), /secret-/)
+    assert.doesNotMatch(JSON.stringify(await store.list('community-credentials')), /secret-/)
 
     // Re-polling a completed session reports expired cleanly.
     assert.equal((await community.pollQrLogin(started.sessionId)).status, 'expired')
@@ -133,14 +134,15 @@ test('MiYouShe App QR login derives full tokens and deviceFp, seals locally, and
     assert.ok(requests.includes('POST public-data-api.mihoyo.com/device-fp/api/getFp'))
   } finally {
     await community.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('MiYouShe QR falls back to Passport Web and supplements stoken_v2 from login_ticket', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-qr-miyoushe-web-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   const transport: typeof fetch = async (input) => {
     const url = new URL(String(input))
     if (url.pathname === '/account/ma-cn-passport/app/createQRLogin') {
@@ -165,7 +167,7 @@ test('MiYouShe QR falls back to Passport Web and supplements stoken_v2 from logi
     if (url.pathname === '/event/luna/info') return packet({ is_sign: true })
     throw new Error(`Unexpected request: ${url.href}`)
   }
-  const community = new CommunitySignIn(root, store, transport, () => new Date('2026-11-27T04:00:00.000Z'))
+  const community = await CommunitySignIn.open(root, store, transport, () => new Date('2026-11-27T04:00:00.000Z'))
   try {
     const started = await community.startQrLogin({ channelId: 'miyoushe', name: '网页回退凭据' })
     const confirmed = await community.pollQrLogin(started.sessionId)
@@ -182,14 +184,15 @@ test('MiYouShe QR falls back to Passport Web and supplements stoken_v2 from logi
     assert.equal((await community.run(role.id)).status, 'already')
   } finally {
     await community.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('Skland QR login obtains Shumei dId, exchanges scanCode in 3 steps, and rotates an existing credential without losing roles', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-qr-skland-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   let shumeiCalls = 0
   let statusCalls = 0
   const transport: typeof fetch = async (input, init) => {
@@ -233,9 +236,9 @@ test('Skland QR login obtains Shumei dId, exchanges scanCode in 3 steps, and rot
     }
     throw new Error(`Unexpected request: ${url.href}`)
   }
-  const community = new CommunitySignIn(root, store, transport, () => new Date('2026-11-27T04:00:00.000Z'), async () => {})
+  const community = await CommunitySignIn.open(root, store, transport, () => new Date('2026-11-27T04:00:00.000Z'), async () => {})
   try {
-    const owner = community.saveUser({ name: '博士' })
+    const owner = await community.saveUser({ name: '博士' })
     const existing = await community.saveCredential({
       userId: owner.id,
       channelId: 'skland',
@@ -249,7 +252,7 @@ test('Skland QR login obtains Shumei dId, exchanges scanCode in 3 steps, and rot
       roleUid: '900012345',
       server: '1',
     })
-    community.schedule(role.id, '08:30')
+    await community.schedule(role.id, '08:30')
 
     const started = await community.startQrLogin({ id: existing.id })
     assert.equal(shumeiCalls, 2)
@@ -259,20 +262,21 @@ test('Skland QR login obtains Shumei dId, exchanges scanCode in 3 steps, and rot
     assert.equal(confirmed.status, 'confirmed')
     assert.equal(confirmed.credentialId, existing.id)
     assert.doesNotMatch(JSON.stringify(confirmed), /secret-|rotated-skland/)
-    assert.doesNotMatch(JSON.stringify(store.list('community-credentials')), /rotated-skland|secret-oauth-token/)
+    assert.doesNotMatch(JSON.stringify(await store.list('community-credentials')), /rotated-skland|secret-oauth-token/)
 
     assert.equal(community.list()[0].dailyAt, '08:30')
     assert.equal((await community.run(role.id)).status, 'success')
   } finally {
     await community.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
 
 test('QR sessions enforce channel support, local expiration, and explicit cancellation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mas-qr-lifecycle-'))
-  const store = new Store(root)
+  const storage = await startStorage(root)
+  const store = storage.database
   let now = new Date('2026-11-27T04:00:00.000Z')
   const transport: typeof fetch = async (input) => {
     const url = new URL(String(input))
@@ -284,7 +288,7 @@ test('QR sessions enforce channel support, local expiration, and explicit cancel
     }
     throw new Error(`Unexpected request: ${url.href}`)
   }
-  const community = new CommunitySignIn(root, store, transport, () => now)
+  const community = await CommunitySignIn.open(root, store, transport, () => now)
   try {
     await assert.rejects(community.startQrLogin({ channelId: 'cloud-genshin', name: '不支持扫码' }), /暂不支持扫码登录/)
     const first = await community.startQrLogin({ channelId: 'miyoushe', name: '过期测试' })
@@ -296,7 +300,7 @@ test('QR sessions enforce channel support, local expiration, and explicit cancel
     assert.equal((await community.pollQrLogin(second.sessionId)).status, 'expired')
   } finally {
     await community.close()
-    store.close()
+    await storage.close()
     await rm(root, { recursive: true, force: true })
   }
 })
