@@ -2,8 +2,8 @@
 export type GithubResource = {
   /** `owner/name` of a public repository. */
   repository: string
-  /** Picks the release asset to install. */
-  asset(name: string): boolean
+  /** Picks the release asset to install; `names` lists every usable asset of the release. May throw to explain why none fits. */
+  asset(name: string, names: readonly string[]): boolean
 }
 
 export type GithubAsset = { name: string; url: string; size: number; sha256: string }

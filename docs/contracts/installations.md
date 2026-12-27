@@ -90,11 +90,12 @@ type UpdateContext = {
 ```ts
 releaseUpdater({
   mirrorchyan?(installation): MirrorResource | undefined                   // { rid, os?, arch? }，可异步
-  github?(installation): GithubResource | undefined                        // { repository, asset(name) }，可异步
+  github?(installation): GithubResource | undefined                        // { repository, asset(name, names) }，可异步
   defaultSource?: UpdateSource
   compareVersions?(remote, current): number                                // 默认按 Mirror酱 的语义化规则
   preserve?: readonly string[]                                             // 更新时不删除、不覆盖的相对路径
   requires?: readonly string[]                                             // 完整包必须包含的相对路径，缺少时拒绝安装
+  accepts?(installation, content, type): Promise<void>                     // 替换任何文件前检查解压内容，抛错即拒绝，如前端与已装的不同
   install?(installation, artifact, context): Promise<void>                 // 替代默认的解压覆盖
   afterUpdate?(installation, context): Promise<void>                       // 程序已最新时也会运行，如 MaaCore 资源更新
 })
@@ -103,6 +104,7 @@ releaseUpdater({
 - `install` 收到 `context.installArchive(file, type)`（默认方式：解压后整体替换或增量打补丁，带回滚，遵守 `preserve`）和 `context.extract(file)`（只解压到工作目录，供只替换个别文件的提供者使用，如 maa-cli）。
 - 安装包按文件内容识别格式，支持 `.zip`、`.tar.gz` 和 `.7z`。`.7z` 只在 Windows 上可用，由系统自带的 `tar.exe` 解压；系统版本过旧、不支持 7z 时报错并保留旧版本。
 - 同一来源可能发布多种布局的安装包（如完整程序与启动器）。提供者应填写 `requires`，写明本专项启动所需的文件，避免把装不上的布局覆盖到用户的安装上。
+- 同一程序同时发布多种前端或版本的，更新沿用已安装的那一种，不改成另一种：`asset(name, names)` 按发行版的全部资产名选包，`accepts` 核对包内容，都对不上时抛错说明原因。全新安装时每种在 `catalog` 里各列一项，由用户选择。
 - 更新前需要确认程序已关闭的提供者，在 `install` 里先检查，再调用 `context.installArchive`。
 - 把更新交给脚本程序自己完成的专项使用 `program` 来源：`check` 尽量查询版本，`update` 启动程序的更新并等它结束。程序需要 CDK 时由专项写入，见 §2.8。
 - `CatalogEntry = { id, label, description?, mirrorchyan?: MirrorResource, github?: GithubResource }`。资源按平台拆分时 `mirrorchyan.platform` 填 `hostMirrorPlatform()`；MaaFramework 项目以 `interface.json` 的 `mirrorchyan_multiplatform` 为准，值为 `false` 时不带平台参数。只有 `pathKind: 'directory'` 的提供者可以声明 catalog。
@@ -205,7 +207,7 @@ CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契
 | kind | 插件 | 路径 | 更新 |
 | --- | --- | --- | --- |
 | `executable` | 宿主 | 可执行文件 | 不更新 |
-| `maafw-project` | maafw-projects | 含 `interface.json` 的项目目录 | Mirror酱（`mirrorchyan_rid`，按 `mirrorchyan_multiplatform` 决定平台参数）、GitHub（`interface.json` 的 `github`）；保留 `config`、`debug`、`cache`；操作：准备 Python / Node Agent；可安装 M9A、MSS |
+| `maafw-project` | maafw-projects | 含 `interface.json` 的项目目录 | Mirror酱（`mirrorchyan_rid`，按 `mirrorchyan_multiplatform` 决定平台参数）、GitHub（`interface.json` 的 `github`）；同时发布多种前端（MFAA、MXU、PiCLI、MFW）的项目沿用已装的前端，见表后说明；保留 `config`、`debug`、`cache`；操作：准备 Python / Node Agent；可安装 M9A（MFAA 或 MXU）、MSS |
 | `baah` | baah | BAAH 目录 | Mirror酱 `BAAH`（不分平台）、GitHub `BlueArchiveArisHelper/BAAH`；自定义安装，先确认 BAAH 未运行；可安装 BAAH（完整包不含配置，需先在 BAAH 中建立配置） |
 | `maaend` | maaend | MaaEnd 目录 | Mirror酱（按平台）、GitHub；先确认 MaaEnd 未运行；可安装 MaaEnd |
 | `maa-gui` | maa | 含 `MAA.exe` 的目录 | 版本读自 `MAA.exe`；Mirror酱 `MAA`（按平台）或 GitHub `MAA-*-win-x64.zip`，建议关闭 MAA 自身的自动更新；选「不更新」则完全交给 MAA；保留 `config`、`debug`、`cache`；可安装 |
@@ -219,11 +221,21 @@ CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契
 | `src` | src | 含 `src.exe` 的目录 | 不更新。SRC 启动时自行用 git 更新，没有可校验的增量或完整包来源 |
 | `zenless` | zenless | 含 OneDragon 启动器的目录 | 不更新。一条龙启动器启动时自行更新代码 |
 
+MaaFramework 项目的前端按安装目录识别（2026-12-28 核对 M9A、MRA、MaaTOT、MaaPVZ、MSS、MaaEnd、SnowBreak 等发布包）：
+
+| 前端 | 目录特征 | 资产名 |
+| --- | --- | --- |
+| MFAA | `MFAAvalonia.dll` | 含 `MFAA` 或 `mfa` |
+| MFW | `MFW.exe` 或 `CFA_setting.json` | 含 `MFW` |
+| MXU | 有 `maafw/`，没有以上文件 | 含 `MXU` |
+| PiCLI | 根目录有 MaaFramework 运行库，没有以上文件 | 含 `PiCLI` |
+
+`interface.json` 的 `mirrorchyan_rid` 以 `-MXU` 结尾时按 MXU 处理（M9A、MRA 为两种前端分别设了 Mirror酱 资源）。有的项目两种前端共用一个 `mirrorchyan_rid`（如 MaaPVZ），下载后发现前端不同就拒绝安装，提示改用 GitHub。
+
 双引擎托管（崩铁）的主程序用 `installationId`，第二个程序用专项自己的下拉框选择，值是脚本程序 ID。运行前更新只作用于主程序，第二个程序需要手动更新或由另一个以它为主程序的托管更新。
 
 ## 4. 将来 / 待定
 
 - 双引擎托管的第二个程序在运行前不自动更新，也不受 `installation:<id>` 互斥键保护，只登记目录键。
 - 原版 AUTO-MAS 迁移暂不创建脚本程序，程序路径不随托管导入，迁移后需要在「运行环境 → 脚本程序」登记并在托管中重新选择。
-- MSS 在 Mirror酱 上对所有平台参数都返回 8001，catalog 只提供 GitHub 来源。
 - 模拟器和游戏只读取版本，不由宿主更新。

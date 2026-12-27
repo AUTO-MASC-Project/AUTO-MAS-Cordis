@@ -93,6 +93,8 @@ export type ReleaseUpdaterOptions = {
   preserve?: readonly string[]
   /** Relative paths every full package must contain. Another layout is refused before anything is replaced. */
   requires?: readonly string[]
+  /** Throws to refuse an extracted package that does not fit this installation, before anything is replaced. `content` of an incremental package holds only the changed files. */
+  accepts?(installation: Readonly<Installation>, content: string, type: 'full' | 'incremental'): Promise<void>
   /** Replaces the default archive installation, for installers or special layouts. */
   install?(installation: Readonly<Installation>, artifact: InstallArtifact, context: InstallContext): Promise<void>
   /** Steps after the program itself is updated, such as resource updates. Also runs when the program is current. */
@@ -132,7 +134,8 @@ async function planRelease(installation: Readonly<Installation>, resources: Reso
     const check: UpdateCheck = { current, latest: release.version, available, source: 'github', cdkProblem, cdk, releaseNote: release.note,
       reason: available ? undefined : reasonFor(release.version) }
     if (!available || intent === 'check') return { check }
-    const asset = release.assets.find(item => resource.asset(item.name))
+    const names = release.assets.map(item => item.name)
+    const asset = release.assets.find(item => resource.asset(item.name, names))
     if (!asset) return { check: { ...check, reason: 'GitHub 发行版缺少适用于当前系统且带 SHA-256 的安装包' } }
     return { check, fetch: async work => ({ file: await downloadVerified({ url: asset.url, directory: work, name: asset.name.replace(/[^\w.-]/gu, '_'), sha256: asset.sha256, size: asset.size,
       maxBytes: asset.size, signal, hosts: githubDownloadHosts, headers: { 'User-Agent': 'AutoMascWebui' } }), type: 'full', version: release.version, source: 'github' }) }
@@ -206,6 +209,7 @@ export function releaseUpdater(options: ReleaseUpdaterOptions): InstallationUpda
         const extracted = await extract(file)
         const content = type === 'incremental' ? extracted : await contentRoot(extracted)
         if (type === 'full') await requireEntries(content, options.requires)
+        await options.accepts?.(installation, content, type)
         await installArchive({ target: context.root, content, type, preserve: options.preserve })
       }
       const apply = async (artifact: InstallArtifact) => {
