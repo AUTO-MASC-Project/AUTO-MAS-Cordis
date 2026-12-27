@@ -779,6 +779,8 @@ onUnmounted(() => {
           </dl>
           <el-alert v-if="actionError || detailError || detail.configError || detail.configValidationError" class="plugin-detail-alert"
             :title="actionError || detailError || detail.configError || detail.configValidationError" type="error" :closable="false" show-icon />
+          <el-alert v-if="detail.error" class="plugin-detail-alert plugin-failure" title="上次载入出错" :description="detail.error"
+            type="error" :closable="false" show-icon />
           <p v-if="detail.credentialConfigured === false" class="plugin-settings-note">先设置并保存账号和密码，再启用认证。</p>
           <section v-if="detail.configurable && detail.schema" class="plugin-settings" aria-label="配置项">
             <div class="plugin-settings-heading">

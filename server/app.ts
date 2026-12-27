@@ -15,6 +15,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 import appRelease from '../package.json' with { type: 'json' }
 import { createBuiltinLoader } from './builtin-loader.ts'
 import { checkRuntimePeer, runtimeVersion } from './plugin-compatibility.ts'
+import { failureReason } from './plugin-failures.ts'
 import { builtinPackageName, builtinPluginGroup, builtinPluginId, pluginPackagePrefix } from './builtin-sources.ts'
 import type { DesktopHost } from './desktop-host.ts'
 import { wantedServices, type Feature, type Want } from './features.ts'
@@ -341,7 +342,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       return first
     },
   }, { hot: hmrCapable, overrides, activeDriver: storage.activeDriver },
-  message => context.logger('loader').warn(message))
+  message => context.logger('plugins').warn('%s', failureReason(message)))
   context.effect(() => builtins.dispose)
   const catalog = new Map<string, Feature>()
   for (const id of builtins.ids) {
@@ -360,6 +361,16 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       version: typeof metadata.version === 'string' ? metadata.version : undefined })
   }
   const failedImports = new Set<string>()
+  // 出错原因给系统日志和插件详情用。载入模块出错和启动出错分开记，下一次成功时各自清掉。
+  const importErrors = new Map<string, string>()
+  const startErrors = new Map<string, { uid: number | null; reason: string }>()
+  function reportFailure(id: string, error: unknown, config?: unknown) {
+    const schema = schemas.get(id)
+    const reason = failureReason(error, config, schema ? describeSchema(schema) : pluginSchemas.get(id)?.schema)
+    // 来源不能用 loader：它和 hmr、webui 的消息会按生命周期格式过滤，原因会被丢掉。
+    context.logger('plugins').error('插件 %s 载入或启动失败：%s', id, reason)
+    return reason
+  }
   const schemas = new Map<string, Schema>()
   const inspected = new Set<string>()
   for (const feature of catalog.values()) if (isSchema(feature.component.Config)) schemas.set(feature.id, feature.component.Config)
@@ -445,15 +456,29 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         else schemas.delete(name)
         inspected.add(name)
         failedImports.delete(name)
+        importErrors.delete(name)
         return { default: component }
       } catch (error) {
         failedImports.add(name)
+        importErrors.set(name, reportFailure(name, error))
         throw error
       }
     }
   }
   await context.use(MasLoader)
   const loader = context.get('loader') as Loader
+  context.on('internal/status', fiber => {
+    const entry = fiber.entry
+    if (!entry) return
+    const id = entry.options.name
+    // 插件里用 ctx.inject 之类开的子作用域沿用同一个 entry，出错一样记在这个插件上。
+    const main = fiber.parent.fiber?.entry !== entry
+    if (fiber.state === 1 && (main || startErrors.get(id)?.uid === fiber.uid)) startErrors.delete(id)
+    else if (fiber.state === 3) {
+      const { uid } = fiber
+      void fiber.await().catch(error => startErrors.set(id, { uid, reason: reportFailure(id, error, entry.options.config) }))
+    }
+  })
   const pluginFailed = (id: string, entryId: string) => failedImports.has(id) || loader.resolve(entryId).innerFiber?.state === 3
   loader.enableLogs = options.loaderLogs === true || !options.headless
   const ids = new Map<string, string>()
@@ -694,6 +719,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       ]
       return { ...summary, href, provides, dependsOn, want, levels, panels: placement ? [] : getUI().panels.get(id) ?? [],
         profiles: configError ? undefined : profiles,
+        error: importErrors.get(id) ?? startErrors.get(id)?.reason,
         credentialConfigured: credential?.configured, ...settings,
         canInspect: external.has(id) && !inspected.has(id) && !configError }
     },
@@ -708,7 +734,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       return secretAt(shown, await readConfig(id), path)
     },
     async inspect(id: string) {
-      if (!external.has(id) || id.startsWith('npm:')) throw new Error('请选择已登记的第三方插件')
+      if (!external.has(id)) throw new Error('请选择已登记的第三方插件')
       if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
       if (unreadableConfigs.has(id)) throw new Error(configUnavailable)
       adding.add(id)
@@ -946,6 +972,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         localPackages.delete(id)
         inspected.delete(id)
         failedImports.delete(id)
+        importErrors.delete(id)
+        startErrors.delete(id)
         unreadableConfigs.delete(id)
         ids.delete(id)
         external.delete(id)

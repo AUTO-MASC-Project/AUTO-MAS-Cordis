@@ -64,6 +64,8 @@ export interface PluginDetail extends PluginSummary {
   configError?: string
   configValidationError?: string
   canInspect?: boolean
+  /** 上次载入或启动出错的原因，已打码。只下发给 4 级及以上账号。 */
+  error?: string
   credentialConfigured?: boolean
   provides?: string[]
   dependsOn?: string[]
