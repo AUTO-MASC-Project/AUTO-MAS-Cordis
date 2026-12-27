@@ -30,12 +30,6 @@ function adapterUrl(id) {
 }
 
 function legacyModule(path) {
-  if (path === 'game-plugins/index.ts') {
-    // Each adapter now exports its own specification. Reconstitute the old
-    // aggregate exclusively for suites that inspect the complete catalog.
-    const imports = adapterIds.map(id => `import { ${id} } from ${JSON.stringify(adapterUrl(id))}`)
-    return 'data:text/javascript,' + encodeURIComponent([...imports, `export const gameAdapters = [${adapterIds.join(',')}]`].join('\n'))
-  }
   if (path.startsWith('game-plugins/')) {
     const id = basename(path, '.ts')
     if (adapterIds.includes(id)) return adapterUrl(id)

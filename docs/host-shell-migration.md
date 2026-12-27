@@ -59,7 +59,7 @@
 | 文件 | 依据 | 删除时要处理 |
 | --- | --- | --- |
 | `node-module.ts`、`node-module-worker.ts` | 只有测试导入；`plugin-node-module` 自带一份 | `blockly.test.ts:7`、`node-module.test.ts:6`、`script-manager.test.ts:10` |
-| `maa/project.ts`、`maa/managed-project-path.ts` | 只有 `maa/project.test.ts` 使用；`plugin-maafw` 有更新的版本 | 随测试一起删或搬走；`scripts/legacy-plugin-imports.mjs:44-46` |
+| `maa/project.ts`、`maa/managed-project-path.ts` | 只有 `maa/project.test.ts` 使用；`plugin-maafw` 有更新的版本 | 随测试一起删或搬走；`scripts/legacy-plugin-imports.mjs` |
 | `blockly-compiler.ts`、`blockly.ts` 的项目与发布逻辑 | 编译器与 `plugin-blockly` 的副本一致；宿主运行时只用集合名 | 等工作流合并完成后处理 |
 
 `maa/process.ts` 仍在用（SDK 的 `readLines`），但它是通用工具，应移出 `maa/`。
