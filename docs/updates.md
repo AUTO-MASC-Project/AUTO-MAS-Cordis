@@ -6,7 +6,7 @@
 
 ## Runtime 在线更新
 
-Desktop 初次启动引导用户从 npm 选择 Runtime 和可选专项。独立命令行部署可用发行版 `maszuran --init-environment`（命令待实现）创建相同的受管项目，参数后可跟选装插件包名。普通源码调试实例不执行受管环境安装。
+Desktop 初次启动引导用户从 npm 选择 Runtime 和可选专项。独立命令行部署可用发行版 `maszuran --init-environment`（需要 0.14.2 之后的版本）创建相同的受管项目，参数后可跟选装插件包名。普通源码调试实例不执行受管环境安装。
 
 也可从源码仓执行 `corepack yarn plugin:version maa latest` 预检。第一个参数支持官方插件 ID、完整 npm 包名或 `@auto-mas/runtime`。使用管理员令牌 `MAS_TOKEN` 和相同的 `--url <WebUI 地址>` 访问目标实例。核对变更与警告后运行 `corepack yarn plugin:version --apply <预检 ID>`。新的可应用预检会替换旧计划，托盘的只读预检不会替换计划。
 

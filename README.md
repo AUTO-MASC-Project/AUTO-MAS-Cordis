@@ -89,7 +89,9 @@ MASzuran 负责调度，实际的游戏操作由各上游脚本完成。请先�
 
 ### 方式二：通过 npm 运行（Windows / Linux / macOS）
 
-需要 [Node.js 24](https://nodejs.org/) 或更高版本及 npm。以下命令适用于 Runtime 0.13 及以上版本。首次创建受管环境时只运行一次第一条命令，可在其后附加需要的插件全名。以后直接运行第二条命令。`maszuran` 命令待实现，现在发布的版本还没有它。
+需要 [Node.js 24](https://nodejs.org/) 或更高版本及 npm。首次创建受管环境时只运行一次第一条命令，可在其后附加需要的插件全名。以后直接运行第二条命令。
+
+`maszuran` 命令随下一个 Runtime 版本提供。当前已发布的 0.14.2 还没有它，命令名仍是 `auto-masc`。
 
 ```sh
 npx --package=@auto-mas/runtime maszuran --init-environment
