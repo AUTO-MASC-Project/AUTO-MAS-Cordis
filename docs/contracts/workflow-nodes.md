@@ -69,7 +69,7 @@ type WorkflowNodeSpec = {
 - **响应中止**：`signal` 中止后宿主不再等待结果，`run` 应尽快结束。
 - **限制**：输出不超过 64 KiB，每步日志只保留最后 200 行，更早的被丢弃。不要在配置、输出和日志里放凭据。
 - **对外发送**：经 `mas.notifications` 等宿主服务，不要自己直连。
-- **信任边界**：`run` 在宿主进程内执行，仅限官方插件和用户明确信任的插件。需要隔离的计算请发布成自定义节点（第 6 节）或 Node.js 托管，它们在子进程里运行。
+- **信任边界**：`run` 在宿主进程内执行，仅限官方插件和用户明确信任的插件。需要隔离的计算请写成 Node.js 托管，它在子进程里运行。自定义节点（第 6 节）也在宿主进程内执行，但只有计算积木，碰不到进程、文件和网络。
 
 示例（通知中心的「发送通知」）。渠道是一个下拉，声明了非凭据接收方的渠道各带一个目标字段：
 
@@ -213,21 +213,30 @@ ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': cle
 
 ## 6. 工作流和自定义节点
 
-工作流插件有两个工作区，写的是两种东西。两者都用积木搭，但不是一回事：
+工作流插件有两个工作区，写的是两种东西。两者都用积木搭，都由工作流引擎在宿主进程里解释执行，但不是一回事：
 
 | | 工作流 | 自定义节点 |
 | --- | --- | --- |
-| 是什么 | 一段程序：每块开始积木带出一个线程，线程之间并行 | 一个函数：收到一个输入对象，返回一个输出对象 |
-| 谁来执行 | 工作流插件在宿主进程里解释执行，可以等待，重启后接着跑 | 发布时编译成 Node.js 模块，由 Node.js 模块专项（`node-module`）在子进程里运行，算一次托管运行 |
-| 能用什么 | 运行托管、等待、触发、变量、插件贡献的节点和开放方法 | 只有计算：运算、分支、读输入、写输出、写日志。碰不到托管、通知和宿主数据 |
+| 是什么 | 一段程序：每块开始积木带出一个线程，线程之间并行 | 一个函数：收到一个输入值，返回一个输出值 |
+| 怎么执行 | 逐块解释，可以等待，重启后接着跑 | 被调用时一次算完，中途不等待、不落盘 |
+| 能用什么 | 运行托管、等待、触发、变量、插件贡献的节点和开放方法 | 只有计算：运算、分支、读输入、返回结果、写日志、以错误结束。碰不到托管、通知和宿主数据 |
 | 版本 | 保存即生效，运行中的那次继续用它开始时的定义 | 草稿和发布版本分开，调用处固定到一个发布版本 |
 
 两者的关联只有一条，方向也只有一个：
 
 - 工作流用「调用节点」积木调用一个已发布的自定义节点，并用「节点输出」积木按键读取结果。节点发布时可以声明输入字段和输出字段（键、类型、标签），调用积木按声明给出具名插槽。
 - 自定义节点不能调用工作流，也不能调用别的节点。
-- 已发布节点由 `mas.published-nodes` 服务解析成模块路径，这个服务来自 Node.js 模块专项。它没启用时「调用节点」积木不出现，节点工作区仍可编辑和发布。
 - 自定义节点不走第 1 节的注册表。
+
+### 调用节点怎么执行
+
+- 发布时把画布编译成一段节点程序，和版本号一起存进发布记录。调用时引擎读出这段程序重新校验，然后直接解释，不生成文件，不起子进程，也不算一次托管运行。
+- 不依赖别的插件。只要有已发布的节点，「调用节点」积木就出现在工具箱里。
+- 这一步在运行详情里照常是一条步骤记录：有输入、输出和日志。日志同样只保留最后 200 行。
+- 节点「以错误结束」、条件不是布尔值、对非数字做算术这类错误，都让这一步失败。它是一次函数调用：失败会让线程失败，除非外面有「尝试」积木接住。
+- 没有「返回结果」就走到末尾时，输出为空值。
+- 节点程序没有循环，积木不超过 300 块，所以一次调用的开销有上限，不另设超时。输出同样不超过 64 KiB。
+- 节点工作区的「试运行」用同一个解释器：填一个 JSON 输入，直接看到输出、日志或错误，不需要先发布。
 
 ## 7. 工作流插件的组成
 
@@ -238,7 +247,7 @@ ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': cle
 | 引擎 | 保存、触发、解释执行，服务 `mas.workflow` | `server/workflow-engine.ts`、`workflow-model.ts` |
 | 节点注册表 | 第 1 到 5 节，服务 `mas.workflow-nodes` | `server/workflow-nodes.ts`、`workflow-host-nodes.ts` |
 | 编辑器 | 工作流工作区，把画布编译成程序 | `server/workflow-compiler.ts`、`workflow-toolbox.ts`、`web/plugin-pages/WorkflowEditorPage.vue` |
-| 自定义节点 | 节点工作区，草稿、预览和发布 | `server/blockly.ts`、`blockly-compiler.ts`、`web/plugin-pages/WorkflowNodesPage.vue` |
+| 自定义节点 | 节点工作区，草稿、试运行、发布，以及节点程序的解释器 | `server/blockly.ts`、`blockly-compiler.ts`、`web/plugin-pages/WorkflowNodesPage.vue` |
 | 页面与接口 | 下表 | `server/workflow-pages.ts`、`server/builtin-plugins/workflow.ts` |
 
 页面都在 `/workflows` 下，没有单独的 Blockly 入口：
@@ -258,18 +267,11 @@ ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': cle
 | `workflows.save`、`workflows.enable`、`workflows.remove`、`workflows.start`、`workflows.stop`、`workflows.retry`、`workflows.confirm` | 按程序保存，启停、删除、运行和处理运行 |
 | `workflows.toolbox` | 列出一个工作区的积木，`kind` 为 `workflow` 或 `node` |
 | `workflows.workspace.compile`、`workflows.workspace.save` | 把画布编译成程序，或编译后连同画布一起保存 |
-| `workflows.nodes.list`、`workflows.nodes.get`、`workflows.nodes.preview`、`workflows.nodes.published` | 读取节点草稿、预览源码、列出已发布版本 |
+| `workflows.nodes.list`、`workflows.nodes.get`、`workflows.nodes.published` | 读取节点草稿、列出已发布版本 |
+| `workflows.nodes.preview` | 传 `workspace` 和可选的 `input`，编译画布并试运行，返回 `{ program, output, logs, error? }`。节点自己报的错放在 `error` 里；画布编译不过则整个请求失败 |
 | `workflows.nodes.save`、`workflows.nodes.publish` | 保存草稿、发布一个版本 |
 
 工作流插件停用时，工作流不运行也不能查看，数据原样保留，重新启用后恢复。
-
-### 待决问题
-
-下面几项需要用户拿主意，现在的实现保持原样：
-
-1. **自定义节点要不要继续编译成 Node.js 模块。** 现在它依赖另一个插件（Node.js 模块专项）才能运行，每次调用起一个子进程并占一次托管运行。另一种做法是把它变成工作流里的「函数」，由同一个引擎解释执行，不再需要子进程和发布版本，也就能直接用托管、通知这些积木。
-2. **Node.js 模块专项要不要也并进来。** 它既是一个通用专项（运行用户自己的本机模块），又提供已发布节点的解析。并进来后「调用节点」不再依赖别的插件，但专项就不再是独立的契约插件。
-3. **节点工作区要不要保留成单独的页面。** 如果第 1 项改成函数，它可以变成工作流工作区里的一个分组。
 
 ## 兼容性
 
@@ -277,4 +279,5 @@ ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': cle
 - 工作流程序模型的版本是 `revision: 1`。旧的节点图工作流不迁移，宿主忽略旧格式的记录。
 - Blockly 插件（ID `blockly`）已并入工作流插件，不再是官方插件。`/blockly`、`/scheduler/workflows` 两组地址和 `blockly.` 前缀的查询、动作都已删除，没有别名。工作流、节点草稿和已发布节点的数据沿用原来的集合，不需要迁移。
 - 已保存的「发送通知」积木没有级别，按信息处理。
+- 自定义节点改为由工作流引擎解释执行。`mas.published-nodes` 服务已删除，Node.js 模块专项只剩「运行本机模块」这一件事，不再参与自定义节点。`workflows.nodes.preview` 不再返回 Node.js 源码。已发布的节点版本和调用它们的工作流不需要改动：发布记录里本来就存着节点程序，原样可用。数据目录里以前生成的 `blockly-artifacts/` 不再使用，可以删除。
 - 调用这些接口的外部插件要同步改名后才可用。
