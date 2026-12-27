@@ -14,7 +14,8 @@
 - `ui.scope` 登记页面、查询与动作。业务状态推进放在可复用的服务里，各入口校验参数后调用。
 - 客户端用 `query`、`act` 和取消信号，卸载时清理监听与视图。
 - 权限用 `level` 声明：页面、查询、动作、下载、路由、组件、字段分组、字段和插件配置项。用户账号的业务内容（凭据、关卡、任务、通知）写 2，设备和环境档案写 3，路径、命令和前后脚本保持 4。带 `scriptId` / `accountId` 的输入由宿主自动校验归属，用别的标识时由守卫返回归属，列表查询在服务端按 `actor` 过滤。[权限等级契约](../../../../docs/contracts/access.md)
-- 直接给 HTTP 客户端调用时用同一作用域的 `ui.route` 注册带版本号的路径。宿主先校验会话、方法和路由权限。用 `MAS_TOKEN` 验证 Bearer 客户端时用隔离实例。[路由注册](../../../../server/ui.ts)、[请求分派](../../../../server/app.ts)。MCP 插件（`external/plugin-mcp`）是现成示例。
+- 给 2、3 级可用的操作，以及不可恢复或影响主机的操作，在 `ui.scope` 的 `operations` 里写名称、说明、参数和 `effect`。MCP 和工作流据此展示，`destructive`、`host` 的操作由令牌调用时会先要求确认。[能力清单契约](../../../../docs/contracts/capabilities.md)
+- 直接给 HTTP 客户端调用时用同一作用域的 `ui.route` 注册带版本号的路径。宿主先校验会话、方法和路由权限。需要登录账号的路由声明 `account: true`，客户端用访问令牌连接，`MAS_TOKEN` 会被拒绝。验证时用隔离实例。[路由注册](../../../../server/ui.ts)、[请求分派](../../../../server/app.ts)。MCP 插件（`external/plugin-mcp`）是现成示例。
 - 插件持久目录、账号目录与临时目录通过 `mas.files` 取得，用完在 `finally` 清理。[插件管理的文件](../../../../docs/plugin-development.md#插件管理的文件)
 
 ## 第三方插件开发与封包

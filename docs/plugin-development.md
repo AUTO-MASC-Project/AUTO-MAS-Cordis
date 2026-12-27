@@ -139,4 +139,6 @@ export async function mount(element, { query, signal }) {
 
 插件可从 `@auto-mas/plugin-sdk/server/access` 导入 `AccessLevel`、`AccessRequirement` 和 `AccessPrincipal`，从 `@auto-mas/plugin-sdk/server/ui` 导入 `UiRule` 和 `UiGuard`。列表类查询用 `access.allows(actor, { level, scriptId, accountId })` 过滤。动态子路由可在 `ui.pageRoutes` 的第三个参数登记 ID、路径、标题，以及按地址返回所需权限的 `match` 函数。`page:` 前缀由系统保留。插件卸载时，Cordis 会撤销对应的注册。
 
+启用 MCP 后，AI 助手能使用的操作按同一套权限自动得出，插件不用另外适配。给 2、3 级可用的操作，以及不可恢复或影响主机的操作，请在 `ui.scope` 的 `operations` 里写清名称、说明、参数和影响。影响为 `destructive` 或 `host` 的操作，用访问令牌调用时要先确认。见[能力清单契约](contracts/capabilities.md)。
+
 系统日志默认只有管理员可见，可逐个登录账号开放。获得此页授权的用户可以读取后端程序日志，游客看不到日志内容。

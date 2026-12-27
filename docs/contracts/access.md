@@ -218,6 +218,6 @@ publish({ userId })                                          // 这个登录账�
 
 ## 4. 将来 / 待定
 
-- **程序以登录账号的身份访问**：见 [C10 访问令牌](tokens.md)。会给 `AccessRequirement` 增加 `account` 和 `interactive`，并把停用登录认证插件收紧到 5 级。
+- **程序以登录账号的身份访问**：见 [C10 访问令牌](tokens.md)。`AccessRequirement` 的 `account` 和 `interactive` 在那里说明。
 - **自动算出账号能做什么**：见 [C11 能力清单](capabilities.md)。
 - **校验发布清单里的等级**：安装前展示的 `mas.levels` 由作者声明（见 §3），安装后尚不与实际注册比对。

@@ -1,6 +1,6 @@
 # 契约体系（总纲）
 
-> 状态：C1–C9 已实现；C10、C11 已定稿、实现中。
+> 状态：C1–C11 已实现；C10、C11 随下一个 Runtime 和 SDK 版本发布。
 
 ## 0. 原则：尽量契约，允许例外
 
@@ -54,8 +54,8 @@ export type AdapterSpec = {
 | C7 计划表 | [plans.md](plans.md) | MASC 统一的"按天变化"计划，由专项翻译成各脚本的配置 | 已实现 |
 | C8 脚本程序 | [installations.md](installations.md) | 用户已安装的脚本程序统一登记，专项的更新模块负责版本检查和更新，宿主在运行前调用 | 已实现 |
 | C9 权限等级 | [access.md](access.md) | 页面、操作、字段和插件配置用同一个 `level` 声明，不声明就只有管理员可见；用户只能操作自己的账号 | 已实现 |
-| C10 访问令牌 | [tokens.md](tokens.md) | 程序以某个登录账号的身份访问，权限与该账号登录网页相同，令牌本身不带权限 | 实现中 |
-| C11 能力清单 | [capabilities.md](capabilities.md) | 按等级和归属自动算出账号能用的页面与操作，控制台和 MCP 走同一个调用入口 | 实现中 |
+| C10 访问令牌 | [tokens.md](tokens.md) | 程序以某个登录账号的身份访问，权限与该账号登录网页相同，令牌本身不带权限 | 已实现 |
+| C11 能力清单 | [capabilities.md](capabilities.md) | 按等级和归属自动算出账号能用的页面与操作，控制台和 MCP 走同一个调用入口 | 已实现 |
 | 工作流节点 | [workflow-nodes.md](workflow-nodes.md) | 插件怎么给工作流贡献节点、触发器和开放方法（不限专项） | 已实现 |
 
 ## 2. 已定事项

@@ -75,9 +75,9 @@ export function workflowPages(ctx: Context, engine: WorkflowEngine, nodes: NodeW
     'workflows.confirm': { name: '确认继续工作流', description: '让等待人工确认的运行继续。先告诉用户正在等待什么。', params: textParams({ id: '运行 ID' }), effect: 'run' },
     'workflows.nodes.list': { name: '列出节点草稿' }, 'workflows.nodes.get': { name: '读取节点草稿', params: textParams({ id: '节点 ID' }) },
     'workflows.nodes.published': { name: '列出已发布的节点' },
-    'workflows.nodes.preview': { name: '试运行节点', description: '在主机上运行一次草稿里的代码。', params: Schema.object({ workspace: Schema.any().required().description('Blockly 画布'), input: Schema.any().description('试运行的输入') }), effect: 'host' },
+    'workflows.nodes.preview': { name: '试运行节点', description: '用给定的输入试运行一次草稿，返回输出和日志，不保存。', params: Schema.object({ workspace: Schema.any().required().description('Blockly 画布'), input: Schema.any().description('试运行的输入') }) },
     'workflows.nodes.save': { name: '保存节点草稿', params: Schema.object({ id: Schema.string().description('节点 ID，留空新建'), revision: Schema.natural().description('读取时的版本'), name: Schema.string().description('名称'), workspace: Schema.any().description('Blockly 画布') }) },
-    'workflows.nodes.publish': { name: '发布自定义节点', description: '发布后工作流可以在主机上运行它的代码。', params: Schema.object({ id: Schema.string().required().description('节点 ID'), revision: Schema.natural().description('草稿版本') }), effect: 'host' },
+    'workflows.nodes.publish': { name: '发布自定义节点', description: '把保存的草稿发布成一个新版本，供工作流按版本调用。已有工作流仍用原来的版本。', params: Schema.object({ id: Schema.string().required().description('节点 ID'), revision: Schema.natural().description('草稿版本') }) },
   } })
   registry.pageRoutes(ctx, route => {
     if (/^\/workflows\/runs\/[\w-]+$/u.test(route)) return { ...page, id: 'workflow-run', path: route, nav: false, parent: path, title: '工作流运行详情' }
