@@ -38,9 +38,14 @@ async function seedMaaFixture() {
   `)
   const store = new Store(dataDir)
   try {
+    // MAA runs through a maa-cli script program; here the program is Node, which runs the `run` fixture in cwd.
+    store.put('installations', {
+      id: 'maa-cli-fixture', name: 'maa-cli 测试程序', kind: 'maa-cli', path: process.execPath, enabled: true,
+      update: { source: 'none', channel: 'stable', beforeRun: false },
+    })
     store.put('scripts', {
-      id: maaScriptId, name: 'MAA 日志托管', adapter: 'maa', cwd,
-      adapterConfig: { command: process.execPath, configRoot: cwd, task: 'daily' },
+      id: maaScriptId, name: 'MAA 日志托管', adapter: 'maa', cwd, installationId: 'maa-cli-fixture',
+      adapterConfig: { configRoot: cwd, task: 'daily' },
     })
     store.put('accounts', {
       id: 'maa-live-output-account', scriptId: maaScriptId, name: '日志验证账号', loginAccount: maaLogin, enabled: true,

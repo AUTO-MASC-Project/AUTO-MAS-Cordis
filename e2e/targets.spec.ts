@@ -87,16 +87,20 @@ async function choose(form: Locator, label: string, option: string) {
   await expect(item(form, label).locator('.el-select')).toContainText(option)
 }
 
-const androidFields = ['ADB 设备地址', 'ADB 可执行文件（可使用 PATH）', '安卓应用包名', '安卓启动活动（可选）']
-const exeFields = ['启动方式', '启动程序', '启动参数（JSON 数组）', '工作目录', '游戏进程（可选）', '等待主窗口']
-const starwardFields = ['启动方式', '游戏及区服', '游戏安装目录（可选）', '游戏进程（可选）', '等待主窗口']
+// The game identity is offered for Android and directly launched PC games, not for Starward or cloud games.
+const identity = '游戏与区服（可选）'
+const androidFields = [identity, 'ADB 设备地址', 'ADB 可执行文件（可使用 PATH）', '安卓应用包名', '安卓启动活动（可选）']
+// Running in a desktop session is offered on Windows only.
+const desktop = process.platform === 'win32' ? ['在桌面分身中运行'] : []
+const exeFields = [identity, '启动方式', '启动程序', '启动参数（JSON 数组）', '工作目录', '游戏进程', '等待主窗口', ...desktop]
+const starwardFields = ['启动方式', '游戏及区服', '游戏安装目录（可选）', '游戏进程', '等待主窗口', ...desktop]
 const cloudFields = ['云游戏服务']
 const shown = (platform: string[]) => ['配置名称', '平台', ...platform, '就绪后等待（秒）', '就绪超时（秒）']
 
 type GameRow = { id: string; name: string; platform: string; launcher?: string; target?: string }
 
 test('the game form shows the fields of the chosen platform and saves each platform with its launcher', async ({ page }) => {
-  await page.goto(`${origin}/games/new`)
+  await page.goto(`${origin}/environment/games/new`)
   const form = page.getByRole('region', { name: '新建游戏配置' })
   await expect(item(form, '平台').locator('.el-select')).toContainText('安卓')
   await expect.poll(() => labels(form)).toEqual(shown(androidFields))
@@ -131,37 +135,37 @@ test('the game form shows the fields of the chosen platform and saves each platf
   await form.getByLabel('安卓应用包名', { exact: true }).fill('com.example.game')
   await settle.fill('12')
   await form.getByRole('button', { name: '保存配置' }).click()
-  await expect(page).toHaveURL(`${origin}/games`)
+  await expect(page).toHaveURL(`${origin}/environment?tab=games`)
 
   // Desktop, started directly
-  await page.goto(`${origin}/games/new`)
+  await page.goto(`${origin}/environment/games/new`)
   await form.getByLabel('配置名称', { exact: true }).fill('桌面测试游戏')
   await choose(form, '平台', '桌面')
   await form.getByLabel('启动程序', { exact: true }).fill(program)
   await form.getByLabel('启动参数（JSON 数组）', { exact: true }).fill('["--version"]')
   await form.getByLabel('工作目录', { exact: true }).fill(programDir)
-  await form.getByLabel('游戏进程（可选）', { exact: true }).fill('fixture-game.exe')
+  await form.getByLabel('游戏进程', { exact: true }).fill('fixture-game.exe')
   await item(form, '等待主窗口').locator('.el-switch').click()
   await form.getByRole('button', { name: '保存配置' }).click()
-  await expect(page).toHaveURL(`${origin}/games`)
+  await expect(page).toHaveURL(`${origin}/environment?tab=games`)
 
   // Desktop through Starward
-  await page.goto(`${origin}/games/new`)
+  await page.goto(`${origin}/environment/games/new`)
   await form.getByLabel('配置名称', { exact: true }).fill('Starward 测试游戏')
   await choose(form, '平台', '桌面')
   await choose(form, '启动方式', 'Starward')
   await choose(form, '游戏及区服', '崩坏：星穹铁道 · 国服')
   await form.getByLabel('游戏安装目录（可选）', { exact: true }).fill(programDir)
   await form.getByRole('button', { name: '保存配置' }).click()
-  await expect(page).toHaveURL(`${origin}/games`)
+  await expect(page).toHaveURL(`${origin}/environment?tab=games`)
 
   // Cloud
-  await page.goto(`${origin}/games/new`)
+  await page.goto(`${origin}/environment/games/new`)
   await form.getByLabel('配置名称', { exact: true }).fill('云测试游戏')
   await choose(form, '平台', '云游戏')
   await choose(form, '云游戏服务', '云·星铁')
   await form.getByRole('button', { name: '保存配置' }).click()
-  await expect(page).toHaveURL(`${origin}/games`)
+  await expect(page).toHaveURL(`${origin}/environment?tab=games`)
 
   const list = page.getByRole('region', { name: '游戏配置列表' })
   const row = (name: string) => list.locator('.target-row').filter({ has: page.getByRole('heading', { name, exact: true }) })
@@ -188,7 +192,7 @@ test('the game form shows the fields of the chosen platform and saves each platf
   const editor = page.getByRole('region', { name: '编辑游戏配置' })
   await expect(editor.getByLabel('安卓应用包名', { exact: true })).toHaveValue('com.example.game')
   await expect(item(editor, '就绪后等待（秒）').getByRole('spinbutton')).toHaveValue('12')
-  await page.goto(`${origin}/games`)
+  await page.goto(`${origin}/environment?tab=games`)
   await row('桌面测试游戏').getByRole('link', { name: '编辑', exact: true }).click()
   await expect.poll(() => labels(editor)).toEqual(shown(exeFields))
   await expect(editor.getByLabel('启动程序', { exact: true })).toHaveValue(program)
@@ -200,7 +204,8 @@ test('the game form shows the fields of the chosen platform and saves each platf
     const rejected = await page.request.post(`${origin}/api/ui/v1/actions`, { data: { id: 'games.save', input: {
       name: '越界等待', platform: 'android', settleSeconds } } })
     expect(rejected.ok()).toBeFalsy()
-    expect(await rejected.text()).toContain('就绪后等待必须介于 0 至 300 秒')
+    expect(rejected.status()).toBe(400)
+    expect(await rejected.json()).toMatchObject({ field: 'settleSeconds', error: expect.stringMatching(/^就绪后等待（秒）不能[大小]于/u) })
   }
 })
 
@@ -214,7 +219,7 @@ test('a script form offers only the platforms its adapter supports, and none wit
   await page.goto(`${origin}/scripts/new/fixture-targets`)
   const form = page.getByRole('region', { name: '托管配置' })
   await expect(form.getByRole('button', { name: /关联设备/u })).toBeVisible()
-  for (const label of ['关联模拟器', '关联游戏', '结束后关闭游戏']) await expect(item(form, label)).toHaveCount(1)
+  for (const label of ['关联模拟器', '关联游戏', '结束后关闭']) await expect(item(form, label)).toHaveCount(1)
 
   await item(form, '关联模拟器').locator('.el-select').click()
   await expect(page.locator('.field-option-popper:visible').getByRole('option')).toHaveText(['测试设备'])
@@ -244,5 +249,5 @@ test('a script form offers only the platforms its adapter supports, and none wit
   const plain = page.getByRole('region', { name: '托管配置' })
   await expect(plain.getByLabel('托管名称', { exact: true })).toBeVisible()
   await expect(plain.getByRole('button', { name: /关联设备/u })).toHaveCount(0)
-  for (const label of ['关联模拟器', '模拟器实例', '关联游戏', '结束后关闭游戏']) await expect(item(plain, label)).toHaveCount(0)
+  for (const label of ['关联模拟器', '模拟器实例', '关联游戏', '结束后关闭']) await expect(item(plain, label)).toHaveCount(0)
 })
