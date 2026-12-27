@@ -8,22 +8,36 @@ import { createApp } from './app.ts'
 import { Store } from './storage.ts'
 import type { Page } from './ui.ts'
 
+const token = 'workflow-test-token'
+/** Every request carries the bearer token, which the console trusts as an administrator once the super admin exists. */
+const authorized = (url: string, init: RequestInit = {}) => fetch(url, { ...init,
+  headers: { authorization: `Bearer ${token}`, ...init.headers as Record<string, string> } })
+
+/** Listens on a free port and registers the super admin, which a fresh data directory requires before any API call. */
+async function serve(app: Awaited<ReturnType<typeof createApp>>) {
+  app.server.listen(0, '127.0.0.1')
+  await once(app.server, 'listening')
+  const bound = app.server.address()
+  assert(bound && typeof bound === 'object')
+  const origin = `http://127.0.0.1:${bound.port}`
+  const registered = await authorized(`${origin}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'Masc-test-Admin-1!' }) })
+  assert.equal(registered.status, 200, await registered.text())
+  return origin
+}
+
 test('declared pages separate adapter setup, account management and one-off runs', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'mas-workflow-'))
-  const app = await createApp({ dataDir })
+  const app = await createApp({ dataDir, token })
   try {
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
-    const bound = app.server.address()
-    assert(bound && typeof bound === 'object')
-    const url = `http://127.0.0.1:${bound.port}/api/ui/v1`
+    const url = `${await serve(app)}/api/ui/v1`
     const page = async (path: string) => {
-      const res = await fetch(`${url}/page?path=${encodeURIComponent(path)}`)
+      const res = await authorized(`${url}/page?path=${encodeURIComponent(path)}`)
       assert.equal(res.status, 200, path)
       return (await res.json()).page
     }
     const operation = async (kind: 'actions' | 'query', id: string, input: unknown) => {
-      const res = await fetch(`${url}/${kind}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, input }) })
+      const res = await authorized(`${url}/${kind}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, input }) })
       const result = await res.json()
       assert.equal(res.status, 200, JSON.stringify(result))
       return result.data
@@ -44,9 +58,10 @@ test('declared pages separate adapter setup, account management and one-off runs
     const queuePage = await page('/queues/new')
     assert.equal(queuePage.components[0].action, 'queues.save')
 
-    const maa = await operation('actions', 'scripts.create', { adapter: 'maa', name: 'Account workflow', task: 'daily' })
+    const maa = await operation('actions', 'scripts.create', { adapter: 'maa', name: 'Account workflow' })
     const [maaAccount] = await operation('query', 'accounts.list', { scriptId: maa.id })
-    const accountInput = { id: maaAccount.id, scriptId: maa.id, name: '工作日账号', loginAccount: '0123', task: 'weekday', profile: 'emulator' }
+    // MAA accounts keep their task file outside the form, and the device profile only applies to a maa-cli program.
+    const accountInput = { id: maaAccount.id, scriptId: maa.id, name: '工作日账号', loginAccount: '0123' }
     await operation('actions', 'accounts.create', accountInput)
     const accountPage = await page(`/scripts/${maa.id}/accounts/${maaAccount.id}/edit`)
     const form = accountPage.components[0]
@@ -54,9 +69,7 @@ test('declared pages separate adapter setup, account management and one-off runs
     assert.equal(form.fields.find((field: { key: string }) => field.key === 'loginAccount').label, '登录账号')
     assert.equal(form.initial.name, '工作日账号')
     assert.equal(form.initial.loginAccount, '0123')
-    assert.equal(form.initial.task, 'weekday')
-    assert.equal(form.initial.profile, 'emulator')
-    await operation('actions', 'accounts.create', { id: maaAccount.id, scriptId: maa.id, name: '更新备注', task: 'weekday', profile: 'emulator' })
+    await operation('actions', 'accounts.create', { id: maaAccount.id, scriptId: maa.id, name: '更新备注' })
     const renamed = await page(`/scripts/${maa.id}/accounts/${maaAccount.id}/edit`)
     assert.equal(renamed.components[0].initial.name, '更新备注')
     assert.equal(renamed.components[0].initial.loginAccount, '0123')
@@ -86,14 +99,10 @@ test('the script workbench groups public account summaries and supports idempote
     store.put('accounts', { id: 'migrated-account', scriptId: 'migrated', name: '旧账号备注', planId: 'missing-plan' })
   } finally { store.close() }
 
-  app = await createApp({ dataDir })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
-  const bound = app.server.address()
-  assert(bound && typeof bound === 'object')
-  const api = `http://127.0.0.1:${bound.port}/api/ui/v1`
+  app = await createApp({ dataDir, token })
+  const api = `${await serve(app)}/api/ui/v1`
   const request = async (kind: 'query' | 'actions', id: string, input: object = {}) => {
-    const response = await fetch(`${api}/${kind}`, {
+    const response = await authorized(`${api}/${kind}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, input }),
     })
     const result = await response.json()
@@ -101,12 +110,15 @@ test('the script workbench groups public account summaries and supports idempote
     return result.data
   }
 
-  type AccountRow = { id: string; name: string; enabled: boolean; plan?: string }
+  type AccountRow = { id: string; name: string; enabled: boolean; plan?: string; tags?: unknown[] }
   type WorkbenchRow = { id: string; accountRows: AccountRow[] }
   const workbench = (): Promise<WorkbenchRow[]> => request('query', 'scripts.workbench')
   const rows = await workbench()
   assert.deepEqual(rows.map(({ accountRows, ...summary }) => summary), await request('query', 'scripts.list'))
-  assert.deepEqual(Object.fromEntries(rows.map(({ id, accountRows }) => [id, accountRows])), {
+  // Tags are the adapter's own account summary (MAA shows its server and task switches); the rows around them are the host's.
+  assert(rows.find(row => row.id === 'arknights')?.accountRows.every(account => Array.isArray(account.tags)))
+  const withoutTags = (accounts: AccountRow[]) => accounts.map(({ tags, ...account }) => account)
+  assert.deepEqual(Object.fromEntries(rows.map(({ id, accountRows }) => [id, withoutTags(accountRows)])), {
     arknights: [
       { id: 'daily-account', name: '官服备注', enabled: true, plan: '工作日计划' },
       { id: 'secondary-account', name: '备用备注', enabled: false },
@@ -120,7 +132,7 @@ test('the script workbench groups public account summaries and supports idempote
   const disable = () => request('actions', 'accounts.toggle', { id, enabled: false })
   assert.deepEqual(await Promise.all([disable(), disable()]), [{ id, enabled: false }, { id, enabled: false }])
   const accounts = async () => (await workbench()).find(row => row.id === 'arknights')?.accountRows
-  assert.deepEqual((await accounts())?.[0], { id, name: '官服备注', enabled: false, plan: '工作日计划' })
+  assert.deepEqual(withoutTags((await accounts()) ?? [])[0], { id, name: '官服备注', enabled: false, plan: '工作日计划' })
   assert.equal((await request('actions', 'accounts.toggle', { id })).id, id)
   assert.equal((await accounts())?.[0].enabled, true)
   assert.deepEqual(await request('actions', 'accounts.toggle', { id, enabled: true }), { id, enabled: true })
@@ -145,14 +157,10 @@ test('queue scope explains blocked entries and links to the configuration that c
     store.put('queues', { id: 'old', name: '新队列', mode: 'manual', enabled: false, scriptIds: ['migrated', 'stopped', 'no-accounts', 'unloaded', 'missing'] })
     store.put('queues', { id: 'mixed', name: '部分可运行', mode: 'manual', enabled: false, scriptIds: ['migrated', 'ready'] })
   } finally { store.close() }
-  app = await createApp({ dataDir })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
-  const bound = app.server.address()
-  assert(bound && typeof bound === 'object')
-  const url = `http://127.0.0.1:${bound.port}/api/ui/v1`
+  app = await createApp({ dataDir, token })
+  const url = `${await serve(app)}/api/ui/v1`
   const page = async (path: string): Promise<Page> => {
-    const response = await fetch(`${url}/page?path=${encodeURIComponent(path)}`)
+    const response = await authorized(`${url}/page?path=${encodeURIComponent(path)}`)
     assert.equal(response.status, 200, path)
     return (await response.json()).page
   }
@@ -189,24 +197,20 @@ test('queue preflight reports per-account problems and refuses to start a partia
     store.put('accounts', { id: 'account', scriptId: 'bad-command', enabled: true, name: '测试账号', loginAccount: 'kept-out-of-the-response' })
     store.put('queues', { id: 'main', name: '预检队列', mode: 'manual', scriptIds: ['ready', 'bad-command', 'bad-emulator'], legacy: { source: 'mas' } })
   } finally { store.close() }
-  app = await createApp({ dataDir })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
-  const bound = app.server.address()
-  assert(bound && typeof bound === 'object')
-  const url = `http://127.0.0.1:${bound.port}/api/ui/v1`
+  app = await createApp({ dataDir, token })
+  const url = `${await serve(app)}/api/ui/v1`
   const call = async (kind: 'actions' | 'query', id: string, input: unknown, expected: number) => {
-    const response = await fetch(`${url}/${kind}`, {
+    const response = await authorized(`${url}/${kind}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, input }),
     })
     const result = await response.json()
     assert.equal(response.status, expected, JSON.stringify(result))
     return result
   }
-  const pageResponse = await fetch(`${url}/page?path=${encodeURIComponent('/queues/new-run/queue/main')}`)
+  const pageResponse = await authorized(`${url}/page?path=${encodeURIComponent('/queues/new-run/queue/main')}`)
   const page: Page = (await pageResponse.json()).page
   assert.equal(pageResponse.status, 200)
-  assert(page.components.some(component => component.items?.some(item => item.href === '/emulators/offline-profile/edit' && /停用/u.test(item.description ?? ''))))
+  assert(page.components.some(component => component.items?.some(item => item.href === '/environment/emulators/offline-profile/edit' && /停用/u.test(item.description ?? ''))))
   const settings = { kind: 'queue', targetId: 'main' }
   const preflight = (await call('query', 'queues.preflight', settings, 200)).data
   assert.deepEqual(preflight.map((row: { scriptId: string; status: string }) => [row.scriptId, row.status]),
@@ -224,6 +228,6 @@ test('queue preflight reports per-account problems and refuses to start a partia
   assert.equal(schedule.time, '21:00')
   assert.deepEqual(schedule.times, ['21:00', '09:00'])
   assert.deepEqual(schedule.legacy, { source: 'mas' })
-  const editorResponse = await fetch(`${url}/page?path=${encodeURIComponent('/queues/main/edit')}`)
+  const editorResponse = await authorized(`${url}/page?path=${encodeURIComponent('/queues/main/edit')}`)
   assert.equal((await editorResponse.json()).page.components[0].initial.time, '21:00，09:00')
 })
