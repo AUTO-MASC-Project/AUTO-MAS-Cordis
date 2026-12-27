@@ -21,61 +21,7 @@
     "dist"
   ],
   "autoMasRuntime": {
-    "launcher": 2,
-    "adapters": [
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-maa",
-        "title": "明日方舟 MAA"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-maafw",
-        "title": "MaaFramework 通用项目"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-maaend",
-        "title": "明日方舟：终末地 MaaEnd"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-src",
-        "title": "崩坏：星穹铁道 SRC"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-hsr",
-        "title": "崩坏：星穹铁道"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-baah",
-        "title": "蔚蓝档案 BAAH"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-bettergi",
-        "title": "原神 BetterGI"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-zenless",
-        "title": "绝区零"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-okww",
-        "title": "鸣潮 OK-WW"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-oknte",
-        "title": "异环 OK-NTE"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-whimbox",
-        "title": "无限暖暖 Whimbox"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-m9a",
-        "title": "重返未来：1999 M9A"
-      },
-      {
-        "name": "@auto-mas/auto-mas-plugin-adapter-mss",
-        "title": "星塔旅人 MSS"
-      }
-    ]
+    "launcher": 2
   },
   "engines": {
     "node": ">=24"

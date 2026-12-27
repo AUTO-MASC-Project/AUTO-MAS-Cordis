@@ -1,20 +1,39 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import semver from 'semver'
-import { builtinPackageName } from './builtin-sources.ts'
+import { builtinPackageName, pluginPackagePrefix } from './builtin-sources.ts'
 import { assertPackage, checkRuntime, isCompatiblePlugin, installedManifest, legacyPackages, readProject,
   registryUrl, runtimeName, type Manifest, type Versions } from './environment-install.ts'
 import { readStorageState } from './storage-config.ts'
+
+// 首次安装可选的官方专项不写在清单里，按包名到所选 npm 源查找。安装本来就要访问这个源。
+const adapterPrefix = '@auto-mas/' + pluginPackagePrefix + 'adapter-'
+
+async function registryJson(url: URL, action: string) {
+  const response = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30_000) })
+  if (!response.ok) throw new Error(action + '失败，HTTP ' + response.status)
+  return response.json()
+}
+
+async function findAdapters(registry: string, runtime: Manifest) {
+  const url = new URL('-/v1/search', registryUrl(registry))
+  // 只用纯文本搜索：部分镜像不支持 `keywords:` 之类的限定词。
+  url.searchParams.set('text', pluginPackagePrefix + 'adapter')
+  url.searchParams.set('size', '250')
+  const { objects } = await registryJson(url, '搜索') as { objects?: { package?: { name?: unknown } }[] }
+  const names = (Array.isArray(objects) ? objects : []).map(item => item?.package?.name)
+    // 随 Runtime 安装的专项不用选。
+    .filter((name): name is string => typeof name === 'string' && name.startsWith(adapterPrefix)
+      && !Object.hasOwn(runtime.dependencies ?? {}, name))
+  if (!names.length) throw new Error('搜索结果里没有官方专项')
+  return new Set(names.sort())
+}
 
 // Only filter the choices presented to users. npm resolves the selected dependency graph.
 export async function getPluginOptions(registry: string, name: string, runtime: Manifest) {
   assertPackage(name, 'latest')
   if (name === runtimeName) throw new Error('请单独选择 Runtime 版本')
-  const response = await fetch(new URL(name.replace('/', '%2f'), registryUrl(registry)), {
-    headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30_000),
-  })
-  if (!response.ok) throw new Error(name + ' 版本查询失败，HTTP ' + response.status)
-  const data = await response.json() as {
+  const data = await registryJson(new URL(name.replace('/', '%2f'), registryUrl(registry)), name + ' 版本查询') as {
     name: string; versions: Record<string, Manifest & { deprecated?: string }>; 'dist-tags'?: { latest?: string }
   }
   if (data?.name !== name || !data.versions) throw new Error(name + ' 的 npm 版本清单无效')
@@ -24,7 +43,8 @@ export async function getPluginOptions(registry: string, name: string, runtime: 
   }).map(([version]) => version).sort(semver.rcompare)
   const stable = choices.filter(version => !semver.prerelease(version))
   const latest = data['dist-tags']?.latest
-  return { choices, recommended: latest && stable.includes(latest) ? latest : stable[0] }
+  return { choices, recommended: latest && stable.includes(latest) ? latest : stable[0],
+    release: latest ? data.versions[latest] : undefined }
 }
 
 export async function inspectInstallation(dataDir: string, runtime: Manifest) {
@@ -60,20 +80,30 @@ export async function installationOptions(root: string, { registry, dataDir }: {
     ? Object.keys(previous).filter(name => name !== runtimeName) : await legacyPackages(dataDir))
   for (const name of Object.keys(required)) legacy.add(name)
   const desktop = builtinPackageName('desktop')
-  const names = new Map([[desktop, '桌面强化']])
-  for (const { name, title } of runtime.autoMasRuntime?.adapters ?? []) names.set(name, title)
-  for (const name of legacy) if (!names.has(name)) names.set(name, name)
-  const plugins = await Promise.all(Array.from(names, async ([name, title]) => {
-    const item = { name, title, legacy: legacy.has(name), pinned: pinned.has(name), required: Object.hasOwn(required, name),
-      selected: legacy.has(name) || name === desktop && !previous[runtimeName] }
+  let searchError = ''
+  const adapters = await findAdapters(registry, runtime).catch((error: Error) => {
+    searchError = error.message
+    return new Set<string>()
+  })
+  const rows = await Promise.all(Array.from(new Set([desktop, ...adapters, ...legacy]), async name => {
+    const item = { name, title: name === desktop ? '桌面强化' : name, legacy: legacy.has(name), pinned: pinned.has(name),
+      required: Object.hasOwn(required, name), selected: legacy.has(name) || name === desktop && !previous[runtimeName] }
     try {
-      const result = await getPluginOptions(registry, name, runtime)
+      const { release, ...result } = await getPluginOptions(registry, name, runtime)
+      // 没装过的专项只列仍在发布、未隐藏、清单声明为专项的。
+      if (adapters.has(name) && !item.legacy && (release?.deprecated || release?.mas?.hidden === true
+        || release?.mas?.category !== 'adapter')) return []
+      if (name.startsWith(adapterPrefix)) item.title = release?.mas?.description?.zh || release?.description || name
       if (item.pinned) result.choices = result.choices.filter(version => version === previous[name])
       if (result.choices.includes(previous[name])) result.recommended = previous[name]
-      return { ...item, ...result }
+      return [{ ...item, ...result }]
     } catch (error) {
-      return { ...item, choices: [], error: (error as Error).message }
+      return [{ ...item, choices: [], error: (error as Error).message }]
     }
   }))
+  const plugins = rows.flat()
+  // 专项清单读不到时照常安装，只在列表里说明原因。
+  if (searchError) plugins.push({ name: '', title: '专项适配', legacy: false, pinned: false, required: false, selected: false,
+    choices: [], error: `没有读到专项清单（${searchError}），安装完成后可到插件市场安装` })
   return { plugins, external, existing: existing || !!legacy.size }
 }

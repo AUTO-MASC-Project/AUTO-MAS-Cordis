@@ -14,10 +14,10 @@ export const launcherProtocol = 2
 export type Versions = Record<string, string>
 export type Manifest = {
   name: string; version: string; engines?: { node?: string }; dependencies?: Versions
-  peerDependencies?: Versions; autoMasRuntime?: { launcher?: number; adapters?: { name: string; title: string }[] }
+  peerDependencies?: Versions; autoMasRuntime?: { launcher?: number }; description?: string
   autoMas?: { id?: string; abi?: number; hostDependencies?: unknown }; keywords?: string[]
   bundleDependencies?: string[] | boolean; bundledDependencies?: string[] | boolean
-  mas?: { services?: { required?: unknown; optional?: unknown } }
+  mas?: { category?: string; hidden?: boolean; description?: { zh?: string }; services?: { required?: unknown; optional?: unknown } }
 }
 
 export function registryUrl(value: string) {
