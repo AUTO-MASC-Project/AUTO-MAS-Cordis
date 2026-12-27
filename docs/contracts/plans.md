@@ -93,7 +93,7 @@ export type Field = {
 }
 ```
 
-- `checkFields` 拒绝把 `plannable` 用在 `password`、`file`、`archive`、`upload` 上。`AdapterCatalog.register` 另外拒绝托管字段中会被复制到运行顶层的键（`command`、`args`、`cwd`、`env`）和宿主保留的键：`id`、`name`、`adapter`、`enabled`、`accountId`、`accountConfig`、`adapterConfig`、`emulatorId`、`gameId`、`projectPath`、`installRoot`、`device`、`planId`、`queueId`、`runOverrides`、`day`、`plan`、`target`。例如 BetterGI 的执行计划字段因此叫 `executionPlan` 而不是 `plan`。
+- `checkFields` 拒绝把 `plannable` 用在 `password`、`file`、`archive`、`upload` 上。`AdapterCatalog.register` 另外拒绝托管字段中会被复制到运行顶层的键（`command`、`args`、`cwd`、`env`）和宿主保留的键：`id`、`name`、`adapter`、`enabled`、`accountId`、`accountConfig`、`adapterConfig`、`emulatorId`、`gameId`、`installationId`、`installation`、`projectPath`、`installRoot`、`device`、`planId`、`queueId`、`runOverrides`、`day`、`plan`、`target`。例如 BetterGI 的执行计划字段因此叫 `executionPlan` 而不是 `plan`。
 - `form`、`list` 字段可以排期（例如 maafw 的任务实例队列），计划里存整个字段值。
 - 计划里的值存储格式与账号上的相同，所以选项源（C6）、`allowCustom`、哨兵项照常可用。
 - 专项的可排期字段 = `scriptFields` 与 `accountFields` 中标了 `plannable` 的字段，宿主按 `PlanService.fields(adapter)` 给出 `{ script: Field[]; account: Field[] }`。没有可排期字段的专项不显示计划入口。
@@ -267,7 +267,7 @@ export type PlanImporter = {
   - 保存时提交整张计划，没有提交的可选项（例如清空的「选项参照托管」）即被删除；清空参照托管表示"自动"，下拉框以占位文字显示自动选中的托管。
   - **右侧栏默认收起**，分四块：基本信息（名称、说明、专项、周期、轮换长度与"今天是第 k 天"、时钟说明）；选项参照托管；绑定情况（账号、托管、队列，可跳转）；预览（选一个绑定的账号，列出未来 7 个游戏日的有效值与是否运行）；导入（本专项的导入器）。
 - **绑定入口**：账号编辑页与托管编辑页的「计划表」分组各有一个下拉框（选项源 `plans.options`，按专项过滤）和「编辑计划」链接；队列编辑页按队列中出现的专项各一个下拉框。
-- 专项详情页的"本专项的特殊行为"一栏照常列出 `plan.*` 例外。
+- 专项详情页的"本专项的特殊行为"一栏照常列出 `plan.*` 例外（待实现）。
 
 ### 2.11 权限
 

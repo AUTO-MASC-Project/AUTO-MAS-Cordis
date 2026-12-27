@@ -179,7 +179,7 @@ export type AdapterSpec = {
 
 ```ts
 /** 下拉字段：选项来自 `source`，按 `scope`（安装路径字段或托管 ID）查询。签名不变。 */
-export function profileOption(key: string, label: string, source: string, scope: 'command' | 'scriptId', required?: boolean): Field
+export function profileOption(key: string, label: string, source: string, scope: 'command' | 'installationId' | 'scriptId', required?: boolean): Field
 /** 列出目录里唯一、合法的配置文件名（去掉扩展名）。签名不变。 */
 export function profilesIn(directory: string, extensions?: string[]): Promise<FieldOption[]>
 /** 配置档选项源：按 directory 列出 profilesIn，key 为目录，watch 该目录。directory 返回 null 时字段不适用。 */

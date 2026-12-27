@@ -16,7 +16,7 @@
 ### 2.1 保存
 
 - 托管字段和账号字段中，所有 `kind: 'password'` 的字段在保存时由宿主密封。存储值放在**同一个键**下，形如 `{ $sealed: EncryptedCredential }`。
-- 加密上下文是 `field-secret:<script|account>:<所属 id>:<字段键>`。密文换到别的托管、账号或字段后无法解密。
+- 加密上下文是 `field-secret:<script|account|installation>:<所属 id>:<字段键>`。密文换到别的托管、账号或字段后无法解密。
 - 表单留空表示保留原值。表单提交 `$clearSecrets: [字段键]` 表示清除。编辑页对已保存的字段显示"已保存，留空保持不变"和"清除"按钮。页面、查询和保存的返回里只有"已保存"这个状态，不带值；要看内容只能走 §2.5 的单独查看。
 - 密封发生在 `prepare` / `prepareAccount` **之前**：钩子拿到的是密封对象，不是明文。钩子只能原样保留它（或丢弃），用 `isSealed()` 判断是否已填写。同一键下传回别的密封值会被拒绝。
 - 复制托管或账号时，宿主为副本重新密封。
@@ -108,13 +108,14 @@ ui.secretSource(ctx, 'demo.token', {
 | 宿主 | 账号 Server 酱 SendKey |
 | zenless | `gameLogin`、`gamePassword`（账号） |
 | bettergi | `gameAccount`、`gamePassword`（账号） |
-| baah、maafw、m9a、mss | `mirrorCdk`（托管） |
+
+Mirror酱 CDK 登记在脚本程序上（见 [installations.md](installations.md)）。
 
 不在本契约范围内的：
 
 - 插件配置（Schemastery）已由宿主整体加密，查看见 §2.5。
 - 插件自己的数据表（如 Webhook 目标）由插件自行加密，要能查看时登记密文源（§2.5）。
-- 设置页里"用了就丢"的一次性密码输入（如 zenless 的原生配置编辑、maafw-projects 的更新 CDK）不保存，不受影响。
+- 设置页里"用了就丢"的一次性密码输入（如 zenless 的原生配置编辑）不保存，不受影响。
 
 ## 4. 预留：跨插件凭据引用
 
