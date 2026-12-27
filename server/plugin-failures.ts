@@ -2,6 +2,8 @@ import { Redactor } from './field-secrets.ts'
 import { publicConfig, type SchemaNode } from './schema.ts'
 
 const limit = 600
+// 拼接错误链时在分隔符前留一个记号：按名字打码时值到记号为止，免得把后面的原因一起吃掉。
+const seam = '\uE000'
 
 const strings = (value: unknown): string[] =>
   typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : []
@@ -13,11 +15,12 @@ function configSecrets(config: unknown, schema?: SchemaNode): string[] {
 }
 
 function message(error: unknown, depth = 0): string {
-  if (!(error instanceof Error)) return String(error)
-  if (depth >= 3) return error.message || error.name
+  const own = (text: string) => text.replaceAll(seam, '')
+  if (!(error instanceof Error)) return own(String(error))
+  if (depth >= 3) return own(error.message || error.name)
   const parts = error instanceof AggregateError ? error.errors.map(item => message(item, depth + 1)) : []
-  const cause = error.cause === undefined ? '' : `（原因：${message(error.cause, depth + 1)}）`
-  return [error.message || error.name, ...parts].join('；') + cause
+  const cause = error.cause === undefined ? '' : `${seam}（原因：${message(error.cause, depth + 1)}${seam}）`
+  return [own(error.message || error.name), ...parts].join(`${seam}；`) + cause
 }
 
 /**
@@ -30,8 +33,11 @@ export function failureReason(error: unknown, config?: unknown, schema?: SchemaN
   const text = redactor.text(message(error))
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, '')
     .replace(/(\b[a-z][a-z\d+.-]*:\/\/)[^\s/@]+@/giu, '$1******@')
-    .replace(/(\b(?:bearer|basic)\s+)[^\s,;]+/giu, '$1******')
-    .replace(/(\b(?:cookie|authorization|password|passwd|token|secret|cdk|api[-_ ]?key)\b["']?\s*[:=]\s*)[^\s,;&]+/giu, '$1******')
+    .replace(/(\b(?:bearer|basic)\s+)[^\s,;][^\s,;\uE000]*/giu, '$1******')
+    .replace(/(\b(?:cookie|authorization|password|passwd|token|secret|cdk|api[-_ ]?key)\b["']?\s*[:=]\s*)[^\s,;&][^\s,;&\uE000]*/giu, '$1******')
+    // 系统日志页面会再按名字打一次码，补一个空格，后面的原因才不会被它吃掉。
+    .replaceAll(`******${seam}`, '****** ')
+    .replaceAll(seam, '')
     .trim()
   return text.length > limit ? `${text.slice(0, limit)}…` : text || '未提供错误信息'
 }

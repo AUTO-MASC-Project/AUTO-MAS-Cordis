@@ -783,14 +783,22 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       adding.add(id)
       try {
         const entry = loader.resolve(entryId)
-        if (!entry.disabled && entry.innerFiber?.state === 2) {
-          await entry.innerFiber.restart()
+        if (entry.disabled) return
+        const running = entry.innerFiber?.state === 2 ? entry.innerFiber : undefined
+        const config = running ? undefined : id === 'auth' ? authPluginConfig() : await readConfig(id)
+        try {
+          if (running) await running.restart()
+          else {
+            // 启动出错的插件，配置没变时 Cordis 不会重启它，要先卸掉再装。
+            if (entry.innerFiber?.state === 3) await loader.update(entryId, { disabled: true })
+            await loader.update(entryId, { disabled: false, config })
+          }
           await loader.await()
-        } else if (!entry.disabled) {
-          await loader.update(entryId, { config: id === 'auth' ? authPluginConfig() : await readConfig(id) })
-          await loader.await()
+          if (pluginFailed(id, entryId)) throw new Error('Plugin reload failed')
+        } catch {
+          // 插件抛出的原文可能带凭据，这里只给结论，打过码的原因在详情和系统日志里。
+          throw new Error('插件重载失败，请查看后端日志')
         }
-        if (!entry.disabled && pluginFailed(id, entryId)) throw new Error('插件重载失败，请查看后端日志')
       } finally { adding.delete(id); publish() }
     },
     async cloneProfile(id: string, name: string) {
@@ -997,7 +1005,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       adding.add(id)
       try {
         if (enabled && id !== 'auth') {
-          if (external.has(id) && !inspected.has(id)) await loader.import(id)
+          if (external.has(id) && !inspected.has(id)) await loader.import(id).catch(error => { throw new Error(failureReason(error)) })
           const schema = schemas.get(id)
           if (schema) parseConfig(schema, await readConfig(id))
         }
