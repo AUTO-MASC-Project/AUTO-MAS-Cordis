@@ -7,6 +7,7 @@ import { fieldAccess, levelled } from './fields.ts'
 import { defaultGameClock, gameDay } from './game-clock.ts'
 import { AdapterCatalog, optionalText, type AdapterSpec } from './adapters.ts'
 import type { MasDatabase } from './database.ts'
+import type { ManagedFilesService } from './managed-files.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { followAdapter, offeredTargets, sortByOrder, type SaveCaller, type ScriptManager } from './script-manager.ts'
 import { UiRegistry, type Component, type Field, type FormSection, type Input, type Page } from './ui.ts'
@@ -100,20 +101,23 @@ function policyFields(spec: AdapterSpec): Field[] {
     hint: '对关联的模拟器和游戏生效。跟随专项时通常只关闭本轮启动的。真机和由脚本连接的云游戏不会被关闭。' }] : []]
 }
 
-/** States the declared `target.self-launch` exception on the script page (docs/contracts/targets.md §2.9). */
-function selfLaunch(spec: AdapterSpec | undefined): Component[] {
-  const kinds = spec?.targets?.supports.flatMap(support => support.kind !== 'emulator' && support.kind !== 'other' && support.launch === 'script'
-    ? [support.kind === 'pc' ? '桌面游戏' : '云游戏'] : []) ?? []
-  return kinds.length ? [{ type: 'text', title: '游戏由脚本启动', text: `所选${kinds.join('和')}由脚本自己启动，宿主只负责互斥、运行前关闭已打开的游戏和结束后的关闭。` }] : []
+/** Every exception the adapter declares, in the words of the declaration (docs/contracts/README.md §0.1). */
+function specialBehaviour(spec: AdapterSpec | undefined): Component[] {
+  const lines = spec?.exceptions?.map(({ kind, summary, reason, scope = [] }) => {
+    const hosts = kind === 'option.cloud' ? [...new Set(scope.flatMap(name => spec.optionSources?.[name]?.cloud ?? []))] : []
+    return `• ${summary}${hosts.length ? `（访问 ${hosts.join('、')}，网络不可用时使用上次读取的结果）` : ''}\n  原因：${reason}`
+  }) ?? []
+  return lines.length ? [{ type: 'text', title: '本专项的特殊行为', text: lines.join('\n') }] : []
 }
 
-/** Lists the declared `option.cloud` exceptions with the hosts of their sources (docs/contracts/options.md §2.10). */
-function cloudOptions(spec: AdapterSpec | undefined): Component[] {
-  const lines = spec?.exceptions?.filter(exception => exception.kind === 'option.cloud').map(exception => {
-    const hosts = [...new Set((exception.scope ?? []).flatMap(name => spec.optionSources?.[name]?.cloud ?? []))]
-    return hosts.length ? `${exception.summary}（访问 ${hosts.join('、')}）` : exception.summary
-  }) ?? []
-  return lines.length ? [{ type: 'text', title: '选项来自网络', text: `${lines.join('\n')}\n网络不可用时使用上次读取的结果，并在字段下提示选项可能不是最新。` }] : []
+/** What MASC changed for good in the files of the adapter's script, with a way back (docs/contracts/isolation.md §2.5). */
+function permanentChanges(script: Script, spec: AdapterSpec | undefined): Component[] {
+  // Changes outlive the plugin that made them, so an adapter that is not loaded still gets the table.
+  if (spec ? !spec.exceptions?.some(exception => exception.kind === 'isolation.persistent') : script.adapter === 'legacy') return []
+  return [{ type: 'table', title: 'MASC 的永久改动', query: 'scripts.permanent-changes', queryInput: { scriptId: script.id }, level: 4,
+    columns: [{ key: 'file', label: '文件' }, { key: 'at', label: '首次改动时间' }, { key: 'original', label: '改动前的值' }],
+    rowActions: [{ id: 'scripts.revert-changes', label: '撤销',
+      confirm: '把这个文件里 MASC 改过的设置写回改动前的值？之后在脚本里对这些设置的修改也会被覆盖。再次运行需要这项改动的托管时，MASC 会重新改动。' }] }]
 }
 
 /** The 托管 form's「通知」values: one `notice.<kind>` select per kind. */
@@ -142,6 +146,7 @@ export function workspace(ctx: Context) {
   const adapters = ctx.get('mas.adapters') as AdapterCatalog
   const runner = ctx.get('mas.runner') as Runner
   const scripts = ctx.get('mas.scripts') as ScriptManager
+  const managed = () => ctx.get('mas.managed-files') as ManagedFilesService
   /** Optional: without the notification center the forms have no notification sections. */
   const notifications = () => ctx.get('mas.notifications') as NotificationService | undefined
 
@@ -224,6 +229,14 @@ export function workspace(ctx: Context) {
       }))
     },
     'accounts.edits': input => (scripts.getAccount(required(input, 'accountId', '账号'))?.edits ?? []).map(({ at, by, fields }) => ({ at: new Date(at).toLocaleString('zh-CN', { hour12: false }), by, fields: fields.join('、') })),
+    'scripts.permanent-changes': async input => {
+      const script = scripts.get(required(input, 'scriptId', '托管'))
+      if (!script) throw new Error('托管不存在')
+      return [...Map.groupBy(await managed().persistent(script.adapter), item => item.file)].map(([file, items]) => ({
+        id: `${script.adapter}/${file}`, file, at: new Date(items[0]!.at).toLocaleString('zh-CN', { hour12: false }),
+        original: items.map(item => `${item.path.join('.')}：${item.existed ? JSON.stringify(item.original) : '没有这一项'}`).join('；'),
+      }))
+    },
     'scripts.migrationPaths': input => migrationPaths(scripts.get(required(input, 'id', '托管'))),
   }, {
     'scripts.create': async (input, actor, isCurrent) => {
@@ -267,6 +280,12 @@ export function workspace(ctx: Context) {
       await scripts.validateRun(snapshot)
       return (await runner.startAsync(snapshot)).run
     },
+    'scripts.revert-changes': async input => {
+      const [, adapter, file] = /^([^/]+)\/(.+)$/su.exec(required(input, 'id', '记录')) ?? []
+      if (!adapter || !file) throw new Error('记录无效')
+      await managed().revertPersistent(adapter, file, adapters.get(adapter)?.isolation.idle)
+      return { message: '已写回改动前的值' }
+    },
     'scripts.delete': input => scripts.deleteScript(required(input, 'id', '托管')),
     'scripts.copy': async input => ({ id: (await scripts.copyScript(required(input, 'id', '托管'))).id }),
     'scripts.move-up': input => scripts.move('scripts', required(input, 'id', '托管'), 'up'),
@@ -281,9 +300,9 @@ export function workspace(ctx: Context) {
       const account = await scripts.toggleAccount(required(input, 'id', '账号'), value)
       return { id: account.id, enabled: account.enabled !== false }
     },
-  }, { level: 3, actions: {
+  }, { level: 3, queries: { 'scripts.permanent-changes': 4 }, actions: {
     // Creating a 托管 picks the program and paths it runs with.
-    'scripts.create': input => ({ level: input.id ? 3 : 4 }), 'scripts.import-template': 4,
+    'scripts.create': input => ({ level: input.id ? 3 : 4 }), 'scripts.import-template': 4, 'scripts.revert-changes': 4,
     'scripts.run': input => ({ level: input.overrides === undefined ? 3 : 4 }),
     // Owners save their own accounts; which settings they may change is decided per field (server/account-form.ts).
     'accounts.create': input => ({ level: input.id ? 2 : 3, permit: 'edit', scriptId: input.scriptId as string, accountId: input.id as string | undefined }),
@@ -391,11 +410,11 @@ export function workspace(ctx: Context) {
       links: [{ label: '添加账号', href: `${base}/accounts/new`, primary: true }, ...(spec ? [{ label: '编辑托管', href: `${base}/edit` }] : []),
         ...(runnable ? [{ label: '新建运行', href: `/queues/new-run/script/${id}` }] : []),
         ...(canReconfigure ? [{ label: '配置执行插件', href: `${base}/reconfigure` }] : [])],
-      components: [...selfLaunch(spec), ...cloudOptions(spec), ...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
+      components: [...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
         rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' },
           { id: 'accounts.move-up', label: '上移' }, { id: 'accounts.move-down', label: '下移' }, { id: 'accounts.copy', label: '复制' },
           { id: 'accounts.delete', label: '删除', confirm: '删除该账号？此操作不能撤销。' }],
-      }],
+      }, ...specialBehaviour(spec), ...permanentChanges(script, spec)],
     }
   }, { match: path => /^\/scripts\/(?:new|[\w-]+\/reconfigure)(?:\/|$)/u.test(path) ? 4 : path.startsWith('/scripts/') ? 3 : undefined })
 }

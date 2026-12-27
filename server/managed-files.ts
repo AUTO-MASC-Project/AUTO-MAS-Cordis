@@ -69,7 +69,8 @@ type Operation =
   | { kind: 'swap'; target: string; source: string; backup?: string; saveBack: boolean }
   | { kind: 'track'; path: string }
 type Journal = { version: 1; adapter: string; id: string; started: string; operations: Operation[] }
-type PersistentRecord = { file: string; format: ManagedFormat; path: (string | number)[]; existed: boolean; original?: unknown; at: string }
+/** One leaf changed for good, with its value before the first change. */
+export type PersistentRecord = { file: string; format: ManagedFormat; path: (string | number)[]; existed: boolean; original?: unknown; at: string }
 
 const BOM = '﻿'
 /** Compares parsed values regardless of object key order, which tools are free to change when they re-save a file. */
@@ -442,24 +443,38 @@ export class ManagedFilesService {
     return await this.unseal<PersistentRecord[]>(join(this.directory(adapter), 'persistent.json'), `managed-files:${adapter}:persistent`) ?? []
   }
 
-  /** Puts back the values from before the first permanent change. Leaves the script may have changed since are overwritten. */
-  revertPersistent(adapter: string) {
+  /**
+   * Puts back the values from before the first permanent change, in one `file` or in all. Leaves the script may have changed
+   * since are overwritten. Refused while the adapter runs or its script has the files open.
+   */
+  revertPersistent(adapter: string, file?: string, idle?: IdleCheck) {
     return this.serial(adapter, async () => {
+      if ([...this.active].some(key => key.startsWith(`${adapter}:`))) throw new Error('该专项正在运行，请在运行结束后撤销')
       const path = join(this.directory(adapter), 'persistent.json')
       const records = await this.unseal<PersistentRecord[]>(path, `managed-files:${adapter}:persistent`) ?? []
+      const chosen = records.filter(item => file === undefined || item.file === file)
+      if (!chosen.length) throw new Error('没有可撤销的永久改动')
+      const ready = idle ? await idle([...new Set(chosen.map(item => item.file))]) : true
+      if (ready !== true) throw new Error(ready)
       const failed: string[] = []
-      for (const [file, items] of Map.groupBy(records, item => item.file)) {
+      const left = new Set(records.filter(item => !chosen.includes(item)))
+      for (const [file, items] of Map.groupBy(chosen, item => item.file)) {
         try {
           const raw = await readText(file)
+          // The program is gone, and with it the change.
           if (raw === undefined) continue
           const bom = raw.startsWith(BOM) ? BOM : ''
           const document = open(items[0]!.format, raw.slice(bom.length))
           for (const item of items) document.set(item.path, item.existed ? item.original : undefined)
           await writeAtomic(file, bom + document.text())
-        } catch (error) { failed.push(`${file}（${error instanceof Error ? error.message : String(error)}）`) }
+        } catch (error) {
+          items.forEach(item => left.add(item))
+          failed.push(`${file}（${error instanceof Error ? error.message : String(error)}）`)
+        }
       }
+      if (left.size) await this.seal(path, `managed-files:${adapter}:persistent`, records.filter(item => left.has(item)))
+      else await rm(path, { force: true })
       if (failed.length) throw new Error(`撤销永久改动失败：${failed.join('；')}`)
-      await rm(path, { force: true })
     })
   }
 }

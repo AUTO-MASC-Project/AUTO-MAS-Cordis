@@ -310,7 +310,7 @@ export type CloudFetch = {
 
 | kind | 含义 | 宿主怎么处理 | 当前用例 |
 |---|---|---|---|
-| `option.cloud` | 选项来自网络 | 登记检查：选项源写了 `cloud` 就必须有此例外且 `scope` 含选项源名；`context.fetch` 只放行 `cloud` 列出的主机；托管详情页的「选项来自网络」说明列出每条例外的 `summary` 和所访问的主机 | maa `maa.stages`（`api.maa.plus`）；maafw-projects `maafw.managed.release-assets`（即时型，GitHub） |
+| `option.cloud` | 选项来自网络 | 登记检查：选项源写了 `cloud` 就必须有此例外且 `scope` 含选项源名；`context.fetch` 只放行 `cloud` 列出的主机；托管详情页的「本专项的特殊行为」在该例外后列出所访问的主机 | maa `maa.stages`（`api.maa.plus`）；maafw-projects `maafw.managed.release-assets`（即时型，GitHub） |
 | `option.local-format` | 解析脚本的私有文件格式，脚本更新可能读不出来 | 登记检查同上（对应 `localFormat: true`）；读取失败时按 §2.5 用上次成功的结果并标为过期 | bettergi `tp.json`、首领路线文件名；src `args.json`；zenless Python 常量声明；maaend 专有选项名；mss "悬赏试炼关卡"；whimbox 包内资源；baah 流程键 |
 | `option.hardcoded` | 脚本没有可读数据，列表写死在插件里 | 有 `fallback` 的选项源必须声明，`scope` 含选项源名；写死的静态 `options`（游戏内容，而非 MASC 自己的模式）也要声明，`scope` 写字段键 | maa 常驻关卡（兜底）；src 旧版关卡表（兜底）；okww 首领名 `echoBoss`；bettergi 合成台 / 冒险家协会地区（账号覆盖 `od_CraftingBenchCountry`、`od_AdventurersGuildCountry` 与队列编辑器） |
 

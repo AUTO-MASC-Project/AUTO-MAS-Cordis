@@ -250,7 +250,7 @@ export class Games {
 
 | kind | 含义 | 宿主怎么处理 | 当前用例 |
 |---|---|---|---|
-| `target.self-launch` | 选定的 pc / cloud 游戏由脚本自己启动 | 照常解析游戏配置、交付 `options.target`、加互斥键、按关闭策略收尾；专项详情页显示"游戏由脚本启动" | zenless（一条龙登录与切号）、maaend（`LaunchGamePC` 设置区服 / HDR / 分辨率）、hsr（三月七 / SRA 自行启动本地游戏和云·星铁）、whimbox（一条龙按账号轮换重启游戏） |
+| `target.self-launch` | 选定的 pc / cloud 游戏由脚本自己启动 | 照常解析游戏配置、交付 `options.target`、加互斥键、按关闭策略收尾；托管详情页的「本专项的特殊行为」列出该例外 | zenless（一条龙登录与切号）、maaend（`LaunchGamePC` 设置区服 / HDR / 分辨率）、hsr（三月七 / SRA 自行启动本地游戏和云·星铁）、whimbox（一条龙按账号轮换重启游戏） |
 
 `scope` 写上种类，例如 `['pc', 'cloud']`。
 
