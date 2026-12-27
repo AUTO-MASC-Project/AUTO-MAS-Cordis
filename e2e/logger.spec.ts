@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { registerAdmin } from './auth.ts'
+
+const adminToken = 'e2e-admin-token'
 
 type LogBatch = {
   entries: { source: string; level: string; text: string }[]
@@ -16,12 +19,13 @@ test('show Cordis startup and live plugin logs, then remove the console on disab
   const dataDir = await mkdtemp(join(temporary, 'masc-logger-browser-'))
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
-    app = await createApp({ dataDir, logWebAddress: true })
+    app = await createApp({ dataDir, logWebAddress: true, token: adminToken })
     app.server.listen(0, '127.0.0.1')
     await once(app.server, 'listening')
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const origin = `http://127.0.0.1:${bound.port}`
+    await registerAdmin(page, origin, adminToken)
     const api = `${origin}/api/ui/v1`
     const call = async <T>(kind: 'actions' | 'query', id: string, input: unknown = {}) => {
       const response = await page.request.post(`${api}/${kind}`, { data: { id, input } })
@@ -84,8 +88,10 @@ test('show Cordis startup and live plugin logs, then remove the console on disab
     await page.getByRole('textbox', { name: '搜索日志' }).fill('test-logger')
     await expect(console).not.toContainText('apply component')
     await expect(console).toContainText(message)
-    await page.getByRole('combobox', { name: '日志级别' }).selectOption('warn')
-    await expect(console).toContainText('没有符合筛选条件的日志')
+    // The level filter is a button group whose buttons count the matching entries.
+    await page.getByRole('group', { name: '按级别过滤' }).getByRole('button', { name: /^警告/u }).click()
+    await expect(page.getByRole('group', { name: '按级别过滤' }).getByRole('button', { name: /^警告/u })).toHaveAttribute('aria-pressed', 'true')
+    await expect(console).toContainText('共 0 行')
 
     await call('actions', 'plugins.toggle', { id: 'logger', enabled: false })
     await expect(logLink).toHaveCount(0)

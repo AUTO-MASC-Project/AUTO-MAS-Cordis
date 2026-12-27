@@ -4,17 +4,21 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { registerAdmin } from './auth.ts'
+
+const adminToken = 'e2e-admin-token'
 
 test('a community user saves a channel credential once and adds more than one game role', async ({ context, page }) => {
   const temp = await realpath(tmpdir())
   const dataDir = await mkdtemp(join(temp, 'mas-community-browser-'))
-  const app = await createApp({ dataDir })
+  const app = await createApp({ dataDir, token: adminToken })
   try {
     app.server.listen(0, '127.0.0.1')
     await once(app.server, 'listening')
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
+    await registerAdmin(page, address, adminToken)
     const official = 'https://www.miyoushe.com/'
     await context.route(official, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<h1>官方登录页面测试夹具</h1>' }))
 
@@ -47,15 +51,19 @@ test('a community user saves a channel credential once and adds more than one ga
     const credentialPage = page.url()
     const roleForm = page.getByRole('region', { name: '游戏角色配置', exact: true })
     for (const [game, name, uid, server] of [
-      [/^原神/u, '原神角色', '123456', 'cn_gf01'],
-      [/^星穹铁道/u, '星铁角色', '654321', 'prod_gf_cn'],
+      [/^原神/u, '原神角色', '123456', '天空岛（官服）'],
+      [/^星穹铁道/u, '星铁角色', '654321', '星穹列车（官服）'],
     ] as const) {
       await page.getByRole('link', { name: '添加游戏角色', exact: true }).click()
       await page.getByRole('link', { name: game }).click()
       await expect(roleForm.getByLabel('社区凭据', { exact: true })).toHaveCount(0)
       await roleForm.getByLabel('角色称呼', { exact: true }).fill(name)
       await roleForm.getByLabel('角色 UID', { exact: true }).fill(uid)
-      await roleForm.getByLabel('区服', { exact: true }).fill(server)
+      // Channels with known servers offer them as a choice instead of a free-form code.
+      const serverField = roleForm.locator('.el-select').filter({ has: page.getByLabel('区服', { exact: true }) })
+      await serverField.click()
+      await page.locator('.el-select-dropdown__item:visible', { hasText: server }).click()
+      await expect(serverField).toContainText(server)
       await roleForm.getByRole('button', { name: '保存角色', exact: true }).click()
       await expect(page).toHaveURL(credentialPage)
     }
@@ -111,12 +119,13 @@ test('existing role records retain game data refresh and credentials stay privat
       }
       throw new Error('Unexpected outbound request in community fixture')
     }
-    try { app = await createApp({ dataDir }) } finally { globalThis.fetch = fetch }
+    try { app = await createApp({ dataDir, token: adminToken }) } finally { globalThis.fetch = fetch }
     app.server.listen(0, '127.0.0.1')
     await once(app.server, 'listening')
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
+    await registerAdmin(page, address, adminToken)
 
     async function saveLegacyRole(input: Record<string, string>) {
       const response = await page.request.post(`${address}/api/ui/v1/actions`, { data: { id: 'community.save', input } })
@@ -208,12 +217,13 @@ test('QR login generates an in-page QR code, polls to confirmation, and seals th
       }
       throw new Error(`Unexpected outbound request: ${url.href}`)
     }
-    try { app = await createApp({ dataDir }) } finally { globalThis.fetch = fetch }
+    try { app = await createApp({ dataDir, token: adminToken }) } finally { globalThis.fetch = fetch }
     app.server.listen(0, '127.0.0.1')
     await once(app.server, 'listening')
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
+    await registerAdmin(page, address, adminToken)
 
     const observedResponses: string[] = []
     page.on('response', async response => {

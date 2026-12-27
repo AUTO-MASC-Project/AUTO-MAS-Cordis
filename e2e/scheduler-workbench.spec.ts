@@ -2,9 +2,12 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, type APIRequestContext } from '@playwright/test'
+import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test'
 import { createApp } from '../server/app.ts'
 import { Store } from '../server/storage.ts'
+import { loginAdmin, registerAdmin } from './auth.ts'
+
+const adminToken = 'e2e-admin-token'
 
 let app: Awaited<ReturnType<typeof createApp>>
 let dataDir: string
@@ -50,13 +53,17 @@ async function seedMaaFixture() {
 test.beforeAll(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'mas-scheduler-browser-'))
   await seedMaaFixture()
-  app = await createApp({ dataDir })
+  app = await createApp({ dataDir, token: adminToken })
   app.server.listen(0, '127.0.0.1')
   await once(app.server, 'listening')
   const bound = app.server.address()
   if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
   address = `http://127.0.0.1:${bound.port}`
+  const api = await request.newContext()
+  try { await registerAdmin(api, address, adminToken) } finally { await api.dispose() }
 })
+
+test.beforeEach(async ({ page }) => { await loginAdmin(page, address) })
 
 test.afterAll(async () => {
   await app?.close()
@@ -70,6 +77,21 @@ async function create(request: APIRequestContext, id: string, input: Record<stri
   return body.data as { id: string }
 }
 
+// The run target and its scope share one picker: a queue as a whole, or scripts ticked under "按托管与账号".
+async function chooseTarget(page: Page, target: { queue: string } | { script: string }) {
+  await page.getByRole('region', { name: '调度工作台' }).getByRole('button', { name: /运行目标/u }).click()
+  const dialog = page.getByRole('dialog', { name: '选择运行目标' })
+  if ('queue' in target) {
+    await dialog.getByRole('button', { name: '按队列', exact: true }).click()
+    await dialog.getByLabel('调度队列').selectOption({ label: target.queue })
+  } else {
+    await dialog.getByRole('button', { name: '按托管与账号', exact: true }).click()
+    await dialog.locator('.scope-script').filter({ hasText: target.script }).getByRole('checkbox').check()
+  }
+  await dialog.getByRole('button', { name: '应用选择' }).click()
+  await expect(dialog).toBeHidden()
+}
+
 test('scope a saved queue and inspect live account logs and persisted stages', async ({ page }) => {
   const first = await create(page.request, 'scripts.create', {
     name: '工坊托管', command: process.execPath,
@@ -81,31 +103,36 @@ test('scope a saved queue and inspect live account logs and persisted stages', a
   await create(page.request, 'accounts.create', {
     scriptId: first.id, name: '工坊备注', loginAccount: 'login-only-8421', args: '["selected account"]',
   })
-  const queue = await create(page.request, 'queues.save', { name: '工坊队列', scriptIds: [first.id, second.id] })
+  await create(page.request, 'queues.save', { name: '工坊队列', scriptIds: [first.id, second.id] })
 
   await page.setViewportSize({ width: 1320, height: 900 })
   await page.goto(`${address}/scheduler`)
   const workbench = page.getByRole('region', { name: '调度工作台' })
-  await expect(workbench.getByLabel('运行目标')).toHaveValue(`queue:${queue.id}`)
+  const picker = workbench.getByRole('button', { name: /运行目标/u })
+  await expect(picker).toContainText('工坊队列')
   const tasks = workbench.getByRole('region', { name: '任务总览' })
   await expect(tasks.getByText('工坊备注')).toBeVisible()
   await expect(workbench.getByText('login-only-8421', { exact: true })).toHaveCount(0)
 
-  await workbench.getByRole('button', { name: /本次执行范围/ }).click()
-  const dialog = page.getByRole('dialog', { name: '本次执行范围' })
-  await dialog.getByRole('checkbox', { name: '辅助托管', exact: true }).uncheck()
+  await picker.click()
+  const dialog = page.getByRole('dialog', { name: '选择运行目标' })
+  await dialog.locator('.scope-script').filter({ hasText: '辅助托管' }).getByRole('checkbox').uncheck()
   await dialog.getByRole('checkbox', { name: '默认账号', exact: true }).first().uncheck()
+  await expect(dialog.getByText('已选 1 / 3')).toBeVisible()
   await dialog.getByRole('button', { name: '预检配置' }).click()
   await expect(dialog.getByLabel('配置预检结果').getByText('工坊托管 · 工坊备注')).toBeVisible()
-  await dialog.getByRole('button', { name: '应用范围' }).click()
-  await expect(workbench.getByRole('button', { name: /本次执行范围/ })).toContainText('1 / 3')
+  await dialog.getByRole('button', { name: '应用选择' }).click()
+  await expect(picker).toContainText('工坊队列')
+  await expect(picker).toContainText('工坊托管 · 工坊备注')
   await workbench.getByRole('button', { name: '开始执行' }).click()
   const output = workbench.getByRole('region', { name: '运行输出' })
-  await expect(output.getByLabel('任务日志')).toContainText('workbench live selected account')
+  await expect(output.getByLabel('任务日志', { exact: true })).toContainText('workbench live selected account')
   await expect(workbench.getByRole('button', { name: '停止执行' })).toBeVisible()
   await expect(tasks.getByRole('button', { name: /工坊备注 成功/ })).toBeVisible()
-  await expect(output.getByLabel('任务日志')).toContainText('workbench done')
-  await expect(tasks.getByText('辅助托管')).toBeVisible()
+  await expect(output.getByLabel('任务日志', { exact: true })).toContainText('workbench done')
+  // Once a run has results, the overview lists only what actually ran, so the excluded script stays out of it.
+  await expect(tasks.getByText('1 / 1 已处理')).toBeVisible()
+  await expect(tasks.getByText('辅助托管')).toHaveCount(0)
   await expect(output.getByLabel('选择运行记录').getByRole('option')).toHaveCount(2)
 
   await page.reload()
@@ -128,9 +155,9 @@ test('stop the selected queue without starting its remaining tasks', async ({ pa
   const queue = await create(page.request, 'queues.save', { name: '停止测试队列', scriptIds: [script.id] })
   await page.goto(`${address}/scheduler`)
   const workbench = page.getByRole('region', { name: '调度工作台' })
-  await workbench.getByLabel('运行目标').selectOption(`queue:${queue.id}`)
+  await chooseTarget(page, { queue: '停止测试队列' })
   await workbench.getByRole('button', { name: '开始执行' }).click()
-  await expect(workbench.getByLabel('任务日志')).toContainText('stoppable fixture')
+  await expect(workbench.getByLabel('任务日志', { exact: true })).toContainText('stoppable fixture')
   const tasks = workbench.getByRole('region', { name: '任务总览' })
   await expect(tasks.getByText('待执行', { exact: true })).toBeVisible()
   await workbench.getByRole('button', { name: '停止执行' }).click()
@@ -151,10 +178,10 @@ test('show MAA info logs during execution and hide the login selector', async ({
   try {
     await page.goto(`${address}/scheduler`)
     const workbench = page.getByRole('region', { name: '调度工作台' })
-    await workbench.getByLabel('运行目标').selectOption(`script:${maaScriptId}`)
+    await chooseTarget(page, { script: 'MAA 日志托管' })
     await workbench.getByRole('button', { name: '开始执行' }).click()
 
-    const logs = workbench.getByLabel('任务日志')
+    const logs = workbench.getByLabel('任务日志', { exact: true })
     await expect(logs).toContainText('WARN fixture resource warning')
     await expect(logs).toContainText('INFO fixture task started for [已隐藏账号]')
     await expect(logs).not.toContainText(maaLogin)

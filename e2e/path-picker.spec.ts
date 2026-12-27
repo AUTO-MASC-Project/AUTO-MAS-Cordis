@@ -2,8 +2,11 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, request, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { loginAdmin, registerAdmin } from './auth.ts'
+
+const adminToken = 'e2e-admin-token'
 
 let app: Awaited<ReturnType<typeof createApp>>
 let fixture: string
@@ -20,17 +23,21 @@ test.beforeAll(async () => {
   const previous = process.env.MAS_WORK_ROOTS
   process.env.MAS_WORK_ROOTS = host
   try {
-    app = await createApp({ dataDir: join(fixture, 'data') })
+    app = await createApp({ dataDir: join(fixture, 'data'), token: adminToken })
     app.server.listen(0, '127.0.0.1')
     await once(app.server, 'listening')
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     address = `http://127.0.0.1:${bound.port}`
+    const api = await request.newContext()
+    try { await registerAdmin(api, address, adminToken) } finally { await api.dispose() }
   } finally {
     if (previous === undefined) delete process.env.MAS_WORK_ROOTS
     else process.env.MAS_WORK_ROOTS = previous
   }
 })
+
+test.beforeEach(async ({ page }) => { await loginAdmin(page, address) })
 
 test.afterAll(async () => {
   await app?.close()

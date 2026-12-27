@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { registerAdmin } from './auth.ts'
 
 test('a trusted plugin serves its own page and removes it with its Cordis scope', async ({ page }) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'mas-client-view-'))
@@ -16,6 +17,7 @@ test('a trusted plugin serves its own page and removes it with its Cordis scope'
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
     const api = `${address}/api/ui/v1`
+    await registerAdmin(page, address, token)
     const plugins = join(dataDir, 'plugins')
     const client = join(plugins, 'client')
     await mkdir(client)
@@ -49,7 +51,6 @@ test('a trusted plugin serves its own page and removes it with its Cordis scope'
     const { page: descriptor } = await response.json()
     const bundle = `${address}${descriptor.viewModule}`
     expect((await fetch(bundle)).status).toBe(401)
-    expect((await page.request.post(`${address}/api/auth`, { data: { token } })).ok()).toBeTruthy()
     expect((await page.request.get(bundle.replace('entry.mjs', '%2e%2e%2fpage-example.mjs'))).status()).toBe(404)
 
     await page.goto(`${address}/page-example`)

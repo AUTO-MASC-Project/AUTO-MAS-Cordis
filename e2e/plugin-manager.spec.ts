@@ -6,17 +6,21 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { adminPassword, adminUsername, registerAdmin } from './auth.ts'
+
+const adminToken = 'e2e-admin-token'
 
 test('find a plugin and save its conditional configuration in the MASC console', async ({ page }) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'masc-plugin-browser-'))
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
-    app = await createApp({ dataDir })
+    app = await createApp({ dataDir, token: adminToken })
     app.server.listen(0, '127.0.0.1')
     await once(app.server, 'listening')
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
+    await registerAdmin(page, address, adminToken)
 
     const require = createRequire(import.meta.url)
     const schema = pathToFileURL(require.resolve('schemastery')).href
@@ -45,13 +49,17 @@ test('find a plugin and save its conditional configuration in the MASC console',
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`${address}/plugins`)
+    // The rail starts collapsed, which leaves only the avatar of the brand; pinning it shows the name as well.
     const brand = page.getByRole('link', { name: 'AUTO-MASC 首页' })
-    await expect(brand.getByText('MASC', { exact: true })).toBeVisible()
     await expect(brand.locator('img')).toHaveAttribute('src', '/masc-avatar.jpg')
 
+    await page.getByRole('button', { name: '固定侧栏' }).click()
+    await page.reload()
+    await expect(page.getByRole('button', { name: '收起侧栏' })).toBeVisible()
+    await expect(brand.getByText('MASC', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '收起侧栏' }).click()
     await page.reload()
-    await expect(page.getByRole('button', { name: '展开侧栏' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '固定侧栏' })).toBeAttached()
     await expect(page.getByRole('navigation').getByRole('link', { name: '插件配置' })).toHaveAttribute('title', '插件配置')
 
     const search = page.getByRole('textbox', { name: '搜索插件' })
@@ -107,45 +115,45 @@ test('find a plugin and save its conditional configuration in the MASC console',
   }
 })
 
-test('enabling account authentication locks all open console tabs until login', async ({ page }) => {
+test('signing out locks every open console tab until the admin logs in again', async ({ page }) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'masc-auth-browser-'))
-  const app = await createApp({ dataDir })
+  const app = await createApp({ dataDir, token: adminToken })
   try {
     app.server.listen(0, '127.0.0.1')
     await once(app.server, 'listening')
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
+    // Registering the first admin signs the browser in; every tab of the context shares that session.
+    await registerAdmin(page, address, adminToken)
     const other = await page.context().newPage()
     await other.goto(`${address}/scheduler`)
-    await expect(other.getByText('实时连接', { exact: true })).toBeVisible()
+    await expect(other.getByRole('status', { name: '服务已连接' })).toBeVisible()
     await page.goto(`${address}/plugins?plugin=auth`)
+    await expect(page.getByRole('status', { name: '服务已连接' })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '控制台页面' })).toBeVisible()
 
-    const enable = page.getByRole('button', { name: '启用插件' })
-    await expect(enable).toBeDisabled()
-    await page.getByRole('textbox', { name: 'username' }).fill('masc-admin')
-    await page.getByLabel('password', { exact: true }).fill('console-test-password')
-    await page.getByRole('button', { name: '保存配置' }).click()
-    await expect(enable).toBeEnabled()
-    await expect(page.getByLabel('password', { exact: true })).toHaveValue('')
-    await enable.click()
-
+    await page.getByRole('button', { name: '登出', exact: true }).click()
     await expect(page).toHaveURL(/\/login\?next=/)
     await expect(other).toHaveURL(/\/login\?next=/)
     await expect(page.getByRole('navigation', { name: '控制台页面' })).toHaveCount(0)
+    await expect(other.getByRole('navigation', { name: '控制台页面' })).toHaveCount(0)
     const locked = await page.request.get(`${address}/api/ui/v1/pages`)
     expect(locked.status()).toBe(401)
-    await page.getByRole('textbox', { name: '账号' }).fill('masc-admin')
+
+    await page.getByRole('textbox', { name: '账号' }).fill(adminUsername)
     await page.getByLabel('密码', { exact: true }).fill('wrong-password')
     await page.getByRole('button', { name: '登录', exact: true }).click()
     await expect(page.getByRole('alert').filter({ hasText: '凭据无效' })).toBeVisible()
-    await page.getByLabel('密码', { exact: true }).fill('console-test-password')
+    await expect(page.getByRole('navigation', { name: '控制台页面' })).toHaveCount(0)
+    await page.getByLabel('密码', { exact: true }).fill(adminPassword)
     await page.getByRole('button', { name: '登录', exact: true }).click()
     await expect(page).toHaveURL(`${address}/plugins?plugin=auth`)
-    await expect(page.getByRole('button', { name: '停用插件' })).toBeVisible()
-    await page.getByRole('button', { name: '退出登录' }).click()
-    await expect(page).toHaveURL(/\/login\?next=/)
-    await expect(page.getByRole('navigation', { name: '控制台页面' })).toHaveCount(0)
+    await expect(page.getByRole('navigation', { name: '控制台页面' })).toBeVisible()
+    // The other tab shares the new session, so reopening it goes back to where it was.
+    await other.reload()
+    await expect(other).toHaveURL(`${address}/scheduler`)
+    await expect(other.getByRole('navigation', { name: '控制台页面' })).toBeVisible()
     await other.close()
   } finally {
     await app.close()
