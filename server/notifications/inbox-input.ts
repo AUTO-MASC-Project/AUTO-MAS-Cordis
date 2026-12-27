@@ -1,6 +1,7 @@
 import type { Input } from '../ui.ts'
 import { inboxLimit, type InboxFilter } from './inbox.ts'
 import { isNoticeLevel, type NoticeLevel } from './types.ts'
+import { Schema } from '../schema.ts'
 
 /** Request parameters shared by the notification center and「我的通知」(docs/contracts/notifications.md §2.5). */
 
@@ -18,6 +19,15 @@ function optionalTime(input: Input, key: string) {
   if (!Number.isFinite(time)) throw new Error('时间格式无效')
   return new Date(time).toISOString()
 }
+
+/** What `listFilter` and `readChange` read, for the descriptions of the operations. */
+export const listParams = Schema.object({
+  levels: Schema.array(Schema.union(['info', 'success', 'warning', 'error'])).description('级别'), source: Schema.string().description('来源'), kind: Schema.string().description('类型'),
+  scriptId: Schema.string().description('托管 ID'), accountId: Schema.string().description('账号 ID'), unread: Schema.boolean().description('只看未读'), failed: Schema.boolean().description('只看投递失败'),
+  from: Schema.string().description('开始时间，ISO 格式'), before: Schema.string().description('结束时间，ISO 格式'), text: Schema.string().description('搜索文字'),
+  offset: Schema.natural().default(0).description('跳过条数'), limit: Schema.natural().min(1).max(inboxLimit).default(50).description('返回条数'),
+})
+export const readParams = Schema.object({ read: Schema.boolean().required().description('true 已读，false 未读'), ids: Schema.array(Schema.string()).description('通知 ID'), all: Schema.boolean().description('全部通知') })
 
 export function listFilter(input: Input): InboxFilter {
   const levels = input.levels

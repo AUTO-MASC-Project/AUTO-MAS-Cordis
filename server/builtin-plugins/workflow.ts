@@ -6,7 +6,7 @@ import type { Feature, FeatureRuntime } from '../features.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import { WorkflowEngine } from '../workflow-engine.ts'
-import { bridgeWorkflowMethods, registerHostDataNodes } from '../workflow-host-nodes.ts'
+import { bridgeWorkflowOperations, registerHostDataNodes } from '../workflow-host-nodes.ts'
 import { WorkflowNodeRegistry } from '../workflow-nodes.ts'
 import { workflowPages } from '../workflow-pages.ts'
 
@@ -47,7 +47,7 @@ export default function createFeature({ publish }: FeatureRuntime): Feature {
         ctx.provide('mas.workflow', engine)
         ctx.provide('mas.workflow-nodes', nodes)
         // Operations that plugins opened to workflows, and the host's own records and plugin settings.
-        ctx.effect(() => bridgeWorkflowMethods(ui(ctx), nodes, warn))
+        ctx.effect(() => bridgeWorkflowOperations(ui(ctx), nodes, warn))
         ctx.effect(() => registerHostDataNodes(nodes, { database, ui: ui(ctx), changed: publish,
           fields: () => [...(ctx.get('mas.adapters') as AdapterCatalog).list().flatMap(spec => [...spec.scriptFields, ...spec.accountFields ?? []])] }))
         ctx.on('mas/run-finished', run => { engine.emit('run-finished', run) })

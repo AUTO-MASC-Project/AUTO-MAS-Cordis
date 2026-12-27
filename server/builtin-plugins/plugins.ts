@@ -3,6 +3,8 @@ import type { PluginLoadKind } from '../plugin-workspace.ts'
 import type { Row } from '../database.ts'
 import type { Feature } from '../features.ts'
 import type { AccessLevel } from '../access-policy.ts'
+import { textParams } from '../operations.ts'
+import { Schema } from '../schema.ts'
 
 type PluginManager = {
   list(): Row[]; toggle(id: string, enabled?: boolean): Promise<unknown>;
@@ -84,6 +86,30 @@ export default function createFeature(): Feature {
           : manager.ownerOnly(input.id) ? { level: 5, interactive: true } : manager.configLevel(input.id),
         'plugins.toggle': input => typeof input.id !== 'string' ? undefined
           : manager.ownerOnly(input.id) ? { level: 5, interactive: true } : 4,
+      },
+      operations: {
+        'plugins.list': { name: '列出插件', description: '插件的 ID、版本和运行状态。' },
+        'plugins.detail': { name: '读取插件详情', description: '插件的配置、配置说明和状态。密码字段不返回。', params: textParams({ id: '插件 ID' }), listedFrom: 3 },
+        'plugins.toggle': { name: '启停插件', description: '停用后它提供的页面和操作立即消失。停用 MCP 插件会断开自己。', params: Schema.object({ id: Schema.string().required().description('插件 ID'), enabled: Schema.boolean().description('启用') }) },
+        'plugins.save': { name: '保存插件配置', description: '整份覆盖插件配置并重新加载它。先用「读取插件详情」取得 config，修改后整份交回。', listedFrom: 3,
+          params: Schema.object({ id: Schema.string().required().description('插件 ID'), config: Schema.any().required().description('插件配置'), profileId: Schema.string().description('配置方案 ID') }) },
+        'plugins.reload': { name: '重新加载插件', params: textParams({ id: '插件 ID' }), effect: 'host' },
+        'plugins.load-options': { name: '列出可加载的插件' },
+        'plugins.load': { name: '加载插件', description: '在宿主进程里运行插件代码。代码不受隔离，能访问这个 Windows 账号的全部文件。只加载来源可信的插件。', effect: 'host',
+          params: Schema.object({ kind: Schema.union(['installed', 'workspace', 'development']).required().description('来源'), id: Schema.string().required().description('插件 ID'), trusted: Schema.boolean().description('确认信任此插件') }) },
+        'plugins.inspect': { name: '检查插件', params: textParams({ id: '插件 ID' }), effect: 'read' },
+        'plugins.install': { name: '安装本地插件', description: '从主机上的模块路径安装插件并运行它的代码。只安装来源可信的插件。', effect: 'host',
+          params: Schema.object({ name: Schema.string().required().description('名称'), source: Schema.string().required().description('模块路径'), trusted: Schema.boolean().required().description('确认信任此插件') }) },
+        'plugins.workspace-register': { name: '登记插件工作区', description: '登记主机上的插件源码目录并运行它的代码。', effect: 'host',
+          params: Schema.object({ folder: Schema.string().required().description('插件目录'), trusted: Schema.boolean().required().description('确认信任此插件') }) },
+        'plugins.uninstall': { name: '卸载插件', description: '移除插件和它的程序文件。', params: textParams({ id: '插件 ID' }), effect: 'destructive' },
+        'plugins.rename': { name: '修改插件显示名称', params: textParams({ id: '插件 ID' }, { name: '显示名称，留空恢复默认' }) },
+        'plugins.group-create': { name: '新建插件分组', params: textParams({ name: '分组名称' }) },
+        'plugins.group-move': { name: '移动插件到分组', params: textParams({ id: '插件 ID' }, { group: '分组名称' }) },
+        'plugins.profile-clone': { name: '复制配置方案', params: textParams({ id: '插件 ID', name: '方案名称' }) },
+        'plugins.profile-rename': { name: '重命名配置方案', params: textParams({ id: '插件 ID', profileId: '方案 ID', name: '方案名称' }) },
+        'plugins.profile-switch': { name: '切换配置方案', description: '按选定的方案重新加载插件。', params: textParams({ id: '插件 ID', profileId: '方案 ID' }) },
+        'plugins.profile-remove': { name: '删除配置方案', params: textParams({ id: '插件 ID', profileId: '方案 ID' }), effect: 'destructive' },
       },
     })
   } } }

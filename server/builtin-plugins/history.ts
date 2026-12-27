@@ -7,6 +7,7 @@ import { replayDownload, replayReference } from '../replay-artifacts.ts'
 import { clearRuns, historyUsage, removeRun } from '../history-storage.ts'
 
 import { Schema } from '../schema.ts'
+import { textParams } from '../operations.ts'
 
 const stageColumns = columns(['sequence', '顺序'], ['stageLabel', '阶段'], ['statusLabel', '状态'], ['progressLabel', '进度'], ['at', '发生时间'], ['message', '详情'])
 
@@ -28,7 +29,7 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
       if (!id) return
       await access.verifyRun(id, actor)
       if (await executor.getAsync(id)) return replayDownload(database, dataDir, id)
-    }, (params, actor) => access.runRule(params.get('id'), actor))
+    }, (params, actor) => access.runRule(params.get('id'), actor), { name: '下载失败回放', description: '下载一次失败运行的录像。', params: textParams({ id: '运行 ID' }), output: '视频文件', listedFrom: 2 })
     const listHistory = async (input: Input, actor?: AccessPrincipal) => {
       const id = text(input, 'id', '任务 ID', false)
       if (!id) {
@@ -87,10 +88,12 @@ export default function createFeature({ dataDir, historyQueries }: FeatureRuntim
         const before = days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined
         return { 已清理: await clearRuns(historyQueries, database, dataDir, before) }
       },
-    }, { level: 3, page: 2, queries: { 'history.list': listGuard }, workflow: {
-      'history.list': { name: '查询运行历史', category: '宿主数据', description: '列出运行记录的摘要，最新的在前。填了运行 ID 时只返回那一条。',
+    }, { level: 3, page: 2, queries: { 'history.list': listGuard }, operations: {
+      'history.storage': { name: '查看历史占用', description: '统计运行记录和失败回放占用的空间。' },
+      'history.remove': { name: '删除运行记录', description: '删除一条运行记录和它的失败回放，不能恢复。', params: textParams({ id: '运行 ID' }), effect: 'destructive' },
+      'history.list': { workflow: true, listedFrom: 2, name: '查询运行历史', category: '宿主数据', description: '列出运行记录的摘要，最新的在前。填了运行 ID 时只返回那一条。',
         params: Schema.object({ id: Schema.string().default('').description('运行 ID，留空列出全部') }), output: '运行记录列表' },
-      'history.clear': { name: '清理运行历史', category: '宿主数据', description: '删除若干天前已结束的运行记录和它们的失败回放，不能恢复。',
+      'history.clear': { workflow: true, effect: 'destructive', name: '清理运行历史', category: '宿主数据', description: '删除若干天前已结束的运行记录和它们的失败回放，不能恢复。',
         params: Schema.object({ days: Schema.natural().max(36500).default(30).description('清理多少天前的记录'),
           confirmed: Schema.boolean().default(false).description('确认清理') }), output: '清理结果' },
     } })

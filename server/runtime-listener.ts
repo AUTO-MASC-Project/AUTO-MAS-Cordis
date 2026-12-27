@@ -186,5 +186,8 @@ export function registerListenerSettings(ctx: Context, config: ListenerSettings,
       Object.assign(initial, next)
       return { message: config.overrides ? '已保存。重启 Runtime 后生效，启动环境变量仍优先。' : '已保存，重启 Runtime 后生效。' }
     },
-  })
+  }, { operations: {
+    'settings.listener.addresses': { name: '查看控制台地址' },
+    'settings.listener.save': { name: '保存监听设置', description: '修改监听地址、端口和反代地址，重启后生效。填错会让其他设备无法访问控制台。', effect: 'host' },
+  } })
 }

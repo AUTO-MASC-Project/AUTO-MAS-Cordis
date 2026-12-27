@@ -15,6 +15,7 @@ import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import type { Environment } from '../environment/index.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
+import { textParams } from '../operations.ts'
 
 const executionConfig = Schema.object({
   logLineLimit: Schema.natural().min(100).max(20000).step(100).default(4000).description('单个任务在运行记录中保留的最大日志行数。'),
@@ -151,14 +152,16 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
         },
       }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) }, { level: 3,
         queries: { 'runs.logs': byRun, 'runs.timeline': byRun, 'runs.output': byRun, 'runs.result': byRun, 'runs.read': byRun },
-        workflow: {
-          'runs.read': { name: '读取一次运行', category: '宿主数据', description: '读出一次运行的状态、输出、专项上报的结果和最后 200 行日志，不存在时得到空值。',
+        operations: {
+          'runs.result': { name: '读取专项结果', description: '读出专项上报的结果，例如掉落和各任务的完成情况。', params: textParams({ id: '运行 ID' }), output: '文本行', listedFrom: 2 },
+          'runs.output': { name: '读取节点输出', description: '读出工作流节点或通用脚本输出的数据。', params: textParams({ id: '运行 ID' }), output: '文本行', listedFrom: 2 },
+          'runs.read': { workflow: true, listedFrom: 2, name: '读取一次运行', category: '宿主数据', description: '读出一次运行的状态、输出、专项上报的结果和最后 200 行日志，不存在时得到空值。',
             params: Schema.object({ id: Schema.string().default('').description('运行 ID') }), output: '运行记录' },
-          'runs.logs': { name: '读取运行日志', category: '宿主数据', description: '读出一次运行的日志行。不填运行 ID 时取最近一次运行。',
+          'runs.logs': { workflow: true, listedFrom: 2, name: '读取运行日志', category: '宿主数据', description: '读出一次运行的日志行。不填运行 ID 时取最近一次运行。',
             params: Schema.object({ id: Schema.string().default('').description('运行 ID，留空取最近一次') }), output: '日志行列表' },
-          'runs.timeline': { name: '读取运行步骤', category: '宿主数据', description: '读出一次运行经过的阶段和专项上报的动作。',
+          'runs.timeline': { workflow: true, listedFrom: 2, name: '读取运行步骤', category: '宿主数据', description: '读出一次运行经过的阶段和专项上报的动作。',
             params: Schema.object({ id: Schema.string().default('').description('运行 ID') }), output: '步骤列表' },
-          'runs.stop': { name: '停止运行', category: '宿主数据', description: '停止一个正在运行的任务。',
+          'runs.stop': { workflow: true, effect: 'run', name: '停止运行', category: '宿主数据', description: '停止一个正在运行的任务。',
             params: Schema.object({ id: Schema.string().default('').description('运行 ID') }), output: '停止结果' },
         } })
     })

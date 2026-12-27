@@ -4,6 +4,7 @@ import type { ManagedFilesService } from '../managed-files.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import { field, text, ui } from '../features.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
+import { textParams } from '../operations.ts'
 
 export default function createFeature({ dataDir, database }: FeatureRuntime): Feature {
   return { id: 'data-management', name: '数据管理', description: '主机信息、旧数据导入及备份', component: { inject: ['mas.ui', 'mas.database'], apply(ctx) {
@@ -62,7 +63,14 @@ export default function createFeature({ dataDir, database }: FeatureRuntime): Fe
         const converted = scripts ? await applyLegacyDrafts(inserted, scripts) : 0
         return { ...restored, converted, warnings: preview.warnings }
       },
-    })
-    ui(ctx).download(ctx, 'backup', () => makeBackup(database))
+    }, { operations: {
+      'settings.host': { name: '查看执行主机' },
+      'managed-files.pending': { name: '列出未还原的脚本配置' },
+      'managed-files.discard': { name: '放弃还原脚本配置', description: '脚本保留当前的配置，保存的原配置会删除，不能恢复。', params: textParams({ id: '记录 ID' }), effect: 'destructive' },
+      'backup.restore': { name: '恢复备份', description: '只新增备份里有而现在没有的条目，不覆盖已有内容。' },
+      'migration.preview': { name: '预览旧 MAS 数据', effect: 'read' },
+      'migration.import': { name: '导入旧 MAS 数据', description: '只新增条目，导入的托管需要手动启用。' },
+    } })
+    ui(ctx).download(ctx, 'backup', () => makeBackup(database), undefined, { name: '下载数据备份', description: '导出托管、账号、计划、队列和历史记录。文件包含账号信息，妥善保管。', output: 'JSON 文件' })
   } } }
 }

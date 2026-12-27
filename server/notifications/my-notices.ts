@@ -2,9 +2,10 @@ import type { Context } from 'cordis'
 import type { AccessPrincipal, AccessService } from '../access.ts'
 import type { MasDatabase } from '../database.ts'
 import { DownloadFile, pageGrantId, type Handler, type Page, type UiRegistry } from '../ui.ts'
-import { listFilter, readChange, requiredId } from './inbox-input.ts'
+import { listFilter, listParams, readChange, readParams, requiredId } from './inbox-input.ts'
 import { summarize, type InboxEntry, type NotificationInbox } from './inbox.ts'
 import type { NotificationService } from './service.ts'
+import { textParams } from '../operations.ts'
 
 /**
  * 「我的通知」(docs/contracts/notifications.md §2.5.1): the notices of the game accounts the caller may open, read from the
@@ -106,12 +107,18 @@ export function myNotices(ctx: Context, registry: UiRegistry, options: { inbox: 
       return { changed }
     },
   }
-  registry.scope(ctx, page, queries, actions, { page: rule, queries: guarded(queries), actions: guarded(actions) })
+  registry.scope(ctx, page, queries, actions, { page: rule, queries: guarded(queries), actions: guarded(actions), operations: {
+    'my-notifications.list': { name: '查询我的通知', params: listParams, output: '通知摘要和是否还有更多' },
+    'my-notifications.get': { name: '读取我的通知', params: textParams({ id: '通知 ID' }) },
+    'my-notifications.unread': { name: '查看我的未读通知数' },
+    'my-notifications.filters': { name: '列出我的通知可用的筛选' },
+    'my-notifications.read': { name: '标记我的通知', params: readParams },
+  } })
 
   registry.download(ctx, 'my-notification-attachment', async (params, actor) => {
     const id = params.get('id'), attachment = params.get('attachment')
     const entry = id && attachment ? await find(id, actor) : undefined
     const ref = entry?.attachments?.find(item => item.id === attachment)
     return ref && new DownloadFile(inbox.attachmentPath(entry!.id, ref.id), ref.name)
-  }, rule)
+  }, rule, { name: '下载通知附件', params: textParams({ id: '通知 ID', attachment: '附件 ID' }), output: '附件文件' })
 }

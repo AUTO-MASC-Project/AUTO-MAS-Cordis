@@ -13,6 +13,10 @@ import { checkFields, checkForm, fieldsForLevel, type Field, type FieldCondition
 import { clearSecretsKey } from './field-secrets.ts'
 import type { ContractException } from './managed-files.ts'
 import type { MirrorChyan } from './mirrorchyan.ts'
+import {
+  checkOperation, fieldParams, operationEffect, optionParams, schemaParams,
+  type Capabilities, type OperationEntry, type OperationKind, type OperationSpec,
+} from './operations.ts'
 import { checkOptionSource, optionQuery, OptionSources, type OptionSourceSpec } from './option-sources.ts'
 import type { ScriptManager } from './script-manager.ts'
 
@@ -32,8 +36,7 @@ export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRe
   current?(): UiAccess | undefined
   /** Waits while a hot reload rebuilds the services behind the caller. */
   settled?(): Promise<unknown> }
-/** What `invoke` reaches. An option source is a query that takes an OptionQuery. */
-export type OperationKind = 'query' | 'action' | 'option' | 'download'
+export type { Capabilities, OperationEffect, OperationEntry, OperationKind, OperationSpec } from './operations.ts'
 /** `level` sees the route by itself. `openable` routes can also be opened to single accounts below that level. */
 export type DelegatedRoute = { id: string; path: string; title: string; level?: AccessLevel; openable?: boolean }
 const pageGrantPrefix = 'page:'
@@ -42,15 +45,10 @@ export const pageGrantId = (pageId: string) => pageGrantPrefix + pageId
 function assertDeclaredRouteId(id: string) {
   if (id.startsWith(pageGrantPrefix)) throw new Error('插件授权路由 ID 不能使用 page: 前缀')
 }
-/**
- * Opens one query or action of this scope to workflows. The scheduler turns it into a block that calls the same handler
- * as an administrator. `params` are the handler's input fields. Operations without a declaration stay out of reach.
- */
-export type WorkflowMethod = { name: string; category?: string; description?: string; params?: Schema; output?: string }
 
 type ScopeAccess = {
-  /** Queries and actions of this scope that workflows may call, keyed by their ID. */
-  workflow?: Record<string, WorkflowMethod>
+  /** What the queries and actions of this scope do, keyed by their ID (docs/contracts/capabilities.md §2.3). */
+  operations?: Record<string, OperationSpec>
   /** Level of the page and of every query and action without an entry of its own below. 4 when left out. */
   level?: AccessLevel
   page?: UiRule
@@ -200,9 +198,9 @@ export class UiRegistry {
   /** The page each query and action closes with, by operation ID. */
   private readonly operationPages = new Map<string, string>()
   private readonly delegated = new Map<string, DelegatedRoute>()
-  /** Operations that plugins opened to workflows, see WorkflowMethod. */
-  readonly workflowMethods = new Map<string, WorkflowMethod>()
-  private readonly methodWatchers = new Set<() => void>()
+  /** What plugins tell about their operations, by operation ID. */
+  readonly operationSpecs = new Map<string, OperationSpec>()
+  private readonly operationWatchers = new Set<() => void>()
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
   private readonly formSources = new Map<string, FormSourceSpec>()
@@ -703,8 +701,12 @@ export class UiRegistry {
     this.register(ctx, entries, {}, {})
   }
 
-  download(ctx: Context, id: string, handler: (params: URLSearchParams, actor?: AccessPrincipal) => unknown, access?: UiGuard<URLSearchParams>) {
+  download(ctx: Context, id: string, handler: (params: URLSearchParams, actor?: AccessPrincipal) => unknown, access?: UiGuard<URLSearchParams>, spec?: OperationSpec) {
     const entries: Registration[] = [[this.downloads, id, handler]]
+    if (spec) {
+      checkOperation(id, spec)
+      entries.push([this.operationSpecs, id, spec])
+    }
     if (access !== undefined) entries.push([this.downloadAccess, id, access])
     this.register(ctx, entries, {}, {})
   }
@@ -747,10 +749,10 @@ export class UiRegistry {
       if (typeof fields !== 'function') checkFields(fields)
       entries.push([this.actionForms, id, fields])
     }
-    for (const [id, method] of Object.entries(access?.workflow ?? {})) {
-      if (!Object.hasOwn(queries, id) && !Object.hasOwn(actions, id)) throw new Error(`向工作流开放的操作不在此作用域内: ${id}`)
-      if (!method.name?.trim()) throw new Error(`向工作流开放的操作缺少名称: ${id}`)
-      entries.push([this.workflowMethods, id, method])
+    for (const [id, spec] of Object.entries(access?.operations ?? {})) {
+      if (!Object.hasOwn(queries, id) && !Object.hasOwn(actions, id)) throw new Error(`操作说明对应的操作不在此作用域内: ${id}`)
+      checkOperation(id, spec)
+      entries.push([this.operationSpecs, id, spec])
     }
     this.register(ctx, entries, queries, actions)
   }
@@ -783,17 +785,78 @@ export class UiRegistry {
     return [...this.declared].filter(item => inside(item.ctx)).flatMap(item => item.entries())
   }
 
-  /** Runs the listener whenever the set of operations opened to workflows changes. Returns a function that stops it. */
-  watchWorkflowMethods(listener: () => void) {
-    this.methodWatchers.add(listener)
-    return () => { this.methodWatchers.delete(listener) }
+  /** Runs the listener whenever operations with a description come or go. Returns a function that stops it. */
+  watchOperations(listener: () => void) {
+    this.operationWatchers.add(listener)
+    return () => { this.operationWatchers.delete(listener) }
+  }
+
+  /** What the caller can reach right now (docs/contracts/capabilities.md §2.1). For finding things only, calls are checked again. */
+  capabilities(access: UiAccess): Capabilities {
+    const operations: OperationEntry[] = []
+    for (const [kind, ids] of [['query', this.queries.keys()], ['action', this.actions.keys()], ['download', this.downloads.keys()]] as const) {
+      for (const id of ids) {
+        const actual = kind === 'query' && this.optionSources.has(id) ? 'option' : kind
+        if (this.lists(access, actual, id)) operations.push(this.describeOperation(access, actual, id))
+      }
+    }
+    return { level: access.actor.level, accounts: this.accountsOf(access), operations,
+      pages: this.visiblePages(access).map(({ id, title, path, description }) => ({ id, title, path: path ?? `/${id}`, ...description ? { description } : {} })) }
+  }
+
+  private accountsOf(access: UiAccess): Capabilities['accounts'] {
+    if (access.actor.level === 1) return []
+    // Nobody but callers for all accounts may do this without naming one.
+    if (access.allows({ level: 2, permit: 'run' })) return 'all'
+    const scripts = this.scripts?.()
+    return (scripts?.list() ?? []).flatMap(script => scripts!.listAccounts(script.id).flatMap(account => {
+      const owner = { level: 2, scriptId: script.id, accountId: account.id } as const
+      return access.allows(owner) ? [{ scriptId: script.id, script: script.name, accountId: account.id, account: account.name,
+        edit: access.allows({ ...owner, permit: 'edit' }), run: access.allows({ ...owner, permit: 'run' }) }] : []
+    }))
+  }
+
+  /** Whether the list of operations includes this one. Guards that need the input decide by the level their plugin names. */
+  private lists(access: UiAccess, kind: OperationKind, id: string) {
+    if (kind === 'action' || kind === 'download') { if (access.actor.level === 1 || access.preview && kind === 'action') return false }
+    const guard = kind === 'option' ? this.optionSources.get(id)?.access
+      : (kind === 'action' ? this.actionAccess : kind === 'download' ? this.downloadAccess : this.queryAccess).get(id)
+    if (typeof guard === 'function') {
+      return access.actor.level >= (this.operationSpecs.get(id)?.listedFrom ?? adminLevel) && !this.closedWithPage(access, id, {})
+    }
+    const { scriptId: _script, accountId: _account, permit: _permit, ...rest } = requirementOf(guard)
+    return access.allows(rest) && !this.closedWithPage(access, id, rest)
+  }
+
+  /** The description of an operation. When a query and an action share an ID, it is about the action. */
+  private specOf(kind: OperationKind, id: string): OperationSpec | undefined {
+    const spec = this.operationSpecs.get(id)
+    if (!spec || kind === 'action' || !this.actions.has(id)) return spec
+    const { effect: _effect, params: _params, description: _description, ...rest } = spec
+    return rest
+  }
+
+  private describeOperation(access: UiAccess, kind: OperationKind, id: string): OperationEntry {
+    const spec = this.specOf(kind, id)
+    const { name, category, description, output } = spec ?? {}
+    const params = kind === 'option' ? optionParams : spec?.params ? schemaParams(spec.params) : kind === 'action' ? this.formParams(access, id) : undefined
+    return { id, kind, ...name && { name }, ...category && { category }, ...description && { description }, ...output && { output },
+      ...params && { params }, effect: operationEffect(kind, spec) }
+  }
+
+  private formParams(access: UiAccess, id: string) {
+    let form: ReturnType<UiRegistry['formOf']>
+    // Forms that depend on the script or account the input names have no fields yet.
+    try { form = this.formOf(id, {}, access.actor) } catch { return }
+    if (!form?.fields?.length) return
+    return fieldParams(fieldsForLevel(form.fields, access.actor.level, { sections: form.sections, fallback: 1 }), form.fixed)
   }
 
   /**
    * The form that belongs to an action: declared in `forms`, otherwise the only form on the registered pages and panels, or in
    * the adapter's components for the script the input names, that submits to it. An action that rows, switches, buttons or several forms share has none, as its input has no single shape.
    */
-  private formOf(id: string, input: Input, actor?: AccessPrincipal): Pick<Component, 'fields' | 'sections'> | undefined {
+  private formOf(id: string, input: Input, actor?: AccessPrincipal): Pick<Component, 'fields' | 'sections' | 'fixed'> | undefined {
     const declared = this.actionForms.get(id)
     if (declared) {
       const fields = typeof declared === 'function' ? declared(input, actor) : declared
@@ -850,8 +913,8 @@ export class UiRegistry {
         return []
       }) }
       this.declared.add(declared)
-      const opened = pending.some(([map]) => map === this.workflowMethods)
-      const announce = () => { if (opened) for (const listener of [...this.methodWatchers]) listener() }
+      const described = pending.some(([map]) => map === this.operationSpecs)
+      const announce = () => { if (described) for (const listener of [...this.operationWatchers]) listener() }
       announce()
       return () => {
         this.declared.delete(declared)

@@ -3,7 +3,7 @@ import type { DatabaseQuery, MasDatabase } from './database.ts'
 import { isSealed } from './field-secrets.ts'
 import { Schema, type SchemaNode } from './schema.ts'
 import type { Row } from './storage.ts'
-import type { Field, Input, UiRegistry } from './ui.ts'
+import type { Field, Input, OperationSpec, UiRegistry } from './ui.ts'
 import { workflowLimits } from './workflow-model.ts'
 import type { WorkflowNodeRegistry, WorkflowNodeSpec } from './workflow-nodes.ts'
 
@@ -27,19 +27,19 @@ function fit(value: unknown, log: Log): unknown {
 }
 
 /**
- * Turns every operation that a plugin opened with `scope(..., { workflow })` into a workflow node, and keeps the set in step
+ * Turns every operation that a plugin opened to workflows with `workflow: true` in its description into a workflow node, and keeps the set in step
  * with the plugins that are loaded. Returns a function that removes all of them.
  */
-export function bridgeWorkflowMethods(ui: UiRegistry, nodes: WorkflowNodeRegistry, warn: (error: unknown) => void): () => void {
-  const registered = new Map<string, { method: unknown; dispose(): void }>()
+export function bridgeWorkflowOperations(ui: UiRegistry, nodes: WorkflowNodeRegistry, warn: (error: unknown) => void): () => void {
+  const registered = new Map<string, { spec: OperationSpec; dispose(): void }>()
   const sync = () => {
     for (const [id, entry] of registered) {
-      if (ui.workflowMethods.get(id) === entry.method) continue
+      if (ui.operationSpecs.get(id) === entry.spec) continue
       entry.dispose()
       registered.delete(id)
     }
-    for (const [id, method] of ui.workflowMethods) {
-      if (registered.has(id)) continue
+    for (const [id, method] of ui.operationSpecs) {
+      if (!method.workflow || registered.has(id)) continue
       const spec: WorkflowNodeSpec = {
         id: `method:${id}`, name: method.name, category: method.category ?? '插件方法', description: method.description,
         fields: method.params, input: { label: '参数' }, output: { label: method.output ?? '返回值' },
@@ -54,10 +54,10 @@ export function bridgeWorkflowMethods(ui: UiRegistry, nodes: WorkflowNodeRegistr
           return { output: fit(result === undefined ? null : result, log) }
         },
       }
-      try { registered.set(id, { method, dispose: nodes.registerNode(spec) }) } catch (error) { warn(error) }
+      try { registered.set(id, { spec: method, dispose: nodes.registerNode(spec) }) } catch (error) { warn(error) }
     }
   }
-  const stop = ui.watchWorkflowMethods(sync)
+  const stop = ui.watchOperations(sync)
   sync()
   return () => {
     stop()

@@ -340,7 +340,7 @@ export function createMirrorChyanFeature(): Feature {
           return [{ label: '全局 CDK', value: state }, { label: 'CDK 到期', value: formatTime(status.expiresAt) },
             { label: '最近验证', value: formatTime(status.checkedAt) }]
         },
-      }, {}, { level: 3 })
+      }, {}, { level: 3, operations: { 'mirrorchyan.status': { name: '查看 Mirror酱 CDK 状态' } } })
     },
   } }
 }

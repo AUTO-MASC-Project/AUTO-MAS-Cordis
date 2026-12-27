@@ -5,7 +5,7 @@ import type { Run } from '../execution.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
 import { database as databaseOf, owned, ui, type Feature, type FeatureRuntime } from '../features.ts'
 import { runEventNotice, runNotice, queueNotice, scriptFailureNotice } from '../notifications/digest.ts'
-import { listFilter, optionalText, readChange, requiredId } from '../notifications/inbox-input.ts'
+import { listFilter, listParams, optionalText, readChange, readParams, requiredId } from '../notifications/inbox-input.ts'
 import { NotificationInbox } from '../notifications/inbox.ts'
 import { myNotices } from '../notifications/my-notices.ts'
 import { cooldownMax, defaultRoute, type ChannelRoute, type NotificationRules } from '../notifications/rules.ts'
@@ -17,6 +17,7 @@ import { Schema } from '../schema.ts'
 import type { SettingsService } from '../settings.ts'
 import { DownloadFile, type Component, type Page } from '../ui.ts'
 import { workflowNodes } from '../workflow-nodes.ts'
+import { textParams } from '../operations.ts'
 
 /** Kinds the host raises itself (docs/contracts/notifications.md §2.4). */
 const hostKinds: NoticeSpec[] = [
@@ -219,7 +220,23 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
               if (!channel) throw new Error('请选择通知渠道')
               return service.test(channel, optionalText(input, 'recipient', 300))
             },
-          }, { ...admin, shared: ['notification-center.unread'] })
+          }, { ...admin, shared: ['notification-center.unread'], operations: {
+            'notification-center.list': { name: '查询通知', params: listParams, output: '通知摘要和是否还有更多' },
+            'notification-center.get': { name: '读取通知', description: '通知正文、附件和每个渠道的投递结果。', params: textParams({ id: '通知 ID' }) },
+            'notification-center.unread': { name: '查看未读通知数' },
+            'notification-center.read': { name: '标记通知', params: readParams },
+            'notification-center.remove': { name: '删除通知', description: '从收件箱删除一条通知，不能恢复。', params: textParams({ id: '通知 ID' }), effect: 'destructive' },
+            'notification-center.clear': { name: '清空通知', description: '删除已读或全部通知，不能恢复。', effect: 'destructive',
+              params: Schema.object({ scope: Schema.union([Schema.const('read').description('已读'), Schema.const('all').description('全部')]).required().description('范围'),
+                confirmed: Schema.boolean().required().description('填 true 确认清空') }) },
+            'notification-center.retry': { name: '重发通知', description: '重新向渠道投递一条通知。不填序号时重发全部失败的投递。',
+              params: Schema.object({ id: Schema.string().required().description('通知 ID'), index: Schema.natural().description('投递序号') }) },
+            'notification-center.rules': { name: '读取推送规则' },
+            'notification-center.rules.preview': { name: '预览推送内容', params: Schema.object({ channel: Schema.string().required().description('渠道 ID'), template: Schema.any().description('模板') }) },
+            'notification-center.rules.save': { name: '保存推送规则', description: '整份覆盖推送规则。先用「读取推送规则」取得 rules，修改后整份交回。', params: Schema.object({ rules: Schema.any().required().description('推送规则') }) },
+            'notification-center.rules.prune': { name: '清理失效的推送规则', description: '删除已不存在的通知类型和渠道的规则。插件只是停用时也会被清理。', effect: 'destructive' },
+            'notification-center.test': { name: '测试通知渠道', description: '立即向渠道发送一条测试通知。', params: textParams({ channel: '渠道 ID' }, { recipient: '收件人' }) },
+          } })
           registry.pageRoutes(scope, path => path !== rulesPath ? undefined : {
             id: 'notification-rules', path, view: 'builtin:notification-rules', layout: 'full', nav: false, title: '通知中心', icon: 'notifications',
             description: '选择每种通知推送到哪些渠道。', tabs, activeTab: 'rules', components: [],

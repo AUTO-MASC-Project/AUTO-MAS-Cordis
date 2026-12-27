@@ -14,6 +14,7 @@ import { UiRegistry, type Component, type Field, type FormSection, type Input, t
 import type { NotificationService } from './notifications/service.ts'
 
 import { Schema } from './schema.ts'
+import { textParams } from './operations.ts'
 
 async function accountTags(spec: AdapterSpec | undefined, script: Script, account: Account) {
   try {
@@ -306,13 +307,31 @@ export function workspace(ctx: Context) {
     'scripts.run': input => ({ level: input.overrides === undefined ? 3 : 4 }),
     // Owners save their own accounts; which settings they may change is decided per field (server/account-form.ts).
     'accounts.create': input => ({ level: input.id ? 2 : 3, permit: 'edit', scriptId: input.scriptId as string, accountId: input.id as string | undefined }),
-  }, workflow: {
-    'scripts.list': { name: '列出托管', category: '宿主数据', description: '列出全部托管的摘要。', output: '托管列表' },
-    'accounts.list': { name: '列出账号', category: '宿主数据', description: '列出一个托管下的账号摘要。',
+  }, operations: {
+    'scripts.workbench': { name: '列出托管和账号', description: '全部托管和它们下面的账号，包含启用状态和计划。', output: '托管列表' },
+    'scripts.migrationPaths': { name: '查看旧 MAS 路径', description: '从旧版导入、尚未配置执行插件的托管当时使用的路径。', params: textParams({ id: '托管 ID' }) },
+    'accounts.edits': { name: '查看账号修改记录', description: '谁在什么时候改了账号的哪些设置。', params: textParams({ accountId: '账号 ID' }) },
+    'scripts.create': { name: '保存托管', description: '新建托管，或在带 id 时修改已有托管。字段由专项决定，先打开 /scripts/<托管 ID>/edit 或 /scripts/new/<专项 ID> 读取表单。',
+      params: Schema.object({ id: Schema.string().description('托管 ID，留空新建'), name: Schema.string().required().description('托管名称'), adapter: Schema.string().required().description('专项 ID') }), listedFrom: 3 },
+    'scripts.import-template': { name: '导入通用脚本模板', description: '用分享的模板 JSON 新建一个通用脚本托管。模板会指定要运行的程序，先核对来源。' },
+    'scripts.run': { name: '运行托管', description: '立即运行一个托管的全部账号，或只运行指定的账号。', params: textParams({ id: '托管 ID' }, { accountId: '账号 ID' }), effect: 'run', listedFrom: 3 },
+    'scripts.delete': { name: '删除托管', description: '删除托管和它下面的全部账号，不能恢复。', params: textParams({ id: '托管 ID' }), effect: 'destructive' },
+    'scripts.copy': { name: '复制托管', params: textParams({ id: '托管 ID' }), output: '新托管的 ID' },
+    'scripts.move-up': { name: '上移托管', params: textParams({ id: '托管 ID' }) }, 'scripts.move-down': { name: '下移托管', params: textParams({ id: '托管 ID' }) },
+    'scripts.permanent-changes': { name: '查看永久改动', description: 'MASzuran 在专项脚本的文件里留下的改动和改动前的值。', params: textParams({ scriptId: '托管 ID' }) },
+    'scripts.revert-changes': { name: '撤销永久改动', description: '把文件里改过的设置写回改动前的值，之后在脚本里对这些设置的修改也会被覆盖。', params: textParams({ id: '记录 ID，来自「查看永久改动」' }), effect: 'destructive' },
+    'accounts.create': { name: '保存账号', description: '新建游戏账号，或在带 id 时修改已有账号。字段由专项决定，先打开账号设置页读取表单，再交回要保存的字段。',
+      params: Schema.object({ id: Schema.string().description('账号 ID，留空新建'), scriptId: Schema.string().required().description('托管 ID'), name: Schema.string().required().description('账号备注') }), listedFrom: 2 },
+    'accounts.run': { name: '运行账号', description: '立即运行一个账号，会占用设备。', params: textParams({ id: '账号 ID' }), effect: 'run' },
+    'accounts.delete': { name: '删除账号', description: '删除游戏账号的设置和凭据，不能恢复。', params: textParams({ id: '账号 ID' }), effect: 'destructive' },
+    'accounts.copy': { name: '复制账号', params: textParams({ id: '账号 ID' }), output: '新账号的 ID' },
+    'accounts.move-up': { name: '上移账号', params: textParams({ id: '账号 ID' }) }, 'accounts.move-down': { name: '下移账号', params: textParams({ id: '账号 ID' }) },
+    'scripts.list': { workflow: true, name: '列出托管', category: '宿主数据', description: '列出全部托管的摘要。', output: '托管列表' },
+    'accounts.list': { workflow: true, name: '列出账号', category: '宿主数据', description: '列出一个托管下的账号摘要。',
       params: Schema.object({ scriptId: Schema.string().default('').description('托管 ID') }), output: '账号列表' },
-    'scripts.toggle': { name: '启停托管', category: '宿主数据', description: '启用或停用一个托管。',
+    'scripts.toggle': { workflow: true, name: '启停托管', category: '宿主数据', description: '启用或停用一个托管。',
       params: Schema.object({ id: Schema.string().default('').description('托管 ID'), value: Schema.boolean().default(true).description('启用') }), output: '托管' },
-    'accounts.toggle': { name: '启停账号', category: '宿主数据', description: '让一个账号参与或退出调度。',
+    'accounts.toggle': { workflow: true, name: '启停账号', category: '宿主数据', description: '让一个账号参与或退出调度。',
       params: Schema.object({ id: Schema.string().default('').description('账号 ID'), value: Schema.boolean().default(true).description('参与调度') }), output: '账号状态' },
   } })
 

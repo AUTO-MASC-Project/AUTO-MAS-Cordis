@@ -169,7 +169,10 @@ export function createUpdatesFeature(dataDir: string, installed?: string): Featu
           })().finally(() => { pending = undefined })
           return pending
         },
-      })
+      }, { operations: {
+        'updates.status': { name: '查看版本状态' }, 'updates.source': { name: '设置发布源', description: '安装包从这个地址下载。只使用官方的发行清单。', effect: 'host' },
+        'updates.check': { name: '检查新版', effect: 'read' }, 'updates.stage': { name: '下载新版安装包', description: '下载到主机并校验，不会安装。' },
+      } })
       ui.download(ctx, 'installer', async () => {
         const file = await readStaged()
         if (typeof file?.path !== 'string' || typeof file.name !== 'string') throw new Error('请先下载并校验安装包')

@@ -172,5 +172,8 @@ export function registerPaths(ctx: Context, dataDir: string): void {
   const paths = new PathWorkspace(dataDir)
   ui.scope(ctx, undefined, {
     'paths.list': input => paths.list(input), 'paths.find': input => paths.find(input), 'paths.select': input => paths.select(input),
-  }, { 'paths.mkdir': input => paths.createDirectory(input) })
+  }, { 'paths.mkdir': input => paths.createDirectory(input) }, { operations: {
+    'paths.list': { name: '浏览主机目录' }, 'paths.find': { name: '查找主机文件' }, 'paths.select': { name: '打开主机的选择窗口', description: '在主机桌面上弹出文件选择窗口，需要有人操作。' },
+    'paths.mkdir': { name: '新建主机目录' },
+  } })
 }

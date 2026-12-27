@@ -10,6 +10,7 @@ import { channelOptions, sourceLabel, updateFields, updateSourceOptions, type In
 import type { UpdateSource } from './release-updater.ts'
 import type { MirrorChyan } from '../mirrorchyan.ts'
 import { editorAccess, profileAccess } from './pages.ts'
+import { textParams } from '../operations.ts'
 
 const channels = new Set<MirrorChannel>(['stable', 'beta', 'alpha'])
 /** Sources whose updates may use a Mirror酱 CDK. */
@@ -107,7 +108,15 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     'installations.verify-cdk': () => registry.verifyGlobalCdk(),
     'installations.dismiss': input => registry.dismissInstall(optionalText(input.id)),
   }, { level: profileAccess, actions: { 'installations.discover': editorAccess, 'installations.action': editorAccess, 'installations.preview': editorAccess,
-    'installations.verify-cdk': editorAccess, 'installations.dismiss': editorAccess } })
+    'installations.verify-cdk': editorAccess, 'installations.dismiss': editorAccess }, operations: {
+    'installations.kinds': { name: '列出脚本程序类型' }, 'installations.catalog': { name: '列出可安装的程序' },
+    'installations.pending': { name: '查看正在安装的程序' }, 'installations.mirrorchyan': { name: '查看 Mirror酱状态' },
+    'installations.discover': { name: '搜索已安装的程序', params: textParams({ kind: '程序类型' }) },
+    'installations.preview': { name: '查询可安装的版本', description: '不消耗下载次数。', params: textParams({ kind: '程序类型', entry: '安装来源' }, { channel: 'stable、beta 或 alpha' }), effect: 'read' },
+    'installations.action': { name: '执行脚本程序的维护操作', description: '由专项提供的操作，例如安装依赖，会在主机上运行程序。', params: textParams({ id: '脚本程序 ID', action: '操作 ID' }), effect: 'host' },
+    'installations.verify-cdk': { name: '验证全局 CDK', effect: 'read' },
+    'installations.dismiss': { name: '关闭安装结果', params: textParams({ id: '安装 ID' }) },
+  } })
   ui.secretSource(ctx, 'installations.secret', { reveal(input) {
     const current = chosen(input)
     return secrets()?.reveal(current.update.cdk, { kind: 'installation', id: current.id }, 'cdk')

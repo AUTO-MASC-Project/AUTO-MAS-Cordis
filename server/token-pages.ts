@@ -4,6 +4,7 @@ import type { AccessLevel, AccessPrincipal, AccessService } from './access.ts'
 import { primaryAccountId, type WebAuth } from './auth.ts'
 import { field, text, ui } from './features.ts'
 import type { Component, Field, Input, Page } from './ui.ts'
+import { textParams } from './operations.ts'
 
 /** Pages and operations for access tokens (docs/contracts/tokens.md §2.3–2.5). */
 
@@ -138,6 +139,12 @@ export function registerTokenPages(ctx: Context, auth: WebAuth, access: AccessSe
     // The page of a login account shows and issues its tokens as well.
     shared: ['tokens.list', 'tokens.issue', 'tokens.revoke', 'tokens.switch'],
     actions: { 'tokens.issue': { level: 2, interactive: true }, 'tokens.switch': { level: 5, interactive: true } },
+    operations: {
+      'tokens.list': { name: '列出访问令牌', description: '令牌的名称、状态和最近使用时间，不包含原文。', params: textParams({}, { userId: '登录账号 ID，留空看自己的' }) },
+      'tokens.issue': { name: '签发访问令牌', effect: 'host' },
+      'tokens.revoke': { name: '撤销访问令牌', description: '使用这个令牌的程序立即无法访问，不能恢复。撤销当前使用的令牌会断开自己。', params: textParams({ id: '令牌 ID' }), effect: 'destructive' },
+      'tokens.switch': { name: '启停全部访问令牌' },
+    },
     forms: { 'tokens.issue': issueFields(field('acknowledged', '了解风险', { kind: 'boolean' })) },
   })
 }

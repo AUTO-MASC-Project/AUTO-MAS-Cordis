@@ -12,6 +12,8 @@ import { mergePlan, ownPlanAvailable, planFields, planForLevel } from '../plan-a
 import { cycleKeyOf, cycleSummary, planSlots, slotEmpty, weekdayLabel, type Plan, type PlanBody, type PlanFields, type PlanService, type PlanSlot } from '../plans.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import type { Input, UiRule } from '../ui.ts'
+import { textParams } from '../operations.ts'
+import { Schema } from '../schema.ts'
 
 function record(value: unknown): value is Input {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -336,7 +338,26 @@ export default function createFeature(): Feature {
       }, { level: 3,
         queries: { 'plans.get': input => planRule(input.id), 'plans.context': input => planRule(input.planId), 'plans.preview': input => planRule(input.planId) },
         actions: { 'plans.save': input => planRule(input.id, 'edit'), 'plans.copy': 3, 'plans.delete': 3, 'plans.import': 4,
-          'plans.own.create': input => ({ level: 2, scriptId: String(input.scriptId ?? ''), accountId: String(input.accountId ?? ''), permit: 'edit' }) } })
+          'plans.own.create': input => ({ level: 2, scriptId: String(input.scriptId ?? ''), accountId: String(input.accountId ?? ''), permit: 'edit' }) },
+        operations: {
+          'plans.list': { name: '列出计划', output: '计划列表' },
+          'plans.adapters': { name: '列出支持计划的专项' },
+          'plans.get': { name: '读取计划', description: '读出计划的内容和可以安排的字段。修改计划前先读取。', params: textParams({ id: '计划 ID' }), listedFrom: 2 },
+          'plans.context': { name: '读取计划的参考账号', description: '计划里的选项依赖的托管、账号和已保存的值。', params: textParams({ planId: '计划 ID' }, { scriptId: '托管 ID', accountId: '账号 ID' }), listedFrom: 2 },
+          'plans.preview': { name: '预览计划', description: '列出接下来几天实际生效的设置，以及哪几天不运行。', listedFrom: 2,
+            params: Schema.object({ planId: Schema.string().required().description('计划 ID'), days: Schema.natural().min(1).max(31).default(7).description('天数'),
+              scriptId: Schema.string().description('托管 ID'), accountId: Schema.string().description('账号 ID') }) },
+          'plans.save': { name: '保存计划', description: '新建或整份覆盖一个计划。先用「读取计划」取得内容，修改后整份交回，没有交回的安排会被移除。loaded 填读取时的内容，可以避免盖掉别人的修改。', listedFrom: 2,
+            params: Schema.object({ id: Schema.string().description('计划 ID，留空新建'), adapter: Schema.string().description('专项 ID，新建时必填'), name: Schema.string().required().description('计划名称'),
+              description: Schema.string().description('说明'), cycle: Schema.any().description('周期'), base: Schema.any().description('每天的设置'),
+              days: Schema.any().description('按周期日的设置'), dates: Schema.any().description('指定日期的设置'), loaded: Schema.any().description('读取时的计划内容') }) },
+          'plans.own.create': { name: '建立我的计划', description: '为一个账号建立专属计划，以它现在使用的计划为起点。', params: textParams({ scriptId: '托管 ID', accountId: '账号 ID' }), output: '计划 ID', listedFrom: 2 },
+          'plans.copy': { name: '复制计划', params: textParams({ id: '计划 ID' }), output: '新计划的 ID' },
+          'plans.delete': { name: '删除计划', description: '删除计划，不能恢复。使用它的账号、托管和队列会改回没有计划，这时需要 force。', effect: 'destructive',
+            params: Schema.object({ id: Schema.string().required().description('计划 ID'), force: Schema.boolean().description('正在使用时仍然删除') }) },
+          'plans.import': { name: '从脚本导入计划', description: '用专项提供的导入方式生成计划。target 填已有计划时会覆盖它的内容。', effect: 'destructive',
+            params: textParams({ importer: '导入方式 ID', scriptId: '托管 ID', target: '计划 ID，新建填 new' }, { accountId: '账号 ID', bind: '导入后绑定到 account 或 script' }) },
+        } })
 
       registry.pageRoutes(ctx, (path, actor) => {
         const match = /^\/plans\/([\w-]+)$/u.exec(path)

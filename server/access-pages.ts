@@ -9,6 +9,8 @@ import type { SettingsService } from './settings.ts'
 import type { RunStorageQueries } from './storage.ts'
 import { ownTokensPath, raiseWarning, registerTokenPages, tokenAccountWidgets, tokenSwitch } from './token-pages.ts'
 import type { Component, FieldOption, Input, Page } from './ui.ts'
+import { textParams } from './operations.ts'
+import { Schema } from './schema.ts'
 
 const accessPath = '/settings/accounts'
 const settingsAccessPath = '/settings/access'
@@ -290,7 +292,27 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
   registry.scope(ctx, page, queries, actions, { level: 4,
     queries: { 'access.pages.list': 5 }, actions: { 'access.levels.save': 5, 'access.pages.set': 5, 'access.pages.reset': 5,
       // New ways to sign in would outlive a token that was revoked.
-      'access.account.create': { level: 4, interactive: true }, 'access.account.reset-password': { level: 4, interactive: true } } })
+      'access.account.create': { level: 4, interactive: true }, 'access.account.reset-password': { level: 4, interactive: true } },
+    operations: {
+      'access.accounts': { name: '列出登录账号' },
+      'access.levels': { name: '列出权限等级' },
+      'access.hosted.list': { name: '列出账号的授权', params: textParams({ userId: '登录账号 ID' }) },
+      'access.routes.list': { name: '列出账号单独设置的页面', params: textParams({ userId: '登录账号 ID' }) },
+      'access.account.create': { name: '新建登录账号' }, 'access.account.reset-password': { name: '重置登录密码' },
+      'access.account.toggle': { name: '启停登录账号', description: '停用后立即不能登录，它的访问令牌也不能使用。',
+        params: Schema.object({ id: Schema.string().required().description('登录账号 ID'), value: Schema.boolean().required().description('启用') }) },
+      'access.account.level': { name: '修改账号等级', description: '立即改变这个登录账号和它的访问令牌能做的事。4 级起可以控制整台主机。', effect: 'host',
+        params: Schema.object({ userId: Schema.string().required().description('登录账号 ID'), level: Schema.union(['1', '2', '3', '4']).required().description('等级，只能低于自己'),
+          acknowledged: Schema.boolean().description('账号有访问令牌又要升到 4 级时，填 true 确认风险') }) },
+      'access.hosted.grant': { name: '授权游戏账号', description: '让一个登录账号能查看和修改指定的游戏账号。',
+        params: Schema.object({ userId: Schema.string().required().description('登录账号 ID'), scriptId: Schema.string().required().description('托管 ID'), accountId: Schema.string().required().description('账号 ID'),
+          runNow: Schema.boolean().default(false).description('允许立即运行'), editable: Schema.boolean().default(true).description('允许修改设置') }) },
+      'access.hosted.revoke': { name: '回收游戏账号授权', params: textParams({ userId: '登录账号 ID', scriptId: '托管 ID', accountId: '账号 ID' }) },
+      'access.routes.set': { name: '单独开放或隐藏页面', params: textParams({ userId: '登录账号 ID', routeId: '页面标识', access: 'opened 开放，hidden 隐藏' }) },
+      'access.routes.reset': { name: '恢复页面的默认权限', params: textParams({ userId: '登录账号 ID', routeId: '页面标识' }) },
+      'access.pages.set': { name: '修改页面等级', description: '提高等级后，低于它的账号立即看不到页面，也不能调用它的操作。', params: textParams({ routeId: '页面标识', level: '等级，2 到 5' }) },
+      'access.history.confirm': { name: '确认旧历史的归属', description: '把旧版记录归给一个游戏账号，不能撤销。', params: textParams({ accountId: '游戏账号 ID', revision: '候选版本' }, { runId: '只归属这一条运行' }), effect: 'destructive' },
+    } })
   registerTokenPages(ctx, auth, access)
   const options: Record<string, (values: Input, actor?: AccessPrincipal) => FieldOption[] | Promise<FieldOption[]>> = {
     'access.levels.options': (_values, actor) => access.presets().filter(({ level }) => access.manages(actor, level)).map(({ level, name }) => ({ value: String(level), label: `${level} 级 · ${name}` })),

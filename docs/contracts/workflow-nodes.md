@@ -148,13 +148,14 @@ type WorkflowTriggerSpec = {
 
 ## 4. 开放方法
 
-插件在界面注册表里登记的查询和动作，加一项声明就能被工作流调用。没有声明的操作工作流调不到。
+插件在界面注册表里登记的查询和动作，在操作说明（[能力清单](capabilities.md) §2.3）里写上 `workflow: true` 就能被工作流调用。没有写的操作工作流调不到。
 
 ```ts
 ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': clearHistory }, {
   level: 3,
-  workflow: {
+  operations: {
     'history.list': {
+      workflow: true,
       name: '查询运行历史',             // 积木上的文字
       category: '宿主数据',             // 工具箱分组，默认「插件方法」
       description: '列出运行记录的摘要，最新的在前。',
@@ -173,7 +174,7 @@ ui(ctx).scope(ctx, page, { 'history.list': listHistory }, { 'history.clear': cle
 - **结果**：返回值成为节点输出，`undefined` 记为空。列表超过 64 KiB 时只保留前面的项并在步骤日志里说明，其他类型超限时这一步失败。
 - **生命周期**：作用域收起时节点消失，重新登记后恢复，行为同第 5 节。
 - **谨慎开放**：返回凭据的查询、改动登录和权限的动作不要开放。会重新加载工作流插件的动作会打断调用它的那次运行。
-- 类型 `WorkflowMethod` 在 `server/ui.ts`。草案 [C11 能力清单](capabilities.md) §2.3 会把它并入通用的操作说明。旧宿主忽略 `workflow` 声明。
+- 类型是 `OperationSpec`，在 `server/operations.ts`。同一份说明也供 MCP 使用。
 
 宿主已开放的操作（分组「宿主数据」）：查询和清理运行历史，读取一次运行及其日志和步骤，停止运行，列出托管和账号，启停托管和账号，列出、启动和停止队列。
 

@@ -15,6 +15,7 @@ import { fieldAccess, levelled, mergeFields } from './fields.ts'
 import { UiRegistry, type Component, type Field, type Page } from './ui.ts'
 
 import { Schema } from './schema.ts'
+import { textParams } from './operations.ts'
 
 const choices = (items: [string, string][]) => items.map(([value, label]) => ({ value, label }))
 const timings = choices([['manual', '手动'], ['daily', '每周指定时段'], ['interval', '按间隔'], ['startup', '服务启动时']])
@@ -33,6 +34,14 @@ const legacyQueueFields: Field[] = [
   { key: 'anchor', label: '间隔计时起点', kind: 'select', default: 'start', options: choices([['start', '上次开始'], ['finish', '上次结束']]), visibleWhen: { key: 'mode', equals: 'interval' } },
   { key: 'enabled', label: '启用调度', kind: 'boolean', default: true },
 ]
+
+/** What `runSelection` reads: the target of a manual run and the part of it to run. */
+const runTarget = Schema.object({
+  kind: Schema.union([Schema.const('queue').description('队列'), Schema.const('script').description('托管'), Schema.const('selection').description('多个托管')]).default('queue').description('目标类型'),
+  targetId: Schema.string().description('队列或托管 ID，selection 时不填'), accountId: Schema.string().description('只运行这个账号'),
+  itemIds: Schema.array(Schema.string()).description('只运行这些队列项；selection 时填托管 ID'), scriptIds: Schema.array(Schema.string()).description('只运行这些托管'),
+  startAtItemId: Schema.string().description('从这一项开始'),
+})
 
 /** Loads the mirrors the page routes read synchronously; they are released when `ctx` is disposed. */
 export async function runPages(ctx: Context, engine: Scheduler) {
@@ -155,7 +164,8 @@ export async function runPages(ctx: Context, engine: Scheduler) {
     })
     return [{ label: '运行中的队列', value: active.length }, { label: '调度状态',
       value: engine.pauseState ? '暂停中' : active.length ? '运行中' : '空闲' }, ...progress]
-  } }, {}, { queries: { 'scheduler.observation': observation } })
+  } }, {}, { queries: { 'scheduler.observation': observation },
+    operations: { 'scheduler.observation': { name: '查看调度概况', description: '运行中的队列数和进度，不包含队列和账号名称。' } } })
   ui.scope(ctx, { id: 'queues', path: '/scheduler', view: 'builtin:scheduler', title: '调度中心', icon: 'queues', themeIcon: 'scheduler', description: '选择本次运行的范围，查看任务进度和日志。',
     links: [{ label: '新建任务', href: '/queues/new-run', primary: true }, { label: '调度队列', href: '/queues/manage' }, { label: '工作流', href: '/workflows' }], components: [
       { type: 'table', title: '运行中的任务', query: 'runs.active', columns, rowActions: [{ href: '/history/run/{id}', label: '查看' }, { id: 'runs.stop', label: '停止' }] },
@@ -312,11 +322,29 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       const { queue, scope } = await runSelection(input)
       return startManualRun(ctx, engine, queue, scope)
     },
-  }, { level: 3, workflow: {
-    'queues.list': { name: '列出队列', category: '宿主数据', description: '列出调度队列和它们当前的状态。', output: '队列列表' },
-    'queues.run': { name: '启动队列', category: '宿主数据', description: '立即启动一个调度队列，不等它结束。',
+  }, { level: 3, operations: {
+    'runs.active': { name: '列出运行中的任务', output: '运行记录列表' },
+    'scheduler.targets': { name: '列出可运行的目标', description: '全部队列、托管和账号，以及当前正在运行和暂停的队列。启动任务前先用它查 ID。' },
+    'scheduler.run-state': { name: '读取运行进度', description: '读出一个运行目标的进度，每个托管和账号一行。', params: runTarget, output: '进度' },
+    'queues.config': { name: '读取队列配置', description: '读出队列的队列项、触发时间和计划。不填 ID 时返回新建队列用的默认值。修改队列前先读取，再把整份内容交给「保存队列」。', params: textParams({}, { id: '队列 ID' }) },
+    'queues.preflight': { name: '检查能否运行', description: '检查运行范围里的托管、账号和设备是否就绪，不启动任务。', params: runTarget, output: '问题列表' },
+    'queues.results': { name: '读取队列上次结果', params: textParams({ id: '队列 ID' }), output: '每个账号的结果' },
+    'queues.save': { name: '保存队列', description: '新建或整份覆盖一个队列。items、triggers 的形状与「读取队列配置」返回的相同，没有交回来的队列项会被移除。',
+      params: Schema.object({ id: Schema.string().description('队列 ID，留空新建'), name: Schema.string().required().description('队列名称'),
+        enabled: Schema.boolean().description('启用调度'), items: Schema.array(Schema.any()).description('队列项'), triggers: Schema.any().description('触发时间'),
+        planIds: Schema.array(Schema.string()).description('计划 ID，每个专项最多一个'), executionTarget: Schema.string().description('填 desktop-session 时在桌面分身里运行'),
+        extensions: Schema.any().description('插件追加的设置') }) },
+    'queues.toggle': { name: '启停队列调度', description: '启用或停用队列的定时触发，不影响正在运行的任务。', params: Schema.object({ id: Schema.string().required().description('队列 ID'), value: Schema.boolean().description('启用') }) },
+    'queues.delete': { name: '删除队列', description: '删除队列和它的触发规则，不能恢复。托管和账号不受影响。', params: textParams({ id: '队列 ID' }), effect: 'destructive' },
+    'queues.pause': { name: '暂停运行', description: '暂停一个正在运行的队列。', params: textParams({ id: '队列 ID', runId: '运行 ID' }), effect: 'run' },
+    'queues.resume': { name: '继续运行', description: '继续一个暂停的队列。', params: textParams({ id: '队列 ID', runId: '运行 ID' }), effect: 'run' },
+    'queues.reset-interval': { name: '重置间隔计时', description: '从现在起重新计算按间隔触发的下次时间。', params: textParams({ id: '队列 ID' }) },
+    'queues.connect-desktop': { name: '登录桌面分身', description: '为等待中的队列连接桌面分身。', params: textParams({ id: '队列 ID' }), effect: 'run' },
+    'runs.start': { name: '启动任务', description: '立即运行选定的队列、托管或账号，会占用设备。', params: runTarget, output: '启动结果', effect: 'run' },
+    'queues.list': { workflow: true, name: '列出队列', category: '宿主数据', description: '列出调度队列和它们当前的状态。', output: '队列列表' },
+    'queues.run': { workflow: true, effect: 'run', name: '启动队列', category: '宿主数据', description: '立即启动一个调度队列，不等它结束。',
       params: Schema.object({ id: Schema.string().default('').description('队列 ID') }), output: '启动结果' },
-    'queues.stop': { name: '停止队列', category: '宿主数据', description: '停止一个正在运行的调度队列。',
+    'queues.stop': { workflow: true, effect: 'run', name: '停止队列', category: '宿主数据', description: '停止一个正在运行的调度队列。',
       params: Schema.object({ id: Schema.string().default('').description('队列 ID') }), output: '停止结果' },
   } })
 

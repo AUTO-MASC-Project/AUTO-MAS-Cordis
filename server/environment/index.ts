@@ -18,6 +18,8 @@ import { installationSection } from './installation-pages.ts'
 import { InstallationRegistry, type InstallationServices } from './installations.ts'
 import { editorAccess, emulatorSection, gameSection, profileAccess, profileSection } from './pages.ts'
 import { prepareEnvironment, resourceKeys } from './prepare.ts'
+import { textParams } from '../operations.ts'
+import { Schema } from '../schema.ts'
 
 export type { EmulatorConnection } from './connection.ts'
 export type {
@@ -115,6 +117,8 @@ export class Environment {
   resourceKeys(script: Script) { return resourceKeys(script, this.installations) }
 }
 
+const toggleParams = Schema.object({ id: Schema.string().required().description('配置 ID'), value: Schema.boolean().description('启用') })
+
 export function createEnvironmentFeature(files?: MasFiles): Feature {
   return { id: 'environment', name: '运行环境', description: '管理模拟器、游戏和脚本程序，并在托管运行前准备它们', required: true, component: {
     inject: ['mas.database', 'mas.ui'],
@@ -156,7 +160,17 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
         'emulators.import': input => emulators.importDiscovered(input.ids),
         'emulators.operate': input => emulators.operate(input, ctx.get('mas.runner') as Runner | undefined),
         'games.read-version': input => environment.readGameVersion(optionalText(input.id)),
-      }, { level: profileAccess, actions: { 'emulators.import': editorAccess } })
+      }, { level: profileAccess, actions: { 'emulators.import': editorAccess }, operations: {
+        'emulators.maintenance': { name: '查看模拟器实例', description: '实例列表、运行状态，以及这种模拟器支持的管理操作（actions 里的 id）。', params: textParams({ emulatorId: '模拟器配置 ID' }) },
+        'emulators.discovery': { name: '查看模拟器搜索结果' },
+        'emulators.screenshot': { name: '模拟器截图', params: textParams({ emulatorId: '模拟器配置 ID' }, { index: '实例编号' }), output: 'PNG 图片' },
+        'emulators.inspect': { name: '检查模拟器', params: textParams({ emulatorId: '模拟器配置 ID' }) },
+        'emulators.import': { name: '登记搜索到的模拟器', params: Schema.object({ ids: Schema.array(Schema.string()).required().description('搜索结果的 ID') }) },
+        'emulators.operate': { name: '管理模拟器实例', description: '启动、关闭、设置、新建、安装应用或删除实例，可用的操作见「查看模拟器实例」。删除的实例不能恢复。', effect: 'destructive',
+          params: Schema.object({ emulatorId: Schema.string().required().description('模拟器配置 ID'), operation: Schema.string().required().description('操作 ID'), index: Schema.string().description('实例编号'),
+            indices: Schema.array(Schema.string()).description('operation 为 set 时一次设置多个实例') }) },
+        'games.read-version': { name: '读取游戏版本', params: textParams({ id: '游戏配置 ID' }) },
+      } })
       // Both sections belong to this plugin, so its detail page shows them as one panel.
       const sections = [...[emulatorSection(emulators), gameSection(environment.games)].map(section => profileSection(ctx, database, section)),
         installationSection(ctx, database, environment.installations)]
@@ -167,7 +181,17 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
       }, {}, {}, { level: profileAccess })
       ui.panel(ctx, 'environment', sections.flatMap(section => section.components),
         Object.assign({}, ...sections.map(section => section.queries)), Object.assign({}, ...sections.map(section => section.actions)),
-        { level: profileAccess, forms: Object.assign({}, ...sections.map(section => section.forms)), actions: Object.fromEntries(['emulators.save', 'emulators.remove', 'games.save', 'games.remove', 'installations.save',
+        { level: profileAccess, forms: Object.assign({}, ...sections.map(section => section.forms)), operations: {
+          'emulators.list': { name: '列出模拟器配置' }, 'games.list': { name: '列出游戏配置' }, 'installations.list': { name: '列出脚本程序', description: '已登记的脚本程序、版本和更新状态。' },
+          'emulators.toggle': { name: '启停模拟器配置', params: toggleParams }, 'games.toggle': { name: '启停游戏配置', params: toggleParams }, 'installations.toggle': { name: '启停脚本程序', params: toggleParams },
+          'emulators.save': { name: '保存模拟器配置' }, 'games.save': { name: '保存游戏配置' }, 'installations.save': { name: '登记脚本程序', description: '登记或修改本机已经安装的程序，不会安装任何东西。' },
+          'emulators.remove': { name: '删除模拟器配置', description: '只删除配置，不删除模拟器本身，不能恢复。', effect: 'destructive' },
+          'games.remove': { name: '删除游戏配置', description: '只删除配置，不删除游戏本身，不能恢复。', effect: 'destructive' },
+          'installations.remove': { name: '移除脚本程序', description: '取消登记，磁盘上的文件保留。使用它的托管需要重新选择。', params: textParams({ id: '脚本程序 ID' }), effect: 'destructive' },
+          'installations.install': { name: '安装脚本程序', description: '在主机上下载并安装程序，会消耗一次 Mirror酱下载次数。', effect: 'host' },
+          'installations.check': { name: '检查脚本程序更新', params: textParams({ id: '脚本程序 ID' }) },
+          'installations.update': { name: '更新脚本程序', description: '下载新版本并覆盖程序文件，会消耗一次 Mirror酱下载次数。', params: textParams({ id: '脚本程序 ID' }), effect: 'host' },
+        }, actions: Object.fromEntries(['emulators.save', 'emulators.remove', 'games.save', 'games.remove', 'installations.save',
           'installations.install', 'installations.remove'].map(name => [name, editorAccess])) })
     },
   } }

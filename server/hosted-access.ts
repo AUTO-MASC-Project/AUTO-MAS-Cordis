@@ -15,6 +15,8 @@ import type { ScriptManager } from './script-manager.ts'
 import type { RunStorageQueries } from './storage.ts'
 import { hostedHistoryTable, hostedTable, registerSharedHostedPages } from './shared-hosted-pages.ts'
 import type { Component, Input, Page, UiRegistry } from './ui.ts'
+import { textParams } from './operations.ts'
+import { Schema } from './schema.ts'
 
 /** The pages a login account sees its granted game accounts on (docs/contracts/access.md). */
 
@@ -171,6 +173,16 @@ export async function registerHostedAccess(ctx: Context, runHistory: RunStorageQ
       'hosted-access.run-info': runRequirement, 'hosted-access.run-timeline': runRequirement, 'hosted-access.run-logs': runRequirement,
     },
     actions: { 'hosted-access.run': input => accountRule(input, 'run') },
+    operations: {
+      'hosted-access.list': { name: '列出我的账号', description: '自己能访问的游戏账号和它们的状态。', output: '账号列表' },
+      'hosted-access.overview': { name: '查看账号概况', description: '调度状态、上次结果、剩余天数和今日计划。', params: textParams({ scriptId: '托管 ID', accountId: '账号 ID' }), listedFrom: 2 },
+      'hosted-access.history': { name: '查询账号的运行记录', params: textParams({ scriptId: '托管 ID', accountId: '账号 ID' }), output: '最近 200 条', listedFrom: 2 },
+      'hosted-access.all-history': { name: '查询我的运行记录', description: '自己全部账号的运行记录，最新的在前。', params: Schema.object({ active: Schema.boolean().description('只看正在运行的') }), output: '最近 200 条' },
+      'hosted-access.run-info': { name: '查看一次运行', params: textParams({ id: '运行 ID' }), listedFrom: 2 },
+      'hosted-access.run-logs': { name: '读取运行日志', params: textParams({ id: '运行 ID' }), output: '日志行', listedFrom: 2 },
+      'hosted-access.run-timeline': { name: '读取运行步骤', params: textParams({ id: '运行 ID' }), output: '步骤列表', listedFrom: 2 },
+      'hosted-access.run': { name: '立即运行', description: '用已保存的设置运行自己的一个账号。需要管理员允许立即运行，并且当前没有别的任务。', params: textParams({ scriptId: '托管 ID', accountId: '账号 ID' }), effect: 'run', listedFrom: 2 },
+    },
   })
 
   ui.pageRoutes(ctx, (path, actor) => {
