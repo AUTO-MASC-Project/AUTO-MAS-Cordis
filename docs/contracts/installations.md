@@ -189,6 +189,17 @@ type AdapterSpec = {
 
 CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契约](isolation.md)，并声明 `credential.handoff`（见[凭据契约](credentials.md) §2.4）。不得写进日志、MASC 的配置或其他位置。
 
+只在脚本由 MASC 运行时确实会读取 CDK 的情况下才写入。各脚本按源码核对的结果（2026-12-27）：
+
+| 脚本 | CDK 的位置 | 处理 |
+| --- | --- | --- |
+| 三月七 | `config.yaml` 的 `mirrorchyan_cdk`，明文 | 更新源为 Mirror酱时写入，运行后还原 |
+| MAA | `config/gui.json`、`gui.new.json`，按当前 Windows 用户加密（DPAPI） | 不写：运行时已关闭 MAA 自身的更新，更新由宿主完成 |
+| BetterGI | Windows 凭据管理器，不在配置文件里 | 不写：只有它的更新窗口使用，更新由宿主完成 |
+| SRA | `%APPDATA%\SRA` 的设置，加密 | 不写：只有图形界面更新时使用，更新由宿主完成 |
+| BAAH | `DATA/CONFIGS/software_config.json` 的 `SEC_KEY_M`，由 BAAH 自己加密 | 不写：只有它的更新程序使用，更新由宿主完成 |
+| OK-WW、OK-NTE、MaaEnd | 未核实 | 不写：更新由宿主完成 |
+
 ## 3. 已接入的提供者
 
 | kind | 插件 | 路径 | 更新 |
@@ -204,7 +215,7 @@ CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契
 | `bettergi` | bettergi | 含 `BetterGI.exe` 的目录 | 版本读自主程序；Mirror酱 `BGI` 或 GitHub `babalae/better-genshin-impact`（`.7z`）；保留 `User`、`log`、`Cache`、`Repos`、`WebView2Data`；可安装 |
 | `m7a` | hsr | 含 `m7a.exe` 的目录；没有该文件的旧版认 `March7th Assistant.exe`，可登记和更新，更新后才能运行 | 版本读自 `assets/config/version.txt`；Mirror酱 `March7thAssistant` 或 GitHub `moesnow/March7thAssistant` 完整包；先确认三月七未运行；保留 `config.yaml`、`settings`、`logs`、`temp`、`userdata` 和 `3rdparty` 中模拟宇宙、锄大地的用户设置；可安装 |
 | `sra` | hsr | 含 `SRA-cli.exe` 的目录 | 版本读自 `SRACore/util/const.py`；Mirror酱 `StarRailAssistant` 或 GitHub `Shasnow/StarRailAssistant` 完整包；先确认 SRA 未运行；保留 `log`，用户配置在 `%APPDATA%\SRA`，不受更新影响；自行安装的扩展更新后需重新安装；可安装 |
-| `whimbox` | whimbox | 奇想盒安装目录 | 自定义更新：GitHub `nikkigallery/Whimbox` 的 wheel，校验 SHA-256 后用程序自带的 Python 安装 |
+| `whimbox` | whimbox | 奇想盒安装目录 | 自定义更新：GitHub `nikkigallery/Whimbox` 的 wheel，校验 SHA-256 后用程序自带的 Python 安装。安装前在程序目录内备份整个 `python-embedded`，失败时换回，中断后在下次更新时换回；更新期间需要同等大小的空闲空间 |
 | `src` | src | 含 `src.exe` 的目录 | 不更新。SRC 启动时自行用 git 更新，没有可校验的增量或完整包来源 |
 | `zenless` | zenless | 含 OneDragon 启动器的目录 | 不更新。一条龙启动器启动时自行更新代码 |
 

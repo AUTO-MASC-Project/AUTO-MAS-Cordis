@@ -64,7 +64,7 @@
 | kind | 含义 | 宿主怎么处理 | 当前用例 |
 |---|---|---|---|
 | `isolation.persistent` | 永久改写脚本目录中的某些键，运行后不还原 | 只能通过 `files.persist()` 写入，且路径和键必须在 `scope` 内；写入记入"永久改动"清单，在托管详情页的「MASC 的永久改动」按文件展示首次改动时间和原值（4 级） | OK-WW 打包版 `app.json` 的 `auto_start`、`update_method` |
-| `isolation.plaintext` | 运行期间把明文凭据写进脚本目录 | 照常通过 `patch` / `swap` 写入并在结束时还原；日志里的原值和托管值都按凭据处理；在托管详情页的「本专项的特殊行为」说明 | zenless 一条龙实例的账号、密码 |
+| `isolation.plaintext` | 运行期间把明文凭据写进脚本目录 | 照常通过 `patch` / `swap` 写入并在结束时还原；日志里的原值和托管值都按凭据处理；在托管详情页的「本专项的特殊行为」说明 | zenless 一条龙实例的账号、密码；hsr 交给三月七的 Mirror酱 CDK |
 | `isolation.tool-state` | 改动脚本的自有状态（日志、缓存等） | 只记录、展示，不还原 | maaend 清日志（待定） |
 
 规则：

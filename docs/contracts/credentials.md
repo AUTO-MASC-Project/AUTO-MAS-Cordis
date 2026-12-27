@@ -46,7 +46,7 @@ interface RunCredentials {
 |---|---|---|
 | `credential.handoff` | 把明文交给脚本（写配置文件、命令行参数） | 写入脚本目录时必须走 C1 的托管会话，并在结束后还原；同时声明 `isolation.plaintext`。命令行参数会出现在进程列表里，能用文件就不用参数 |
 
-当前用例：zenless（绝区零一条龙只能从实例配置读明文账号密码）。
+当前用例：zenless（绝区零一条龙只能从实例配置读明文账号密码）；hsr（三月七的更新源为 Mirror酱时，从 `config.yaml` 的 `mirrorchyan_cdk` 读 CDK 下载模拟宇宙工具）。
 
 ### 2.5 查看已保存的内容
 
