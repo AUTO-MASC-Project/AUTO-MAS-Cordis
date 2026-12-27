@@ -11,7 +11,7 @@
 ![Node.js](https://img.shields.io/badge/node-%3E%3D24-339933)
 [![Powered by Cordis](https://img.shields.io/badge/powered%20by-Cordis-8a2be2)](https://github.com/cordiverse/cordis)
 
-[下载桌面版](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) · [快速开始](#快速开始) · [功能一览](#功能一览) · [用 AI 写插件](#用-ai-编写你自己的插件) · [开发文档](docs/development.md)
+[下载桌面版](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis-Desktop/releases) · [快速开始](#快速开始) · [功能一览](#功能一览) · [用 AI 写插件](#用-ai-编写你自己的插件) · [开发文档](docs/README.md)
 
 </div>
 > [!WARNING]
@@ -109,7 +109,7 @@ corepack yarn build
 npm start
 ```
 
-未发布的开发分支需要先构建对应的独立插件仓库，再用 `corepack yarn prepare:plugins --from-workspaces` 代替上述插件准备命令。详见[本地构建说明](docs/development.md#构建发行版和-npm-包)。
+未发布的开发分支需要先构建对应的独立插件仓库，再用 `corepack yarn prepare:plugins --from-workspaces` 代替上述插件准备命令。详见[本地构建说明](docs/build-and-release.md#构建发行版和-npm-包)。
 
 ## 首次使用
 
@@ -220,11 +220,11 @@ npm run dev
 > [!NOTE]
 > 插件拥有和 AUTO-MASC 相同的系统权限。请检查 AI 生成的代码，只安装你信任的插件。
 
-让 AI 开始修改前，可请它读取 [AUTO-MASC 协作约定](AGENTS.md)。配置声明、业务页面、主题、运行阶段钩子和发布元数据见 [开发文档](docs/development.md)。
+让 AI 开始修改前，可请它读取 [AUTO-MASC 协作约定](AGENTS.md)。配置声明、业务页面、主题、运行阶段钩子和发布元数据见 [开发文档](docs/README.md)。
 
 ## 参与开发
 
-欢迎为本项目贡献代码，开发环境和测试方法见 [开发文档](docs/development.md)。欢迎通过 [Issues](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/issues) 反馈问题或提出建议。
+欢迎为本项目贡献代码，开发环境和测试方法见 [开发文档](docs/README.md)。欢迎通过 [Issues](https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis/issues) 反馈问题或提出建议。
 
 ## 相关项目
 
