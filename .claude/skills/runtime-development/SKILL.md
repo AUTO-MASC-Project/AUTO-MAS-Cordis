@@ -1,15 +1,15 @@
 ---
 name: runtime-development
-description: 修改宿主装配（server/）、@auto-mas/runtime、@auto-mas/plugin-sdk、Desktop 接口、受管 npm 环境、启动协议、存储底层时使用。
+description: 修改 Runtime 装配（server/）、@auto-mas/runtime、@auto-mas/plugin-sdk、Desktop 接口、受管 npm 环境、启动协议、存储底层时使用。
 ---
 
-# 宿主、Runtime 与 SDK 开发
+# Runtime、SDK 与 Desktop 接口开发
 
 ## 边界
 
-- 宿主只是装配插件的壳。新功能做成内置插件，不往 `server/` 里加业务。现有 `server/` 里还有不少业务逻辑，迁出前不要继续扩大。
-- 改宿主只为两件事：宿主自身职责，或现有公共扩展点确实缺少能力。
-- 宿主不出现专项 ID、渠道 ID 或专项专用的格式判断。
+- Runtime 只做装配。新功能做成内置插件，不往 `server/` 里加业务。现有 `server/` 里还有不少业务逻辑，迁出前不要继续扩大。
+- 改 Runtime 装配只为两件事：装配自身职责，或现有公共扩展点确实缺少能力。
+- Runtime 和中间件不出现专项 ID、渠道 ID 或专项专用的格式判断，`package.json` 里的专项清单也算。
 - 新增扩展点优先做成通用声明，让任何插件都能用。
 - 改了公开接口就是改契约，先走 `contract-change`。
 
@@ -18,8 +18,8 @@ description: 修改宿主装配（server/）、@auto-mas/runtime、@auto-mas/plu
 - SDK 导出在 [`packages/plugin-sdk`](../../../packages/plugin-sdk/package.json)，类型和服务端实现保持一致，新导出写进 `exports`。
 - 新加的契约字段一律可选。
 - `server/fields.ts` 浏览器与服务端共用，不引用任何 `node:*`。
-- SDK 或 Runtime 大改动后，外部插件仓需要适配并提高版本范围，不在宿主里做旧插件回退。
-- 构造器参数属性、`enum`、`namespace` 不禁止（宿主启动带 `--experimental-transform-types`），但 `corepack yarn test` 不带该参数，被测试直接导入的源码仍要能类型剥离。
+- SDK 或 Runtime 大改动后，外部插件仓需要适配并提高版本范围，不在 Runtime 里做旧插件回退。
+- 构造器参数属性、`enum`、`namespace` 不禁止（Runtime 启动带 `--experimental-transform-types`），但 `corepack yarn test` 不带该参数，被测试直接导入的源码仍要能类型剥离。
 
 ## 数据与安全
 

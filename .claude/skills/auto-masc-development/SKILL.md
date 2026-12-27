@@ -13,9 +13,9 @@ description: 开发或修复 AUTO-MASC 的普通插件时使用：新增插件�
 | --- | --- |
 | 修改已有功能 | 按插件 ID 查[归属表](../../../docs/build-and-release.md#构建发行版和-npm-包)。独立插件在自己的 Git 仓改，通常检出到 `external/plugin-<ID>/`。没检出就先获取该仓。归档、`dist/`、`node_modules/` 只用来核对发行内容。 |
 | 新功能 | 优先扩展已有插件。承担不了再新建，新插件一律独立仓：在 MASC 根目录运行 `corepack yarn plugin:new <名称>`。 |
-| 宿主核心功能 | 只有明确属于宿主核心的插件才放 `packages/plugins/`（现有 19 个，用 `git ls-tree --name-only HEAD:packages/plugins` 核对）。改宿主走 `runtime-development`。 |
+| Runtime 核心功能 | 只有明确属于 Runtime 核心的插件才放 `packages/plugins/`（现有 19 个，用 `git ls-tree --name-only HEAD:packages/plugins` 核对）。改 Runtime 装配走 `runtime-development`。 |
 
-三层结构决定代码放哪：例如改 SMTP 邮件正文改 `plugin-notification-smtp`（契约插件），改所有渠道共用的分发改 `notification-center`（契约中心）。
+分层决定代码放哪：例如改 SMTP 邮件正文改 `plugin-notification-smtp`（插件），改所有渠道共用的分发改 `notification-center`（中间件）。
 
 外部插件只通过公共 SDK 和 Cordis 服务接入，专用依赖、锁文件和页面资源跟插件仓走。主仓忽略 `external/`，不要 `git add -f`。
 
