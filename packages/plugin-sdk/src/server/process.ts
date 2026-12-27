@@ -1,1 +1,1 @@
-export { readLines } from '../../../../server/maa/process.ts'
+export { readLines } from '../../../../server/read-lines.ts'
