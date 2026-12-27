@@ -1,4 +1,4 @@
-# 专项适配契约体系（总纲）
+# 契约体系（总纲）
 
 > 状态：C1–C9 已实现；C10、C11 为草案。
 
@@ -44,7 +44,7 @@ export type AdapterSpec = {
 
 | 分册 | 文件 | 管什么 | 状态 |
 |---|---|---|---|
-| 运行上报 | [../adapter-contract.md](../adapter-contract.md) | 动作、结果、日志观察器、运行中通知（已有） | 已实现 |
+| 运行上报 | [run-reporting.md](run-reporting.md) | 动作、结果、日志观察器、运行中通知（已有） | 已实现 |
 | C1 配置隔离 | [isolation.md](isolation.md) | MASC 运行不得改变脚本单独打开时的行为 | 已实现 |
 | C2 声明式界面 | [ui.md](ui.md) | 各层级设置怎么声明、怎么渲染、怎么校验 | 已实现 |
 | C3 启动目标 | [targets.md](targets.md) | 模拟器 / PC / 云游戏，谁负责启动、谁负责占用，游戏配置复用 | 已实现 |
@@ -56,8 +56,7 @@ export type AdapterSpec = {
 | C9 权限等级 | [access.md](access.md) | 页面、操作、字段和插件配置用同一个 `level` 声明，不声明就只有管理员可见；用户只能操作自己的账号 | 已实现 |
 | C10 访问令牌 | [tokens.md](tokens.md) | 程序以某个登录账号的身份访问，权限与该账号登录网页相同，令牌本身不带权限 | 草案 |
 | C11 能力清单 | [capabilities.md](capabilities.md) | 按等级和归属自动算出账号能用的页面与操作，控制台和 MCP 走同一个调用入口 | 草案 |
-
-工作流节点契约（[../workflow-node-contract.md](../workflow-node-contract.md)）不属于专项，保持独立，但 C2 的字段模型要和它对齐。
+| 工作流节点 | [workflow-nodes.md](workflow-nodes.md) | 插件怎么给工作流贡献节点、触发器和开放方法（不限专项） | 已实现 |
 
 ## 2. 已定事项
 

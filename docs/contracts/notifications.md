@@ -476,7 +476,7 @@ export function hostNotices(service: NotificationService): {
   - 配置是 `{ channel, target?, level? }`。`level` 是 `info`、`success`、`warning`、`error` 之一，缺省为 `info`。
   - 只有声明了非 `secret` 的 `recipient` 的渠道才提供 `target` 字段，标签取 `recipient.label`。
   - 节点调用 `hostNotices(service).sendTo`，种类为 `host:workflow`，级别取 `level`，标题、正文截到 §2.2 的上限。
-  - 发送前先问工作流插件是否放行这个级别（`WorkflowNodeRegistry.allowsNotice`，见[工作流节点契约](../workflow-node-contract.md)的「通知级别」）。不放行时不调用 `sendTo`，不进收件箱，节点输出 `false`。
+  - 发送前先问工作流插件是否放行这个级别（`WorkflowNodeRegistry.allowsNotice`，见[工作流节点契约](workflow-nodes.md)的「通知级别」）。不放行时不调用 `sendTo`，不进收件箱，节点输出 `false`。
 
 ### 2.9 界面
 
@@ -560,7 +560,7 @@ export function hostNotices(service: NotificationService): {
 | SDK | 新入口 `server/notifications/channel`（在 package.json 的 `exports` 登记）；`server/notifications/service` 导出新类型（`NoticeEmitter`、`SourceNotice`、`NotificationChannel`、`ChannelCapabilities`、`ChannelRecipient`、`OutgoingNotification`、`NoticeLevel`、`NoticeSpec`、`NoticeInput`、`NoticeAttachment`、`RunNotice` 等）；`server/run-lifecycle` 导出新的 `RunNotice` |
 | server/desktop-host.ts、desktop/ | `DesktopHost.notify` 增加 `path`；主进程处理通知点击，经 `mas-desktop:navigate` 让控制台跳转（`window.masDesktop.onNavigate`） |
 | 前端 | 新增 `web/plugin-pages/NotificationsPage.vue`、`NotificationRulesPage.vue`，在 `plugin-views.ts` 登记；`App.vue` 加铃铛；新文案进 `locale.ts` |
-| 文档 | 本文；README.md 的 C4 行和 §4 第 3 条；`adapter-contract.md` 的 §4、§5 和"数据归属"改为指向本文 |
+| 文档 | 本文；README.md 的 C4 行和 §2 第 3 条；`run-reporting.md` 的 §4、§5 和"数据归属"改为指向本文 |
 
 ### 3.2 专项
 

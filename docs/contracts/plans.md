@@ -318,7 +318,7 @@ export type PlanImporter = {
 | 前端 | `PlansPage.vue` 重写；新增 `PlanEditorPage.vue` 并在 `plugin-views.ts` 登记；从 `WidgetSection.vue` 抽出单字段控件 `FieldInput.vue`；`QueueEditorPage.vue` 增加计划选择；`navigation.ts` 的离开守卫与 `App.vue` 的导航、`desktop/main.cjs` 的 `will-prevent-unload`；新文案进 `locale.ts` |
 | SDK | 新入口 `server/game-clock`、`server/plans` |
 | 通用脚本（`general`） | 托管字段 `dayReset`（`dayResetField()`），`gameClock` 由它给出；账号字段 `configSource` 标 `plannable`（对应原版通用脚本计划表"按天换整份配置"） |
-| 文档 | 本文；README.md 的 C7 行；`adapter-contract.md` 中 `usesPlan` / `script.tasks` 的说明 |
+| 文档 | 本文；README.md 的 C7 行；`run-reporting.md` 中 `usesPlan` / `script.tasks` 的说明 |
 
 ### 3.2 各专项
 

@@ -1,61 +1,16 @@
 # C3 启动目标契约
 
 > 所属契约体系与例外原则见 [README.md](README.md)。
-> 状态：已实现。§1 的现状数据来自 2026-12-16 实现前对 server/、web/ 与 external/plugin-* 代码的审计。
+> 状态：已实现。
 > 目标读者：宿主（server/、web/）与所有专项适配插件（external/plugin-*）的维护者。
 
 ## 0. 一句话
 
 **专项声明自己能在哪些目标上运行、游戏由谁启动；宿主按声明准备模拟器和游戏，把结果放进有类型的 `options.target` 交给专项。宿主里不再出现任何专项 id。**
 
-## 1. 现状与问题
+## 1. 用途
 
-### 1.1 宿主已有的能力
-
-- `Emulators`（server/targets.ts:359）管理模拟器配置，驱动有 adb、mumu、ldplayer、modavd 四种，后三种由插件注册（`registerMumu` / `registerNative`）。
-- `Games`（server/targets.ts:546）管理游戏配置，`GameProfile.kind` 只有 `'adb' | 'desktop' | 'starward'`（targets.ts:23），没有云游戏。
-- `Games.prepare`（targets.ts:592）按托管上的 `emulatorId` / `gameId` 准备模拟器和游戏，托管型模拟器启动配置里选定的那个实例。只关闭本轮自己启动的进程，借用已在运行的进程。
-- `Games.resourceKeys`（targets.ts:577）给出互斥键：`target:emulator:<id>`、`target:game:<id>`、模拟器实例键、`adb:<地址>`、`target:desktop:<exe>`、`target:starward:<biz>`。
-- 账号只能覆盖模拟器（`forAccount`，server/execution.ts:111），不能覆盖游戏。
-
-### 1.2 宿主按专项 id 硬编码
-
-| 位置 | 内容 |
-|---|---|
-| server/script-manager.ts:27 `supportsAccountEmulator` | 只有 general、maa、maafw、m9a、mss、baah、maaend、src 的账号可以单独选模拟器。workspace.ts:332 据此决定账号编辑页显示不显示设备字段 |
-| server/targets.ts:335 `starwardWindow` | 只有 maafw、m9a、mss 会在 Starward 启动后等待游戏窗口，而且要宿主动态加载 `./maa/project.ts` 判断控制器类型 |
-| server/targets.ts:608 | general、node-module、workflow、flow、flow-step 在未选目标时报"跳过"，其它专项报"上游托管"。后三个 id 已经不存在 |
-| external/plugin-desktop-session/src/lib/desktop-session.ts:54 | 桌面分身只允许 general、maafw。server/desktop-session.ts:24 还留着一份同样的、已不再使用的 `WindowsDesktopSession` 副本 |
-
-### 1.3 目标参数写两处、读法各异
-
-- `selectedScript`（targets.ts:187）把解析出的 `address`、`adbPath`、`adbServerPort`、`windowHandle` 同时写进 `script.X` 和 `script.adapterConfig.X`。冲突时还要报错（targets.ts:195）。
-- `prepareRun`（script-manager.ts:542）靠 `usesAccountAdbTarget` 删掉托管上的静态 ADB 地址，只有 baah（baah.ts:290，恒为 true）和 src（src.ts:154）声明了它。
-- 运行器在 execution.ts:295 再从 `config.address || script.address`、`windowHandle` 自己算一遍互斥键。
-- 各专项的读法：
-  - maa：`config.address || script.address`（maa.ts:223），原生模式读 `run.address`（native-maa.ts:71、91）。
-  - maafw / m9a / mss：托管字段 `address`、`adbPath`、`windowHandle`（maafw adapters.ts:35），账号字段再覆盖一次（account-settings.ts:16、61）。
-  - baah：`(script as { address }).address`（baah.ts:212）。
-  - src：读 `script.emulator`、`script.game`、`script.address`，自己推断该用哪个地址（src.ts:145），在 `mas/before-targets` 里自己占用 ADB（src index.ts:12）。
-  - virtual-display：读 `script.game.kind === 'desktop' | 'starward'`（index.ts:23）。
-
-### 1.4 自己启动游戏的专项
-
-| 专项 | 做法 | 问题 |
-|---|---|---|
-| okww | 托管字段 `gameEnabled` / `gamePath` / `gameArguments` / `gameWait`（okww-game.ts:120）；`startGame`（okww-game.ts:152）直接 spawn 客户端、固定等待；成功后等 90 秒让游戏自行退出再强杀（okww-run.ts:164） | 重复实现宿主桌面启动；没有互斥键 |
-| oknte | 托管字段 `gameLaunch` / `gameLauncher` / `gameArgs` / `gameWaitSeconds` / `gameCloseOnFinish` / `gameForceClose`（oknte.ts:135）；`launchGame`（oknte-game.ts:67）先关掉常驻启动器，再带 `/autoplay` 拉起启动器，等 `HTGame.exe` 的窗口；`settleGame`（oknte-game.ts:99）收尾 | 同上，且"启动器 ≠ 游戏进程"这种模式宿主不支持 |
-| bettergi | 账号字段 `gamePath`（bettergi-account.ts:55）；`ensureGame`（bettergi-run.ts:74）路径不同就关掉其它原神客户端再启动；托管字段 `closeGame`（bettergi.ts:131）结束后不论谁启动都关 | 同上；游戏路径存在账号里，不能复用 |
-| zenless | 账号字段 `gamePath`（zenless-instance.ts:163）写进一条龙实例配置的 `game_path`，由一条龙启动；`closeGame` 兜底 taskkill（zenless.ts:160） | 一条龙必须自己启动和登录，属于正当例外，但目前未声明；路径存在账号里 |
-| maaend | MaaEnd 的 `LaunchGamePC` 前置任务启动游戏，并设置区服、HDR、分辨率（overlay.ts:253） | 正当例外，未声明 |
-| hsr | M7A / SRA 自己启动本地游戏或云·星铁（hsr.ts:162、190） | 正当例外，未声明 |
-| whimbox | 奇想盒一条龙自己启动游戏，并按账号轮换重启（whimbox-settings.ts:131） | 正当例外，未声明 |
-
-### 1.5 其它
-
-- 游戏路径散落在专项字段里（okww、oknte、bettergi、zenless 各一份），同一个游戏不能被多个托管或账号复用。
-- 没有云游戏目标。三月七能跑云·星铁，但宿主不知道，无法加互斥键。
-- Web 端 `TargetsPage.vue:18`、迁移导入 `server/migration/targets.ts:87` 都写死了 `adb | desktop | starward`。
+脚本要在模拟器、电脑客户端或云游戏上运行，游戏可能由宿主启动，也可能由脚本自己启动。本契约规定专项怎么声明支持的目标，宿主怎么准备、互斥和交付。
 
 ## 2. 契约
 

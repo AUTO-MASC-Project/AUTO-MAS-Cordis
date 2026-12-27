@@ -454,7 +454,7 @@ export type ListItemField = Field & {
 | `server/node-module.ts` | 宿主内的 node-module 专项：`nodeInput` 改为 `kind: 'json'` |
 | 宿主表单 | 服务端已强制的范围和长度写到字段上：超时、运行次数、日志超时、代理次数、剩余天数、队列间隔、端口、就绪超时、历史清理天数、备注和通知字段长度等 |
 | 删除 | `web/plugin-pages/MaaTaskOverrides.vue`、`server/game-plugins/maa-managed-tasks.ts`、`server/game-plugins/okww-settings.ts` |
-| 文档 | 本文；`README.md` 的 C2 行；`docs/adapter-contract.md` §9 的表单说明；`docs/development.md` 的队列扩展说明 |
+| 文档 | 本文；`README.md` 的 C2 行；`run-reporting.md` §9 的表单说明；`docs/scheduling.md` 的队列扩展说明 |
 
 ### 3.2 各插件
 

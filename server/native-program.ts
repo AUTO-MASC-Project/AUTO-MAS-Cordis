@@ -8,7 +8,7 @@ import { NonRetryableError, type RunOptions } from './run-lifecycle.ts'
 import type { Input } from './ui.ts'
 
 /**
- * Checks, start and log following of a script's own Windows program (docs/adapter-contract.md §3.1). Shared by the
+ * Checks, start and log following of a script's own Windows program (docs/contracts/run-reporting.md §3.1). Shared by the
  * adapters; they only describe what the log lines mean.
  */
 

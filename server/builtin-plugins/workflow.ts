@@ -21,7 +21,7 @@ const workflowConfig = Schema.object({
 
 /**
  * Workflows as one plugin: the engine, the node registry, both workspaces and their pages.
- * See docs/workflow-node-contract.md §7.
+ * See docs/contracts/workflow-nodes.md §7.
  */
 export default function createFeature({ dataDir, publish }: FeatureRuntime): Feature {
   return { id: 'workflow', name: '工作流', description: '用积木编排托管、等待和触发，并编写可复用的自定义节点',

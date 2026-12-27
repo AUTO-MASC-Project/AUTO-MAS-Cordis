@@ -1,6 +1,8 @@
-# 专项适配契约
+# 运行上报与专项约定
 
-写给专项适配（游戏或脚本执行器）的开发者。契约由三份互相独立的能力组成，按需取用。**一个都不用也能运行**，现有适配器无需修改。
+> 所属契约体系与例外原则见 [README.md](README.md)。
+
+写给专项适配（游戏或脚本执行器）的开发者。本契约由几项互相独立的能力组成，按需取用。**一个都不用也能运行**，现有适配器无需修改。
 
 | 能力 | 适配器做什么 | 宿主做什么 | 入口 |
 | --- | --- | --- | --- |
@@ -10,9 +12,9 @@
 | 运行中通知 | 在 `AdapterSpec.notices` 声明种类，运行中按 key 发出 | 脱敏、加前缀、去重限量，存进收件箱后按规则分发 | `options.notice` |
 | 通知 | 不直接参与 | 读取运行记录和队列结果，存进收件箱后按规则分发 | 无，由结果自动驱动 |
 
-模拟器、ADB 设备和游戏由宿主按专项的 `AdapterSpec.targets` 声明准备，结果通过 `options.target` 交给专项，见[启动目标契约](contracts/targets.md)。
+模拟器、ADB 设备和游戏由宿主按专项的 `AdapterSpec.targets` 声明准备，结果通过 `options.target` 交给专项，见[启动目标契约](targets.md)。
 
-三者之间只通过运行记录里的数据相连：适配器不知道通知，通知不知道适配器。
+这些能力之间只通过运行记录里的数据相连：适配器不知道通知，通知不知道适配器。
 
 类型来自 `@auto-mas/plugin-sdk/server/run-lifecycle`：`AdapterTaskEvent`、`RunResult`、`TaskLogParser`。校验的纯函数在 `server/adapter-contract.ts`。
 
@@ -112,7 +114,7 @@ type NativeObservation = {
 
 ## 4. 运行中通知
 
-完整规则见[通知契约](contracts/notifications.md)，这里只列专项需要知道的部分。
+完整规则见[通知契约](notifications.md)，这里只列专项需要知道的部分。
 
 ```ts
 // AdapterSpec
@@ -130,14 +132,14 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 
 ## 5. 通知
 
-适配器无需调用任何通知接口。运行结束和队列结束时，宿主生成 `host:run.finished`、`host:queue.finished` 通知（级别按结果计算，`error` 时附运行日志末尾 64 KiB 以内的完整行），先写进通知中心的收件箱，再按用户的推送规则（种类开关、渠道最低级别、队列内只发汇总、托管覆盖、账号单独通知）分发，并逐渠道记录送达结果，失败的可以重试。详见[通知契约](contracts/notifications.md) §2.4 至 §2.6。
+适配器无需调用任何通知接口。运行结束和队列结束时，宿主生成 `host:run.finished`、`host:queue.finished` 通知（级别按结果计算，`error` 时附运行日志末尾 64 KiB 以内的完整行），先写进通知中心的收件箱，再按用户的推送规则（种类开关、渠道最低级别、队列内只发汇总、托管覆盖、账号单独通知）分发，并逐渠道记录送达结果，失败的可以重试。详见[通知契约](notifications.md) §2.4 至 §2.6。
 
 - 适配器自己已经通知了用户：在结果里声明 `notify: 'suppress'`，运行结束通知照常进收件箱，但不往外推送。
 - 需要在运行之外发通知时，按通知契约 §2.11 声明 `notice.direct` 例外，通过 `mas.notifications` 发送，不得自建渠道。
 
 ## 6. 脚本程序更新与用户脚本
 
-脚本程序由「运行环境」统一登记，版本检查和更新由专项的更新模块负责，见[脚本程序契约](contracts/installations.md)：
+脚本程序由「运行环境」统一登记，版本检查和更新由专项的更新模块负责，见[脚本程序契约](installations.md)：
 
 - 专项在 `AdapterSpec.installation` 声明接受的程序类型，并在插件里注册 `InstallationProvider`（识别、版本和更新模块 `updater`）。发布在 Mirror酱 或 GitHub 的程序用 SDK 的 `releaseUpdater()`。不得在自己的配置里另存程序路径或 CDK。
 - 脚本程序自己更新并需要 Mirror酱 CDK 时，专项用 `options.credentials.cdk()` 取得并写入程序的配置，见脚本程序契约 §2.8。
@@ -151,9 +153,9 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 切换游戏账号（登录、换号）由各专项自己完成，宿主不规定做法，只约定它怎么被看见：
 
 - 切号作为一个动作上报，`options.task({ id: 'account-switch', label: '切换账号', status })`，失败时 `failed` 并写明原因；这样历史、调度中心和通知里的表现一致。
-- 凭据只放在密码类字段里，由宿主密封保存；运行时用 `options.credentials.reveal()` 取用，取出的值由宿主自动打码，见[凭据契约](contracts/credentials.md)。`loginAccount` 用于展示时要打码。
+- 凭据只放在密码类字段里，由宿主密封保存；运行时用 `options.credentials.reveal()` 取用，取出的值由宿主自动打码，见[凭据契约](credentials.md)。`loginAccount` 用于展示时要打码。
 - 切号失败不应让后续账号一起失败：抛出的错误只结束当前账号，重试由宿主按次数处理。确定重试也无济于事时抛 `NonRetryableError`。
-- 运行中写进脚本目录的配置、登录态等，一律通过 `options.files` 交给宿主托管，由宿主在运行结束和崩溃后还原。每个专项必须声明 `isolation`，做不到时声明例外，见[配置隔离契约](contracts/isolation.md)。
+- 运行中写进脚本目录的配置、登录态等，一律通过 `options.files` 交给宿主托管，由宿主在运行结束和崩溃后还原。每个专项必须声明 `isolation`，做不到时声明例外，见[配置隔离契约](isolation.md)。
 
 ## 8. 通用脚本的扩展字段
 
@@ -164,9 +166,9 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 - 字段可声明 `section`，同名字段在托管或账号表单中合成一张可折叠卡片，卡片顺序取第一个声明它的字段。用 `scriptSections`、`accountSections` 为卡片补充 `description` 和默认 `collapsed`，适配器的声明优先于宿主默认值。
 - 宿主自带的卡片：托管表单为「基本信息、脚本程序、专项配置、关联设备、计划表、运行限制、通知」，账号表单为「基本信息、登录凭证、专项配置、运行设备、计划表、前后脚本、单独通知」。「脚本程序」只在专项声明 `installation` 时出现，「计划表」只在专项有 `plannable` 字段时出现，「通知」「单独通知」只在启用通知中心时出现。未声明 `section` 的专项字段归入「专项配置」。账号、密码、服务器、UID 等登录信息放入「登录凭证」。
 - 覆盖档案、JSON 计划、调试和自动更新等少用的分组默认折叠。字段少于 5 个的表单可以不分组。
-- 内容要到运行时才知道的界面（任务队列、按所选档案或项目生成的设置）也用声明式：字段写 `kind: 'form'`（子表单）或 `kind: 'list'`（可重复添加的列表）加 `form: 表单源名`，用 `ui.formSource(ctx, name, { kind, load, access?, parse?, level? })` 在服务端描述内容，宿主负责绘制和即时校验。字段旁需要按钮时用 `actions`。提交的值仍要在插件里按自己的格式校验。见 [声明式界面契约](contracts/ui.md) §2.6。
+- 内容要到运行时才知道的界面（任务队列、按所选档案或项目生成的设置）也用声明式：字段写 `kind: 'form'`（子表单）或 `kind: 'list'`（可重复添加的列表）加 `form: 表单源名`，用 `ui.formSource(ctx, name, { kind, load, access?, parse?, level? })` 在服务端描述内容，宿主负责绘制和即时校验。字段旁需要按钮时用 `actions`。提交的值仍要在插件里按自己的格式校验。见 [声明式界面契约](ui.md) §2.6。
 - 现有声明式组件做不到又确实需要的，给宿主补一种通用组件，再由专项声明使用。插件不能自带字段编辑器。
-- 管理员和用户使用同一张账号表单，读写同一份账号数据，按等级裁剪。字段或分组用 `level` 声明谁能改，用 `readLevel` 声明谁能看，不声明为 4，即只有管理员可见。登录凭证、关卡、任务等业务内容写 2，环境档案、设备实例写 3，路径、命令和启动参数保持 4。`prepareAccount(script, input, previous, accountId)` 收到的是合并后的完整配置，不需要判断等级。规则见 [contracts/access.md](contracts/access.md)。
+- 管理员和用户使用同一张账号表单，读写同一份账号数据，按等级裁剪。字段或分组用 `level` 声明谁能改，用 `readLevel` 声明谁能看，不声明为 4，即只有管理员可见。登录凭证、关卡、任务等业务内容写 2，环境档案、设备实例写 3，路径、命令和启动参数保持 4。`prepareAccount(script, input, previous, accountId)` 收到的是合并后的完整配置，不需要判断等级。规则见 [contracts/access.md](access.md)。
 
 ## 10. 原版配置导入
 
@@ -175,7 +177,7 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 
 ## 11. 计划表与游戏日
 
-- 按天变化的设置只在 MASC 的计划表里配置（[contracts/plans.md](contracts/plans.md)）。专项在 `scriptFields` / `accountFields` 上标 `plannable`，宿主在运行快照里把当天的值合并进 `script.adapterConfig` / `script.accountConfig`，专项照常读取即可；不得再有自己的计划存储或按星期取值的逻辑，`usesPlan` 与"计划 = 任务列表"已删除。
+- 按天变化的设置只在 MASC 的计划表里配置（[contracts/plans.md](plans.md)）。专项在 `scriptFields` / `accountFields` 上标 `plannable`，宿主在运行快照里把当天的值合并进 `script.adapterConfig` / `script.accountConfig`，专项照常读取即可；不得再有自己的计划存储或按星期取值的逻辑，`usesPlan` 与"计划 = 任务列表"已删除。
 - "今天"只来自宿主：运行时用 `script.day`（`GameDay`），运行之外用 `gameDay(clock, now)`（`@auto-mas/plugin-sdk/server/game-clock`）。服务器换日时间不是北京时间 04:00 时声明 `AdapterSpec.gameClock`。
 - 计划的生效情况写在 `script.plan`，宿主在调用 `run` 前记一行「今日计划」日志。原版计划表的迁移和脚本自带周计划的导入分别走 `AdapterSpec.plans.fromLegacy` 与 `plans.importers`。
 
@@ -186,7 +188,7 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 | 上游日志格式、状态判断、账号私有配置和凭据 | 适配器 |
 | 事件时间线、运行结果、历史展示、实时展示 | 宿主 |
 | 通知种类的声明 | 适配器（`AdapterSpec.notices`） |
-| 收件箱、推送规则、渠道路由、去重和送达记录 | 宿主（见 [contracts/notifications.md](contracts/notifications.md)） |
+| 收件箱、推送规则、渠道路由、去重和送达记录 | 宿主（见 [contracts/notifications.md](notifications.md)） |
 
 适配器不得直接写运行记录，也不得绕过 `mas.notifications` 向外发送。
 
@@ -195,4 +197,3 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 - 新字段全部可选。`parseTaskLog` 只有 `parseTaskLog(line, { script })` 一种签名，不用 `script` 时可以不写第二个参数。
 - 没有 `taskId` 的历史记录按 `taskLabel` 显示。
 - 动作事件只在运行时产生。缺少动作事件的旧记录按原样显示，不会再用日志补出时间线。
-- 适配器仓依赖 `@auto-mas/plugin-sdk` 的 `~0.1.0`。使用 `options.task` 与 `options.result` 前，请确认运行的宿主版本已包含它们。旧宿主上这两个选项是 `undefined`，用 `?.` 调用即可平稳降级。

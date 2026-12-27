@@ -1,7 +1,7 @@
 import type { Context } from 'cordis'
 import { describeSchema, parseConfig, type Schema, type SchemaNode } from './schema.ts'
 
-/** Contract for nodes and triggers that plugins contribute to workflows. See docs/workflow-node-contract.md. */
+/** Contract for nodes and triggers that plugins contribute to workflows. See docs/contracts/workflow-nodes.md. */
 export type WorkflowNodeSpec = {
   /** Must start with "<plugin id>:", for example 'notification-center:send'. */
   id: string
