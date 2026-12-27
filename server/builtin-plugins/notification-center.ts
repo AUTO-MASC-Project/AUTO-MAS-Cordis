@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Run } from '../execution.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
-import { database as databaseOf, owned, ui, type Feature, type FeatureRuntime } from '../features.ts'
+import { database as databaseOf, definePlugin, owned, ui, type Feature, type FeatureRuntime } from '../features.ts'
+import type { MasDatabase } from '../database.ts'
 import { runEventNotice, runNotice, queueNotice, scriptFailureNotice } from '../notifications/digest.ts'
 import { listFilter, listParams, optionalText, readChange, readParams, requiredId } from '../notifications/inbox-input.ts'
 import { NotificationInbox } from '../notifications/inbox.ts'
@@ -28,6 +29,9 @@ const hostKinds: NoticeSpec[] = [
   { key: 'managed-files-restore', title: '脚本配置未能还原', level: 'error' },
   { key: 'workflow', title: '工作流通知', level: 'info', description: '工作流「发送通知」积木发出的通知' },
 ]
+
+/** apply 建好、交给接线函数的部分。 */
+type Center = { database: MasDatabase; inbox: NotificationInbox; service: NotificationService; host: ReturnType<typeof hostNotices> }
 
 const admin = { level: 4 } as const
 const tabs = [{ id: 'inbox', label: '收件箱', href: '/notification-center' }, { id: 'rules', label: '推送规则', href: '/notification-center/rules' }]
@@ -74,7 +78,7 @@ const words = (value: unknown, fallback: string) => typeof value === 'string' ? 
 
 export default function createFeature({ publish, dataDir }: FeatureRuntime): Feature {
   return { id: 'notification-center', name: '通知中心', description: '收件箱、推送规则，以及把通知分发到各渠道',
-    optionalServices: ['mas.ui', 'mas.settings', 'mas.workflow-nodes'], component: {
+    component: definePlugin({
       inject: ['mas.database'], provide: ['mas.notifications'], async apply(ctx: Context) {
         const database = databaseOf(ctx)
         const inbox = new NotificationInbox(database, join(dataDir, 'notifications'))
@@ -102,8 +106,13 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
         ctx.on('mas/queue-finished', event => { void host.emit(queueNotice(event)).catch(warn) })
         ctx.on('mas/queue-script-failed', event => { void host.emit(scriptFailureNotice(event)).catch(warn) })
 
-        // Optional: the node exists while both this plugin and the workflow plugin are enabled.
-        ctx.inject(['mas.workflow-nodes'], scope => {
+        return { database, inbox, service, host }
+      },
+      want: {
+        'mas.field-secrets': true,
+        'mas.access': true,
+        // The node exists while both this plugin and the workflow plugin are enabled.
+        'mas.workflow-nodes': (scope, { service, host }: Center) => {
           const registry = workflowNodes(scope)
           // The channel list on the block follows the channels that are enabled right now.
           scope.effect(() => service.watch(() => registry.refresh()))
@@ -133,9 +142,9 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
               return { output: outcome !== 'skipped' }
             },
           }))
-        })
+        },
 
-        ctx.inject(['mas.ui'], scope => {
+        'mas.ui': (scope, { database, inbox, service }: Center) => {
           const registry = ui(scope)
           // Channels that only serve named recipients have no rules.
           const sharedChannels = () => service.channels().filter(channel => channel.shared !== false)
@@ -257,7 +266,8 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
             const settings = nested.get('mas.settings') as SettingsService
             settings.section(nested, 'notifications', { title: '通知', pluginId: 'notification-center', components })
           })
-        })
+        },
+        'mas.settings': true,
       },
-    } }
+    }) }
 }

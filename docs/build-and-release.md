@@ -65,7 +65,7 @@ corepack yarn trust:npm external/plugin-maa external/plugin-home
 
 在受管环境中，管理员进入「插件市场 → 环境与依赖」，选择安装、更新或卸载。预检会显示 Runtime、插件、级联变更与冲突，确认后在新目录安装。托盘的预检操作不会应用变更。数据库继续按插件 ID 保存配置和启停状态。
 
-市场插件的 `search.endpoint` 默认从[官方插件中心目录](https://auto-mas-project.github.io/AUTO-MAS-Corids-Plugin-Center/index.json)读取名称、简介、关键词及版本历史。部署方可设置 `MASC_MARKET_DATA_CENTER_URL` 为数据中心文件的固定 `/download` 地址，市场插件优先访问该地址，获取失败时回退到 Pages。可用 `MASC_MARKET_PAGES_URL` 指定演练目录。两个环境变量均接受 HTTPS 或本机回环 HTTP 地址。目录按来源缓存一分钟，网络不可用时可使用数据目录中最近成功的快照。
+市场插件的 `search.endpoint` 默认从[官方插件中心目录](https://auto-masc-project.github.io/AUTO-MASC-Plugin-Center/index.json)读取名称、简介、关键词及版本历史。部署方可设置 `MASC_MARKET_DATA_CENTER_URL` 为数据中心文件的固定 `/download` 地址，市场插件优先访问该地址，获取失败时回退到 Pages。可用 `MASC_MARKET_PAGES_URL` 指定演练目录。两个环境变量均接受 HTTPS 或本机回环 HTTP 地址。目录按来源缓存一分钟，网络不可用时可使用数据目录中最近成功的快照。
 
 在市场设置中填写自建 JSON 目录或 npm 搜索源，可将它设为唯一的搜索入口。旧格式目录只列出包名和版本时，市场会从配置的 npm 下载源补齐隐藏标记、简介和分类。旧目录缺少历史版本或按包名查找目录未收录的包时，也会从该 npm 源查询版本。目录失效且没有快照时，普通插件卡片会提示读取失败，仍可输入精确版本。使用「按包名安装」可从 npm 查询可用版本。市场的推荐更新使用 npm 源的 latest 标签。目录缓存只用于展示和发现，安装使用预检后生成的锁文件。
 

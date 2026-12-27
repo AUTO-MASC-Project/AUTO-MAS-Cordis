@@ -34,7 +34,7 @@ export type { InstanceControl } from './managed-instance.ts'
 export type {
   CatalogEntry, Installation, InstallationAction, InstallationCheck, InstallationProvider, InstallationSnapshot, InstallationUpdate, UpdateResult,
 } from './installations.ts'
-export { releaseUpdater } from './release-updater.ts'
+export { releaseInstaller, releaseUpdater } from './release-updater.ts'
 export type {
   CdkCheck, InstallArtifact, InstallContext, InstallationUpdater, ReleaseUpdaterOptions, UpdateCheck, UpdateContext, UpdateSource, UpdateWorkContext,
 } from './release-updater.ts'
@@ -58,7 +58,7 @@ export class Environment {
       parts.push(emulators)
       const games = await GameRegistry.open(database)
       parts.push(games)
-      const installations = await InstallationRegistry.open(database, options.services ?? { mirrorchyan: () => undefined, revealCdk: async () => undefined }, { files: options.files })
+      const installations = await InstallationRegistry.open(database, options.services ?? { mirrorchyan: () => undefined, revealCdk: async () => undefined }, { files: options.files, host })
       return new Environment(emulators, games, installations, host, options.files)
     } catch (error) {
       for (const part of parts) part.dispose()
@@ -122,6 +122,7 @@ const toggleParams = Schema.object({ id: Schema.string().required().description(
 export function createEnvironmentFeature(files?: MasFiles): Feature {
   return { id: 'environment', name: '运行环境', description: '管理模拟器、游戏和脚本程序，并在托管运行前准备它们', required: true, component: {
     inject: ['mas.database', 'mas.ui'],
+    want: ['mas.mirrorchyan', 'mas.field-secrets', 'mas.runner'],
     provide: ['mas.environment'], async apply(ctx: Context) {
       const database = getDatabase(ctx)
       const services: InstallationServices = {
@@ -189,10 +190,11 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
           'games.remove': { name: '删除游戏配置', description: '只删除配置，不删除游戏本身，不能恢复。', effect: 'destructive' },
           'installations.remove': { name: '移除脚本程序', description: '取消登记，磁盘上的文件保留。使用它的托管需要重新选择。', params: textParams({ id: '脚本程序 ID' }), effect: 'destructive' },
           'installations.install': { name: '安装脚本程序', description: '在主机上下载并安装程序，会消耗一次 Mirror酱下载次数。', effect: 'host' },
+          'installations.finish': { name: '登记安装好的程序', description: '用户在安装程序里装完后，填写实际的安装位置并登记。' },
           'installations.check': { name: '检查脚本程序更新', params: textParams({ id: '脚本程序 ID' }) },
           'installations.update': { name: '更新脚本程序', description: '下载新版本并覆盖程序文件，会消耗一次 Mirror酱下载次数。', params: textParams({ id: '脚本程序 ID' }), effect: 'host' },
         }, actions: Object.fromEntries(['emulators.save', 'emulators.remove', 'games.save', 'games.remove', 'installations.save',
-          'installations.install', 'installations.remove'].map(name => [name, editorAccess])) })
+          'installations.install', 'installations.finish', 'installations.remove'].map(name => [name, editorAccess])) })
     },
   } }
 }

@@ -53,6 +53,25 @@ Runtime 的 `mas.files` 服务使用启动时选定的同一个数据目录。�
 
 Windows、macOS 和 Linux 的独立 Desktop 宿主均以 Runtime 的数据根作为桌面配置基准，Electron 配置、缓存和日志位于 `desktop-profile/`。Windows 安装目录中的 `mas-data-directory.ini` 记录自选数据目录的位置。
 
+## 依赖声明
+
+必需依赖写 `inject`，可选依赖写 `want`，提供的服务写 `provide`。`want` 里给了函数的，服务出现时自动运行，消失时撤掉它登记的内容：
+
+```ts
+import { definePlugin } from '@auto-mas/plugin-sdk/server/features'
+
+export default definePlugin({
+  inject: ['mas.database'],
+  want: {
+    'mas.ui': ctx => registerPages(ctx),
+    'mas.notifications': true, // 只做声明，用到时 ctx.get
+  },
+  apply(ctx) {},
+})
+```
+
+完整规则见[依赖声明契约](contracts/dependencies.md)。
+
 ## 插件配置声明
 
 插件配置页按组展示插件名和运行状态，详情显示组件提供的服务和依赖。官方插件可按短名称或完整 npm 包名搜索，例如 `adapter-maa` 和 `@auto-mas/auto-mas-plugin-adapter-maa`。Cordis 插件导出 Schemastery `Config` 或 `schema` 后，控制台会根据声明渲染配置并把提交交给后端校验。第三方插件可以先点「读取配置声明」，载入模块并填写必填配置，再启用插件。启用中的插件保存后由 Cordis 重新应用配置。插件也可用 `UiRegistry.schemaForm(ctx, action, schema, handler)` 把同一套声明用于功能页的表单。
@@ -86,7 +105,7 @@ Schema 也支持说明、隐藏或禁用、折叠、正则和范围，以及对�
 
 从侧边栏「系统 → 全局设置」或直接访问 `/settings`，可以管理外观与语言、服务与访问、通知。控制台语言存于当前浏览器或桌面客户端，服务与访问用于配置 Runtime 监听、HTTPS 反代地址和访问控制。
 
-插件可通过 `mas.ui` 的 `panel(ctx, pluginId, components, queries?, actions?)` 在自身详情中登记控件及操作。`pluginId` 使用插件列表中的 ID。设置插件提供可选的 `mas.settings` 服务，业务插件可在 `ctx.inject(['mas.settings'], scope => …)` 内调用 `section(scope, id, { title, description?, aliases?, pluginId?, order?, components })`。每个设置分组 ID 对应设置页顶部的一个标签，同组插件声明的控件会依次显示在该标签下方。进入 `/settings` 时直接展示第一个标签，可通过 `/settings?tab=<id>` 分享具体设置。旧链接 `/settings/<id>` 和已登记别名也能定位到对应标签。`order` 较小的分组排在前面。声明 `pluginId` 时，设置插件会将该插件面板移至对应标签，停用设置后则恢复到插件详情。Webhook 通知采用此方式，通知发送由其业务插件负责。
+插件可通过 `mas.ui` 的 `panel(ctx, pluginId, components, queries?, actions?)` 在自身详情中登记控件及操作。`pluginId` 使用插件列表中的 ID。设置插件提供可选的 `mas.settings` 服务，业务插件把它写成[可选依赖](#依赖声明)，在接线函数里调用 `section(scope, id, { title, description?, aliases?, pluginId?, order?, components })`。每个设置分组 ID 对应设置页顶部的一个标签，同组插件声明的控件会依次显示在该标签下方。进入 `/settings` 时直接展示第一个标签，可通过 `/settings?tab=<id>` 分享具体设置。旧链接 `/settings/<id>` 和已登记别名也能定位到对应标签。`order` 较小的分组排在前面。声明 `pluginId` 时，设置插件会将该插件面板移至对应标签，停用设置后则恢复到插件详情。Webhook 通知采用此方式，通知发送由其业务插件负责。
 
 ## 插件业务页面
 

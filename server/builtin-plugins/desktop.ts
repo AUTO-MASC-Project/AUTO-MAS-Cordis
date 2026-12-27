@@ -79,7 +79,7 @@ async function registerTrayActions(ctx: Context, host: DesktopHost, owner: strin
 export default function createFeature({ dataDir, desktopHost }: FeatureRuntime): Feature {
   return {
     id: 'desktop', name: '桌面强化', description: '管理桌面客户端的托盘、窗口关闭和登录启动行为。', component: {
-      Config, inject: ['mas.ui'], async apply(ctx: Context, config: ReturnType<typeof Config>) {
+      Config, inject: ['mas.ui'], want: ['mas.market.upgrades'], async apply(ctx: Context, config: ReturnType<typeof Config>) {
         const owner = randomUUID()
         if (desktopHost) {
           await ctx.effect(async () => {

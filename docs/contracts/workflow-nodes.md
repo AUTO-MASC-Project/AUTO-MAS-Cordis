@@ -16,19 +16,25 @@
 
 ## 1. 接入
 
-注册表是工作流插件提供的服务 `mas.workflow-nodes`。不要把它写进 `inject`，用可选作用域注册：
+注册表是工作流插件提供的服务 `mas.workflow-nodes`。不要把它写进 `inject`，写成可选依赖（见 [dependencies.md](dependencies.md)）：
 
 ```ts
+import { definePlugin } from '@auto-mas/plugin-sdk/server/features'
 import { workflowNodes } from '@auto-mas/plugin-sdk/server/workflow'
 
-ctx.inject(['mas.workflow-nodes'], scope => {
-  scope.effect(() => workflowNodes(scope).registerNode(spec))
+export default definePlugin({
+  want: {
+    'mas.workflow-nodes': ctx => {
+      ctx.effect(() => workflowNodes(ctx).registerNode(spec))
+    },
+  },
+  apply() {},
 })
 ```
 
 - `registerNode` 和 `registerTrigger` 返回注销函数，交给 `scope.effect` 即可。
 - 工作流插件停用时作用域收起，节点消失。贡献方停用时自动注销。两边互不连坐。
-- 插件清单的 `optionalServices: ['mas.workflow-nodes']` 只用于在插件中心显示「可选关联」，不参与装配。
+- 插件中心按 `want` 显示「可选依赖」。
 - 旧宿主没有这个服务，作用域不会进入。从 SDK 取类型时用 `import type`，取 `workflowNodes` 的插件把 Runtime 下限设为首次提供它的版本。
 
 ## 2. 节点

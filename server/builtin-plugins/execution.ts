@@ -8,7 +8,7 @@ import { Runner, type Run } from '../execution.ts'
 import { defaultGameClock, gameDay, type GameDay } from '../game-clock.ts'
 import { applyRun } from '../run-policy.ts'
 import type { MasDatabase } from '../database.ts'
-import { text, ui } from '../features.ts'
+import { definePlugin, text, ui } from '../features.ts'
 import { runStageLabels, runStageStatusLabels } from '../run-lifecycle.ts'
 import { historyAccess } from '../history-access.ts'
 import { Schema } from '../schema.ts'
@@ -23,7 +23,7 @@ const executionConfig = Schema.object({
 })
 
 export default function createFeature({ publish, isReloading, historyQueries }: FeatureRuntime): Feature {
-  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.database', 'mas.scripts', 'mas.adapters', 'mas.environment'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
+  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: definePlugin({ Config: executionConfig, inject: ['mas.database', 'mas.scripts', 'mas.adapters', 'mas.environment'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
     const adapters = ctx.get('mas.adapters') as AdapterCatalog
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const environment = ctx.get('mas.environment') as Environment
@@ -113,7 +113,11 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
     await executor.recoverInterrupted()
     ctx.provide('mas.runner', executor)
     ctx.effect(() => () => executor.close())
-    ctx.inject(['mas.ui'], nested => {
+    return executor
+  }, want: {
+    'mas.desktop-session': true,
+    'mas.access': true,
+    'mas.ui': (nested, executor: Runner) => {
       const history = historyAccess(nested, executor)
       const byRun = (input: Input, actor?: AccessPrincipal) => history.runRule(input.id, actor)
       ui(nested).scope(nested, undefined, {
@@ -164,6 +168,6 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
           'runs.stop': { workflow: true, effect: 'run', name: '停止运行', category: '宿主数据', description: '停止一个正在运行的任务。',
             params: Schema.object({ id: Schema.string().default('').description('运行 ID') }), output: '停止结果' },
         } })
-    })
-  } } }
+    },
+  } }) }
 }

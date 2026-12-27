@@ -1,5 +1,5 @@
 export {
-  cloudServices, gameExecutable, releaseUpdater,
+  cloudServices, gameExecutable, releaseInstaller, releaseUpdater,
   type CloudProvider, type Cleanup, type CommandResult, type DesktopProcess, type EmulatorAction, type EmulatorConnection, type EmulatorDiscoveryRules,
   type EmulatorDriver, type EmulatorInstance, type EmulatorMaintenance, type EmulatorOperation, type EmulatorPrepareContext,
   type EmulatorProfile, type Environment, type EnvironmentHost, type GamePlatform, type GameProfile, type HostProcess, type InstanceControl,

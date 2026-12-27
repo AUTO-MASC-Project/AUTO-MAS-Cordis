@@ -55,7 +55,8 @@ type InstallationProvider = {
   pathHint?: string
   inspect(path, signal): Promise<{ version?: string; name?: string }>     // 识别不了就抛错
   updater?: InstallationUpdater                                            // 专项的更新模块
-  catalog?: readonly CatalogEntry[]                                        // 可从零安装的资源，需要 updater.install
+  install?: InstallationUpdater['install']                                 // 没有 updater 的程序的全新安装，用 releaseInstaller()
+  catalog?: readonly CatalogEntry[]                                        // 可从零安装的资源，需要 install 或 updater.install；由安装程序安装的除外
   discover?(signal): Promise<{ name: string; path: string }[]>
   actions?: readonly InstallationAction[]                                  // 行内的额外操作，如准备 Agent 环境
 }
@@ -107,7 +108,7 @@ releaseUpdater({
 - 同一程序同时发布多种前端或版本的，更新沿用已安装的那一种，不改成另一种：`asset(name, names)` 按发行版的全部资产名选包，`accepts` 核对包内容，都对不上时抛错说明原因。全新安装时每种在 `catalog` 里各列一项，由用户选择。
 - 更新前需要确认程序已关闭的提供者，在 `install` 里先检查，再调用 `context.installArchive`。
 - 把更新交给脚本程序自己完成的专项使用 `program` 来源：`check` 尽量查询版本，`update` 启动程序的更新并等它结束。程序需要 CDK 时由专项写入，见 §2.8。
-- `CatalogEntry = { id, label, description?, mirrorchyan?: MirrorResource, github?: GithubResource }`。资源按平台拆分时 `mirrorchyan.platform` 填 `hostMirrorPlatform()`；MaaFramework 项目以 `interface.json` 的 `mirrorchyan_multiplatform` 为准，值为 `false` 时不带平台参数。只有 `pathKind: 'directory'` 的提供者可以声明 catalog。
+- `CatalogEntry = { id, label, description?, mirrorchyan?: MirrorResource, github?: GithubResource, setup?: { note, program? } }`。`setup` 表示有一步要由用户在图形界面里完成，见 §2.5。资源按平台拆分时 `mirrorchyan.platform` 填 `hostMirrorPlatform()`；MaaFramework 项目以 `interface.json` 的 `mirrorchyan_multiplatform` 为准，值为 `false` 时不带平台参数。只有 `pathKind: 'directory'` 的提供者可以声明 catalog。
 - 更新模块不得保存 CDK、另设 CDK 字段，或在日志和错误里输出 CDK 和带 CDK 的下载地址。自己实现的下载须校验 SHA-256，不降级，失败时保留旧版本。
 
 ### 2.3 更新流程
@@ -141,6 +142,23 @@ releaseUpdater({
 3. `inspect` 必须识别成功，然后登记程序。版本取 `inspect` 的结果，识别不到时用安装包版本。
 4. 失败时删除本次创建的目录，原因留在 `installations.pending` 中，直到用户关闭。
 
+脚本程序的安装独立于 MASzuran：安装目录由用户选择，不能在 MASzuran 的数据目录内；装好的程序不依赖 MASzuran，删除登记也不删除文件。MASzuran 最终只需要一个安装路径。
+
+没有更新模块的程序（启动时自行更新）也可以安装：提供者用 `install: releaseInstaller({ requires?, preserve? })` 声明，登记后更新源为「不更新」。
+
+安装包不便由 MASzuran 完成的，catalog 条目声明 `setup`，由用户在图形界面里操作（只支持 Windows，非 Windows 上提供者不应列出该条目）：
+
+| 声明 | 流程 |
+| --- | --- |
+| `setup: { note }` | 发行资产本身是安装程序（`.exe` / `.msi`）。表单不要求安装目录。MASzuran 下载、校验后打开它，安装目录由用户在安装程序里选，之后用户在 MASzuran 填写该目录。 |
+| `setup: { note, program }` | 发行资产是压缩包，但首次启动要在程序自己的界面里完成安装。MASzuran 照常解压到用户选的目录，再打开其中的 `program`。安装目录已知，程序关闭后自动识别并登记。 |
+
+- `note` 写明用户要在窗口里做什么，显示在安装列表里。
+- 程序在运行 MASzuran 的电脑桌面上打开，需要管理员权限时由 Windows 询问。MASzuran 不代替用户点击，也不使用静默参数。
+- 打开后该项在 `installations.pending` 中标为等待用户（`waiting`），可以重新打开、完成登记或取消。`installations.finish` 接收安装目录，`inspect` 识别成功才登记；识别失败时说明原因并继续等待。
+- 取消只删除下载的安装程序，不删除已经装好的文件。
+- 等待状态不跨 MASzuran 重启保存。重启后在「登记已安装的程序」中填写安装目录。
+
 `installations.preview` 用探测查询某个 catalog 资源的版本和更新日志，不计次。`installations.verify-cdk` 用第一个可用的 Mirror酱 资源验证全局 CDK。
 
 ### 2.6 专项声明
@@ -168,6 +186,7 @@ type AdapterSpec = {
 | `/environment/games/new`、`/environment/games/:id/edit` | 游戏配置 |
 | `/environment/installations/new`、`/environment/installations/:id/edit` | 登记、编辑脚本程序 |
 | `/environment/installations/install` | 从 Mirror酱 / GitHub 全新安装 |
+| `/environment/installations/finish/:id` | 图形安装完成后填写安装目录 |
 
 子页的 `parent` 都是 `/environment`，保存后回到对应标签。「脚本程序」标签列出全部程序：版本、更新源与通道、是否运行前更新、最近检查结果、更新日志对话框、CDK 状态提示，以及登记、安装、编辑、启停、检查更新、更新、提供者操作、按类型自动发现和删除。删除时会解除托管上的关联。安装和更新在后台进行，页面轮询显示进度。顶部的 Mirror酱 卡片显示全局 CDK 状态与到期时间，提供「验证 CDK」「设置 CDK」「获取 CDK」。
 
@@ -217,9 +236,9 @@ CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契
 | `bettergi` | bettergi | 含 `BetterGI.exe` 的目录 | 版本读自主程序；Mirror酱 `BGI` 或 GitHub `babalae/better-genshin-impact`（`.7z`）；保留 `User`、`log`、`Cache`、`Repos`、`WebView2Data`；可安装 |
 | `m7a` | hsr | 含 `m7a.exe` 的目录；没有该文件的旧版认 `March7th Assistant.exe`，可登记和更新，更新后才能运行 | 版本读自 `assets/config/version.txt`；Mirror酱 `March7thAssistant` 或 GitHub `moesnow/March7thAssistant` 完整包；先确认三月七未运行；保留 `config.yaml`、`settings`、`logs`、`temp`、`userdata` 和 `3rdparty` 中模拟宇宙、锄大地的用户设置；可安装 |
 | `sra` | hsr | 含 `SRA-cli.exe` 的目录 | 版本读自 `SRACore/util/const.py`；Mirror酱 `StarRailAssistant` 或 GitHub `Shasnow/StarRailAssistant` 完整包；先确认 SRA 未运行；保留 `log`，用户配置在 `%APPDATA%\SRA`，不受更新影响；自行安装的扩展更新后需重新安装；可安装 |
-| `whimbox` | whimbox | 奇想盒安装目录 | 自定义更新：GitHub `nikkigallery/Whimbox` 的 wheel，校验 SHA-256 后用程序自带的 Python 安装。安装前在程序目录内备份整个 `python-embedded`，失败时换回，中断后在下次更新时换回；更新期间需要同等大小的空闲空间 |
-| `src` | src | 含 `src.exe` 的目录 | 不更新。SRC 启动时自行用 git 更新，没有可校验的增量或完整包来源 |
-| `zenless` | zenless | 含 OneDragon 启动器的目录 | 不更新。一条龙启动器启动时自行更新代码 |
+| `whimbox` | whimbox | 奇想盒安装目录 | 自定义更新：GitHub `nikkigallery/Whimbox` 的 wheel，校验 SHA-256 后用程序自带的 Python 安装。安装前在程序目录内备份整个 `python-embedded`，失败时换回，中断后在下次更新时换回；更新期间需要同等大小的空闲空间。可安装：打开官方安装程序 `whimbox_app-setup-*.exe`，由用户完成安装和首次初始化 |
+| `src` | src | 含 `src.exe` 的目录 | 不更新，SRC 启动时自行用 git 更新。可安装国内版、国际版：解压 GitHub 完整包（`.7z`），再打开 `src.exe` 由用户点击安装 |
+| `zenless` | zenless | 含 OneDragon 启动器的目录 | 不更新，一条龙启动器启动时自行更新代码。可安装：GitHub 集成启动器完整包 `*-WithRuntime-Full.zip` |
 
 MaaFramework 项目的前端按安装目录识别（2026-12-28 核对 M9A、MRA、MaaTOT、MaaPVZ、MSS、MaaEnd、SnowBreak 等发布包）：
 
@@ -239,3 +258,4 @@ MaaFramework 项目的前端按安装目录识别（2026-12-28 核对 M9A、MRA�
 - 双引擎托管的第二个程序在运行前不自动更新，也不受 `installation:<id>` 互斥键保护，只登记目录键。
 - 原版 AUTO-MAS 迁移暂不创建脚本程序，程序路径不随托管导入，迁移后需要在「运行环境 → 脚本程序」登记并在托管中重新选择。
 - 模拟器和游戏只读取版本，不由宿主更新。
+- 文件型提供者（maa-cli）不能从零安装，只能登记已有的程序。

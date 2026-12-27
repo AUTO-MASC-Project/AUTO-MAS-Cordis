@@ -39,7 +39,7 @@ function hasPlannable(spec: AdapterSpec) {
 
 export default function createFeature(): Feature {
   return { id: 'plans', name: '计划', description: '按游戏日覆盖托管和账号设置的计划表', component: {
-    inject: ['mas.ui', 'mas.database', 'mas.adapters', 'mas.scripts', 'mas.plans'], apply(ctx: Context) {
+    inject: ['mas.ui', 'mas.database', 'mas.adapters', 'mas.scripts', 'mas.plans'], want: ['mas.access'], apply(ctx: Context) {
       const registry = ui(ctx)
       const adapters = ctx.get('mas.adapters') as AdapterCatalog
       const scripts = ctx.get('mas.scripts') as ScriptManager
@@ -151,7 +151,7 @@ export default function createFeature(): Feature {
           const own = level < operatorLevel
           const usable = own ? owner ? [owner] : [] : scripts.listAccounts().filter(account => !owner || account.id === owner.id)
           const rule = planRule(plan.id, 'edit')
-          const editable = !actor || ((ctx.get('mas.access') as AccessService | undefined)?.allows(actor, typeof rule === 'number' ? { level: rule } : rule) ?? true)
+          const editable = !actor || ((ctx.get('mas.access') as AccessService | undefined)?.allows(actor, typeof rule === 'number' ? { level: rule } : rule) ?? actor.role === 'admin')
           return { plan: planForLevel(plans, plan, level), own, editable, owner: owner && { id: owner.id, scriptId: owner.scriptId, name: owner.name },
             adapter: { id: spec.id, title: spec.title, icon: spec.icon }, fields: planFields(plans, plan.adapter, level),
             clock: day.clock.label, today: day, todayKey: plan.cycle ? cycleKeyOf(plan.cycle, day) ?? null : null,

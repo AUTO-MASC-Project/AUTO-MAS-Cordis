@@ -124,6 +124,8 @@ test('published Blockly nodes keep their workflow versions, data flow, and backe
     assert.match(String(run.variables.problem), /改用保存的托管/u)
     assert.deepEqual(run.variables.saved, savedInput)
     const fallback = steps[4]
+    // The engine interprets a published node itself: calling one is not a hosted run.
+    assert(steps.slice(0, 3).every(step => !step.taskId))
     assert.equal(steps[1].input, false)
     assert.deepEqual(fallback.output, savedInput)
     assert(fallback.taskId)
@@ -154,13 +156,12 @@ test('published Blockly nodes keep their workflow versions, data flow, and backe
   assert.equal((await restored.query<Recorded>('workflows.run', { id: first.id })).status, 'success')
   // Imported workflows arrive disabled so that their triggers stay quiet until the user turns them on.
   assert.equal((await restored.query<Workflow[]>('workflows.list')).find(item => item.id === workflow.id)?.enabled, false)
-  await assert.rejects(readdir(join(restored.dataDir, 'blockly-artifacts')), { code: 'ENOENT' })
   await restored.act('scripts.toggle', { id: script.id })
   await restored.act('accounts.toggle', { id: account.id, enabled: true })
   await restored.act('workflows.enable', { id: workflow.id, enabled: true })
   await verifyRun(restored)
-  const rebuilt = await readdir(join(restored.dataDir, 'blockly-artifacts'))
-  assert.equal(rebuilt.filter(name => name.endsWith('.mjs')).length, 2)
+  // Published nodes live only in the database: no generated module files are written for them.
+  for (const instance of [host, restored]) await assert.rejects(readdir(join(instance.dataDir, 'blockly-artifacts')), { code: 'ENOENT' })
 })
 
 test('the workflow editor compiles a workspace into a program the host runs', { timeout: 25_000 }, async t => {

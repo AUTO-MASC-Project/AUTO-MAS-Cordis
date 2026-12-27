@@ -9,6 +9,7 @@ MASzuran（仓库 AUTO-MAS-Cordis）是 AUTO-MAS 在 Cordis 上的重写。现�
 - 项目名写作 MASzuran。MAS 是 Management And Scheduling（管理与调度），suzuran 是铃兰。不再写 AUTO-MASC、MASC。界面、文档和 README 里的旧名称待改（待实现）。
 - 指原版时写 AUTO-MAS。单独的「MAS」逐处看指的是谁，不全局替换。
 - 名称只改给人看的文案。代码标识（`mas.*` 服务、`mas/*` 事件、`MAS_*` 环境变量等）和用户数据的位置、格式保持不变。
+- 命令行命令改为 `maszuran`，`auto-masc` 和 `auto-mas` 直接删除（待实现）。
 - npm 包名、GitHub 组织名和仓库名、现有链接暂不改，是否更换由用户决定。
 
 ## 架构原则
@@ -16,7 +17,7 @@ MASzuran（仓库 AUTO-MAS-Cordis）是 AUTO-MAS 在 Cordis 上的重写。现�
 1. 分层：宿主（Desktop，运行 Runtime 的外壳）→ Runtime（装配插件）→ 中间件（设计好的公共能力，如通知中心、调度器、计划表、运行环境）→ 插件（如通知渠道、专项适配）。
 2. 一切即插件。Runtime 只做装配，具体功能由内置插件提供。
 3. 插件推荐基于中间件开发，也可以直接对接 Runtime。专项适配必须用 SDK 提供的运行生命周期，不自己另做一套。
-4. 插件遵守 Cordis 开发范式：用 `inject` / `provide` 声明依赖（可选依赖的 `want` 待实现），在自己的作用域里注册，停用和热重载时释放全部资源。
+4. 插件遵守 Cordis 开发范式：用 `inject` / `want` / `provide` 声明依赖，在自己的作用域里注册，停用和热重载时释放全部资源。
 5. 契约覆盖常见情况，做不到的在代码里向开发者声明例外。没声明就越界的行为算缺陷。
 6. Runtime 和中间件不出现专项 ID、渠道 ID 或专项专用的格式判断，打包元数据里的清单也算。
 7. 同一件事只在一个地方做。Runtime 或中间件做了的，插件不重复做。

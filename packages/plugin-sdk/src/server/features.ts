@@ -1,1 +1,1 @@
-export { columns, field, runColumns, runner, database, text, ui, type Feature, type FeatureRuntime } from '../../../../server/features.ts'
+export { columns, definePlugin, field, runColumns, runner, database, text, ui, wantedServices, type Feature, type FeatureRuntime, type PluginDefinition, type Want, type Wire } from '../../../../server/features.ts'

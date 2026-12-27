@@ -22,7 +22,7 @@ const schedulerConfig = Schema.intersect([
 ])
 
 export default function createFeature({ consumeSchedulerStartup, publish }: FeatureRuntime): Feature {
-  return { id: 'scheduler', name: '调度中心', description: '一次性任务与队列调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.database', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.queue-extensions'], async apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
+  return { id: 'scheduler', name: '调度中心', description: '一次性任务与队列调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.database', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.queue-extensions'], want: ['mas.desktop-session'], async apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const database = databaseOf(ctx)
     ctx.provide('mas.queue-extensions', new QueueExtensions(database))

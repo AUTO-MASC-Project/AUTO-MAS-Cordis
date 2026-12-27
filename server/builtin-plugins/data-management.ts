@@ -7,7 +7,7 @@ import type { Feature, FeatureRuntime } from '../features.ts'
 import { textParams } from '../operations.ts'
 
 export default function createFeature({ dataDir, database }: FeatureRuntime): Feature {
-  return { id: 'data-management', name: '数据管理', description: '主机信息、旧数据导入及备份', component: { inject: ['mas.ui', 'mas.database'], apply(ctx) {
+  return { id: 'data-management', name: '数据管理', description: '主机信息、旧数据导入及备份', component: { inject: ['mas.ui', 'mas.database'], want: ['mas.adapters', 'mas.scripts', 'mas.managed-files'], apply(ctx) {
     const migrationFields = [
       field('root', '后端主机上的 MAS 安装目录', { required: true, kind: 'hostpath', directory: true }),
       field('includeHistory', '同时导入旧运行历史', { kind: 'boolean', default: false }),

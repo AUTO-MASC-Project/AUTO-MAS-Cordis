@@ -6,15 +6,17 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { optionalText } from '../adapters.ts'
 import type { SealedField } from '../field-secrets.ts'
 import type { MasFiles } from '../files.ts'
 import type { MirrorChannel, MirrorChyan, MirrorResource } from '../mirrorchyan.ts'
 import type { DatabaseMirror, MasDatabase, Row } from '../database.ts'
 import type { Field, FieldOption } from '../ui.ts'
+import { host as defaultHost, type EnvironmentHost } from './host.ts'
 import { latestGithubRelease, type GithubResource } from './github.ts'
-import type { CdkCheck, InstallationUpdater, UpdateCheck, UpdateContext, UpdateSource } from './release-updater.ts'
+import { downloadRelease, type CdkCheck, type InstallationUpdater, type UpdateCheck, type UpdateContext, type UpdateSource } from './release-updater.ts'
 
 export type InstallationUpdate = {
   source: UpdateSource
@@ -71,6 +73,8 @@ export type InstallationProvider = {
   discover?(signal: AbortSignal): Promise<{ name: string; path: string }[]>
   /** Extra row actions of the installations page. */
   actions?: readonly InstallationAction[]
+  /** Installs a catalog entry when there is no `updater.install`, see `releaseInstaller`. */
+  install?: InstallationUpdater['install']
   /** Releases that can be installed fresh into an empty directory. */
   catalog?: readonly CatalogEntry[]
 }
@@ -82,7 +86,23 @@ export type CatalogEntry = {
   description?: string
   mirrorchyan?: MirrorResource
   github?: GithubResource
+  /**
+   * The user completes the installation in a window (Windows only). Without `program` the release is an installer, which
+   * asks for the directory itself; otherwise the release is extracted and `program`, a path inside it, is opened.
+   */
+  setup?: { /** What to do in the window. */ note: string; program?: string }
 }
+
+/** A fresh install in progress, failed, or waiting for the user to complete it in a window. */
+export type PendingInstall = {
+  id: string; name: string; kind: string
+  /** Empty until the user tells where an installer put the program. */
+  path: string
+  progress?: string; error?: string
+  /** `note` is what to do; `open` while the window is open; `problem` why the program could not be registered or opened. */
+  waiting?: { note: string; open: boolean; problem?: string }
+}
+type Waiting = { request: InstallRequest; name: string; check: UpdateCheck; program: string; work?: string }
 
 export type InstallRequest = {
   /** ID of the installation to create; a sealed CDK in `update` must already belong to it. */
@@ -90,7 +110,7 @@ export type InstallRequest = {
   kind: string
   /** Catalog entry of the provider. */
   entry: string
-  /** Absolute directory that does not exist yet or is empty. */
+  /** Absolute directory that does not exist yet or is empty. Empty for entries whose release is an installer. */
   directory: string
   name?: string
   update: InstallationUpdate
@@ -139,26 +159,30 @@ export class InstallationRegistry {
   private readonly rows: DatabaseMirror<'installations'>
   private readonly services: InstallationServices
   private readonly files?: MasFiles
+  private readonly host: EnvironmentHost
   private readonly providers = new Map<string, InstallationProvider>([['executable', builtinExecutable]])
   /** Progress line of each installation being updated or maintained. */
   private readonly tasks = new Map<string, string>()
   /** Fresh installs in progress or failed, until dismissed. */
-  private readonly installs = new Map<string, { id: string; name: string; kind: string; path: string; progress?: string; error?: string }>()
+  private readonly installs = new Map<string, PendingInstall>()
+  /** What is needed to complete the installs that wait for the user. */
+  private readonly waits = new Map<string, Waiting>()
   /** 进行中的安装、更新和维护动作。提供它的插件或运行环境停用时中止。 */
   private readonly running = new Set<{ kind: string; controller: AbortController; done: Promise<unknown> }>()
   private readonly changed: () => void
 
   /** Loads the installations for synchronous reads. Call `dispose` when done. */
-  static async open(database: MasDatabase, services: InstallationServices, options: { files?: MasFiles; changed?: () => void } = {}) {
+  static async open(database: MasDatabase, services: InstallationServices, options: { files?: MasFiles; host?: EnvironmentHost; changed?: () => void } = {}) {
     return new InstallationRegistry(database, await database.mirror('installations'), services, options)
   }
 
   /** Prefer `InstallationRegistry.open`. Takes ownership of `rows`. */
-  constructor(database: MasDatabase, rows: DatabaseMirror<'installations'>, services: InstallationServices, options: { files?: MasFiles; changed?: () => void } = {}) {
+  constructor(database: MasDatabase, rows: DatabaseMirror<'installations'>, services: InstallationServices, options: { files?: MasFiles; host?: EnvironmentHost; changed?: () => void } = {}) {
     this.database = database
     this.rows = rows
     this.services = services
     this.files = options.files
+    this.host = options.host ?? defaultHost
     this.changed = options.changed ?? (() => {})
   }
 
@@ -206,6 +230,8 @@ export class InstallationRegistry {
   async dispose() {
     this.abort(new Error('运行环境已停用'))
     await Promise.allSettled([...this.running].map(task => task.done))
+    for (const { work } of this.waits.values()) if (work) await rm(work, { recursive: true, force: true }).catch(() => {})
+    this.waits.clear()
     this.rows.dispose()
   }
 
@@ -257,14 +283,77 @@ export class InstallationRegistry {
     return own || this.services.mirrorchyan()?.resolveCdk()
   }
 
-  /** Fresh installs in progress, or failed until dismissed. */
-  pendingInstalls() { return [...this.installs.values()].map(item => ({ ...item })) }
+  /** Fresh installs in progress or waiting for the user, or failed until dismissed. */
+  pendingInstalls(): PendingInstall[] { return [...this.installs.values()].map(item => ({ ...item })) }
 
-  dismissInstall(id: string) {
+  /** Removes a failed install from the list, or gives up one that waits for the user. Installed files stay. */
+  async dismissInstall(id: string) {
     const entry = this.installs.get(id)
-    if (entry && !entry.error) throw new Error('安装仍在进行')
+    if (entry && !entry.error && !entry.waiting) throw new Error('安装仍在进行')
+    await this.forget(id)
+  }
+
+  private async forget(id: string) {
+    const work = this.waits.get(id)?.work
+    this.waits.delete(id)
     this.installs.delete(id)
     this.changed()
+    if (work) await rm(work, { recursive: true, force: true }).catch(() => {})
+  }
+
+  private waiting(id: string) {
+    const state = this.installs.get(id)
+    const wait = this.waits.get(id)
+    if (!state?.waiting || !wait) throw new Error('该安装已结束')
+    return { state: state as PendingInstall & { waiting: NonNullable<PendingInstall['waiting']> }, wait }
+  }
+
+  /** Opens the window the user completes the install in, again if it was closed. */
+  openSetup(id: string) {
+    const { state, wait } = this.waiting(id)
+    if (state.waiting.open) throw new Error('安装程序已经打开')
+    state.waiting = { note: state.waiting.note, open: true }
+    this.changed()
+    void this.track(state.kind, AbortSignal.timeout(24 * 60 * 60_000), async signal => {
+      let problem: string | undefined
+      try {
+        if (!this.host.openProgram) throw new Error('当前系统无法打开图形安装程序')
+        await this.host.openProgram(wait.program, signal)
+        // The directory is known when MASzuran extracted the program itself.
+        if (state.path && this.waits.has(id)) await this.finishInstall(id, state.path)
+      } catch (error) { problem = error instanceof Error ? error.message : String(error) }
+      if (this.installs.get(id) !== state) return
+      state.waiting = { note: state.waiting.note, open: false, problem }
+      this.changed()
+    }).catch(() => {})
+    return { started: true }
+  }
+
+  /** Registers the program the user installed into `directory`. Keeps waiting when it is not recognised there. */
+  async finishInstall(id: string, directory: string, signal = AbortSignal.timeout(20_000)) {
+    const { wait } = this.waiting(id)
+    const { request, check } = wait
+    const provider = this.requireProvider(request.kind)
+    let detected: { version?: string; name?: string }
+    try { detected = await this.inspect(request.kind, directory, signal) }
+    catch (error) { throw new Error(`该目录无法识别为${provider.label}：${error instanceof Error ? error.message : String(error)}`) }
+    if (this.list().some(item => samePath(this.root(item), directory))) throw new Error('该目录已登记为脚本程序')
+    // The window closing and the user's own confirmation can both get here.
+    if (!this.waits.has(id)) throw new Error('该安装已结束')
+    const result = await this.put({ ...request, directory }, provider, check, detected, wait.name)
+    await this.forget(id)
+    return result
+  }
+
+  /** Registers an installed program. Programs that update themselves keep no update settings and no version of the package. */
+  private async put(request: InstallRequest, provider: InstallationProvider, check: UpdateCheck, detected: { version?: string; name?: string }, name: string) {
+    const { updater } = provider
+    const update: InstallationUpdate = !updater ? { source: 'none', channel: 'stable', beforeRun: false }
+      : (updater.sources as readonly UpdateSource[]).includes(request.update.source) ? request.update : { ...request.update, source: this.defaultSource(provider) }
+    const version = detected.version ?? (updater ? check.latest : undefined)
+    await this.database.put('installations', { id: request.id, kind: request.kind, path: request.directory, enabled: true, update,
+      name: optionalText(request.name) || detected.name || name, version, ...updater ? { lastCheck: { ...checkOf(check), available: false, note: undefined } } : {} })
+    return { id: request.id, version, path: request.directory }
   }
 
   /** Version and release notes of a catalog entry, asked without a CDK so that nothing is counted. */
@@ -302,29 +391,37 @@ export class InstallationRegistry {
     const provider = this.requireProvider(request.kind)
     const entry = provider.catalog?.find(item => item.id === request.entry)
     if (!entry) throw new Error('未知的安装来源')
-    const { updater } = provider
-    if (provider.pathKind === 'file' || !updater?.install) throw new Error(`${provider.label}只能登记已有的程序`)
+    const listed = this.installs.get(request.id)
+    if (listed && !listed.error || this.get(request.id)) throw new Error('该安装已在进行')
+    if (entry.setup && this.host.platform !== 'win32') throw new Error(`${entry.label}的安装程序只能在 Windows 上运行`)
+    const run = provider.updater?.install?.bind(provider.updater) ?? provider.install
+    // An installer asks for the directory itself.
+    if (entry.setup && !entry.setup.program) return { provider, entry, run: undefined, existing: false }
+    if (provider.pathKind === 'file' || !run) throw new Error(`${provider.label}只能登记已有的程序`)
     const { directory } = request
     if (!isAbsolute(directory)) throw new Error('请选择主机上的绝对路径')
     const existing = await stat(directory).catch(() => undefined)
     if (existing && (!existing.isDirectory() || (await readdir(directory)).length)) throw new Error('安装目录必须为空或尚不存在')
-    const same = (path: string) => resolve(path).toLowerCase() === resolve(directory).toLowerCase()
-    if (this.list().some(item => same(this.root(item)))) throw new Error('该目录已登记为脚本程序')
-    const listed = this.installs.get(request.id)
-    if (listed && !listed.error || this.get(request.id)) throw new Error('该安装已在进行')
-    if ([...this.installs.values()].some(item => !item.error && same(item.path))) throw new Error('该目录正在安装其他程序')
-    return { provider, entry, updater: updater as typeof updater & { install: NonNullable<typeof updater.install> }, existing: !!existing }
+    // Programs do not depend on MASzuran, so they must outlive its data directory. `data()` is `<data directory>/plugin-data/environment`.
+    if (this.files) {
+      const inside = relative(dirname(dirname(await this.files.forPlugin('environment').data())), resolve(directory))
+      if (!isAbsolute(inside) && inside.split(sep)[0] !== '..') throw new Error('安装目录不能在 MASzuran 的数据目录内，请选择其他位置')
+    }
+    if (this.list().some(item => samePath(this.root(item), directory))) throw new Error('该目录已登记为脚本程序')
+    if ([...this.installs.values()].some(item => !item.error && item.path && samePath(item.path, directory))) throw new Error('该目录正在安装其他程序')
+    return { provider, entry, run, existing: !!existing }
   }
 
   /**
    * Downloads a catalog release into an empty directory and registers it. Throws on failure after removing what it
-   * wrote; the failure also stays listed in `pendingInstalls` until dismissed.
+   * wrote; the failure also stays listed in `pendingInstalls` until dismissed. An entry with `setup` opens its window and
+   * returns `waiting`; `finishInstall` registers it.
    */
   async install(request: InstallRequest, options: { signal: AbortSignal; log(line: string): void }) {
-    const { provider, entry, updater, existing } = await this.installable(request)
+    const { provider, entry, run, existing } = await this.installable(request)
     const { directory } = request
     const name = optionalText(request.name) || entry.label
-    const state: { id: string; name: string; kind: string; path: string; progress?: string; error?: string } = { id: request.id, name, kind: request.kind, path: directory, progress: '正在查询版本' }
+    const state: PendingInstall = { id: request.id, name, kind: request.kind, path: directory, progress: '正在查询版本' }
     this.installs.set(request.id, state)
     this.changed()
     const report = options.log
@@ -337,19 +434,36 @@ export class InstallationRegistry {
     let work: string | undefined
     let created = false
     try {
-      work = await this.workDirectory(dirname(directory))
+      work = await this.workDirectory(directory ? dirname(directory) : tmpdir())
+      const context = { ...this.context(draft, options.signal, log), work }
+      const wait = (program: string, check: UpdateCheck) => {
+        state.progress = undefined
+        state.waiting = { note: entry.setup!.note, open: false }
+        this.waits.set(request.id, { request, name, check, program, work: run ? undefined : work })
+        if (!run) work = undefined
+        this.openSetup(request.id)
+        return { id: request.id, waiting: true as const, path: directory }
+      }
+      if (!run) {
+        const { check, artifact } = await downloadRelease(draft, entry, context)
+        if (!/\.(?:exe|msi)$/iu.test(artifact.file)) throw new Error('下载到的文件不是安装程序')
+        return wait(artifact.file, { ...check, latest: artifact.version })
+      }
       await mkdir(directory, { recursive: true })
       created = true
-      const check = await updater.install(draft, entry, { ...this.context(draft, options.signal, log), work })
+      const check = await run(draft, entry, context)
+      if (entry.setup?.program) {
+        const program = join(directory, entry.setup.program)
+        if (!(await stat(program).catch(() => undefined))?.isFile()) throw new Error(`安装包中没有 ${entry.setup.program}`)
+        return wait(program, check)
+      }
       const detected = await provider.inspect(directory, options.signal).catch(error => {
         throw new Error(`安装完成但无法识别为${provider.label}：${error instanceof Error ? error.message : String(error)}`)
       })
-      const version = detected.version ?? check.latest
-      await this.database.put('installations', { ...draft, name: optionalText(request.name) || detected.name || name, version,
-        lastCheck: { ...checkOf(check), available: false, note: undefined } })
+      const result = await this.put(request, provider, check, detected, name)
       this.installs.delete(request.id)
-      log(`${name} ${version ?? ''} 已安装到 ${directory}`)
-      return { id: request.id, version, path: directory }
+      log(`${name} ${result.version ?? ''} 已安装到 ${directory}`)
+      return result
     } catch (error) {
       if (created) await rm(directory, { recursive: true, force: true }).catch(() => {})
       if (created && existing) await mkdir(directory, { recursive: true }).catch(() => {})
@@ -368,7 +482,7 @@ export class InstallationRegistry {
    */
   async startInstall(request: InstallRequest) {
     await this.installable(request)
-    const release = this.services.claim?.({ id: request.id, name: request.name ?? '', kind: request.kind, path: request.directory, enabled: true, update: request.update })
+    const release = request.directory ? this.services.claim?.({ id: request.id, name: request.name ?? '', kind: request.kind, path: request.directory, enabled: true, update: request.update }) : undefined
     void this.track(request.kind, AbortSignal.timeout(2 * 60 * 60_000), signal => this.install(request, { signal, log: () => {} }))
       .catch(error => {
         // The directory may have been taken since the check above, before the install was listed.
@@ -505,6 +619,8 @@ export class InstallationRegistry {
     }
   }
 }
+
+function samePath(left: string, right: string) { return resolve(left).toLowerCase() === resolve(right).toLowerCase() }
 
 export function sourceLabel(source: UpdateSource | undefined) { return source ? sourceLabels[source] : '' }
 

@@ -9,10 +9,44 @@ import type { RunStorageQueries } from './storage.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import type { Field, FieldExtra, Input, UiRegistry } from './ui.ts'
 
+/** 可选依赖的接线函数。`ctx` 是这项依赖自己的作用域，`state` 是 `apply` 的返回值。返回函数时按清理函数处理。 */
+export type Wire<S = any> = (ctx: Context, state: S) => unknown
+
+/** 可选依赖（docs/contracts/dependencies.md）：数组只做声明；对象里给了函数的，服务出现时运行、消失时撤掉。 */
+export type Want<S = any> = readonly string[] | Readonly<Record<string, Wire<S> | true>>
+
+export const wantedServices = (want: Want | undefined): string[] =>
+  !want ? [] : Array.isArray(want) ? [...want] : Object.keys(want)
+
+export type PluginDefinition<C = any, S = any> = Omit<CordisComponent.Object<C>, 'apply'> & {
+  want?: Want<S>
+  apply(ctx: Context, config: C): S | Promise<S>
+}
+
+const disposer = (value: unknown) => typeof value === 'function' ? value as () => void : undefined
+
+/** 带可选依赖的插件定义。只按接线函数挂 `ctx.inject`，挂上和撤掉仍由 Cordis 管。 */
+export function definePlugin<C = any, S = any>(plugin: PluginDefinition<C, S>): CordisComponent.Object<C> & { want?: Want<S> } {
+  const wires = Object.entries(Array.isArray(plugin.want) ? {} : plugin.want ?? {})
+    .filter((entry): entry is [string, Wire<S>] => typeof entry[1] === 'function')
+  if (!wires.length) return plugin
+  const { apply } = plugin
+  return { ...plugin, apply(ctx: Context, config: C) {
+    const connect = (state: unknown) => {
+      // 启动途中插件已经停用时不再挂接。
+      if (ctx.fiber.uid !== null) for (const [name, wire] of wires) ctx.inject([name], scope => {
+        const result = wire(scope, state as S)
+        return result instanceof Promise ? result.then(disposer) : disposer(result)
+      })
+      return disposer(state)
+    }
+    const result: unknown = apply.call(plugin, ctx, config)
+    return result instanceof Promise ? result.then(connect) : connect(result)
+  } }
+}
+
 export type Feature = {
-  id: string; name: string; packageName?: string; description: string; component: CordisComponent; required?: boolean; adapter?: boolean
-  /** Services the plugin uses when they are present, through `ctx.inject([...], scope => …)`. Shown in the plugin centre only; assembly ignores it. */
-  optionalServices?: string[]
+  id: string; name: string; packageName?: string; description: string; component: CordisComponent & { want?: Want }; required?: boolean; adapter?: boolean
 }
 
 export type FeatureRuntime = {

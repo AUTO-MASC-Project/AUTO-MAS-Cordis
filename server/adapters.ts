@@ -1,7 +1,7 @@
 import type { Context } from 'cordis'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import type { Feature } from './features.ts'
+import { definePlugin, wantedServices, type Feature, type Want, type Wire } from './features.ts'
 import type { LogObserver, TaskLogParser } from './run-lifecycle.ts'
 import type { RunPolicy } from './run-policy.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
@@ -260,9 +260,49 @@ function sourceLevel(spec: AdapterSpec, source: string): AccessLevel {
   return ([2, 3] as const).find(level => uses.some(({ field, sections }) => fieldAccess(field, level, sections) !== 'hidden')) ?? defaultLevel
 }
 
-export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[]; provide?: string[]; apply?(ctx: Context): void; icon?: URL }): Feature {
-  return { id: spec.id, name: spec.title, description: spec.description, adapter: true, component: {
+/** apply 和可选依赖的接线函数之间传递的部分。 */
+type AdapterState = { icon?: string }
+
+/** 专项公共部分的可选依赖，再并上专项自己声明的；同一个服务两边都有接线函数时都运行。 */
+function adapterWants(spec: AdapterSpec, file: URL | undefined, extra: Want | undefined): Record<string, Wire<AdapterState> | true> {
+  const notices = spec.notices
+  const wants: Record<string, Wire<AdapterState> | true> = {
+    'mas.environment': true,
+    'mas.mirrorchyan': true,
+    ...notices?.length ? { 'mas.notifications': (scope: Context) => {
+      const notifications = scope.get('mas.notifications') as NotificationService
+      notifications.catalog(scope, spec.id, notices, { label: spec.title, adapter: true })
+    } } : {},
+    'mas.ui': (scope, state) => {
+      const ui = scope.get('mas.ui') as UiRegistry
+      const entries = (detail: string, fields: readonly Field[] = [], sections?: FormSection[]): LevelEntry[] =>
+        levelled(fields, sections).map(({ label, level, readLevel }) => ({ kind: 'field', label, detail, level, readLevel }))
+      ui.declareLevels?.(scope, () => [
+        ...entries('托管', spec.scriptFields, spec.scriptSections), ...entries('账号', spec.accountFields, spec.accountSections)])
+      for (const [name, source] of Object.entries(spec.optionSources ?? {})) {
+        ui.optionSource(scope, name, { access: sourceLevel(spec, name), ...source, adapter: spec.id }, spec.exceptions)
+      }
+      if (!file || !ui.image) return
+      const url = ui.image(scope, `adapter-${spec.id}-icon`, fileURLToPath(file))
+      scope.effect(() => {
+        state.icon = url
+        return () => { state.icon = undefined }
+      })
+    },
+  }
+  for (const name of wantedServices(extra)) {
+    const own = Array.isArray(extra) ? true : (extra as Record<string, Wire | true>)[name]!
+    const base = wants[name]
+    if (own === true) wants[name] = base ?? true
+    else wants[name] = typeof base === 'function' ? (scope, state) => { base(scope, state); return own(scope, state) } : own
+  }
+  return wants
+}
+
+export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[]; want?: Want; provide?: string[]; apply?(ctx: Context): void; icon?: URL }): Feature {
+  return { id: spec.id, name: spec.title, description: spec.description, adapter: true, component: definePlugin({
     inject: ['mas.runner', 'mas.adapters', 'mas.managed-files', 'mas.field-secrets', ...options?.inject ?? []],
+    want: adapterWants(spec, options?.icon, options?.want),
     provide: options?.provide,
     apply(ctx: Context) {
       const catalog = ctx.get('mas.adapters') as AdapterCatalog
@@ -270,10 +310,9 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
       const managed = ctx.get('mas.managed-files') as ManagedFilesService
       const secrets = ctx.get('mas.field-secrets') as FieldSecrets
       const logger = ctx.logger(spec.id)
-      const file = options?.icon
-      let icon: string | undefined
+      const state: AdapterState = {}
       ctx.effect(() => {
-        const deregister = catalog.register(file ? { ...spec, get icon() { return icon ?? spec.icon } } : spec)
+        const deregister = catalog.register(options?.icon ? { ...spec, get icon() { return state.icon ?? spec.icon } } : spec)
         if (spec.isolation.mode === 'managed') void managed.recover(spec.id, spec.isolation.idle, line => logger.info(line)).catch(error => logger.warn(error))
         const removeRunner = runner.register(spec.id, async (script, input) => {
           const unavailable = spec.supports?.()
@@ -308,33 +347,10 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
         })
         return () => { removeRunner(); deregister() }
       })
-      if (spec.notices?.length) ctx.inject(['mas.notifications'], scope => {
-        const notifications = scope.get('mas.notifications') as NotificationService
-        notifications.catalog(scope, spec.id, spec.notices!, { label: spec.title, adapter: true })
-      })
-      ctx.inject(['mas.ui'], scope => {
-        const entries = (detail: string, fields: readonly Field[] = [], sections?: FormSection[]): LevelEntry[] =>
-          levelled(fields, sections).map(({ label, level, readLevel }) => ({ kind: 'field', label, detail, level, readLevel }))
-        ;(scope.get('mas.ui') as UiRegistry).declareLevels?.(scope, () => [
-          ...entries('托管', spec.scriptFields, spec.scriptSections), ...entries('账号', spec.accountFields, spec.accountSections)])
-      })
-      const sources = Object.entries(spec.optionSources ?? {})
-      if (sources.length) ctx.inject(['mas.ui'], scope => {
-        const ui = scope.get('mas.ui') as UiRegistry
-        for (const [name, source] of sources) ui.optionSource(scope, name, { access: sourceLevel(spec, name), ...source, adapter: spec.id }, spec.exceptions)
-      })
-      if (file) ctx.inject(['mas.ui'], scope => {
-        const ui = scope.get('mas.ui') as UiRegistry
-        if (!ui.image) return
-        const url = ui.image(scope, `adapter-${spec.id}-icon`, fileURLToPath(file))
-        scope.effect(() => {
-          icon = url
-          return () => { icon = undefined }
-        })
-      })
       options?.apply?.(ctx)
+      return state
     },
-  } }
+  }) }
 }
 
 /** The「今日计划」line written before the adapter runs (docs/contracts/plans.md §2.6). */
