@@ -135,7 +135,8 @@ const contextActions = computed(() => {
   return [
     { id: 'toggle', label: plugin.enabled ? '停用插件' : '启用插件', icon: SwitchButton,
       disabled: busy || plugin.required || !plugin.enabled && detail.value?.id === plugin.id && detail.value.credentialConfigured === false },
-    { id: 'reload', label: '重载配置', icon: Refresh, disabled: preferencesDisabled },
+    // 停用的插件没有可重载的实例。
+    ...plugin.enabled ? [{ id: 'reload', label: '重载配置', icon: Refresh, disabled: preferencesDisabled }] : [],
     { id: 'rename', label: '重命名', icon: EditPen, separator: true, disabled: preferencesDisabled },
     { id: 'uninstall', label: '移除插件', icon: Delete, disabled: busy || !plugin.canUninstall, danger: true },
     { id: 'clone', label: '克隆配置', icon: CopyDocument, separator: true, disabled: preferencesDisabled || !plugin.canManageProfiles },

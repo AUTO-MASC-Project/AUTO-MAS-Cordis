@@ -783,7 +783,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       adding.add(id)
       try {
         const entry = loader.resolve(entryId)
-        if (entry.disabled) return
+        if (entry.disabled) throw new Error('插件已停用，启用后才能重载配置')
         const running = entry.innerFiber?.state === 2 ? entry.innerFiber : undefined
         const config = running ? undefined : id === 'auth' ? authPluginConfig() : await readConfig(id)
         try {
