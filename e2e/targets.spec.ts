@@ -1,9 +1,9 @@
-import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { listenLocally } from './auth.ts'
 
 // Game profiles by platform and the target selection of script forms (docs/contracts/targets.md §2.3, §2.4).
 // Every program path is the running Node executable; nothing is launched.
@@ -39,8 +39,7 @@ test.beforeAll(async () => {
   test.setTimeout(180_000)
   dataDir = await mkdtemp(join(tmpdir(), 'masc-targets-'))
   app = await createApp({ dataDir, token })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
+  await listenLocally(app.server)
   const bound = app.server.address()
   if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
   origin = `http://127.0.0.1:${bound.port}`

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { listenLocally } from './auth.ts'
 
 const token = 'credentials-browser-token'
 const secret = 'Plain-Secret-7f3a9c'
@@ -40,8 +40,7 @@ test('password fields are sealed, kept, cleared and masked in runs, history and 
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
     app = await createApp({ dataDir, token })
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const origin = `http://127.0.0.1:${bound.port}`

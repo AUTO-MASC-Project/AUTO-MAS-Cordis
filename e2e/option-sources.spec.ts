@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { listenLocally } from './auth.ts'
 
 // Option sources (docs/contracts/options.md): a fixture adapter whose select fields read their options from files the
 // test writes, so the test decides what the source returns, when it changes and when it fails.
@@ -72,8 +73,7 @@ test.beforeAll(async ({ playwright }) => {
   await list(stagesFile, { options: [] })
   await list(liveFile, { options: [{ label: '实时 A', value: 'A' }] })
   app = await createApp({ dataDir, token })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
+  await listenLocally(app.server)
   const bound = app.server.address()
   if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
   origin = `http://127.0.0.1:${bound.port}`

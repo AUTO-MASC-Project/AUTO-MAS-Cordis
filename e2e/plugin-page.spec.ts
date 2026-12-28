@@ -1,18 +1,16 @@
-import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
-import { registerAdmin } from './auth.ts'
+import { registerAdmin, listenLocally } from './auth.ts'
 
 test('a trusted plugin serves its own page and removes it with its Cordis scope', async ({ page }) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'mas-client-view-'))
   const token = 'test-client-view-token'
   const app = await createApp({ dataDir, token })
   try {
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`

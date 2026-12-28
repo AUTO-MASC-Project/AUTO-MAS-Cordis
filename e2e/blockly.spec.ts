@@ -1,10 +1,10 @@
-import { once } from 'node:events'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
 import { createApp } from '../server/app.ts'
 import { blockIds, place } from './blocks.ts'
+import { listenLocally } from './auth.ts'
 
 const token = 'blockly-browser-token'
 /** The visible lines of a log viewer, found by its label. Monaco draws only the lines in view, which is enough for short output. */
@@ -17,8 +17,7 @@ test('authors a reusable Blockly node and runs the published version from the wo
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
     app = await createApp({ dataDir, token })
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const base = `http://127.0.0.1:${bound.port}`

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { listenLocally } from './auth.ts'
 
 let app: Awaited<ReturnType<typeof createApp>>
 let dataDir: string
@@ -17,8 +18,7 @@ test.beforeAll(async () => {
   test.setTimeout(120_000)
   dataDir = await mkdtemp(join(tmpdir(), 'mas-browser-'))
   app = await createApp({ dataDir, token })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
+  await listenLocally(app.server)
   const bound = app.server.address()
   if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
   address = `http://127.0.0.1:${bound.port}`

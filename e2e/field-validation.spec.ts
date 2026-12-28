@@ -1,10 +1,10 @@
-import { once } from 'node:events'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page, type Request } from '@playwright/test'
 import { createApp } from '../server/app.ts'
 import { Store } from '../server/storage.ts'
+import { listenLocally } from './auth.ts'
 
 const token = 'field-validation-browser-token'
 const adapter = 'fixture-fields'
@@ -47,8 +47,7 @@ async function startApp(page: Page) {
   const temp = await realpath(tmpdir())
   const dataDir = await mkdtemp(join(temp, 'masc-field-validation-'))
   const app = await createApp({ dataDir, token })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
+  await listenLocally(app.server)
   const bound = app.server.address()
   if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
   const origin = `http://127.0.0.1:${bound.port}`

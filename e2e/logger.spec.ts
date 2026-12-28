@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
-import { registerAdmin } from './auth.ts'
+import { registerAdmin, listenLocally } from './auth.ts'
 
 const adminToken = 'e2e-admin-token'
 
@@ -20,8 +19,7 @@ test('show Cordis startup and live plugin logs, then remove the console on disab
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
     app = await createApp({ dataDir, logWebAddress: true, token: adminToken })
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const origin = `http://127.0.0.1:${bound.port}`

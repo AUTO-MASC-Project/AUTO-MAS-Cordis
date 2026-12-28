@@ -1,11 +1,10 @@
-import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test'
 import { createApp } from '../server/app.ts'
 import { Store } from '../server/storage.ts'
-import { loginAdmin, registerAdmin } from './auth.ts'
+import { loginAdmin, registerAdmin, listenLocally } from './auth.ts'
 
 const adminToken = 'e2e-admin-token'
 
@@ -59,8 +58,7 @@ test.beforeAll(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'mas-scheduler-browser-'))
   await seedMaaFixture()
   app = await createApp({ dataDir, token: adminToken })
-  app.server.listen(0, '127.0.0.1')
-  await once(app.server, 'listening')
+  await listenLocally(app.server)
   const bound = app.server.address()
   if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
   address = `http://127.0.0.1:${bound.port}`

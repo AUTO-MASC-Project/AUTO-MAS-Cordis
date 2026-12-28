@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { copyFile, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, request, test, type Locator, type Page } from '@playwright/test'
 import { createApp } from '../server/app.ts'
-import { adminPassword, adminUsername, registerAdmin } from './auth.ts'
+import { adminPassword, adminUsername, registerAdmin, listenLocally } from './auth.ts'
 import type { ThemeSnapshot } from '../server/theme.ts'
 
 async function start(token = 'e2e-admin-token') {
@@ -20,8 +19,7 @@ async function start(token = 'e2e-admin-token') {
     await rm(path, { recursive: true, force: true })
   }
   try {
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     return { origin: `http://127.0.0.1:${bound.port}`, dataDir, token, close }

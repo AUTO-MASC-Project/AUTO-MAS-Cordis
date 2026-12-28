@@ -1,10 +1,9 @@
-import { once } from 'node:events'
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, request, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
-import { loginAdmin, registerAdmin } from './auth.ts'
+import { loginAdmin, registerAdmin, listenLocally } from './auth.ts'
 
 const adminToken = 'e2e-admin-token'
 
@@ -24,8 +23,7 @@ test.beforeAll(async () => {
   process.env.MAS_WORK_ROOTS = host
   try {
     app = await createApp({ dataDir: join(fixture, 'data'), token: adminToken })
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     address = `http://127.0.0.1:${bound.port}`

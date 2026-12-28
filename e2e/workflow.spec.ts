@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
 import { block, blockIds, place } from './blocks.ts'
 import { createApp } from '../server/app.ts'
+import { listenLocally } from './auth.ts'
 
 const token = 'workflow-browser-token'
 /** The visible lines of a log viewer, found by its label. Monaco draws only the lines in view, which is enough for short output. */
@@ -18,8 +18,7 @@ test('builds two threads and a loop in the workflow workspace, runs them and sho
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
     app = await createApp({ dataDir, token })
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const origin = `http://127.0.0.1:${bound.port}`

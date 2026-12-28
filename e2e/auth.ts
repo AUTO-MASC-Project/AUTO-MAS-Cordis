@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import type { Server } from 'node:http'
 import { join } from 'node:path'
 import type { APIRequestContext } from '@playwright/test'
 import { createApp } from '../server/app.ts'
@@ -10,6 +11,20 @@ import { createApp } from '../server/app.ts'
 // every API call answers 401 and every page redirects to /login. Each spec therefore registers one before it starts.
 export const adminUsername = 'admin'
 export const adminPassword = 'Masc-e2e-Admin-1!'
+
+// Chromium 拒绝连接的端口（net/base/port_util.cc 里 1024 以上的部分）。listen(0) 分到它们时页面打不开，报 ERR_UNSAFE_PORT。
+const browserBlockedPorts = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080])
+
+/** 在本机随机端口上监听，避开浏览器禁用的端口。 */
+export async function listenLocally(server: Server) {
+  for (;;) {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string' || !browserBlockedPorts.has(address.port)) return
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+  }
+}
 
 type AppOptions = Parameters<typeof createApp>[0]
 /** Anything that carries a cookie jar shared with the browser: a Page, a BrowserContext or the `request` fixture. */
@@ -55,8 +70,7 @@ export async function startApp(options: StartOptions = {}) {
   let closing: Promise<void> | undefined
   const close = () => closing ??= (async () => { try { await app.close() } finally { await removeData() } })()
   try {
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`

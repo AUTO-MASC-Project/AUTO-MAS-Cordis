@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { listenLocally } from './auth.ts'
 
 const token = 'notification-center-browser-token'
 
@@ -53,8 +54,7 @@ test('the inbox stores, delivers and retries notices, and the rules page edits w
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
     app = await createApp({ dataDir, token })
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const origin = `http://127.0.0.1:${bound.port}`
@@ -316,8 +316,7 @@ test('the inbox and the rules matrix fill the content area below the page tabs',
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
     app = await createApp({ dataDir, token })
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const origin = `http://127.0.0.1:${bound.port}`

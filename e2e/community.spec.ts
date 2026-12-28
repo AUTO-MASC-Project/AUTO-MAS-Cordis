@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
-import { registerAdmin } from './auth.ts'
+import { registerAdmin, listenLocally } from './auth.ts'
 
 const adminToken = 'e2e-admin-token'
 
@@ -13,8 +13,7 @@ test('a community user saves a channel credential once and adds more than one ga
   const dataDir = await mkdtemp(join(temp, 'mas-community-browser-'))
   const app = await createApp({ dataDir, token: adminToken })
   try {
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
@@ -120,8 +119,7 @@ test('existing role records retain game data refresh and credentials stay privat
       throw new Error('Unexpected outbound request in community fixture')
     }
     try { app = await createApp({ dataDir, token: adminToken }) } finally { globalThis.fetch = fetch }
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
@@ -218,8 +216,7 @@ test('QR login generates an in-page QR code, polls to confirmation, and seals th
       throw new Error(`Unexpected outbound request: ${url.href}`)
     }
     try { app = await createApp({ dataDir, token: adminToken }) } finally { globalThis.fetch = fetch }
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
