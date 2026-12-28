@@ -1,4 +1,3 @@
-import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -6,7 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
-import { adminPassword, adminUsername, registerAdmin, startApp } from './auth.ts'
+import { adminPassword, adminUsername, registerAdmin, startApp, listenLocally } from './auth.ts'
 
 const adminToken = 'e2e-admin-token'
 
@@ -15,8 +14,7 @@ test('find a plugin and save its conditional configuration in the MASC console',
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
     app = await createApp({ dataDir, token: adminToken })
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
@@ -125,8 +123,7 @@ test('signing out locks every open console tab until the admin logs in again', a
   const dataDir = await mkdtemp(join(tmpdir(), 'masc-auth-browser-'))
   const app = await createApp({ dataDir, token: adminToken })
   try {
-    app.server.listen(0, '127.0.0.1')
-    await once(app.server, 'listening')
+    await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
@@ -190,11 +187,19 @@ test('a plugin that failed to start shows the redacted reason until it starts ag
     await expect(page.locator('body')).not.toContainText(/private-url|private-token|alice/u)
 
     // 启用失败的插件保持停用，原因留着；外部原因排除后从右键菜单再启用，提示随之消失。
+    // 停用的插件没有可重载的实例，菜单里不给「重载配置」。
     delete (globalThis as Record<string, unknown>)[flag]
-    await page.locator('.plugin-tree-item', { hasText: '上次出错示例' }).click({ button: 'right' })
-    await page.getByRole('menu', { name: '插件操作' }).getByRole('menuitem', { name: '启用插件' }).click()
+    const row = page.locator('.plugin-tree-item', { hasText: '上次出错示例' })
+    const menu = page.getByRole('menu', { name: '插件操作' })
+    await row.click({ button: 'right' })
+    await expect(menu.getByRole('menuitem', { name: '重命名' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: '重载配置' })).toHaveCount(0)
+    await menu.getByRole('menuitem', { name: '启用插件' }).click()
     await expect(page.locator('.el-message', { hasText: '插件已启用' })).toBeVisible()
     await expect(failure).toHaveCount(0)
+    await row.click({ button: 'right' })
+    await expect(menu.getByRole('menuitem', { name: '重载配置' })).toBeVisible()
+    await page.keyboard.press('Escape')
     expect((await app.query<{ status: string; error?: string }>('plugins.detail', { id: plugin.id })).error).toBeUndefined()
   } finally {
     delete (globalThis as Record<string, unknown>)[flag]

@@ -164,4 +164,9 @@ test('插件模块载入出错时原因打码后进详情', { timeout: 60_000 },
   assert.equal(reply.status, 200, reply.error)
   assert.match(reply.data.error, /载入 https:\/\/\*{6}@example\.com 失败 password=\*{6}/)
   assert.doesNotMatch(reply.text, /private-import|private-password|bob/)
+  // 启用失败后插件仍是停用，重载配置不能报成功。
+  assert.equal(reply.data.enabled, false)
+  const reloaded = await app.admin.act('plugins.reload', { id: plugin.id })
+  assert.equal(reloaded.status, 400)
+  assert.equal(reloaded.error, '插件已停用，启用后才能重载配置')
 })
