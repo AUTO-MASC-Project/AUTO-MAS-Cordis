@@ -1377,7 +1377,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
 
   const server = options.primaryServer ?? createServer()
   options.primaryServer?.removeAllListeners('request')
+  // 还没回应完的请求，关闭时留时间给它们写完。
+  const responding = new Set<ServerResponse>()
   server.on('request', (request, response) => {
+    responding.add(response)
+    response.once('close', () => responding.delete(response))
     void handle(request, response).catch(error => {
       const confirmation = confirmationOf(error)
       const status = operationStatus(error) ?? (confirmation || error instanceof Error && error.name === 'StaleFormError' ? 409 : 400)
@@ -1395,7 +1399,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
     const actor = options.headless || !publishing || request.url !== `${api}/events` || !sameOrigin(request) ? undefined : eventActor(request)
     if (!actor) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      // 握手过的连接不归 HTTP 服务管，只发结束会一直等对方断开。
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n', () => socket.destroy())
       return
     }
     ws.handleUpgrade(request, socket, head, client => {
@@ -1430,6 +1435,13 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       return address && typeof address !== 'string' ? address : undefined
     }))
   }
+  async function closeServer() {
+    const closed = new Promise<void>(resolve => server.close(() => resolve()))
+    for (const started = Date.now(); responding.size && Date.now() - started < 5000;) await delay(20)
+    // server.close() 之后 Node 不再执行请求头超时，浏览器预连接这类没发完请求的连接得主动断开。
+    server.closeAllConnections()
+    await closed
+  }
   let closing: Promise<void> | undefined
   const close = () => closing ??= (async () => {
     publishing = false
@@ -1449,7 +1461,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     ws.close()
     await Promise.all([
       scheduler?.close(), workflow?.close(), runner?.close(),
-      new Promise<void>(resolve => server.close(() => resolve())),
+      closeServer(),
     ])
     try {
       for (const id of [...ids.values()].reverse()) if (id !== hmrEntry) await loader.update(id, { disabled: true })
