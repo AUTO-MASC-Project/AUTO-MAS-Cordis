@@ -3,8 +3,9 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { builtinPluginId } from './builtin-sources.ts'
-import { assertPackage, assertPlugin, checkRuntime, compatible, installedManifest, npmManifest, readProject, registryUrl,
-  requiredServices, runNpm, runtimeName, verifyEnvironment, type Versions } from './environment-install.ts'
+import { assertPackage, assertPlugin, checkRuntime, compatible, dropPackages, incompatibility, installedManifest, npmManifest,
+  readProject, registryUrl, requiredServices, runNpm, runtimeName, verifyEnvironment, type Manifest,
+  type Versions } from './environment-install.ts'
 import semver from 'semver'
 
 type State = { format: 1; current: string; previous?: string; pending?: string; pinned?: string[]; registry?: string;
@@ -96,6 +97,7 @@ export function environmentManager(data: string, version: string, restart: () =>
         registry = registryUrl(registry || state.registry || 'https://registry.npmjs.org/')
         const manifest = readProject(active)
         const requests: Versions = {}
+        const removed: string[] = []
         for (const [name, value] of Object.entries(changes)) {
           assertPackage(name, value)
           if (pinned.has(name) && value !== before[name]) throw new Error(name + ' 已锁定，请先解锁')
@@ -104,16 +106,20 @@ export function environmentManager(data: string, version: string, restart: () =>
               throw new Error('不能卸载 Runtime 或正在使用的数据库驱动')
             }
             delete manifest.dependencies[name]
+            if (Object.hasOwn(before, name)) removed.push(name)
           } else requests[name] = value
         }
         const root = await mkdtemp(join(data, 'environment', 'releases', 'npm-'))
         staging = root
-        await writeFile(join(root, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
+        await copyFile(join(active, 'package.json'), join(root, 'package.json'))
         await copyFile(join(active, 'package-lock.json'), join(root, 'package-lock.json'))
+        // 要卸载的插件得先从锁文件里拿掉，留着的话它的 peer 要求仍参与下面的解析。
+        if (removed.length) await dropPackages(root, registry, removed)
         const target = requests[runtimeName] ? await npmManifest(root, registry, runtimeName, requests[runtimeName])
           : installedManifest(active, runtimeName)
         checkRuntime(target)
         if (requests[runtimeName]) requests[runtimeName] = target.version
+        const joined = new Set<string>()
         if (target.version !== version) {
           report.warnings.push('将重启 Runtime。请先备份数据目录及外部数据库，切回旧程序不会撤销数据迁移。')
           // Unlocked direct plugins only join the update when their peer contract would break.
@@ -127,9 +133,34 @@ export function environmentManager(data: string, version: string, restart: () =>
               continue
             }
             requests[name] = 'latest'
-            report.warnings.push(name + ' ' + before[name] + ' 与目标版本不兼容，需同时更新。若最新版不兼容，请指定兼容版本。')
+            joined.add(name)
           }
         }
+        if (report.errors.length) return report
+        async function inspect(names: string[], check: (name: string) => Promise<void>) {
+          for (let offset = 0; offset < names.length; offset += 4) {
+            const results = await Promise.allSettled(names.slice(offset, offset + 4).map(check))
+            for (const result of results) if (result.status === 'rejected') report.errors.push(result.reason.message)
+          }
+        }
+        // 解析之前先核对要装的版本：交给 npm 只会得到 ERESOLVE，点到的常常是别的插件。
+        const manifests = new Map<string, Manifest>()
+        await inspect(Object.keys(requests).filter(name => name !== runtimeName), async name => {
+          const plugin = await npmManifest(root, registry, name, requests[name]!)
+          manifests.set(name, plugin)
+          const reason = incompatibility(plugin, target)
+          if (!reason) {
+            if (joined.has(name)) report.warnings.push(`${name} ${before[name]} 与目标版本不兼容，需同时更新到 ${plugin.version}`)
+            return
+          }
+          if (requests[name] !== 'latest') throw new Error(`${name}@${plugin.version} ${reason}`)
+          let advice = ''
+          if (Object.hasOwn(before, name) && !compatible(installedManifest(active, name), target)) {
+            advice = protectedDriver && builtinPluginId(name) === protectedDriver
+              ? '。它是正在使用的数据库驱动，需等兼容版本发布' : '。请卸载该插件，或指定兼容版本'
+          }
+          throw new Error(`${name} 最新版 ${plugin.version} ${reason}${advice}`)
+        })
         if (report.errors.length) return report
         await runNpm(root, registry, 'plan', requests)
         const after = readProject(root).dependencies
@@ -154,16 +185,14 @@ export function environmentManager(data: string, version: string, restart: () =>
           if (name !== runtimeName && after[name]) plugins.push(name)
         }
         // npm's lockfile does not include custom plugin ABI metadata.
-        for (let offset = 0; offset < plugins.length; offset += 4) {
-          const checks = await Promise.allSettled(plugins.slice(offset, offset + 4).map(async name => {
-            const plugin = await npmManifest(root, registry, name, after[name])
-            assertPlugin(plugin, target)
-            const missing = requiredServices(plugin).filter(service => !hasService(service))
-            // Another plugin in the same plan may provide it, and the plugin only waits until someone does.
-            if (missing.length) report.warnings.push(`${name} 需要服务 ${missing.join('、')}，当前没有已启用的插件提供。安装并启用提供方后，该插件才会工作。`)
-          }))
-          for (const check of checks) if (check.status === 'rejected') report.errors.push(check.reason.message)
-        }
+        await inspect(plugins, async name => {
+          const known = manifests.get(name)
+          const plugin = known?.version === after[name] ? known : await npmManifest(root, registry, name, after[name]!)
+          assertPlugin(plugin, target)
+          const missing = requiredServices(plugin).filter(service => !hasService(service))
+          // Another plugin in the same plan may provide it, and the plugin only waits until someone does.
+          if (missing.length) report.warnings.push(`${name} 需要服务 ${missing.join('、')}，当前没有已启用的插件提供。安装并启用提供方后，该插件才会工作。`)
+        })
         if (report.errors.length) return report
         const prior = await lockTree(active)
         for (const key of new Set([...Object.keys(prior), ...Object.keys(tree)])) {

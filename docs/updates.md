@@ -12,7 +12,7 @@ Desktop 初次启动引导用户从 npm 选择 Runtime 和可选专项。独立�
 
 `corepack yarn plugin:version --rollback --confirm` 请求切换到上一整套程序，数据库和用户配置不会回滚。该命令无法单独回退一个插件。需要特定版本时可用 `corepack yarn plugin:version maa 0.4.0` 重新预检。
 
-当前环境位于 `MAS_DATA_DIR/environment/releases/<ID>`，启动记录位于 `environment/state.json`。插件市场预检目标 Runtime 及选装插件的对等依赖，已锁定而不兼容的版本需要先处理。Runtime 通过 `npm view` 核对启动协议与插件元数据。需要联动的未锁定插件会加入同一次 `npm install --package-lock-only --save-exact --strict-peer-deps`。若最新版本仍有冲突，需手动指定兼容版本再预检。确认后执行 `npm ci`，检查共享库并等待重启。应用更新页面只管理桌面发行版。
+当前环境位于 `MAS_DATA_DIR/environment/releases/<ID>`，启动记录位于 `environment/state.json`。插件市场预检目标 Runtime 及选装插件的对等依赖，已锁定而不兼容的版本需要先处理。Runtime 通过 `npm view` 核对启动协议与插件元数据。要卸载的插件先用 `npm uninstall --package-lock-only` 从清单和锁文件里去掉，需要联动的未锁定插件再加入同一次 `npm install --package-lock-only --save-exact --strict-peer-deps`。解析前先核对将要安装的插件版本，与目标 Runtime 不兼容的逐个列出名称和原因；最新版仍不兼容的插件需要卸载或指定兼容版本，可以和升级在同一次预检里完成。确认后执行 `npm ci`，检查共享库并等待重启。应用更新页面只管理桌面发行版。
 
 启动器在候选失败时保留旧环境。切回上一套程序不会撤销配置和数据库迁移。跨版本升级前备份数据目录及外部数据库，恢复时核对数据版本。
 

@@ -67,7 +67,7 @@ export function checkRuntime(manifest: Manifest) {
   }
 }
 
-function incompatibility(plugin: Manifest, runtime: Manifest): string | undefined {
+export function incompatibility(plugin: Manifest, runtime: Manifest): string | undefined {
   const peers = plugin.peerDependencies ?? {}
   const sdk = runtime.dependencies?.['@auto-mas/plugin-sdk']
   const wantedSdk = peers['@auto-mas/plugin-sdk']
@@ -155,6 +155,11 @@ export async function runNpm(root: string, registry: string, action: 'plan' | 'c
     return name + '@' + version
   })
   return npm(root, registry, ['install', '--save-exact', ...(action === 'plan' ? ['--package-lock-only'] : []), ...specs], signal)
+}
+
+/** 从清单和锁文件里一起去掉插件，不安装任何东西。 */
+export async function dropPackages(root: string, registry: string, names: string[]) {
+  return npm(root, registry, ['uninstall', '--package-lock-only', ...names])
 }
 
 // npm resolves tags and exact versions. Only read the fields used for host protocol, plugin identity, packaging and service checks.
