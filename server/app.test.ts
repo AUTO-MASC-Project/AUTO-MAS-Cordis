@@ -108,10 +108,23 @@ test('browser API can persist a script, run it, and retrieve its result without 
     const stages = await send('query', 'runs.timeline', { id: nodeRun.id })
     assert(stages.some((row: { stage: string; status: string }) => row.stage === 'emulator' && row.status === 'skipped'))
     assert(stages.some((row: { stage: string; status: string }) => row.stage === 'finish-task' && row.status === 'completed'))
-    const mcp = await fetch(origin + '/mcp', {
-      method: 'POST', headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    // MCP 以登录账号的身份使用控制台，宿主令牌没有账号，被拒绝（docs/contracts/tokens.md）；用给管理员签发的访问令牌。
+    const listTools = (authorization: string) => fetch(origin + '/mcp', {
+      method: 'POST', headers: { authorization, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
     })
+    assert.equal((await listTools(headers.authorization)).status, 403)
+    const signedIn = await fetch(origin + '/api/auth', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'Masc-test-Admin-1!' }),
+    })
+    assert.equal(signedIn.status, 200, await signedIn.clone().text())
+    const issued = await fetch(origin + '/api/ui/v1/actions', {
+      method: 'POST', headers: { cookie: signedIn.headers.get('set-cookie')!.split(';', 1)[0], 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'tokens.issue', input: { name: 'MCP', lifetime: '30', password: 'Masc-test-Admin-1!', acknowledged: true } }),
+    })
+    const issuedBody = await issued.json()
+    assert.equal(issued.status, 200, JSON.stringify(issuedBody))
+    const mcp = await listTools(`Bearer ${issuedBody.data}`)
     assert.equal(mcp.status, 200)
     assert((await mcp.json()).result.tools.some((tool: { name: string }) => tool.name === 'list_scripts'))
   } finally {
