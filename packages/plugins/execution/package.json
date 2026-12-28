@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-execution",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "author": {
     "name": "Alirea",
     "url": "https://github.com/Alirea10"
@@ -40,7 +40,7 @@
     "abi": 1
   },
   "peerDependencies": {
-    "@auto-mas/runtime": "^0.14.0",
+    "@auto-mas/runtime": "^0.15.0",
     "cordis": "4.0.0-rc.13",
     "schemastery": "~3.18.0"
   },
