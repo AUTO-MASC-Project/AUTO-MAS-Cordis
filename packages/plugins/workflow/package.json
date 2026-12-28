@@ -44,6 +44,9 @@
       "workflow-nodes"
     ]
   },
+  "dependencies": {
+    "yaml": "2.8.2"
+  },
   "peerDependencies": {
     "@auto-mas/runtime": "^0.15.0",
     "cordis": "4.0.0-rc.13",

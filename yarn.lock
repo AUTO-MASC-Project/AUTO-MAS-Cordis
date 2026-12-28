@@ -257,6 +257,8 @@ __metadata:
 "@auto-mas/auto-mas-plugin-workflow@workspace:packages/plugins/workflow":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-workflow@workspace:packages/plugins/workflow"
+  dependencies:
+    yaml: "npm:2.8.2"
   peerDependencies:
     "@auto-mas/runtime": ^0.15.0
     cordis: 4.0.0-rc.13
