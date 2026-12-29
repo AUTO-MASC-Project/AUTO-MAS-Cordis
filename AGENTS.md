@@ -1,15 +1,15 @@
-# MASzuran 协作约定
+# MASuzuran 协作约定
 
-MASzuran（仓库 AUTO-MAS-Cordis）是 AUTO-MAS 在 Cordis 上的重写。现在是公开的测试版本，不保证可用。
+MASuzuran（仓库 AUTO-MAS-Cordis）是 AUTO-MAS 在 Cordis 上的重写。现在是公开的测试版本，不保证可用。
 
 本文件是唯一入口，只写通用规则。动手前按任务读对应的 skill，只读用得上的。
 
 ## 名称
 
-- 项目名写作 MASzuran。MAS 是 Management And Scheduling（管理与调度），suzuran 是铃兰。不再写 AUTO-MASC、MASC。
+- 项目名写作 MASuzuran。MAS 是 Management And Scheduling（管理与调度），Suzuran 是铃兰，两词共用一个 S。不再写 AUTO-MASC、MASC、MASzuran。界面、文档和插件仓里的旧拼写待改（待实现）。
 - 指原版时写 AUTO-MAS。单独的「MAS」逐处看指的是谁，不全局替换。
 - 名称只改给人看的文案。代码标识（`mas.*` 服务、`mas/*` 事件、`MAS_*` 环境变量等）和用户数据的位置、格式保持不变。
-- 命令行命令是 `maszuran`，不保留 `auto-masc`、`auto-mas`。
+- 命令行命令是 `masuzuran`，不保留 `maszuran`、`auto-masc`、`auto-mas`（待实现）。
 - npm 包名、GitHub 组织名和仓库名、现有链接暂不改，是否更换由用户决定。
 
 ## 架构原则
@@ -53,7 +53,7 @@ MASzuran（仓库 AUTO-MAS-Cordis）是 AUTO-MAS 在 Cordis 上的重写。现�
 
 | 任务 | skill |
 | --- | --- |
-| 开发或修复普通插件（含核心插件内部功能） | `maszuran-development` |
+| 开发或修复普通插件（含核心插件内部功能） | `masuzuran-development` |
 | 专项适配插件（MAA、BAAH、SRC 等） | `adapter-development` |
 | Runtime 装配、SDK、Desktop 接口 | `runtime-development` |
 | 通知、调度、计划、权限等中间件与契约 | `contract-change` |

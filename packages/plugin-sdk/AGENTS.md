@@ -1,4 +1,4 @@
-# MASzuran 插件开发约定
+# MASuzuran 插件开发约定
 
 给在插件仓里工作的开发者和 AI 助手。插件仓只通过 `@auto-mas/plugin-sdk` 和 Cordis 服务接入 Runtime，不引用主仓源码路径。本文件由 SDK 下发，升级 SDK 后用 `node_modules/@auto-mas/plugin-sdk/AGENTS.md` 覆盖更新。
 

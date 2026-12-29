@@ -1,6 +1,6 @@
 ---
 name: testing
-description: 为 MASzuran 写测试、跑验证、做浏览器或端到端验收时使用。
+description: 为 MASuzuran 写测试、跑验证、做浏览器或端到端验收时使用。
 ---
 
 正文只维护一份，在 [.claude/skills/testing/SKILL.md](../../../.claude/skills/testing/SKILL.md)。

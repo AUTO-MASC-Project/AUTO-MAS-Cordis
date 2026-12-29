@@ -5,7 +5,7 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 
 # 专项适配开发
 
-专项适配是独立插件仓（契约插件层），插件通用规则见 `maszuran-development`。
+专项适配是独立插件仓（契约插件层），插件通用规则见 `masuzuran-development`。
 
 动手前读相关契约，规则以契约为准：[运行上报](../../../docs/contracts/run-reporting.md)、[隔离](../../../docs/contracts/isolation.md)、[界面](../../../docs/contracts/ui.md)、[目标](../../../docs/contracts/targets.md)、[选项](../../../docs/contracts/options.md)、[计划表](../../../docs/contracts/plans.md)、[脚本程序](../../../docs/contracts/installations.md)、[凭据](../../../docs/contracts/credentials.md)、[通知](../../../docs/contracts/notifications.md)。接口类型在 [`server/adapters.ts`](../../../server/adapters.ts)。
 
@@ -18,7 +18,7 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 ## 运行生命周期
 
 - 必做：用 SDK 提供的运行生命周期，不自己另做一套。启动前先检查脚本更新，有更新先更新，再进入调度生命周期。查得到更新来源的专项给 `InstallationProvider` 提供 `updater`。
-- 脚本程序独立于 MASzuran 安装：安装时让用户选目录；安装包不便代装的，声明 `setup`，打开它自己的安装程序由用户操作。MASzuran 只需要拿到最终的安装路径（[脚本程序契约](../../../docs/contracts/installations.md) §2.5）。
+- 脚本程序独立于 MASuzuran 安装：安装时让用户选目录；安装包不便代装的，声明 `setup`，打开它自己的安装程序由用户操作。MASuzuran 只需要拿到最终的安装路径（[脚本程序契约](../../../docs/contracts/installations.md) §2.5）。
 - 同一脚本有多种前端包的（如 MaaFramework 的 MFAA、MXU），装的是哪种就更新哪种，全新安装时让用户选。功能对接后端，不依赖某一种前端。
 - 更新逻辑放在专项自己的独立模块里：发布在 Mirror酱 或 GitHub 的用 SDK 的 `releaseUpdater()`，也可以交给脚本自己更新。CDK 只在脚本运行时确实会读时才写给它：先按脚本源码核实位置和格式，运行后还原并声明明文凭据例外（现状见[脚本程序契约](../../../docs/contracts/installations.md)）。
 - 不做每天空闲时的自动检查或安装。
@@ -31,10 +31,10 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 
 ## 配置隔离与模板覆盖
 
-- MASzuran 跑过之后，用户单独打开脚本看到的配置和行为和没跑过一样。
+- MASuzuran 跑过之后，用户单独打开脚本看到的配置和行为和没跑过一样。
 - 优先级：命令行参数 > 临时副本 > 原地托管（只能经 `ManagedFiles`）。必须声明隔离方式。
-- 脚本原配置是模板，每次运行现读。MASzuran 设置是覆盖，必须实际生效；留空表示继承。覆盖只写进副本或 `ManagedFiles`。
-- 不隐藏、不禁用 MASzuran 字段，不设「覆写常规配置」一类总开关。
+- 脚本原配置是模板，每次运行现读。MASuzuran 设置是覆盖，必须实际生效；留空表示继承。覆盖只写进副本或 `ManagedFiles`。
+- 不隐藏、不禁用 MASuzuran 字段，不设「覆写常规配置」一类总开关。
 - 做不到时在 `AdapterSpec.exceptions` 声明（永久改动、明文凭据、工具状态、部分覆盖），写清改了什么和原因。部分覆盖只用于脚本根本不读该配置。
 
 ## 界面与选项

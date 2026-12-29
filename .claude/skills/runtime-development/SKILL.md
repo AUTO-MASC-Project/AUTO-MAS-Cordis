@@ -31,7 +31,7 @@ description: 修改 Runtime 装配（server/）、@auto-mas/runtime、@auto-mas/
 
 ## Desktop
 
-Desktop 只提供 Electron、Node、npm，Runtime 版本由用户环境管理。边界见[技术栈](../maszuran-development/references/stack.md#desktop-宿主)。系统唤醒和电源动作全部在 `plugin-desktop-session`，主仓只给通用钩子。
+Desktop 只提供 Electron、Node、npm，Runtime 版本由用户环境管理。边界见[技术栈](../masuzuran-development/references/stack.md#desktop-宿主)。系统唤醒和电源动作全部在 `plugin-desktop-session`，主仓只给通用钩子。
 
 ## 验证
 

@@ -1,6 +1,6 @@
 ---
-name: maszuran-development
-description: 开发或修复 MASzuran 的普通插件时使用：新增插件、改已有插件功能、接入第三方插件、评审插件代码、插件的 Cordis 生命周期与依赖声明。专项适配、宿主与 Runtime、契约中间件、控制台页面另有专门的 skill。
+name: masuzuran-development
+description: 开发或修复 MASuzuran 的普通插件时使用：新增插件、改已有插件功能、接入第三方插件、评审插件代码、插件的 Cordis 生命周期与依赖声明。专项适配、宿主与 Runtime、契约中间件、控制台页面另有专门的 skill。
 ---
 
 # 普通插件开发
@@ -12,7 +12,7 @@ description: 开发或修复 MASzuran 的普通插件时使用：新增插件、
 | 需求 | 做法 |
 | --- | --- |
 | 修改已有功能 | 按插件 ID 查[归属表](../../../docs/build-and-release.md#构建发行版和-npm-包)。独立插件在自己的 Git 仓改，通常检出到 `external/plugin-<ID>/`。没检出就先获取该仓。归档、`dist/`、`node_modules/` 只用来核对发行内容。 |
-| 新功能 | 优先扩展已有插件。承担不了再新建，新插件一律独立仓：在 MASzuran 根目录运行 `corepack yarn plugin:new <名称>`。 |
+| 新功能 | 优先扩展已有插件。承担不了再新建，新插件一律独立仓：在 MASuzuran 根目录运行 `corepack yarn plugin:new <名称>`。 |
 | Runtime 核心功能 | 只有明确属于 Runtime 核心的插件才放 `packages/plugins/`（现有 19 个，用 `git ls-tree --name-only HEAD:packages/plugins` 核对）。改 Runtime 装配走 `runtime-development`。 |
 
 分层决定代码放哪：例如改 SMTP 邮件正文改 `plugin-notification-smtp`（插件），改所有渠道共用的分发改 `notification-center`（中间件）。
