@@ -110,7 +110,7 @@ test('the normal backend entry prints official Loader lifecycle logs and protect
   await app.close()
   assert.doesNotMatch(app.output(), /lifecycle-private-config/u)
   assert.match(app.output(), /loader unload component execution/u)
-  assert.equal(app.output().match(/\[I\] webui MASzuran WebUI: .*$/gmu)?.join('\n'), `[I] webui MASzuran WebUI: ${app.address}`)
+  assert.equal(app.output().match(/\[I\] webui MASuzuran WebUI: .*$/gmu)?.join('\n'), `[I] webui MASuzuran WebUI: ${app.address}`)
 })
 
 test('the headless backend binds without announcing an unavailable WebUI', { timeout: testTimeout }, async t => {
@@ -118,7 +118,7 @@ test('the headless backend binds without announcing an unavailable WebUI', { tim
   assert.equal((await fetch(`${app.address}/health`)).status, 200)
   assert.equal((await fetch(app.address)).status, 404)
   await app.close()
-  assert.doesNotMatch(app.output(), /MASzuran WebUI:/u)
+  assert.doesNotMatch(app.output(), /MASuzuran WebUI:/u)
 })
 
 test('the normal and HMR backend entries use the same default database', { timeout: testTimeout }, async t => {
@@ -190,7 +190,7 @@ test('saving built-in plugin sources updates the live UI and preserves storage a
     assert.equal(detail.status, 200)
     return (await detail.json()).data.name === '热更新后的认证'
   })
-  assert.equal(app.output().match(/\[I\] webui MASzuran WebUI:/gu)?.length, 1)
+  assert.equal(app.output().match(/\[I\] webui MASuzuran WebUI:/gu)?.length, 1)
 })
 
 test('Cordis HMR replaces local and nested plugin dependencies after active runs', { timeout: testTimeout }, async t => {

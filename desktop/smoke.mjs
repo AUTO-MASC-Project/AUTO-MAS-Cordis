@@ -49,7 +49,7 @@ async function authenticate(desktop) {
       bridge: Object.keys(window.masDesktop).sort(),
     }
   })
-  assert.match(content.title, /MASzuran/)
+  assert.match(content.title, /MASuzuran/)
   assert.equal(content.authenticated, true)
   assert(content.pages > 0)
   assert(content.themeImageBytes > 0, 'Suzuran theme image must be served from the running application')
