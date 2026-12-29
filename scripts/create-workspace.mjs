@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { hostCheckout, initializeGit, linkYarnWorkspace, workspaceYarnVersion, writeProject } from './create-plugin.mjs'
 
-const usage = 'npm run workspace:new -- <目标目录> [--host <MASzuran 源码目录>]'
+const usage = 'npm run workspace:new -- <目标目录> [--host <MASuzuran 源码目录>]'
 const localConfig = filename => JSON.stringify(filename, null, 2) + '\n'
 
 const launcher = `import { readFile } from 'node:fs/promises'
@@ -20,7 +20,7 @@ async function launch() {
   if (!Object.hasOwn(entries, mode)) throw new Error('请运行 yarn dev 或 yarn start')
   const locator = process.env.MASC_HOST_DIR || await readFile(join(root, '.masc-host.json'), 'utf8')
     .then(text => JSON.parse(text).host, error => { if (error.code !== 'ENOENT') throw error })
-  if (typeof locator !== 'string' || !locator) throw new Error('请设置 MASC_HOST_DIR 指向 MASzuran 源码目录')
+  if (typeof locator !== 'string' || !locator) throw new Error('请设置 MASC_HOST_DIR 指向 MASuzuran 源码目录')
   const host = await hostCheckout(resolve(locator))
   const entry = join(host, entries[mode])
   process.chdir(host)
@@ -34,9 +34,9 @@ async function launch() {
 launch().catch(error => { console.error(error.message); process.exitCode = 1 })
 `
 
-const readme = `# MASzuran 插件工作区
+const readme = `# MASuzuran 插件工作区
 
-需要 Node.js 24、Git、Corepack 和一份已安装依赖的 MASzuran 源码。生成器在本机配置中记录源码路径。换机器或移动仓库后，用环境变量 \`MASC_HOST_DIR\` 指向新的源码目录。它会覆盖本机配置。
+需要 Node.js 24、Git、Corepack 和一份已安装依赖的 MASuzuran 源码。生成器在本机配置中记录源码路径。换机器或移动仓库后，用环境变量 \`MASC_HOST_DIR\` 指向新的源码目录。它会覆盖本机配置。
 
 需要使用 Yarn 工作区链接管理插件依赖时，先在此工作区运行 \`corepack yarn install\`。
 
@@ -51,7 +51,7 @@ npm run plugin:new -- hello
 
 插件源码位于 \`.mas-data/plugins/dev/\`。该目录是工作区的一部分。SQLite、运行记录、市场包以及当前机器的宿主路径由 Git 忽略。用 \`npm start\` 运行常规模式前，先在宿主源码目录执行 \`npm run build\`。
 
-本工作区与 MASzuran 源码仓库分别维护。宿主运行时读取本工作区独立的 \`.mas-data\`，因此可并行开发其他工作区。若端口占用，可指定 Vite 端口，例如 \`npm run dev -- --port 5174\`。
+本工作区与 MASuzuran 源码仓库分别维护。宿主运行时读取本工作区独立的 \`.mas-data\`，因此可并行开发其他工作区。若端口占用，可指定 Vite 端口，例如 \`npm run dev -- --port 5174\`。
 `
 
 async function main() {
@@ -92,7 +92,7 @@ dist/
     'scripts/run.mjs': launcher,
   }
   const workdir = await writeProject(target, files, directory => initializeGit(directory, '工作区'))
-  console.log(`已初始化 MASzuran 插件开发工作区（${workdir}）`)
+  console.log(`已初始化 MASuzuran 插件开发工作区（${workdir}）`)
   if (!await linkYarnWorkspace(workdir)) console.log('在工作区运行 corepack yarn install 初始化链接。')
   console.log('在工作区运行 npm run dev 和 npm run plugin:new -- <名称>。')
 }

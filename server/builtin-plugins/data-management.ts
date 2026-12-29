@@ -16,13 +16,13 @@ export default function createFeature({ dataDir, database }: FeatureRuntime): Fe
     ui(ctx).panel(ctx, 'data-management', [
       { type: 'metrics', title: '执行主机', query: 'settings.host' },
       { type: 'text', title: '数据备份', text: '导出托管、账号、计划、队列、模拟器、游戏配置和历史记录。', download: '/api/ui/v1/download/backup' },
-      { type: 'form', title: '恢复 MASzuran 备份', action: 'backup.restore', result: true, fields: [field('file', '备份文件', { required: true, kind: 'file' }), field('confirmed', '确认导入', { kind: 'boolean' })] },
+      { type: 'form', title: '恢复 MASuzuran 备份', action: 'backup.restore', result: true, fields: [field('file', '备份文件', { required: true, kind: 'file' }), field('confirmed', '确认导入', { kind: 'boolean' })] },
       { type: 'form', title: '预览旧 AUTO-MAS 数据', action: 'migration.preview', result: true, fields: migrationFields },
       { type: 'form', title: '导入旧 AUTO-MAS 数据', action: 'migration.import', result: true, fields: [...migrationFields, field('confirmed', '确认导入', { kind: 'boolean' })] },
       { type: 'table', title: '未还原的脚本配置', query: 'managed-files.pending',
         columns: [{ key: 'adapter', label: '专项' }, { key: 'started', label: '运行时间' }, { key: 'files', label: '涉及的文件' }],
         rowActions: [{ id: 'managed-files.discard', label: '放弃还原',
-          confirm: '这些配置会在下次启动或运行前自动还原，一般不需要放弃。放弃后，脚本保留当前的配置，MASzuran 保存的原配置会删除，不能恢复。请先确认脚本中的配置正确，且没有留下不需要的账号信息。' }] },
+          confirm: '这些配置会在下次启动或运行前自动还原，一般不需要放弃。放弃后，脚本保留当前的配置，MASuzuran 保存的原配置会删除，不能恢复。请先确认脚本中的配置正确，且没有留下不需要的账号信息。' }] },
     ], {
       'managed-files.pending': async () => (await managed().pending()).map(item => ({ id: `${item.adapter}/${item.id}`,
         adapter: (ctx.get('mas.adapters') as AdapterCatalog | undefined)?.get(item.adapter)?.title ?? `${item.adapter}（专项未启用）`,

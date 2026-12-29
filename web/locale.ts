@@ -36,7 +36,7 @@ export async function setConsoleLocale(value: unknown) {
 
 const english: Record<string, string> = {
   '全局设置': 'Global settings',
-  '管理当前 MASzuran 实例的设置': 'Manage settings for this MASzuran instance',
+  '管理当前 MASuzuran 实例的设置': 'Manage settings for this MASuzuran instance',
   '外观与语言': 'Appearance and language',
   '服务与访问': 'Server and access',
   '通知': 'Notifications',

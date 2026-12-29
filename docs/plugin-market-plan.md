@@ -1,12 +1,12 @@
-# MASzuran 插件市场规划
+# MASuzuran 插件市场规划
 
 建议第一版在现有市场上增加官方插件目录，先服务精简安装后的按需选装和独立更新。用户在市场里按用途找到插件，查看兼容版本，确认后下载，重启后端生效，再从插件配置页启用和配置。运行时继续通过 npm 更新，桌面安装引导和市场共用 npm 依赖声明。
 
 ## Koishi 的可借鉴做法
 
-- **发布即登记。** Koishi 以 npm 作为包分发渠道，通过包名、语义化版本、宿主版本声明和 `package.json` 中的 `koishi` 字段识别插件。MASzuran 使用 `mas` 声明市场元数据，使用 `autoMas` 声明官方包的运行时兼容信息。[Koishi 发布插件指南](https://koishi.chat/zh-CN/guide/develop/publish#koishi-%E5%AD%97%E6%AE%B5)
-- **目录与下载源独立配置。** Koishi 可从独立目录读取插件信息，也可以扫描 npm。目录提供分类、官方认证和开发中等筛选。MASzuran 的目录可由官方发布流程生成，用户可在桌面端首次安装或市场设置中选择 npm 下载源。[Koishi 市场实现](https://github.com/koishijs/webui/blob/master/plugins/market/src/node/market.ts) · [Koishi 搜索与分类](https://koishi.chat/zh-CN/manual/recipe/search)
-- **安装、启用和更新各自有明确入口。** Koishi 允许用户选版本，安装后再配置和启用，更新可在依赖管理页批量确认。MASzuran 可沿用自己的市场页和插件配置页，补上兼容版本选择、配置跳转和更新预览。[Koishi 安装和配置插件](https://koishi.chat/zh-CN/manual/usage/market)
+- **发布即登记。** Koishi 以 npm 作为包分发渠道，通过包名、语义化版本、宿主版本声明和 `package.json` 中的 `koishi` 字段识别插件。MASuzuran 使用 `mas` 声明市场元数据，使用 `autoMas` 声明官方包的运行时兼容信息。[Koishi 发布插件指南](https://koishi.chat/zh-CN/guide/develop/publish#koishi-%E5%AD%97%E6%AE%B5)
+- **目录与下载源独立配置。** Koishi 可从独立目录读取插件信息，也可以扫描 npm。目录提供分类、官方认证和开发中等筛选。MASuzuran 的目录可由官方发布流程生成，用户可在桌面端首次安装或市场设置中选择 npm 下载源。[Koishi 市场实现](https://github.com/koishijs/webui/blob/master/plugins/market/src/node/market.ts) · [Koishi 搜索与分类](https://koishi.chat/zh-CN/manual/recipe/search)
+- **安装、启用和更新各自有明确入口。** Koishi 允许用户选版本，安装后再配置和启用，更新可在依赖管理页批量确认。MASuzuran 可沿用自己的市场页和插件配置页，补上兼容版本选择、配置跳转和更新预览。[Koishi 安装和配置插件](https://koishi.chat/zh-CN/manual/usage/market)
 
 ## 插件发布元数据
 

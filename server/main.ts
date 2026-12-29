@@ -28,7 +28,7 @@ if (process.argv.includes('--init-environment')) {
   const packages = Object.fromEntries(process.argv.slice(process.argv.indexOf('--init-environment') + 1).map(name => [name, 'latest']))
   await installEnvironment(root, { registry, dataDir, packages, onProgress: message => console.info(message) })
   await writeFile(stateFile, JSON.stringify({ format: 1, current: basename(root), registry }), { flag: 'wx' })
-  console.info('已创建运行环境 ' + root + '，请重新运行 maszuran')
+  console.info('已创建运行环境 ' + root + '，请重新运行 masuzuran')
   process.exit(0)
 }
 

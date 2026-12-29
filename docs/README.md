@@ -1,4 +1,4 @@
-# MASzuran 文档
+# MASuzuran 文档
 
 按要做的事选文档。协作约定见 [AGENTS.md](../AGENTS.md)。
 

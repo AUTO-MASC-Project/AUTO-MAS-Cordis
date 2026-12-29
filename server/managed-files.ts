@@ -41,7 +41,7 @@ export interface ManagedFiles {
   /** Replaces the first match in a text file. Restored only while the file still contains the replacement. */
   replace(file: string, pattern: RegExp, replacement: (matched: string) => string): Promise<void>
   /**
-   * Puts the MASzuran-owned `source` (file or folder) in place of `target`. When the session ends the latest `target`
+   * Puts the MASuzuran-owned `source` (file or folder) in place of `target`. When the session ends the latest `target`
    * is saved back to `source` (unless `saveBack: false`) and the original `target` returns.
    */
   swap(target: string, source: string, options?: { saveBack?: boolean }): Promise<void>

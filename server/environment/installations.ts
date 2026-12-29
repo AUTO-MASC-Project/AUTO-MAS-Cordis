@@ -319,7 +319,7 @@ export class InstallationRegistry {
       try {
         if (!this.host.openProgram) throw new Error('当前系统无法打开图形安装程序')
         await this.host.openProgram(wait.program, signal)
-        // The directory is known when MASzuran extracted the program itself.
+        // The directory is known when MASuzuran extracted the program itself.
         if (state.path && this.waits.has(id)) await this.finishInstall(id, state.path)
       } catch (error) { problem = error instanceof Error ? error.message : String(error) }
       if (this.installs.get(id) !== state) return
@@ -402,10 +402,10 @@ export class InstallationRegistry {
     if (!isAbsolute(directory)) throw new Error('请选择主机上的绝对路径')
     const existing = await stat(directory).catch(() => undefined)
     if (existing && (!existing.isDirectory() || (await readdir(directory)).length)) throw new Error('安装目录必须为空或尚不存在')
-    // Programs do not depend on MASzuran, so they must outlive its data directory. `data()` is `<data directory>/plugin-data/environment`.
+    // Programs do not depend on MASuzuran, so they must outlive its data directory. `data()` is `<data directory>/plugin-data/environment`.
     if (this.files) {
       const inside = relative(dirname(dirname(await this.files.forPlugin('environment').data())), resolve(directory))
-      if (!isAbsolute(inside) && inside.split(sep)[0] !== '..') throw new Error('安装目录不能在 MASzuran 的数据目录内，请选择其他位置')
+      if (!isAbsolute(inside) && inside.split(sep)[0] !== '..') throw new Error('安装目录不能在 MASuzuran 的数据目录内，请选择其他位置')
     }
     if (this.list().some(item => samePath(this.root(item), directory))) throw new Error('该目录已登记为脚本程序')
     if ([...this.installs.values()].some(item => !item.error && item.path && samePath(item.path, directory))) throw new Error('该目录正在安装其他程序')

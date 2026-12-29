@@ -111,14 +111,14 @@ function specialBehaviour(spec: AdapterSpec | undefined): Component[] {
   return lines.length ? [{ type: 'text', title: '本专项的特殊行为', text: lines.join('\n') }] : []
 }
 
-/** What MASzuran changed for good in the files of the adapter's script, with a way back (docs/contracts/isolation.md §2.5). */
+/** What MASuzuran changed for good in the files of the adapter's script, with a way back (docs/contracts/isolation.md §2.5). */
 function permanentChanges(script: Script, spec: AdapterSpec | undefined): Component[] {
   // Changes outlive the plugin that made them, so an adapter that is not loaded still gets the table.
   if (spec ? !spec.exceptions?.some(exception => exception.kind === 'isolation.persistent') : script.adapter === 'legacy') return []
-  return [{ type: 'table', title: 'MASzuran 的永久改动', query: 'scripts.permanent-changes', queryInput: { scriptId: script.id }, level: 4,
+  return [{ type: 'table', title: 'MASuzuran 的永久改动', query: 'scripts.permanent-changes', queryInput: { scriptId: script.id }, level: 4,
     columns: [{ key: 'file', label: '文件' }, { key: 'at', label: '首次改动时间' }, { key: 'original', label: '改动前的值' }],
     rowActions: [{ id: 'scripts.revert-changes', label: '撤销',
-      confirm: '把这个文件里 MASzuran 改过的设置写回改动前的值？之后在脚本里对这些设置的修改也会被覆盖。再次运行需要这项改动的托管时，MASzuran 会重新改动。' }] }]
+      confirm: '把这个文件里 MASuzuran 改过的设置写回改动前的值？之后在脚本里对这些设置的修改也会被覆盖。再次运行需要这项改动的托管时，MASuzuran 会重新改动。' }] }]
 }
 
 /** The 托管 form's「通知」values: one `notice.<kind>` select per kind. */
@@ -318,7 +318,7 @@ export function workspace(ctx: Context) {
     'scripts.delete': { name: '删除托管', description: '删除托管和它下面的全部账号，不能恢复。', params: textParams({ id: '托管 ID' }), effect: 'destructive' },
     'scripts.copy': { name: '复制托管', params: textParams({ id: '托管 ID' }), output: '新托管的 ID' },
     'scripts.move-up': { name: '上移托管', params: textParams({ id: '托管 ID' }) }, 'scripts.move-down': { name: '下移托管', params: textParams({ id: '托管 ID' }) },
-    'scripts.permanent-changes': { name: '查看永久改动', description: 'MASzuran 在专项脚本的文件里留下的改动和改动前的值。', params: textParams({ scriptId: '托管 ID' }) },
+    'scripts.permanent-changes': { name: '查看永久改动', description: 'MASuzuran 在专项脚本的文件里留下的改动和改动前的值。', params: textParams({ scriptId: '托管 ID' }) },
     'scripts.revert-changes': { name: '撤销永久改动', description: '把文件里改过的设置写回改动前的值，之后在脚本里对这些设置的修改也会被覆盖。', params: textParams({ id: '记录 ID，来自「查看永久改动」' }), effect: 'destructive' },
     'accounts.create': { name: '保存账号', description: '新建游戏账号，或在带 id 时修改已有账号。字段由专项决定，先打开账号设置页读取表单，再交回要保存的字段。',
       params: Schema.object({ id: Schema.string().description('账号 ID，留空新建'), scriptId: Schema.string().required().description('托管 ID'), name: Schema.string().required().description('账号备注') }), listedFrom: 2 },

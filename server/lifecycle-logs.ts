@@ -2,7 +2,7 @@ import { isIP } from 'node:net'
 import { ConsoleExporter } from '@cordisjs/logger-console'
 import type { Message } from 'cordis'
 
-export const webUiListeningFormat = 'MASzuran WebUI: http://%s:%d'
+export const webUiListeningFormat = 'MASuzuran WebUI: http://%s:%d'
 
 export const hmrLogMessages = {
   watching: 'Watching plugin modules and package files.',

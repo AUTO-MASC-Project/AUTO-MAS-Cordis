@@ -778,7 +778,7 @@ watch(() => asset('brand.favicon'), (source, _, onCleanup) => {
 
 watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
   document.documentElement.lang = locale
-  document.title = locked ? `${tr('登录控制台')} · MASzuran` : page ? `${tr(page.title)} · MASzuran` : `MASzuran · ${tr('自动化控制台')}`
+  document.title = locked ? `${tr('登录控制台')} · MASuzuran` : page ? `${tr(page.title)} · MASuzuran` : `MASuzuran · ${tr('自动化控制台')}`
 }, { immediate: true })
 </script>
 
@@ -788,12 +788,12 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
     <div class="auth-panel">
       <div class="brand auth-brand">
         <img class="brand-icon" src="/masc-avatar.jpg" alt="" />
-        <div class="brand-label"><strong>MASzuran</strong><span>{{ tr('自动化控制台') }}</span></div>
+        <div class="brand-label"><strong>MASuzuran</strong><span>{{ tr('自动化控制台') }}</span></div>
       </div>
       <div class="auth-heading">
         <Lock aria-hidden="true" />
         <h1>登录控制台</h1>
-        <p>{{ passwordMode ? '使用控制台账号登录 MASzuran。' : '输入访问令牌以连接 MASzuran。' }}</p>
+        <p>{{ passwordMode ? '使用控制台账号登录 MASuzuran。' : '输入访问令牌以连接 MASuzuran。' }}</p>
       </div>
       <el-form label-position="top" @submit.prevent="signIn">
         <template v-if="passwordMode">
@@ -831,11 +831,11 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
     <aside id="main-navigation" class="side-rail" :class="{ 'side-rail-open': mobileNav, 'side-rail-hover-off': railHoverSuppressed }"
       @mouseleave="railHoverSuppressed = false">
       <div class="side-rail-header">
-        <a class="brand" :href="homePage ? pageHref(homePage) : '/'" aria-label="MASzuran 首页" title="MASzuran 首页">
+        <a class="brand" :href="homePage ? pageHref(homePage) : '/'" aria-label="MASuzuran 首页" title="MASuzuran 首页">
           <ThemeIcon class="brand-icon" :src="asset('brand.avatar')">
             <img class="brand-icon" src="/masc-avatar.jpg" alt="" />
           </ThemeIcon>
-          <div class="brand-label"><strong>MASzuran</strong><span>{{ tr('自动化控制台') }}</span></div>
+          <div class="brand-label"><strong>MASuzuran</strong><span>{{ tr('自动化控制台') }}</span></div>
         </a>
         <button class="mobile-close" type="button" :aria-label="tr('关闭导航')" @click="mobileNav = false"><Close /></button>
       </div>

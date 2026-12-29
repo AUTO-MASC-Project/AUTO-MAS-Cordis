@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="public/masc-avatar.jpg" width="128" alt="MASzuran" />
+<img src="public/masc-avatar.jpg" width="128" alt="MASuzuran" />
 
-# MASzuran
+# MASuzuran
 
 **MAS = Management And Scheduling（管理与调度），suzuran 是铃兰。一切皆插件的自动化脚本调度平台**
 
@@ -15,11 +15,11 @@
 
 </div>
 > [!WARNING]
-> MASzuran 仍然再积极开发中，可能会有破坏性变更和缺失的专项适配。
+> MASuzuran 仍然再积极开发中，可能会有破坏性变更和缺失的专项适配。
 
 ---
 
-MASzuran 是 [AUTO-MAS](https://github.com/AUTO-MAS-Project/AUTO-MAS) 基于 [Cordis](https://github.com/cordiverse/cordis) 的重写版本。它本身只是一个很小的宿主，**托管、调度、模拟器、通知、签到、主题，甚至 Web 控制台本身，都是插件**。
+MASuzuran 是 [AUTO-MAS](https://github.com/AUTO-MAS-Project/AUTO-MAS) 基于 [Cordis](https://github.com/cordiverse/cordis) 的重写版本。它本身只是一个很小的宿主，**托管、调度、模拟器、通知、签到、主题，甚至 Web 控制台本身，都是插件**。
 
 你可以只装需要的功能，也可以随时加入新功能。现有插件没有覆盖的游戏、脚本、通知渠道或页面，都可以写一个插件补上。项目对 AI 友好，不熟悉编程的用户也可以让 AI 帮忙编写。
 
@@ -34,13 +34,13 @@ MASzuran 是 [AUTO-MAS](https://github.com/AUTO-MAS-Project/AUTO-MAS) 基于 [Co
 
 ### 🤖 AI 友好
 
-MASzuran 的插件开发方式适合交给 AI 完成。你描述需求，AI 写代码，控制台即时加载：
+MASuzuran 的插件开发方式适合交给 AI 完成。你描述需求，AI 写代码，控制台即时加载：
 
 - **一条命令生成脚手架**：`npm run plugin:new` 生成可直接运行的 TypeScript 插件和示例页面，AI 在此基础上修改即可，不用从零搭项目。
 - **声明即界面**：插件只需用 [Schemastery](https://github.com/shigma/schemastery) 声明配置，控制台会自动生成表单并在后端校验。表格、指标、表单等业务页面也可以用声明式组件拼出，AI 不必写前端代码。
 - **代码量小，结构统一**：每个插件都是一个 `apply(ctx)` 函数，通过 `ctx.inject` 使用宿主提供的服务。模式固定，方便 AI 参照现有插件写出新插件。
 - **改完即见**：热重载让「让 AI 改 → 刷新看效果 → 再让 AI 改」的循环只需几秒。
-- **AI 也能操作 MASzuran**：启用 MCP 插件并签发访问令牌后，Claude、Codex 等 AI 助手可以通过 `/mcp` 操作控制台，能做的事与令牌所属账号登录网页后相同。
+- **AI 也能操作 MASuzuran**：启用 MCP 插件并签发访问令牌后，Claude、Codex 等 AI 助手可以通过 `/mcp` 操作控制台，能做的事与令牌所属账号登录网页后相同。
 
 ## 功能一览
 
@@ -62,7 +62,7 @@ MASzuran 的插件开发方式适合交给 AI 完成。你描述需求，AI 写�
 
 ## 已支持的游戏与脚本
 
-MASzuran 负责调度，实际的游戏操作由各上游脚本完成。请先按上游说明安装并配置好对应脚本。下表列出已经有官方专项插件的游戏和脚本，新的游戏和脚本可以通过插件继续接入。
+MASuzuran 负责调度，实际的游戏操作由各上游脚本完成。请先按上游说明安装并配置好对应脚本。下表列出已经有官方专项插件的游戏和脚本，新的游戏和脚本可以通过插件继续接入。
 
 | 游戏 | 上游脚本 |
 | --- | --- |
@@ -95,6 +95,8 @@ MASzuran 负责调度，实际的游戏操作由各上游脚本完成。请先�
 npx --package=@auto-mas/runtime maszuran --init-environment
 npx --package=@auto-mas/runtime maszuran
 ```
+
+> 已发布的 0.15.0 命令名仍是 `maszuran`。下一版起改为 `masuzuran`，届时把上面两条命令里的 `maszuran` 换成 `masuzuran`，旧命令名不再保留。
 
 启动后在浏览器打开 <http://127.0.0.1:5141>。跳过第一条命令也能运行基础控制台，此时由部署者自行管理 npm 依赖。
 
@@ -140,7 +142,7 @@ Runtime 默认从本机 `127.0.0.1:5141` 开始监听，遇到占用时依次尝
 - 监听非回环地址前，启用控制台认证或配置 `MAS_TOKEN`。
 
 > [!WARNING]
-> MASzuran 能在运行它的电脑上启动程序、浏览目录和控制设备。请勿在未设置认证的情况下暴露到局域网或公网，也只安装你信任的插件。
+> MASuzuran 能在运行它的电脑上启动程序、浏览目录和控制设备。请勿在未设置认证的情况下暴露到局域网或公网，也只安装你信任的插件。
 
 常用环境变量：
 
@@ -159,7 +161,7 @@ Runtime 默认从本机 `127.0.0.1:5141` 开始监听，遇到占用时依次尝
 <details>
 <summary><b>和原版 AUTO-MAS 是什么关系？可以同时使用吗？</b></summary>
 
-MASzuran 是基于 Cordis 插件框架的新版本，数据独立存放在 `~/.cordis-mas`，不会修改旧版的安装目录。可以在「数据管理」中导入旧版配置。导入后新托管和队列默认停用，请核对后再启用。密码、令牌和外部脚本文件需要另行处理。
+MASuzuran 是基于 Cordis 插件框架的新版本，数据独立存放在 `~/.cordis-mas`，不会修改旧版的安装目录。可以在「数据管理」中导入旧版配置。导入后新托管和队列默认停用，请核对后再启用。密码、令牌和外部脚本文件需要另行处理。
 </details>
 
 <details>
@@ -218,9 +220,9 @@ npm run dev
 在插件目录运行 `npm pack` 生成插件包，验证后可发布到 npm，供其他实例从插件市场安装。
 
 > [!NOTE]
-> 插件拥有和 MASzuran 相同的系统权限。请检查 AI 生成的代码，只安装你信任的插件。
+> 插件拥有和 MASuzuran 相同的系统权限。请检查 AI 生成的代码，只安装你信任的插件。
 
-让 AI 开始修改前，可请它读取 [MASzuran 协作约定](AGENTS.md)。配置声明、业务页面、主题、运行阶段钩子和发布元数据见 [开发文档](docs/README.md)。
+让 AI 开始修改前，可请它读取 [MASuzuran 协作约定](AGENTS.md)。配置声明、业务页面、主题、运行阶段钩子和发布元数据见 [开发文档](docs/README.md)。
 
 ## 参与开发
 
@@ -237,4 +239,4 @@ npm run dev
 
 本项目以 [AGPL-3.0](LICENSE) 协议开源。
 
-MASzuran 仅调度用户自行安装的第三方脚本。使用自动化工具可能违反部分游戏的用户协议，请自行评估风险。
+MASuzuran 仅调度用户自行安装的第三方脚本。使用自动化工具可能违反部分游戏的用户协议，请自行评估风险。

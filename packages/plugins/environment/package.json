@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "MASzuran run environment: emulators, games, script programs and run preparation",
+  "description": "MASuzuran run environment: emulators, games, script programs and run preparation",
   "mas": {
     "hidden": false,
     "category": "game-management",

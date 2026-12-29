@@ -247,7 +247,7 @@ async function discover(kind: Kind) {
           <template v-if="item.path"><dt>路径</dt><dd class="installation-path">{{ item.path }}</dd></template>
           <dt>状态</dt>
           <dd><span v-if="item.error" class="installation-failed">安装失败：{{ item.error }}</span><template v-else-if="item.waiting">
-            <span class="installation-progress">{{ item.waiting.open ? '安装程序已在运行 MASzuran 的电脑上打开' : '安装程序已关闭' }}</span>
+            <span class="installation-progress">{{ item.waiting.open ? '安装程序已在运行 MASuzuran 的电脑上打开' : '安装程序已关闭' }}</span>
             <small>{{ item.waiting.note }}</small>
             <small v-if="item.waiting.problem" class="installation-failed">{{ item.waiting.problem }}</small>
           </template><span v-else class="installation-progress">{{ item.progress }}</span></dd>

@@ -142,22 +142,22 @@ releaseUpdater({
 3. `inspect` 必须识别成功，然后登记程序。版本取 `inspect` 的结果，识别不到时用安装包版本。
 4. 失败时删除本次创建的目录，原因留在 `installations.pending` 中，直到用户关闭。
 
-脚本程序的安装独立于 MASzuran：安装目录由用户选择，不能在 MASzuran 的数据目录内；装好的程序不依赖 MASzuran，删除登记也不删除文件。MASzuran 最终只需要一个安装路径。
+脚本程序的安装独立于 MASuzuran：安装目录由用户选择，不能在 MASuzuran 的数据目录内；装好的程序不依赖 MASuzuran，删除登记也不删除文件。MASuzuran 最终只需要一个安装路径。
 
 没有更新模块的程序（启动时自行更新）也可以安装：提供者用 `install: releaseInstaller({ requires?, preserve? })` 声明，登记后更新源为「不更新」。
 
-安装包不便由 MASzuran 完成的，catalog 条目声明 `setup`，由用户在图形界面里操作（只支持 Windows，非 Windows 上提供者不应列出该条目）：
+安装包不便由 MASuzuran 完成的，catalog 条目声明 `setup`，由用户在图形界面里操作（只支持 Windows，非 Windows 上提供者不应列出该条目）：
 
 | 声明 | 流程 |
 | --- | --- |
-| `setup: { note }` | 发行资产本身是安装程序（`.exe` / `.msi`）。表单不要求安装目录。MASzuran 下载、校验后打开它，安装目录由用户在安装程序里选，之后用户在 MASzuran 填写该目录。 |
-| `setup: { note, program }` | 发行资产是压缩包，但首次启动要在程序自己的界面里完成安装。MASzuran 照常解压到用户选的目录，再打开其中的 `program`。安装目录已知，程序关闭后自动识别并登记。 |
+| `setup: { note }` | 发行资产本身是安装程序（`.exe` / `.msi`）。表单不要求安装目录。MASuzuran 下载、校验后打开它，安装目录由用户在安装程序里选，之后用户在 MASuzuran 填写该目录。 |
+| `setup: { note, program }` | 发行资产是压缩包，但首次启动要在程序自己的界面里完成安装。MASuzuran 照常解压到用户选的目录，再打开其中的 `program`。安装目录已知，程序关闭后自动识别并登记。 |
 
 - `note` 写明用户要在窗口里做什么，显示在安装列表里。
-- 程序在运行 MASzuran 的电脑桌面上打开，需要管理员权限时由 Windows 询问。MASzuran 不代替用户点击，也不使用静默参数。
+- 程序在运行 MASuzuran 的电脑桌面上打开，需要管理员权限时由 Windows 询问。MASuzuran 不代替用户点击，也不使用静默参数。
 - 打开后该项在 `installations.pending` 中标为等待用户（`waiting`），可以重新打开、完成登记或取消。`installations.finish` 接收安装目录，`inspect` 识别成功才登记；识别失败时说明原因并继续等待。
 - 取消只删除下载的安装程序，不删除已经装好的文件。
-- 等待状态不跨 MASzuran 重启保存。重启后在「登记已安装的程序」中填写安装目录。
+- 等待状态不跨 MASuzuran 重启保存。重启后在「登记已安装的程序」中填写安装目录。
 
 `installations.preview` 用探测查询某个 catalog 资源的版本和更新日志，不计次。`installations.verify-cdk` 用第一个可用的 Mirror酱 资源验证全局 CDK。
 
@@ -208,9 +208,9 @@ type AdapterSpec = {
 | 专项运行时 | `options.credentials.cdk()`，取出的值在本次运行的输出里打码 |
 | 其他注入了 `mas.environment` 的代码 | `environment.installations.cdk(installationId?)` |
 
-CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契约](isolation.md)，并声明 `credential.handoff`（见[凭据契约](credentials.md) §2.4）。不得写进日志、MASzuran 的配置或其他位置。
+CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契约](isolation.md)，并声明 `credential.handoff`（见[凭据契约](credentials.md) §2.4）。不得写进日志、MASuzuran 的配置或其他位置。
 
-只在脚本由 MASzuran 运行时确实会读取 CDK 的情况下才写入。各脚本按源码核对的结果（2026-12-27）：
+只在脚本由 MASuzuran 运行时确实会读取 CDK 的情况下才写入。各脚本按源码核对的结果（2026-12-27）：
 
 | 脚本 | CDK 的位置 | 处理 |
 | --- | --- | --- |

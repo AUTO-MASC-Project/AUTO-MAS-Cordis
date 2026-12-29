@@ -244,5 +244,5 @@ export function eventsUrl() {
 
 export function errorMessage(error: unknown) {
   if (error instanceof ApiError) return error.message
-  return '无法连接到 MASzuran 服务。'
+  return '无法连接到 MASuzuran 服务。'
 }

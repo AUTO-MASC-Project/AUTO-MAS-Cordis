@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "MASzuran workflow Cordis component",
+  "description": "MASuzuran workflow Cordis component",
   "mas": {
     "hidden": false,
     "category": "game-management",

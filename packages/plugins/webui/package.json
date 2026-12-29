@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "MASzuran webui Cordis component",
+  "description": "MASuzuran webui Cordis component",
   "mas": {
     "hidden": false,
     "category": "core",

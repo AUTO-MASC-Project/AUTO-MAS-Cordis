@@ -177,7 +177,7 @@ options.notice?.({ key: 'six-star', title: '喜报：公招出六星', body: '�
 
 ## 11. 计划表与游戏日
 
-- 按天变化的设置只在 MASzuran 的计划表里配置（[contracts/plans.md](plans.md)）。专项在 `scriptFields` / `accountFields` 上标 `plannable`，宿主在运行快照里把当天的值合并进 `script.adapterConfig` / `script.accountConfig`，专项照常读取即可；不得再有自己的计划存储或按星期取值的逻辑，`usesPlan` 与"计划 = 任务列表"已删除。
+- 按天变化的设置只在 MASuzuran 的计划表里配置（[contracts/plans.md](plans.md)）。专项在 `scriptFields` / `accountFields` 上标 `plannable`，宿主在运行快照里把当天的值合并进 `script.adapterConfig` / `script.accountConfig`，专项照常读取即可；不得再有自己的计划存储或按星期取值的逻辑，`usesPlan` 与"计划 = 任务列表"已删除。
 - "今天"只来自宿主：运行时用 `script.day`（`GameDay`），运行之外用 `gameDay(clock, now)`（`@auto-mas/plugin-sdk/server/game-clock`）。服务器换日时间不是北京时间 04:00 时声明 `AdapterSpec.gameClock`。
 - 计划的生效情况写在 `script.plan`，宿主在调用 `run` 前记一行「今日计划」日志。原版计划表的迁移和脚本自带周计划的导入分别走 `AdapterSpec.plans.fromLegacy` 与 `plans.importers`。
 

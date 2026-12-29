@@ -26,7 +26,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "MASzuran auth Cordis component",
+  "description": "MASuzuran auth Cordis component",
   "mas": {
     "hidden": false,
     "category": "core",

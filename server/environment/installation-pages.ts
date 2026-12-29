@@ -220,7 +220,7 @@ export function installationSection(ctx: Context, database: MasDatabase, registr
     return [
       { key: 'entry', label: '安装来源', kind: 'select', required: true, options: entries, hint: '由已启用的专项插件提供。' },
       { key: 'directory', label: '安装目录', kind: 'hostpath', directory: true, required: true, visibleWhen: { key: 'entry', in: extracted },
-        hint: '选择不存在或空的目录，程序会安装在这里。程序独立于 MASzuran，不能放在 MASzuran 的数据目录内。' },
+        hint: '选择不存在或空的目录，程序会安装在这里。程序独立于 MASuzuran，不能放在 MASuzuran 的数据目录内。' },
       { key: 'name', label: '名称', maxLength: 100, hint: '留空时使用来源名称。' },
       { key: 'source', label: '下载来源', kind: 'select', default: 'mirrorchyan', options: updateSourceOptions(['mirrorchyan', 'github']), section: '更新',
         hint: '没有 Mirror酱 CDK 或该来源不在 Mirror酱 时改用 GitHub。' },

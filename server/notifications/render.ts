@@ -48,7 +48,7 @@ export type RenderSource = {
   time: string
 }
 
-export const truncatedSuffix = '…（内容过长，完整内容见 MASzuran 通知中心）'
+export const truncatedSuffix = '…（内容过长，完整内容见 MASuzuran 通知中心）'
 
 /** The「托管 · 账号」line closing a notice, or the queue it belongs to. */
 export function contextLine(context: NoticeContext): string | undefined {

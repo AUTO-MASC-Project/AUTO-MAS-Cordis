@@ -3,7 +3,7 @@ import type { StorageStatus } from './storage-bootstrap.ts'
 
 const statusPath = '/api/ui/v1/desktop-startup'
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>MASzuran</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>MASuzuran</title>
 <style>
   :root { color-scheme: light dark }
   body { font: 16px system-ui,sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center }
@@ -11,7 +11,7 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   progress { width: 100% }
   code { overflow-wrap: anywhere }
 </style></head><body><main>
-<h1>MASzuran</h1><p id="status" role="status">正在初始化数据库</p>
+<h1>MASuzuran</h1><p id="status" role="status">正在初始化数据库</p>
 <progress aria-label="启动进度"></progress><p><code id="confirmation"></code></p>
 </main><script>
   const status = document.getElementById('status');
