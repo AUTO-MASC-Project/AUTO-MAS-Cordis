@@ -21,6 +21,7 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 - 脚本程序独立于 MASuzuran 安装：安装时让用户选目录；安装包不便代装的，声明 `setup`，打开它自己的安装程序由用户操作。MASuzuran 只需要拿到最终的安装路径（[脚本程序契约](../../../docs/contracts/installations.md) §2.5）。
 - 同一脚本有多种前端包的（如 MaaFramework 的 MFAA、MXU），装的是哪种就更新哪种，全新安装时让用户选。功能对接后端，不依赖某一种前端。
 - 更新逻辑放在专项自己的独立模块里：发布在 Mirror酱 或 GitHub 的用 SDK 的 `releaseUpdater()`，也可以交给脚本自己更新。CDK 只在脚本运行时确实会读时才写给它：先按脚本源码核实位置和格式，运行后还原并声明明文凭据例外（现状见[脚本程序契约](../../../docs/contracts/installations.md)）。
+- Mirror酱默认自动填写主机系统和架构。分别核对上游安装包、更新包的上传参数。通用包声明 `platform: {}`，只按系统发布的包只声明 `platform.os`。不要通过删减参数重试来猜包。
 - 不做每天空闲时的自动检查或安装。
 - 脚本程序启动和日志跟随用 SDK 的 `server/native-program`，不在插件里另写一份。
 - 能登记脚本程序的专项尽量全部注册 `InstallationProvider`。声明了脚本程序就不在专项配置里另存程序路径。

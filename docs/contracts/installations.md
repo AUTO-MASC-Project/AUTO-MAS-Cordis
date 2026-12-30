@@ -90,7 +90,7 @@ type UpdateContext = {
 
 ```ts
 releaseUpdater({
-  mirrorchyan?(installation): MirrorResource | undefined                   // { rid, os?, arch? }，可异步
+  mirrorchyan?(installation): MirrorResource | undefined                   // { rid, platform? }，可异步
   github?(installation): GithubResource | undefined                        // { repository, asset(name, names) }，可异步
   defaultSource?: UpdateSource
   compareVersions?(remote, current): number                                // 默认按 Mirror酱 的语义化规则
@@ -108,7 +108,9 @@ releaseUpdater({
 - 同一程序同时发布多种前端或版本的，更新沿用已安装的那一种，不改成另一种：`asset(name, names)` 按发行版的全部资产名选包，`accepts` 核对包内容，都对不上时抛错说明原因。全新安装时每种在 `catalog` 里各列一项，由用户选择。
 - 更新前需要确认程序已关闭的提供者，在 `install` 里先检查，再调用 `context.installArchive`。
 - 把更新交给脚本程序自己完成的专项使用 `program` 来源：`check` 尽量查询版本，`update` 启动程序的更新并等它结束。程序需要 CDK 时由专项写入，见 §2.8。
-- `CatalogEntry = { id, label, description?, mirrorchyan?: MirrorResource, github?: GithubResource, setup?: { note, program? } }`。`setup` 表示有一步要由用户在图形界面里完成，见 §2.5。资源按平台拆分时 `mirrorchyan.platform` 填 `hostMirrorPlatform()`；MaaFramework 项目以 `interface.json` 的 `mirrorchyan_multiplatform` 为准，值为 `false` 时不带平台参数。只有 `pathKind: 'directory'` 的提供者可以声明 catalog。
+- `CatalogEntry = { id, label, description?, mirrorchyan?: MirrorResource, github?: GithubResource, setup?: { note, program? } }`。`setup` 表示有一步要由用户在图形界面里完成，见 §2.5。只有 `pathKind: 'directory'` 的提供者可以声明 catalog。
+- Mirror酱插件在请求时处理 `MirrorResource.platform`。省略该字段时，自动按运行 MASuzuran 的主机填写系统和架构。显式对象只发送列出的字段，`platform: {}` 不传平台，`platform: { os: 'windows' }` 只传系统。MaaFramework 项目声明 `mirrorchyan_multiplatform: false` 时使用空对象。
+- 根据[上游选包规则](https://github.com/MirrorChyan/docs/blob/main/2.%20自研客户端集成指南.md)，全新安装和更新要分别核对上传参数。同一资源的不同参数可能对应不同文件，查不到时不自动删减参数重试。
 - 更新模块不得保存 CDK、另设 CDK 字段，或在日志和错误里输出 CDK 和带 CDK 的下载地址。自己实现的下载须校验 SHA-256，不降级，失败时保留旧版本。
 
 ### 2.3 更新流程
@@ -119,7 +121,7 @@ releaseUpdater({
    - 探测（检查更新、安装前预览）：`cdk` 参数为空，只取版本、更新日志和通道，不计次。
    - CDK 验证：带 CDK，`current_version` 填探测到的最新版本。服务端认为已是最新，不返回地址，只回答 CDK 状态和到期时间。结果按 CDK 摘要和资源缓存 6 小时。
    - 下载（更新、安装）：探测确认有新版本后，带 CDK 和本地版本请求一次，拿到地址立即下载。
-   `cdk` 参数始终存在，`user_agent=AutoMascWebui`，只有资源按平台拆分时才带 `os` / `arch`。本地版本高于所选通道的最新版本时不降级。Mirror酱 没有下载地址（未填 CDK、CDK 失效、资源不可下载）且有 GitHub 源时改用 GitHub，否则返回原因。GitHub 只使用带 SHA-256 摘要的发行资产。
+   `cdk` 参数始终存在，`user_agent=AutoMascWebui`，探测、验证和下载使用相同的平台参数。本地版本高于所选通道的最新版本时不降级。Mirror酱 没有下载地址（未填 CDK、CDK 失效、资源不可下载）且有 GitHub 源时改用 GitHub，否则返回原因。GitHub 只使用带 SHA-256 摘要的发行资产。
    Mirror酱 错误码 8001 显示为「当前平台或通道暂无可用更新」，7001–7005 记为 CDK 问题。
 2. 下载：下载到 `plugin-data/environment/updates/<uuid>`，校验大小，有 SHA-256 时校验摘要。GitHub 下载只接受 GitHub 的下载主机，日志和错误中不出现 CDK 或完整下载地址。
 3. 安装：增量包失败时自动改用完整包。之后运行 `afterUpdate`。
@@ -227,15 +229,15 @@ CDK 只能写进脚本程序自己的配置，写入方式遵守[配置隔离契
 | --- | --- | --- | --- |
 | `executable` | 宿主 | 可执行文件 | 不更新 |
 | `maafw-project` | maafw-projects | 含 `interface.json` 的项目目录 | Mirror酱（`mirrorchyan_rid`，按 `mirrorchyan_multiplatform` 决定平台参数）、GitHub（`interface.json` 的 `github`）；同时发布多种前端（MFAA、MXU、PiCLI、MFW）的项目沿用已装的前端，见表后说明；保留 `config`、`debug`、`cache`；操作：准备 Python / Node Agent；可安装 M9A（MFAA 或 MXU）、MSS |
-| `baah` | baah | BAAH 目录 | Mirror酱 `BAAH`（不分平台）、GitHub `BlueArchiveArisHelper/BAAH`；自定义安装，先确认 BAAH 未运行；可安装 BAAH（完整包不含配置，需先在 BAAH 中建立配置） |
+| `baah` | baah | BAAH 目录 | Mirror酱 `BAAH`（全新安装按平台取得完整包，更新不传平台，取 `_update.zip`）、GitHub `BlueArchiveArisHelper/BAAH`；自定义安装，先确认 BAAH 未运行；可安装 BAAH（完整包不含配置，需先在 BAAH 中建立配置） |
 | `maaend` | maaend | MaaEnd 目录 | Mirror酱（按平台）、GitHub；先确认 MaaEnd 未运行；可安装 MaaEnd |
 | `maa-gui` | maa | 含 `MAA.exe` 的目录 | 版本读自 `MAA.exe`；Mirror酱 `MAA`（按平台）或 GitHub `MAA-*-win-x64.zip`，建议关闭 MAA 自身的自动更新；选「不更新」则完全交给 MAA；保留 `config`、`debug`、`cache`；可安装 |
 | `maa-cli` | maa | maa-cli 可执行文件 | GitHub `MaaAssistantArknights/maa-cli`，只替换该文件；`afterUpdate` 运行 `maa update --batch`。取代已删除的 `maa-updates` 插件 |
-| `okww` | okww | 含 `ok-ww.exe` 的打包版目录，或含 `main.py` 的源码目录 | 打包版：版本读自启动器的 `app.json`；GitHub `ok-oldking/ok-wuthering-waves` 完整包，按启动器当前配置选国内或国际版，国内版另有 Mirror酱 `okww`；先确认 OK-WW 未运行；保留 `configs`、`logs`、`screenshots`；可安装国内版、国际版。源码版不更新 |
-| `oknte` | oknte | 含 `ok-nte.exe` 和 `_internal` 的目录 | 版本读自 `pyappify-files.json`；Mirror酱 `ok-nte-zip` 或 GitHub `BnanZ0/ok-nte` 独立本体包（`-body.zip`）；保留 `configs`、`logs`、`screenshots`；可安装 |
-| `bettergi` | bettergi | 含 `BetterGI.exe` 的目录 | 版本读自主程序；Mirror酱 `BGI` 或 GitHub `babalae/better-genshin-impact`（`.7z`）；保留 `User`、`log`、`Cache`、`Repos`、`WebView2Data`；可安装 |
-| `m7a` | hsr | 含 `m7a.exe` 的目录；没有该文件的旧版认 `March7th Assistant.exe`，可登记和更新，更新后才能运行 | 版本读自 `assets/config/version.txt`；Mirror酱 `March7thAssistant` 或 GitHub `moesnow/March7thAssistant` 完整包；先确认三月七未运行；保留 `config.yaml`、`settings`、`logs`、`temp`、`userdata` 和 `3rdparty` 中模拟宇宙、锄大地的用户设置；可安装 |
-| `sra` | hsr | 含 `SRA-cli.exe` 的目录 | 版本读自 `SRACore/util/const.py`；Mirror酱 `StarRailAssistant` 或 GitHub `Shasnow/StarRailAssistant` 完整包；先确认 SRA 未运行；保留 `log`，用户配置在 `%APPDATA%\SRA`，不受更新影响；自行安装的扩展更新后需重新安装；可安装 |
+| `okww` | okww | 含 `ok-ww.exe` 的打包版目录，或含 `main.py` 的源码目录 | 打包版：版本读自启动器的 `app.json`；GitHub `ok-oldking/ok-wuthering-waves` 完整包，按启动器当前配置选国内或国际版，国内版另有 Mirror酱 `okww`（不传平台，带平台的是安装器）；先确认 OK-WW 未运行；保留 `configs`、`logs`、`screenshots`；可安装国内版、国际版。源码版不更新 |
+| `oknte` | oknte | 含 `ok-nte.exe` 和 `_internal` 的目录 | 版本读自 `pyappify-files.json`；仅接受根目录含 `_internal` 的独立本体。Mirror酱 `ok-nte-zip` 通用包仍校验布局，Windows x64 的启动器版不适用。GitHub `BnanZ0/ok-nte` 只选 `-body.zip`；保留 `configs`、`logs`、`screenshots` |
+| `bettergi` | bettergi | 含 `BetterGI.exe` 的目录 | 版本读自主程序；Mirror酱 `BGI`（按平台取程序包，不带平台的是安装器）或 GitHub `babalae/better-genshin-impact`（`.7z`）；保留 `User`、`log`、`Cache`、`Repos`、`WebView2Data`；可安装 |
+| `m7a` | hsr | 含 `m7a.exe` 的目录；没有该文件的旧版认 `March7th Assistant.exe`，可登记和更新，更新后才能运行 | 版本读自 `assets/config/version.txt`；Mirror酱 `March7thAssistant`（不传平台）或 GitHub `moesnow/March7thAssistant` 完整包；先确认三月七未运行；保留 `config.yaml`、`settings`、`logs`、`temp`、`userdata` 和 `3rdparty` 中模拟宇宙、锄大地的用户设置；可安装 |
+| `sra` | hsr | 含 `SRA-cli.exe` 的目录 | 版本读自 `SRACore/util/const.py`；Mirror酱 `StarRailAssistant`（不传平台）或 GitHub `Shasnow/StarRailAssistant` 完整包；先确认 SRA 未运行；保留 `log`，用户配置在 `%APPDATA%\SRA`，不受更新影响；自行安装的扩展更新后需重新安装；可安装 |
 | `whimbox` | whimbox | 奇想盒安装目录 | 自定义更新：GitHub `nikkigallery/Whimbox` 的 wheel，校验 SHA-256 后用程序自带的 Python 安装。安装前在程序目录内备份整个 `python-embedded`，失败时换回，中断后在下次更新时换回；更新期间需要同等大小的空闲空间。可安装：打开官方安装程序 `whimbox_app-setup-*.exe`，由用户完成安装和首次初始化 |
 | `src` | src | 含 `src.exe` 的目录 | 不更新，SRC 启动时自行用 git 更新。可安装国内版、国际版：解压 GitHub 完整包（`.7z`），再打开 `src.exe` 由用户点击安装 |
 | `zenless` | zenless | 含 OneDragon 启动器的目录 | 不更新，一条龙启动器启动时自行更新代码。可安装：GitHub 集成启动器完整包 `*-WithRuntime-Full.zip` |

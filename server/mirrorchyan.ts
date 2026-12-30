@@ -1,7 +1,6 @@
 /**
- * Mirror酱 (https://mirrorchyan.com) client following MirrorChyan/docs: one `/latest` request per check, `cdk` always
- * sent, platform parameters only when the resource is uploaded per platform, and download links that are used once
- * and never logged. The CDK is the plugin's secret configuration; scripts and installations may override it.
+ * Mirror酱每次检查只请求一次 /latest，始终传入 cdk。下载链接只使用一次，禁止写入日志。
+ * 脚本和安装项可以覆盖插件的全局 CDK。
  */
 import { createHash } from 'node:crypto'
 import type { Context } from 'cordis'
@@ -15,9 +14,9 @@ export type MirrorOs = 'windows' | 'linux' | 'darwin' | 'android'
 export type MirrorArch = '386' | 'amd64' | 'arm' | 'arm64'
 export type MirrorChannel = 'stable' | 'beta' | 'alpha'
 
-/** A Mirror酱 resource. `platform` is set only when the resource is uploaded per platform, with the official values. */
 export type MirrorResource = {
   rid: string
+  /** 省略时按运行主机自动填写。显式对象只发送指定的字段，通用包用 {}。 */
   platform?: { os?: MirrorOs; arch?: MirrorArch }
 }
 
@@ -147,11 +146,19 @@ export function compareMirrorVersions(remote: string, current: string): number {
   return Math.sign(left.prerelease.length - right.prerelease.length)
 }
 
-/** Official platform values of the current host, for resources uploaded per platform. */
+/** 将运行主机的系统和架构转换为 Mirror酱使用的名称。 */
 export function hostMirrorPlatform(): { os?: MirrorOs; arch?: MirrorArch } {
   const os = ({ win32: 'windows', linux: 'linux', darwin: 'darwin', android: 'android' } as Record<string, MirrorOs>)[process.platform]
   const arch = ({ ia32: '386', x64: 'amd64', arm: 'arm', arm64: 'arm64' } as Record<string, MirrorArch>)[process.arch]
   return { os, arch }
+}
+
+function resourcePlatform(resource: MirrorResource) {
+  if (resource.platform) return resource.platform
+  const platform = hostMirrorPlatform()
+  // 缺一个字段就可能选到同名的另一种包。
+  if (!platform.os || !platform.arch) throw new MirrorChyanError('parameter', 'Mirror酱无法识别当前系统或架构')
+  return platform
 }
 
 function text(value: unknown) {
@@ -222,8 +229,9 @@ export class MirrorChyan {
     if (!/^[\w.-]{1,64}$/u.test(resource.rid)) throw new MirrorChyanError('parameter', 'Mirror酱资源 ID 无效')
     const cdk = options.intent === 'download' ? text(options.cdk) : ''
     const query = new URLSearchParams({ current_version: text(options.currentVersion), cdk, channel: options.channel ?? 'stable', user_agent: mirrorChyanUserAgent })
-    if (resource.platform?.os) query.set('os', resource.platform.os)
-    if (resource.platform?.arch) query.set('arch', resource.platform.arch)
+    const { os, arch } = resourcePlatform(resource)
+    if (os) query.set('os', os)
+    if (arch) query.set('arch', arch)
     const url = `https://${apiHost}/api/resources/${encodeURIComponent(resource.rid)}/latest?${query}`
     const signal = AbortSignal.any([options.signal ?? AbortSignal.timeout(20_000), AbortSignal.timeout(20_000)])
     let response: Response
@@ -277,7 +285,8 @@ export class MirrorChyan {
   async verifyCdk(resource: MirrorResource, options: { cdk?: string; latest: string; channel?: MirrorChannel; signal?: AbortSignal; fresh?: boolean }): Promise<MirrorCdkState & { checkedAt?: number }> {
     const cdk = text(options.cdk)
     if (!cdk) return { state: 'none' }
-    const key = `${createHash('sha256').update(cdk).digest('hex').slice(0, 16)}:${resource.rid}:${resource.platform?.os ?? ''}:${resource.platform?.arch ?? ''}`
+    const { os, arch } = resourcePlatform(resource)
+    const key = `${createHash('sha256').update(cdk).digest('hex').slice(0, 16)}:${resource.rid}:${os ?? ''}:${arch ?? ''}`
     const cached = this.verified.get(key)
     if (cached && !options.fresh && Date.now() - cached.checkedAt < 6 * 3_600_000) return { ...cached }
     let state: MirrorCdkState
