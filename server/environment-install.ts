@@ -37,9 +37,13 @@ export function assertPackage(name: string, version: string | null) {
     throw new Error(name + ' 需要确切版本号或 latest')
   }
   const id = builtinPluginId(name)
-  if (id && (defaultPluginIds.has(id) || builtinPackageName(id) !== name)) {
-    throw new Error(name + ' 由 Runtime 统一管理或已更名')
-  }
+  if (id && builtinPackageName(id) !== name) throw new Error(name + ' 已更名为 ' + builtinPackageName(id))
+}
+
+/** Installed with the Runtime. A direct dependency on one replaces the version the Runtime brings along. */
+export function isDefaultPlugin(name: string) {
+  const id = builtinPluginId(name)
+  return id !== undefined && defaultPluginIds.has(id)
 }
 
 export function readProject(root: string): { dependencies: Versions; private: boolean } {

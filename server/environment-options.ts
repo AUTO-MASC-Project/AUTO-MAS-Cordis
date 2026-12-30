@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import semver from 'semver'
 import { builtinPackageName, pluginPackagePrefix } from './builtin-sources.ts'
-import { assertPackage, checkRuntime, isCompatiblePlugin, installedManifest, legacyPackages, readProject,
+import { assertPackage, checkRuntime, isCompatiblePlugin, isDefaultPlugin, installedManifest, legacyPackages, readProject,
   registryUrl, runtimeName, type Manifest, type Versions } from './environment-install.ts'
 import { readStorageState } from './storage-config.ts'
 
@@ -77,7 +77,8 @@ export async function installationOptions(root: string, { registry, dataDir }: {
   checkRuntime(runtime)
   const { previous, required, pinned, external, existing } = await inspectInstallation(dataDir, runtime)
   const legacy = new Set(previous[runtimeName]
-    ? Object.keys(previous).filter(name => name !== runtimeName) : await legacyPackages(dataDir))
+    // 单独更新过的默认插件由新 Runtime 自带，不用再选。
+    ? Object.keys(previous).filter(name => name !== runtimeName && !isDefaultPlugin(name)) : await legacyPackages(dataDir))
   for (const name of Object.keys(required)) legacy.add(name)
   const desktop = builtinPackageName('desktop')
   let searchError = ''

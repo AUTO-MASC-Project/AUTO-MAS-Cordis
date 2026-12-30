@@ -3,8 +3,8 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { builtinPluginId } from './builtin-sources.ts'
-import { assertPackage, assertPlugin, checkRuntime, compatible, dropPackages, incompatibility, installedManifest, npmManifest,
-  readProject, registryUrl, requiredServices, runNpm, runtimeName, verifyEnvironment, type Manifest,
+import { assertPackage, assertPlugin, checkRuntime, compatible, dropPackages, incompatibility, installedManifest, isDefaultPlugin,
+  npmManifest, readProject, registryUrl, requiredServices, runNpm, runtimeName, verifyEnvironment, type Manifest,
   type Versions } from './environment-install.ts'
 import semver from 'semver'
 
@@ -57,9 +57,15 @@ const fingerprint = (data: string, root: string) =>
 
 const projectDigest = (root: string) => ['package.json', 'package-lock.json'].map(file => digest(join(root, file))).join(':')
 
-async function lockTree(root: string) {
-  return JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')).packages as
-    Record<string, { version?: string; peerDependencies?: Versions }>
+type LockTree = Record<string, { version?: string; peerDependencies?: Versions }>
+async function lockTree(root: string): Promise<LockTree> {
+  return JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')).packages
+}
+
+/** The version that runs: the direct dependency, or for a default plugin the copy the Runtime resolves. */
+function activeVersion(tree: LockTree, direct: Versions, name: string) {
+  if (Object.hasOwn(direct, name) || !isDefaultPlugin(name)) return direct[name]
+  return (tree[`node_modules/${runtimeName}/node_modules/${name}`] ?? tree['node_modules/' + name])?.version
 }
 
 export function environmentManager(data: string, version: string, restart: () => void, protectedDriver?: string,
@@ -102,6 +108,7 @@ export function environmentManager(data: string, version: string, restart: () =>
           assertPackage(name, value)
           if (pinned.has(name) && value !== before[name]) throw new Error(name + ' 已锁定，请先解锁')
           if (value === null) {
+            if (isDefaultPlugin(name)) throw new Error(name + ' 是 Runtime 的必需依赖，不能卸载')
             if (name === runtimeName || protectedDriver && builtinPluginId(name) === protectedDriver) {
               throw new Error('不能卸载 Runtime 或正在使用的数据库驱动')
             }
@@ -113,14 +120,18 @@ export function environmentManager(data: string, version: string, restart: () =>
         staging = root
         await copyFile(join(active, 'package.json'), join(root, 'package.json'))
         await copyFile(join(active, 'package-lock.json'), join(root, 'package-lock.json'))
-        // 要卸载的插件得先从锁文件里拿掉，留着的话它的 peer 要求仍参与下面的解析。
-        if (removed.length) await dropPackages(root, registry, removed)
         const target = requests[runtimeName] ? await npmManifest(root, registry, runtimeName, requests[runtimeName])
           : installedManifest(active, runtimeName)
         checkRuntime(target)
         if (requests[runtimeName]) requests[runtimeName] = target.version
         const joined = new Set<string>()
         if (target.version !== version) {
+          // 单独更新过的默认插件交还给新 Runtime：锁文件里的版本仍符合它的依赖范围就保留，否则换成它要求的版本。
+          for (const name of Object.keys(manifest.dependencies)) {
+            if (!isDefaultPlugin(name) || pinned.has(name) || Object.hasOwn(requests, name)) continue
+            delete manifest.dependencies[name]
+            removed.push(name)
+          }
           report.warnings.push('将重启 Runtime。请先备份数据目录及外部数据库，切回旧程序不会撤销数据迁移。')
           // Unlocked direct plugins only join the update when their peer contract would break.
           // Explicit requests, all transitive dependencies and conflicts are resolved by npm.
@@ -137,6 +148,8 @@ export function environmentManager(data: string, version: string, restart: () =>
           }
         }
         if (report.errors.length) return report
+        // 这些包得先从锁文件里拿掉，留着的话它们的 peer 要求仍参与下面的解析。
+        if (removed.length) await dropPackages(root, registry, removed)
         async function inspect(names: string[], check: (name: string) => Promise<void>) {
           for (let offset = 0; offset < names.length; offset += 4) {
             const results = await Promise.allSettled(names.slice(offset, offset + 4).map(check))
@@ -155,7 +168,8 @@ export function environmentManager(data: string, version: string, restart: () =>
           }
           if (requests[name] !== 'latest') throw new Error(`${name}@${plugin.version} ${reason}`)
           let advice = ''
-          if (Object.hasOwn(before, name) && !compatible(installedManifest(active, name), target)) {
+          if (isDefaultPlugin(name)) advice = '。请同时更新 Runtime，或指定兼容版本'
+          else if (Object.hasOwn(before, name) && !compatible(installedManifest(active, name), target)) {
             advice = protectedDriver && builtinPluginId(name) === protectedDriver
               ? '。它是正在使用的数据库驱动，需等兼容版本发布' : '。请卸载该插件，或指定兼容版本'
           }
@@ -165,6 +179,7 @@ export function environmentManager(data: string, version: string, restart: () =>
         await runNpm(root, registry, 'plan', requests)
         const after = readProject(root).dependencies
         const tree = await lockTree(root)
+        const prior = await lockTree(active)
         for (const [name, requested] of Object.entries(requests)) {
           if (!after[name] || requested !== 'latest' && after[name] !== requested) throw new Error(name + ' 未解析出目标版本')
         }
@@ -177,11 +192,14 @@ export function environmentManager(data: string, version: string, restart: () =>
               report.warnings.push(name + ' 未声明 Runtime 兼容范围，需人工核实')
             }
           }
-          if (before[name] === after[name]) continue
+          const from = activeVersion(prior, before, name)
+          const to = activeVersion(tree, after, name)
+          if (from === to) continue
           if (pinned.has(name)) throw new Error(name + ' 已锁定，请先解锁')
           const cascade = !Object.hasOwn(changes, name)
-          report.changes.push({ name, before: before[name], after: after[name], reason: cascade ? '兼容性联动' : undefined })
-          if (before[name] && after[name] && semver.lt(after[name], before[name])) report.warnings.push(name + ' 将降级到 ' + after[name])
+          report.changes.push({ name, before: from, after: to,
+            reason: !cascade ? undefined : Object.hasOwn(after, name) ? '兼容性联动' : 'Runtime 依赖' })
+          if (from && to && semver.lt(to, from)) report.warnings.push(name + ' 将降级到 ' + to)
           if (name !== runtimeName && after[name]) plugins.push(name)
         }
         // npm's lockfile does not include custom plugin ABI metadata.
@@ -194,7 +212,6 @@ export function environmentManager(data: string, version: string, restart: () =>
           if (missing.length) report.warnings.push(`${name} 需要服务 ${missing.join('、')}，当前没有已启用的插件提供。安装并启用提供方后，该插件才会工作。`)
         })
         if (report.errors.length) return report
-        const prior = await lockTree(active)
         for (const key of new Set([...Object.keys(prior), ...Object.keys(tree)])) {
           const name = key.split('node_modules/').at(-1)!
           if (!name.startsWith('@auto-mas/') || before[name] || after[name]) continue
@@ -218,7 +235,10 @@ export function environmentManager(data: string, version: string, restart: () =>
   return {
     environment() {
       const state = project && readState(data)
-      return { managed: !!project, version, packages: { ...project?.dependencies }, pinned: [...state?.pinned ?? []],
+      return { managed: !!project, version, packages: { ...project?.dependencies },
+        /** Default plugins still at the version the Runtime brings along. They can be updated on their own. */
+        bundled: project ? Object.keys(installedManifest(project.root, runtimeName).dependencies ?? {})
+          .filter(name => isDefaultPlugin(name) && !Object.hasOwn(project.dependencies, name)) : [], pinned: [...state?.pinned ?? []],
         pending: !!state?.pending, previous: !!state?.previous, registry: state?.registry, failed: state?.failed }
     },
     previewEnvironment,

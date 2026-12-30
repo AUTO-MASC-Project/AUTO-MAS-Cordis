@@ -37,9 +37,9 @@ export function createPluginResolver() {
     const host = join(environment, 'node_modules', runtimeName)
     return (id: string) => {
       const name = builtinPackageName(id)
-      if (defaultPluginIds.has(id)) return [dependencyRoot(environment, host, name)]
-      if (!Object.hasOwn(direct, name)) return []
-      return [join(environment, 'node_modules', name)]
+      // A default plugin updated on its own is a direct dependency and wins over the version the Runtime brings along.
+      if (Object.hasOwn(direct, name)) return [join(environment, 'node_modules', name)]
+      return defaultPluginIds.has(id) ? [dependencyRoot(environment, host, name)] : []
     }
   }
   const vendor = fileURLToPath(new URL('../dist/official-plugins/', import.meta.url))
