@@ -146,6 +146,21 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@auto-mas/auto-mas-plugin-network@workspace:packages/plugins/network":
+  version: 0.0.0-use.local
+  resolution: "@auto-mas/auto-mas-plugin-network@workspace:packages/plugins/network"
+  dependencies:
+    undici: "npm:7.30.5"
+  peerDependencies:
+    "@auto-mas/runtime": ^0.15.0
+    cordis: 4.0.0-rc.13
+    schemastery: ~3.18.0
+  peerDependenciesMeta:
+    "@auto-mas/runtime":
+      optional: true
+  languageName: unknown
+  linkType: soft
+
 "@auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-notification-center@workspace:packages/plugins/notification-center"
@@ -1108,6 +1123,7 @@ __metadata:
     semver: "npm:7.8.6"
     tar: "npm:7.5.23"
     typescript: "npm:6.0.2"
+    undici: "npm:7.30.5"
     unzipper: "npm:0.12.5"
     vite: "npm:8.3.8"
     vue: "npm:3.5.46"
@@ -2877,6 +2893,13 @@ __metadata:
   version: 8.9.0
   resolution: "undici-types@npm:8.9.0"
   checksum: 10c0/51c712c20c087368f62c6fc0f2bc49fa76bfe5dec28ff01584bb677ff29b0622569783c02d43e151143808c48c0503f804093bd2c491b10f2a830138034cb451
+  languageName: node
+  linkType: hard
+
+"undici@npm:7.30.5":
+  version: 7.30.5
+  resolution: "undici@npm:7.30.5"
+  checksum: 10c0/3000e8484da4425ebd5bdef83f9af3c6a0aef8e42186ffb61adaae4cb64040a3806c838c8d36f320e65d825865c0d33d150778265f451f5000a729481787662c
   languageName: node
   linkType: hard
 

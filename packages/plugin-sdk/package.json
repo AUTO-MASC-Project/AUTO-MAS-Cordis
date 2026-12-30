@@ -81,6 +81,10 @@
       "types": "./dist/types/packages/plugin-sdk/src/server/native-program.d.ts",
       "import": "./dist/server/native-program.js"
     },
+    "./server/network": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/network.d.ts",
+      "import": "./dist/server/network.js"
+    },
     "./server/notifications/channel": {
       "types": "./dist/types/packages/plugin-sdk/src/server/notifications/channel.d.ts",
       "import": "./dist/server/notifications/channel.js"

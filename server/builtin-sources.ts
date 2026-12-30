@@ -11,7 +11,7 @@ const host = 'AUTO-MAS-Cordis'
 // Keep startup order stable across source checkouts, slim releases and compatibility bundles.
 const pluginRepositories: Record<string, string> = {
   storage: host, 'storage-mysql': storageDrivers, 'storage-postgres': storageDrivers, 'storage-mongodb': storageDrivers,
-  webui: host, logger: consolePlugins, hosting: host,
+  network: host, webui: host, logger: consolePlugins, hosting: host,
   environment: host, mirrorchyan: host, 'emulator-mumu': devices, 'emulator-ldplayer': devices, 'emulator-modavd': devices,
   execution: host, general: host, maafw: adapters,
   maa: adapters, baah: adapters, bettergi: adapters, zenless: adapters,
@@ -35,6 +35,7 @@ export const externalPluginRepositories: Record<string, string> = Object.fromEnt
 
 export const builtinSources: Record<string, string> = {
   storage: './builtin-plugins/storage.ts',
+  network: './builtin-plugins/network.ts',
   webui: './builtin-plugins/webui.ts',
   hosting: './builtin-plugins/hosting.ts',
   environment: './builtin-plugins/environment.ts',
@@ -56,7 +57,7 @@ export const builtinSources: Record<string, string> = {
 
 const specialtyAdapters = new Set(['maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src'])
 const generalAdapters = new Set(['general', 'maafw', 'node-module'])
-const corePlugins = new Set(['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'hosting', 'environment', 'mirrorchyan'])
+const corePlugins = new Set(['storage', 'network', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'hosting', 'environment', 'mirrorchyan'])
 const workspacePlugins = new Set(['home', 'scripts', 'plans', 'scheduler', 'workflow', 'history'])
 
 export function builtinPluginGroup(id: string) {
@@ -69,7 +70,7 @@ export function builtinPluginGroup(id: string) {
 }
 
 export const defaultPluginIds = new Set([
-  'storage', 'webui', 'logger', 'hosting', 'environment', 'mirrorchyan', 'execution', 'general', 'devices',
+  'storage', 'network', 'webui', 'logger', 'hosting', 'environment', 'mirrorchyan', 'execution', 'general', 'devices',
   'settings', 'appearance', 'home', 'scripts', 'plans', 'scheduler', 'workflow', 'history', 'plugins', 'market',
   'data-management', 'auth', 'notification-center', 'hmr', 'updates',
 ])

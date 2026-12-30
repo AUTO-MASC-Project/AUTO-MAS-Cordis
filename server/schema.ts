@@ -537,6 +537,16 @@ export function mergeConfig(node: SchemaNode, prior: unknown, draft: unknown): u
   return merge([node], [node], prior, draft, indexNodes(node))
 }
 
+const configProblem = 'ConfigProblem'
+
+/**
+ * 字段校验里抛出的、可以原样给用户看的说明。含密码的配置平时只报「配置无效」，以免把输入带出来，
+ * 所以这里的文字不能包含敏感字段的值。
+ */
+export function problem(message: string) {
+  return Object.assign(new TypeError(message), { name: configProblem })
+}
+
 export function parseConfig<S, T>(schema: Schemastery<S, T>, value: unknown): T {
   if (!isSchema(schema)) throw new TypeError('Configuration schema must be a Schemastery schema')
   let normalized = validatedSchemas.get(schema)
@@ -549,6 +559,7 @@ export function parseConfig<S, T>(schema: Schemastery<S, T>, value: unknown): T 
   try {
     result = validate(copyInput(value))
   } catch (error) {
+    if ((error as Error).name === configProblem) throw error
     if ([...indexNodes(describeSchema(schema)).values()].some(node => privateValue(node.meta))) throw new TypeError('Invalid configuration value')
     throw error
   }

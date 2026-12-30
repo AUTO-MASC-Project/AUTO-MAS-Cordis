@@ -1,0 +1,55 @@
+{
+  "name": "@auto-mas/auto-mas-plugin-network",
+  "version": "0.1.0",
+  "author": {
+    "name": "Alirea",
+    "url": "https://github.com/Alirea10"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AUTO-MASC-Project/AUTO-MAS-Cordis.git",
+    "directory": "packages/plugins/network"
+  },
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "auto-mas-plugin"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "MASuzuran shared network access: proxy and npm registry settings",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "统一管理代理和 npm 源，插件都经过它访问互联网",
+      "en": "Proxy and npm registry settings shared by every plugin"
+    }
+  },
+  "autoMas": {
+    "id": "network",
+    "abi": 1
+  },
+  "peerDependencies": {
+    "@auto-mas/runtime": "^0.15.0",
+    "cordis": "4.0.0-rc.13",
+    "schemastery": "~3.18.0"
+  },
+  "peerDependenciesMeta": {
+    "@auto-mas/runtime": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "undici": "7.30.5"
+  }
+}
