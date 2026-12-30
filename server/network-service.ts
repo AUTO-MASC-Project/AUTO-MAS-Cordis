@@ -111,9 +111,9 @@ function planOf(settings: NetworkSettings, env: NodeJS.ProcessEnv, warn: (messag
     const url = new URL(proxyAddress(settings.proxy))
     url.username = encodeURIComponent(settings.username ?? '')
     url.password = encodeURIComponent(settings.password ?? '')
-    return plan('网络设置', url.href, url.href)
+    return plan('来自网络设置', url.href, url.href)
   }
-  if (settings.mode === 'direct') return plan('网络设置')
+  if (settings.mode === 'direct') return plan('网络设置里选了直连')
   const read = (name: string) => {
     const value = variable(env, name)
     if (!value) return undefined
@@ -132,7 +132,7 @@ function planOf(settings: NetworkSettings, env: NodeJS.ProcessEnv, warn: (messag
       return []
     }
   })
-  return plan('启动环境变量', http, https, extra)
+  return plan('来自启动环境变量', http, https, extra)
 }
 
 type Handler = Dispatcher.DispatchHandler
@@ -192,6 +192,10 @@ const proxyLabel = (proxy: string) => {
   const url = new URL(proxy)
   return `${url.protocol}//${url.host}`
 }
+
+/** 作用域所属的插件。Loader 装配的插件以配置项名称为准，`fiber.name` 可能是 Loader 自己。 */
+const pluginId = (fiber: Context['fiber']) =>
+  (fiber as { entry?: { options?: { name?: string } } }).entry?.options?.name ?? fiber.name
 
 type Declared = NetworkException & { id: string; plugin: string }
 
@@ -299,7 +303,7 @@ export class NetworkManager implements NetworkService {
       direct: exception => {
         if (!exception.summary.trim() || !exception.reason.trim()) throw new Error('网络例外须写明影响和原因')
         ctx.effect(() => {
-          const entry = { ...exception, id: String(++this.sequence), plugin: fiber.name }
+          const entry = { ...exception, id: String(++this.sequence), plugin: pluginId(fiber) }
           this.declared.add(entry)
           return () => { this.declared.delete(entry) }
         })

@@ -27,7 +27,7 @@ export const Config = Schema.intersect([
     Schema.object({
       mode: Schema.const('manual').required(),
       proxy: Schema.transform(Schema.string().role('link').required(), value => proxyAddress(value), true).required()
-        .description('代理地址。支持 http://、https:// 和 socks5://，例如 http://127.0.0.1:7890。账号和密码填在下面，不要写进地址。'),
+        .description('代理地址。支持 http://、https:// 和 socks5://，例如 http://127.0.0.1:7890。账号和密码单独填写，不要写进地址。'),
       username: Schema.string().default('').description('代理账号。不需要认证时留空。'),
       password: Schema.string().role('secret').default('').description('代理密码'),
     }),
@@ -46,7 +46,7 @@ export const Config = Schema.intersect([
   }),
 ])
 
-type PluginManager = { environment(): { registry?: string } }
+type PluginManager = { environment(): { registry?: string }; list(): { id: string; name: string; label?: string }[] }
 
 const reason = (error: unknown) => {
   const { cause, message } = error as Error & { cause?: { message?: string; code?: string } }
@@ -83,9 +83,15 @@ function pages(ctx: Context, service: NetworkManager) {
   ], {
     'network.status': () => {
       const { proxy, source, registry, registrySource } = service.status()
-      return [{ label: '代理', value: proxy ?? '直连', detail: `来自${source}` }, { label: 'npm 源', value: registry, detail: `来自${registrySource}` }]
+      return [{ label: '代理', value: proxy ?? '直连', detail: source }, { label: 'npm 源', value: registry, detail: `来自${registrySource}` }]
     },
-    'network.exceptions': () => service.exceptions().map(({ scope, ...item }) => ({ ...item, scope: scope?.join('、') ?? '' })),
+    'network.exceptions': () => {
+      const plugins = (ctx.get('mas.plugins') as PluginManager | undefined)?.list() ?? []
+      return service.exceptions().map(({ scope, plugin, ...item }) => {
+        const found = plugins.find(({ id }) => id === plugin)
+        return { ...item, plugin: found?.label ?? found?.name ?? plugin, scope: scope?.join('、') ?? '' }
+      })
+    },
   }, {
     'network.test': async () => {
       const { fetch } = service.client(ctx)
