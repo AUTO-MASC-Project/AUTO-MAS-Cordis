@@ -3,8 +3,6 @@ import { registryUrl } from '../environment-install.ts'
 import { definePlugin, ui, type Feature } from '../features.ts'
 import { automaticRegistry, bypassEntry, NetworkManager, proxyAddress, type NetworkSettings } from '../network-service.ts'
 import { problem, Schema } from '../schema.ts'
-import type { SettingsService } from '../settings.ts'
-import type { Component } from '../ui.ts'
 
 const mode = Schema.union([
   Schema.const('auto').description('自动：使用启动环境变量里的代理，没有就直连'),
@@ -29,8 +27,8 @@ export const Config = Schema.intersect([
     Schema.object({
       mode: Schema.const('manual').required(),
       proxy: Schema.transform(Schema.string().role('link').required(), value => proxyAddress(value), true).required()
-        .description('代理地址，支持 http://、https:// 和 socks5://，例如 http://127.0.0.1:7890。账号和密码填在下面，不要写进地址'),
-      username: Schema.string().default('').description('代理账号，不需要认证时留空'),
+        .description('代理地址。支持 http://、https:// 和 socks5://，例如 http://127.0.0.1:7890。账号和密码填在下面，不要写进地址。'),
+      username: Schema.string().default('').description('代理账号。不需要认证时留空。'),
       password: Schema.string().role('secret').default('').description('代理密码'),
     }),
     Schema.object({ mode: Schema.const('direct').required() }),
@@ -39,10 +37,10 @@ export const Config = Schema.intersect([
   Schema.object({
     bypass: Schema.array(Schema.transform(Schema.string().required(), checked(bypassEntry), true)).default([])
       .description('直连名单。填域名（包含子域名）、IP 或网段，例如 example.com、10.0.0.0/8。本机地址总是直连。'),
-    lan: Schema.boolean().default(true).description('局域网地址直连'),
+    lan: Schema.boolean().default(true).description('局域网地址直连。私有网段、.local 和不带点的主机名不经过代理。'),
     npm: Schema.object({
       registry: Schema.transform(Schema.string().role('link').default(automaticRegistry), registry, true).default(automaticRegistry)
-        .description('npm 源，安装和更新 Runtime、插件时使用，可以填镜像地址，例如 https://registry.npmmirror.com/。auto 使用运行环境记录的源，没有就用公共源。软件源提供将要运行的程序，请只使用可信地址。'),
+        .description('npm 源。安装和更新 Runtime、插件时使用，可以填镜像地址，例如 https://registry.npmmirror.com/。auto 使用运行环境记录的源，没有就用公共源。软件源提供将要运行的程序，请只使用可信地址。'),
       proxy: Schema.boolean().default(true).description('访问 npm 源时使用代理。使用国内镜像时可以关闭。'),
     }).description('npm'),
   }),
@@ -76,14 +74,13 @@ export default function createFeature(): Feature {
 }
 
 function pages(ctx: Context, service: NetworkManager) {
-  const components: Component[] = [
+  ui(ctx).panel(ctx, 'network', [
     { type: 'metrics', title: '当前状态', query: 'network.status' },
     { type: 'form', title: '测试连接', action: 'network.test', result: true, submitLabel: '测试', fields: [] },
     { type: 'table', title: '不经过这里的连接', query: 'network.exceptions', columns: [
       { key: 'plugin', label: '插件' }, { key: 'summary', label: '影响' }, { key: 'reason', label: '原因' }, { key: 'scope', label: '地址' },
     ] },
-  ]
-  ui(ctx).panel(ctx, 'network', components, {
+  ], {
     'network.status': () => {
       const { proxy, source, registry, registrySource } = service.status()
       return [{ label: '代理', value: proxy ?? '直连', detail: `来自${source}` }, { label: 'npm 源', value: registry, detail: `来自${registrySource}` }]
@@ -107,9 +104,4 @@ function pages(ctx: Context, service: NetworkManager) {
     'network.status': { name: '查看网络状态' }, 'network.exceptions': { name: '查看直连的插件' },
     'network.test': { name: '测试网络连接', description: '访问 npm 源和 GitHub，显示线路和耗时。', effect: 'read' },
   } })
-  ctx.inject(['mas.settings'], scope => {
-    const settings = scope.get('mas.settings') as SettingsService
-    settings.section(scope, 'network', { title: '网络', description: '代理和 npm 源，对所有插件生效', order: 5, pluginId: 'network',
-      components: [{ type: 'plugin-config', title: '代理与 npm 源', fixed: { id: 'network' } }, ...components] })
-  })
 }
