@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import type { Context } from 'cordis'
 import type { Feature } from './features.ts'
-import { proxyFetch } from './proxy-fetch.ts'
+import { network } from './network.ts'
 import { Schema } from './schema.ts'
 import { downloadVerified } from './verified-download.ts'
 import type { UiRegistry } from './ui.ts'
@@ -185,18 +185,19 @@ function secureDownloadUrl(raw: string) {
   return url
 }
 
-type Settings = { cdk: string; proxy: string }
+type Settings = { cdk: string }
 type Loader = typeof fetch
 
 export class MirrorChyan {
   private readonly settings: Settings
-  private readonly load?: Loader
+  private readonly load: Loader
   private status: MirrorCdkState & { checkedAt?: number } = { state: 'none' }
   /** CDK verifications by CDK digest and resource, kept for six hours. */
   private readonly verified = new Map<string, MirrorCdkState & { checkedAt: number }>()
 
-  constructor(settings: Partial<Settings> = {}, load?: Loader) {
-    this.settings = { cdk: settings.cdk ?? '', proxy: settings.proxy ?? '' }
+  /** `load` 用 `mas.network` 的 fetch，由它决定线路。 */
+  constructor(settings: Partial<Settings>, load: Loader) {
+    this.settings = { cdk: settings.cdk ?? '' }
     this.load = load
   }
 
@@ -211,15 +212,6 @@ export class MirrorChyan {
 
   /** The CDK state seen by the most recent query that used the global CDK. */
   cdkStatus() { return { ...this.status } }
-
-  /** Runs `operation` with a fetch that follows the proxy setting. Response bodies must be read before it returns. */
-  async network<T>(operation: (load: Loader) => Promise<T>) {
-    if (this.load) return operation(this.load)
-    const proxy = text(this.settings.proxy)
-    if (!proxy) return operation(fetch)
-    const client = proxyFetch(proxy)
-    try { return await operation(client.request) } finally { client.close() }
-  }
 
   /**
    * Asks `/latest` once. With the default `probe` intent the CDK is not sent, so no download is counted. The `download`
@@ -237,14 +229,10 @@ export class MirrorChyan {
     let response: Response
     let body: { code?: unknown; msg?: unknown; data?: unknown }
     try {
-      ({ response, body } = await this.network(async load => {
-        const response = await load(url, { headers: { Accept: 'application/json' }, redirect: 'error', signal })
-        const raw = await response.text()
-        if (raw.length > 1024 * 1024) throw new Error('Mirror酱响应过大')
-        let body: { code?: unknown; msg?: unknown; data?: unknown }
-        try { body = JSON.parse(raw) } catch { throw new MirrorChyanError('service', `Mirror酱返回了无效响应（HTTP ${response.status}）`, { http: response.status }) }
-        return { response, body }
-      }))
+      response = await this.load(url, { headers: { Accept: 'application/json' }, redirect: 'error', signal })
+      const raw = await response.text()
+      if (raw.length > 1024 * 1024) throw new Error('Mirror酱响应过大')
+      try { body = JSON.parse(raw) } catch { throw new MirrorChyanError('service', `Mirror酱返回了无效响应（HTTP ${response.status}）`, { http: response.status }) }
     } catch (error) {
       if (error instanceof MirrorChyanError) throw error
       if (options.signal?.aborted) throw options.signal.reason
@@ -315,8 +303,8 @@ export class MirrorChyan {
     try { if (/\.(?:tar\.gz|tgz)$/iu.test(new URL(download.url).pathname)) extension = '.tar.gz' } catch {}
     const name = (options.name ?? (download.type === 'incremental' ? 'incremental' : 'package')).replace(/\.(?:zip|tar\.gz|tgz)$/iu, '') + extension
     try {
-      return await this.network(load => downloadVerified({ url: download.url, directory, name, sha256: download.sha256, size: download.size,
-        maxBytes: maximumDownload, load, signal: options.signal ?? AbortSignal.timeout(60 * 60_000), headers: { 'User-Agent': mirrorChyanUserAgent }, onBytes: options.onBytes }))
+      return await downloadVerified({ url: download.url, directory, name, sha256: download.sha256, size: download.size, maxBytes: maximumDownload,
+        load: this.load, signal: options.signal ?? AbortSignal.timeout(60 * 60_000), headers: { 'User-Agent': mirrorChyanUserAgent }, onBytes: options.onBytes })
     } catch (error) {
       if (options.signal?.aborted) throw options.signal.reason
       throw new MirrorChyanError('network', `下载更新包失败：${redactSecrets(error instanceof Error ? error.message : String(error))}`)
@@ -326,7 +314,6 @@ export class MirrorChyan {
 
 const config = Schema.object({
   cdk: Schema.string().role('secret').default('').description(`Mirror酱 CDK。脚本程序和托管未单独填写时使用；留空时只检查版本，下载改用 GitHub 等其它来源。获取 CDK：${mirrorChyanSite}`),
-  proxy: Schema.string().default('').description('HTTP(S) 代理。访问 Mirror酱、下载更新包和读取云端选项（如 MAA 关卡）时使用，例如 http://127.0.0.1:7890。留空直连。'),
 })
 
 function formatTime(at?: number) {
@@ -335,8 +322,8 @@ function formatTime(at?: number) {
 
 export function createMirrorChyanFeature(): Feature {
   return { id: 'mirrorchyan', name: 'Mirror酱', description: '通过 Mirror酱查询和下载脚本程序的更新，保存全局 CDK', component: {
-    Config: config, inject: ['mas.ui'], provide: ['mas.mirrorchyan'], apply(ctx: Context, settings: ReturnType<typeof config>) {
-      const service = new MirrorChyan(settings)
+    Config: config, inject: ['mas.ui', 'mas.network'], provide: ['mas.mirrorchyan'], apply(ctx: Context, settings: ReturnType<typeof config>) {
+      const service = new MirrorChyan(settings, network(ctx).fetch)
       ctx.provide('mas.mirrorchyan', service)
       const ui = ctx.get('mas.ui') as UiRegistry
       ui.panel(ctx, 'mirrorchyan', [

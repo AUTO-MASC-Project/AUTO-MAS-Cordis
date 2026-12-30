@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Feature } from './features.ts'
 import type { MasDatabase } from './database.ts'
+import { network } from './network.ts'
 import { DownloadFile, UiRegistry } from './ui.ts'
 
 type Asset = { platform: string; arch: string; name: string; url: string; sha256: string; size: number }
@@ -54,7 +55,7 @@ async function fetchHttps(address: string, load: typeof fetch, signal: AbortSign
   throw new Error('更新发布源重定向次数过多')
 }
 
-export async function fetchRelease(address: string, installed: string, platform: string, arch: string, load = fetch, signal = AbortSignal.timeout(15000)) {
+export async function fetchRelease(address: string, installed: string, platform: string, arch: string, load: typeof fetch, signal = AbortSignal.timeout(15000)) {
   const response = await fetchHttps(address, load, signal)
   const parts: Uint8Array[] = []
   let size = 0
@@ -77,7 +78,7 @@ export async function fetchRelease(address: string, installed: string, platform:
   return { version: manifest.version as string, available, asset }
 }
 
-export async function stageAsset(directory: string, asset: Asset, load = fetch, signal = AbortSignal.timeout(600000)) {
+export async function stageAsset(directory: string, asset: Asset, load: typeof fetch, signal = AbortSignal.timeout(600000)) {
   validateAsset(asset)
   await mkdir(directory, { recursive: true })
   const staging = await mkdtemp(join(directory, '.stage-'))
@@ -109,11 +110,12 @@ export async function stageAsset(directory: string, asset: Asset, load = fetch, 
 
 export function createUpdatesFeature(dataDir: string, installed?: string): Feature {
   return { id: 'updates', name: '桌面端更新', description: '检查 MASuzuran 发布清单并验证平台安装包', component: {
-    inject: ['mas.ui', 'mas.database'],
+    inject: ['mas.ui', 'mas.database', 'mas.network'],
     apply(ctx) {
       if (!installed) return
       const ui = ctx.get('mas.ui') as UiRegistry
       const database = ctx.get('mas.database') as MasDatabase
+      const { fetch } = network(ctx)
       const lifetime = new AbortController()
       let pending: Promise<unknown> | undefined
       const readSettings = async () => {

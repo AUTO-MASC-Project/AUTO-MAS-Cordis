@@ -1,5 +1,6 @@
 import type { Context } from 'cordis'
 import { definePlugin, type Feature } from '../features.ts'
+import { network, type NetworkClient } from '../network.ts'
 import type { Schema } from '../schema.ts'
 import type { SettingsService } from '../settings.ts'
 import { NotificationError, type ChannelRecipient, type DeliveryOutcome, type NotificationService } from './service.ts'
@@ -21,15 +22,16 @@ export function channelFeature<C extends Schema<any, any>>(options: {
   available?(config: ReturnType<C>): string | undefined
   capabilities: ChannelCapabilities
   recipient?: ChannelRecipient
-  send(config: ReturnType<C>, message: OutgoingNotification, context: { signal: AbortSignal; recipient?: string }): Promise<DeliveryOutcome>
+  send(config: ReturnType<C>, message: OutgoingNotification, context: { signal: AbortSignal; recipient?: string; network: NetworkClient }): Promise<DeliveryOutcome>
 }): Feature {
   const { id, name, description, config } = options
-  return { id, name, description, component: definePlugin({ Config: config, inject: ['mas.notifications'], apply(ctx: Context, current: ReturnType<C>) {
+  return { id, name, description, component: definePlugin({ Config: config, inject: ['mas.notifications', 'mas.network'], apply(ctx: Context, current: ReturnType<C>) {
     const notifications = ctx.get('mas.notifications') as NotificationService
+    const client = network(ctx)
     options.prepare?.(ctx, current)
     const unavailable = options.available?.(current)
     notifications.register(ctx, { id, label: name, capabilities: options.capabilities, ...options.recipient ? { recipient: options.recipient } : {},
-      unavailable: () => unavailable, send: (message, context) => options.send(current, message, context) })
+      unavailable: () => unavailable, send: (message, context) => options.send(current, message, { ...context, network: client }) })
   }, want: {
     'mas.settings': scope => {
       const settings = scope.get('mas.settings') as SettingsService
@@ -71,7 +73,8 @@ export function httpAddress(value: string, message = '请配置有效的 HTTP(S)
   return url
 }
 
-export async function postJson(address: URL | string, payload: unknown, signal: AbortSignal, headers: Record<string, string> = {}, request = fetch) {
+/** `request` 是要用的 fetch，渠道传 `send` 上下文的 `network.fetch`。 */
+export async function postJson(request: typeof fetch, address: URL | string, payload: unknown, signal: AbortSignal, headers: Record<string, string> = {}) {
   let response: Response
   try {
     response = await request(address, { method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),

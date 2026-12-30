@@ -32,7 +32,7 @@ function release(value: unknown, slug: string): GithubRelease | undefined {
 }
 
 /** The newest release for the channel: stable uses GitHub's latest release, beta and alpha include prereleases. */
-export async function latestGithubRelease(resource: Pick<GithubResource, 'repository'>, channel: 'stable' | 'beta' | 'alpha', signal: AbortSignal, load: typeof fetch = fetch) {
+export async function latestGithubRelease(resource: Pick<GithubResource, 'repository'>, channel: 'stable' | 'beta' | 'alpha', signal: AbortSignal, load: typeof fetch) {
   const slug = resource.repository.trim()
   if (!/^[\w.-]+\/[\w.-]+$/u.test(slug)) throw new Error('GitHub 仓库名无效')
   const response = await load(`https://api.github.com/repos/${slug}/releases${channel === 'stable' ? '/latest' : '?per_page=20'}`, {

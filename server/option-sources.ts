@@ -96,8 +96,6 @@ type Accessors = {
   installation?(id: string): Readonly<InstallationSnapshot> | undefined
   /** Replaces globalThis.fetch for cloud reads. */
   fetch?: typeof globalThis.fetch
-  /** Runs one cloud read with the fetch that follows the host's proxy setting. Without it cloud reads connect directly. */
-  network?<T>(operation: (load: typeof globalThis.fetch) => Promise<T>): Promise<T>
 }
 
 type CacheEntry = { result: OptionResult; fingerprint: (string | null)[]; at: number }
@@ -505,9 +503,7 @@ export class OptionSources {
 
   /** GET with manual redirects (every hop is checked against `cloud`), a timeout and a streamed size limit. */
   private download(spec: OptionSourceSpec, url: URL, options: CloudFetchOptions, parent: AbortSignal): Promise<string> {
-    const read = (load: typeof globalThis.fetch) => this.downloadWith(load, spec, url, options, parent)
-    if (this.accessors.fetch) return read(this.accessors.fetch)
-    return this.accessors.network ? this.accessors.network(read) : read(globalThis.fetch)
+    return this.downloadWith(this.accessors.fetch ?? globalThis.fetch, spec, url, options, parent)
   }
 
   private async downloadWith(fetcher: typeof globalThis.fetch, spec: OptionSourceSpec, url: URL, options: CloudFetchOptions, parent: AbortSignal) {

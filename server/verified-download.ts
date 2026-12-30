@@ -11,7 +11,7 @@ export type VerifiedDownload = {
   /** Exact size when known. */
   size?: number
   maxBytes: number
-  load?: typeof fetch
+  load: typeof fetch
   signal: AbortSignal
   /** Host names every hop must belong to. Any HTTPS host when omitted. */
   hosts?: ReadonlySet<string>
@@ -33,7 +33,7 @@ export function secureHttps(raw: string, hosts?: ReadonlySet<string>) {
  */
 export async function downloadVerified(options: VerifiedDownload) {
   if (!/^[\w][\w.-]{0,100}$/u.test(options.name)) throw new Error('下载文件名无效')
-  const load = options.load ?? fetch
+  const { load } = options
   const target = join(options.directory, options.name)
   const limit = options.size ?? options.maxBytes
   try {

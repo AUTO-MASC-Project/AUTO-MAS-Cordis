@@ -130,8 +130,9 @@ export function npmCli() {
   return resolve(path)
 }
 
-async function npm(root: string, registry: string, args: string[], signal?: AbortSignal) {
-  const env = { ...process.env }
+/** `base` 是 npm 子进程的环境，Runtime 里取自 `mas.network`。首次安装时没有 Runtime，用启动环境。 */
+async function npm(root: string, registry: string, args: string[], signal?: AbortSignal, base: NodeJS.ProcessEnv = process.env) {
+  const env = { ...base }
   for (const key of Object.keys(env)) if (/^(npm_config_|MAS_(TOKEN|API_TOKEN))/i.test(key)) delete env[key]
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1'
   try {
@@ -142,7 +143,8 @@ async function npm(root: string, registry: string, args: string[], signal?: Abor
     { cwd: root, windowsHide: true, signal, timeout: 15 * 60_000, maxBuffer: 4 * 1024 * 1024, env })
     return stdout
   } catch (error) {
-    const message = String((error as { stderr?: string }).stderr || (error as Error).message)
+    // 代理地址可能带账号密码。
+    const message = String((error as { stderr?: string }).stderr || (error as Error).message).replace(/(\w+:\/\/)[^\s/@]+@/gu, '$1***@')
     // Retain the conflict at the end of long peer reports. npm's suggestions
     // to bypass strict checks and local log paths are not actionable in the UI.
     const details = message.split(/^npm (?:error|ERR!) (?:Fix the upstream|A complete log|For a full report)/imu, 1)[0].trim()
@@ -151,27 +153,27 @@ async function npm(root: string, registry: string, args: string[], signal?: Abor
   }
 }
 
-export async function runNpm(root: string, registry: string, action: 'plan' | 'ci' | 'install', requests: Versions = {}, signal?: AbortSignal) {
-  if (action === 'ci') return npm(root, registry, ['ci'])
+export async function runNpm(root: string, registry: string, action: 'plan' | 'ci' | 'install', requests: Versions = {}, signal?: AbortSignal, env?: NodeJS.ProcessEnv) {
+  if (action === 'ci') return npm(root, registry, ['ci'], undefined, env)
   const specs = Object.entries(requests).map(([name, version]) => {
     if (!version) throw new Error('需要指定安装版本 ' + name)
     assertPackage(name, version)
     return name + '@' + version
   })
-  return npm(root, registry, ['install', '--save-exact', ...(action === 'plan' ? ['--package-lock-only'] : []), ...specs], signal)
+  return npm(root, registry, ['install', '--save-exact', ...(action === 'plan' ? ['--package-lock-only'] : []), ...specs], signal, env)
 }
 
 /** 从清单和锁文件里一起去掉插件，不安装任何东西。 */
-export async function dropPackages(root: string, registry: string, names: string[]) {
-  return npm(root, registry, ['uninstall', '--package-lock-only', ...names])
+export async function dropPackages(root: string, registry: string, names: string[], env?: NodeJS.ProcessEnv) {
+  return npm(root, registry, ['uninstall', '--package-lock-only', ...names], undefined, env)
 }
 
 // npm resolves tags and exact versions. Only read the fields used for host protocol, plugin identity, packaging and service checks.
-export async function npmManifest(root: string, registry: string, name: string, version: string): Promise<Manifest> {
+export async function npmManifest(root: string, registry: string, name: string, version: string, env?: NodeJS.ProcessEnv): Promise<Manifest> {
   assertPackage(name, version)
   const result = await npm(root, registry, ['view', name + '@' + version, '--json',
     'name', 'version', 'engines', 'dependencies', 'peerDependencies', 'autoMasRuntime', 'autoMas', 'keywords',
-    'bundleDependencies', 'bundledDependencies', 'mas'])
+    'bundleDependencies', 'bundledDependencies', 'mas'], undefined, env)
   const manifest = JSON.parse(result) as Manifest
   if (manifest.name !== name || !semver.valid(manifest.version) || version !== 'latest' && manifest.version !== version) {
     throw new Error(name + ' 版本信息与请求不一致')

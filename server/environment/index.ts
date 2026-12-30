@@ -9,6 +9,7 @@ import { database as getDatabase, owned, type Feature } from '../features.ts'
 import type { UiRegistry } from '../ui.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
 import type { MirrorChyan } from '../mirrorchyan.ts'
+import { network } from '../network.ts'
 import { Android, androidPackage } from './android.ts'
 import { EmulatorRegistry, managedEmulator } from './emulators.ts'
 import { instanceIndex } from './managed-instance.ts'
@@ -58,7 +59,8 @@ export class Environment {
       parts.push(emulators)
       const games = await GameRegistry.open(database)
       parts.push(games)
-      const installations = await InstallationRegistry.open(database, options.services ?? { mirrorchyan: () => undefined, revealCdk: async () => undefined }, { files: options.files, host })
+      const installations = await InstallationRegistry.open(database, options.services ?? { mirrorchyan: () => undefined,
+        network() { throw new Error('没有提供网络服务') }, revealCdk: async () => undefined }, { files: options.files, host })
       return new Environment(emulators, games, installations, host, options.files)
     } catch (error) {
       for (const part of parts) part.dispose()
@@ -121,12 +123,13 @@ const toggleParams = Schema.object({ id: Schema.string().required().description(
 
 export function createEnvironmentFeature(files?: MasFiles): Feature {
   return { id: 'environment', name: '运行环境', description: '管理模拟器、游戏和脚本程序，并在托管运行前准备它们', required: true, component: {
-    inject: ['mas.database', 'mas.ui'],
+    inject: ['mas.database', 'mas.ui', 'mas.network'],
     want: ['mas.mirrorchyan', 'mas.field-secrets', 'mas.runner'],
     provide: ['mas.environment'], async apply(ctx: Context) {
       const database = getDatabase(ctx)
       const services: InstallationServices = {
         mirrorchyan: () => ctx.get('mas.mirrorchyan') as MirrorChyan | undefined,
+        network: () => network(ctx),
         async revealCdk(installation) {
           const secrets = ctx.get('mas.field-secrets') as FieldSecrets | undefined
           return secrets?.reveal(installation.update.cdk, { kind: 'installation', id: installation.id }, 'cdk')

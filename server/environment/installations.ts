@@ -12,6 +12,7 @@ import { optionalText } from '../adapters.ts'
 import type { SealedField } from '../field-secrets.ts'
 import type { MasFiles } from '../files.ts'
 import type { MirrorChannel, MirrorChyan, MirrorResource } from '../mirrorchyan.ts'
+import type { NetworkClient } from '../network.ts'
 import type { DatabaseMirror, MasDatabase, Row } from '../database.ts'
 import type { Field, FieldOption } from '../ui.ts'
 import { host as defaultHost, type EnvironmentHost } from './host.ts'
@@ -148,6 +149,7 @@ export const channelOptions = [
 
 export type InstallationServices = {
   mirrorchyan(): MirrorChyan | undefined
+  network(): NetworkClient
   /** Reveals the sealed CDK of an installation. */
   revealCdk(installation: Installation): Promise<string | undefined>
   /** Holds the installation's resources against runs while it is updated by hand. */
@@ -368,7 +370,7 @@ export class InstallationRegistry {
         platform: [probe.os, probe.arch].filter(Boolean).join('/') || undefined }
     }
     if (!entry.github) throw new Error(entry.mirrorchyan ? '请启用 Mirror酱插件' : '该来源没有可查询的发行版')
-    const release = await latestGithubRelease(entry.github, channel, signal)
+    const release = await latestGithubRelease(entry.github, channel, signal, this.services.network().fetch)
     return { source: 'github' as const, version: release.version, releaseNote: release.note }
   }
 
@@ -503,7 +505,8 @@ export class InstallationRegistry {
 
   private context(installation: Installation, signal: AbortSignal, log: (line: string) => void, current?: string): UpdateContext {
     const mirrorchyan = this.services.mirrorchyan()
-    return { signal, log, current, root: this.root(installation), mirrorchyan, cdk: async () => optionalText(await this.services.revealCdk(installation)) || mirrorchyan?.resolveCdk() }
+    return { signal, log, current, root: this.root(installation), mirrorchyan, network: this.services.network(),
+      cdk: async () => optionalText(await this.services.revealCdk(installation)) || mirrorchyan?.resolveCdk() }
   }
 
   /** The updater and the version installed right now. */

@@ -6,6 +6,7 @@ import { builtinPluginId } from './builtin-sources.ts'
 import { assertPackage, assertPlugin, checkRuntime, compatible, dropPackages, incompatibility, installedManifest, isDefaultPlugin,
   npmManifest, readProject, registryUrl, requiredServices, runNpm, runtimeName, verifyEnvironment, type Manifest,
   type Versions } from './environment-install.ts'
+import type { NetworkClient } from './network.ts'
 import semver from 'semver'
 
 type State = { format: 1; current: string; previous?: string; pending?: string; pinned?: string[]; registry?: string;
@@ -69,7 +70,7 @@ function activeVersion(tree: LockTree, direct: Versions, name: string) {
 }
 
 export function environmentManager(data: string, version: string, restart: () => void, protectedDriver?: string,
-  hasService: (name: string) => boolean = () => true) {
+  hasService: (name: string) => boolean = () => true, network: () => NetworkClient['npm'] | undefined = () => undefined) {
   const project = activeProject(data)
   let plan: Plan | undefined
   let busy = false
@@ -98,9 +99,10 @@ export function environmentManager(data: string, version: string, restart: () =>
       const expected = fingerprint(data, active)
       const before = project!.dependencies
       const pinned = new Set(state.pinned)
+      const env = network()?.env()
       let staging: string | undefined
       try {
-        registry = registryUrl(registry || state.registry || 'https://registry.npmjs.org/')
+        registry = registryUrl(registry || network()?.registry().registry || state.registry || 'https://registry.npmjs.org/')
         const manifest = readProject(active)
         const requests: Versions = {}
         const removed: string[] = []
@@ -120,7 +122,7 @@ export function environmentManager(data: string, version: string, restart: () =>
         staging = root
         await copyFile(join(active, 'package.json'), join(root, 'package.json'))
         await copyFile(join(active, 'package-lock.json'), join(root, 'package-lock.json'))
-        const target = requests[runtimeName] ? await npmManifest(root, registry, runtimeName, requests[runtimeName])
+        const target = requests[runtimeName] ? await npmManifest(root, registry, runtimeName, requests[runtimeName], env)
           : installedManifest(active, runtimeName)
         checkRuntime(target)
         if (requests[runtimeName]) requests[runtimeName] = target.version
@@ -149,7 +151,7 @@ export function environmentManager(data: string, version: string, restart: () =>
         }
         if (report.errors.length) return report
         // 这些包得先从锁文件里拿掉，留着的话它们的 peer 要求仍参与下面的解析。
-        if (removed.length) await dropPackages(root, registry, removed)
+        if (removed.length) await dropPackages(root, registry, removed, env)
         async function inspect(names: string[], check: (name: string) => Promise<void>) {
           for (let offset = 0; offset < names.length; offset += 4) {
             const results = await Promise.allSettled(names.slice(offset, offset + 4).map(check))
@@ -159,7 +161,7 @@ export function environmentManager(data: string, version: string, restart: () =>
         // 解析之前先核对要装的版本：交给 npm 只会得到 ERESOLVE，点到的常常是别的插件。
         const manifests = new Map<string, Manifest>()
         await inspect(Object.keys(requests).filter(name => name !== runtimeName), async name => {
-          const plugin = await npmManifest(root, registry, name, requests[name]!)
+          const plugin = await npmManifest(root, registry, name, requests[name]!, env)
           manifests.set(name, plugin)
           const reason = incompatibility(plugin, target)
           if (!reason) {
@@ -176,7 +178,7 @@ export function environmentManager(data: string, version: string, restart: () =>
           throw new Error(`${name} 最新版 ${plugin.version} ${reason}${advice}`)
         })
         if (report.errors.length) return report
-        await runNpm(root, registry, 'plan', requests)
+        await runNpm(root, registry, 'plan', requests, undefined, env)
         const after = readProject(root).dependencies
         const tree = await lockTree(root)
         const prior = await lockTree(active)
@@ -205,7 +207,7 @@ export function environmentManager(data: string, version: string, restart: () =>
         // npm's lockfile does not include custom plugin ABI metadata.
         await inspect(plugins, async name => {
           const known = manifests.get(name)
-          const plugin = known?.version === after[name] ? known : await npmManifest(root, registry, name, after[name]!)
+          const plugin = known?.version === after[name] ? known : await npmManifest(root, registry, name, after[name]!, env)
           assertPlugin(plugin, target)
           const missing = requiredServices(plugin).filter(service => !hasService(service))
           // Another plugin in the same plan may provide it, and the plugin only waits until someone does.
@@ -250,7 +252,7 @@ export function environmentManager(data: string, version: string, restart: () =>
           if (fingerprint(data, project!.root) !== p.fingerprint || projectDigest(p.root) !== p.candidate) throw new Error('环境或锁文件已变化，请重新预检')
         }
         validate(selected)
-        await runNpm(selected.root, selected.registry, 'ci')
+        await runNpm(selected.root, selected.registry, 'ci', {}, undefined, network()?.env())
         validate(selected)
         verifyEnvironment(selected.root, selected.dependencies)
         const pending = basename(selected.root)

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { cp, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { compareMirrorVersions, type MirrorChannel, type MirrorChyan, type MirrorResource } from '../mirrorchyan.ts'
+import type { NetworkClient } from '../network.ts'
 import { downloadVerified } from '../verified-download.ts'
 import { contentRoot, extractArchive, installArchive, requireEntries } from './archive.ts'
 import { githubDownloadHosts, latestGithubRelease, type GithubResource } from './github.ts'
@@ -42,6 +43,8 @@ export type UpdateContext = {
   root: string
   /** Mirror酱 client, when its plugin is enabled. */
   mirrorchyan?: MirrorChyan
+  /** 查询和下载用它，见 docs/contracts/network.md。 */
+  network: NetworkClient
   /** This program's CDK, or the global one. Hand it only to Mirror酱 or to the program itself, and never log it. */
   cdk(): Promise<string | undefined>
 }
@@ -129,7 +132,7 @@ async function planRelease(installation: Readonly<Installation>, resources: Reso
   const github = async (cdkProblem?: string, cdk?: CdkCheck): Promise<Plan> => {
     const resource = resources.github
     if (!resource) throw new Error(cdkProblem ? `Mirror酱无法下载（${cdkProblem}），且该程序没有 GitHub 更新源` : '该程序没有 GitHub 更新源')
-    const release = await latestGithubRelease(resource, channel, signal)
+    const release = await latestGithubRelease(resource, channel, signal, context.network.fetch)
     const available = order(release.version) > 0
     const check: UpdateCheck = { current, latest: release.version, available, source: 'github', cdkProblem, cdk, releaseNote: release.note,
       reason: available ? undefined : reasonFor(release.version) }
@@ -138,7 +141,7 @@ async function planRelease(installation: Readonly<Installation>, resources: Reso
     const asset = release.assets.find(item => resource.asset(item.name, names))
     if (!asset) return { check: { ...check, reason: 'GitHub 发行版缺少适用于当前系统且带 SHA-256 的安装包' } }
     return { check, fetch: async work => ({ file: await downloadVerified({ url: asset.url, directory: work, name: asset.name.replace(/[^\w.-]/gu, '_'), sha256: asset.sha256, size: asset.size,
-      maxBytes: asset.size, signal, hosts: githubDownloadHosts, headers: { 'User-Agent': 'AutoMascWebui' } }), type: 'full', version: release.version, source: 'github' }) }
+      maxBytes: asset.size, load: context.network.fetch, signal, hosts: githubDownloadHosts, headers: { 'User-Agent': 'AutoMascWebui' } }), type: 'full', version: release.version, source: 'github' }) }
   }
   const resource = resources.mirrorchyan
   if (!resource && !resources.github) return { check: { current, available: false, source, reason: '该程序没有声明更新来源' } }

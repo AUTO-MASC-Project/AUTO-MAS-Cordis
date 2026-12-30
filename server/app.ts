@@ -45,6 +45,7 @@ import { listWorkspacePlugins, officialWorkspaceOverrides, pathInWorkspace, read
 import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, mirrorPluginDisplay, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences,
   savePluginProfiles, type ExternalPlugin, type ExternalPluginVersion } from './plugin-preferences.ts'
 import { runtimeName } from './environment-install.ts'
+import type { NetworkService } from './network.ts'
 import { activeProject, environmentManager } from './runtime-releases.ts'
 
 const api = '/api/ui/v1'
@@ -620,7 +621,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     switchTimer.unref()
   }
   const updates = environmentManager(options.dataDir, runtimeVersion(), scheduleSwitches, storage.activeDriver?.id,
-    name => context.get(name) !== undefined)
+    name => context.get(name) !== undefined, () => (context.get('mas.network') as NetworkService | undefined)?.client(context).npm)
   context.effect(() => () => updates.discard())
   function requestRuntimeRestart() {
     if (!options.restartRuntime) throw new Error('此宿主未提供 Runtime 重启入口')

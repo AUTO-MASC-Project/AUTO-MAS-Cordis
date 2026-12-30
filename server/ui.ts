@@ -14,7 +14,6 @@ import { clearSecretsKey, Redactor } from './field-secrets.ts'
 import { ConfirmationRequired, Confirmations } from './confirmations.ts'
 import type { OperationRecord } from './operation-records.ts'
 import type { ContractException } from './managed-files.ts'
-import type { MirrorChyan } from './mirrorchyan.ts'
 import {
   checkOperation, fieldParams, operationEffect, optionParams, schemaParams,
   type Capabilities, type OperationEntry, type OperationKind, type OperationSpec,
@@ -221,8 +220,8 @@ export class UiRegistry {
   /** Who registered what, for `levelsOf`. */
   private readonly declared = new Set<Declared>()
 
-  /** `cacheDir` holds the option cache; `scripts` resolves the scriptId / accountId option queries name; `proxy` holds the proxy setting cloud options follow. */
-  constructor(changed: (concerns?: ChangeScope) => void = () => {}, options: { cacheDir?: string; scripts?: () => ScriptManager | undefined; proxy?: () => Pick<MirrorChyan, 'network'> | undefined } = {}) {
+  /** `cacheDir` holds the option cache; `scripts` resolves the scriptId / accountId option queries name; `fetch` is the `mas.network` fetch cloud options use. */
+  constructor(changed: (concerns?: ChangeScope) => void = () => {}, options: { cacheDir?: string; scripts?: () => ScriptManager | undefined; fetch?: () => typeof globalThis.fetch | undefined } = {}) {
     this.changed = changed
     this.scripts = options.scripts
     this.optionSources = new OptionSources({
@@ -230,7 +229,7 @@ export class UiRegistry {
       script: id => options.scripts?.()?.get(id),
       account: id => options.scripts?.()?.getAccount(id),
       installation: id => options.scripts?.()?.installation(id),
-      network: operation => options.proxy?.()?.network(operation) ?? operation(globalThis.fetch),
+      fetch: (input, init) => (options.fetch?.() ?? globalThis.fetch)(input, init),
     })
   }
 
