@@ -13,7 +13,7 @@ description: 开发或修复 MASuzuran 的普通插件时使用：新增插件�
 | --- | --- |
 | 修改已有功能 | 按插件 ID 查[归属表](../../../docs/build-and-release.md#构建发行版和-npm-包)。独立插件在自己的 Git 仓改，通常检出到 `external/plugin-<ID>/`。没检出就先获取该仓。归档、`dist/`、`node_modules/` 只用来核对发行内容。 |
 | 新功能 | 优先扩展已有插件。承担不了再新建，新插件一律独立仓：在 MASuzuran 根目录运行 `corepack yarn plugin:new <名称>`。 |
-| Runtime 核心功能 | 只有明确属于 Runtime 核心的插件才放 `packages/plugins/`（现有 19 个，用 `git ls-tree --name-only HEAD:packages/plugins` 核对）。改 Runtime 装配走 `runtime-development`。 |
+| Runtime 核心功能 | 只有明确属于 Runtime 核心的插件才放 `packages/plugins/`（现有 20 个，用 `git ls-tree --name-only HEAD:packages/plugins` 核对）。改 Runtime 装配走 `runtime-development`。 |
 
 分层决定代码放哪：例如改 SMTP 邮件正文改 `plugin-notification-smtp`（插件），改所有渠道共用的分发改 `notification-center`（中间件）。
 
@@ -31,6 +31,7 @@ description: 开发或修复 MASuzuran 的普通插件时使用：新增插件�
 - 配置用 `Config` / `schema` 声明，`Schema` 从 `@auto-mas/plugin-sdk/server/schema` 导入，不直接引 `schemastery`。必填用 `.required()`，默认值用 `.default()`。
 - 权限只用 `level` 声明（1 访客、2 用户、3 管家、4 管理员、5 超级）。插件没声明的内容至少要 4 级才能看。不要自己比较 `actor.role`。见[权限契约](../../../docs/contracts/access.md)。
 - 数据通过 `mas.database` 访问，默认是 SQLite，不要假定具体数据库。模型名加插件 ID 前缀，事务提交后再执行副作用。
+- 访问互联网用 `mas.network`，不直接调用 `fetch`、`ws`，不自设代理选项。做不到的声明例外，见[网络访问契约](../../../docs/contracts/network.md)。
 - 文件用 `mas.files`。通知、模拟器、主题、脚本程序等优先复用现有扩展机制。
 - 插件配置是给用户和管理员的同一份数据：不建副本、审批状态或两套表单。
 

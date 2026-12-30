@@ -7,9 +7,9 @@ corepack yarn build:packages
 corepack yarn pack:plugins
 ```
 
-Runtime 通过 npm 依赖安装 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。通用模拟器负责通过 ADB 连接设备和启动前台程序。MuMu、雷电、ModAVD 的多开支持由各自的插件注册，可从市场按需安装。旧版本升级后，装好并启用 `emulator-mumu` 即可继续使用已有 MuMu 托管。Windows 安装包和便携版由桌面项目生成。
+Runtime 通过 npm 依赖安装网络服务、Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。通用模拟器负责通过 ADB 连接设备和启动前台程序。MuMu、雷电、ModAVD 的多开支持由各自的插件注册，可从市场按需安装。旧版本升级后，装好并启用 `emulator-mumu` 即可继续使用已有 MuMu 托管。Windows 安装包和便携版由桌面项目生成。
 
-主仓在 `packages/plugins/<ID>` 维护 19 个宿主插件及 `@auto-mas/plugin-sdk`。其余 40 个官方插件按插件 ID 独立维护。开发者可以将所需仓库检出到 `external/plugin-<ID>/`，直接用 IDE 打开该目录。每个目录都有自己的 Git 历史、依赖锁文件和构建命令。主仓忽略 `external/`。下表的功能仓链接用于追溯现有发行归档的源码。
+主仓在 `packages/plugins/<ID>` 维护 20 个宿主插件及 `@auto-mas/plugin-sdk`。其余 40 个官方插件按插件 ID 独立维护。开发者可以将所需仓库检出到 `external/plugin-<ID>/`，直接用 IDE 打开该目录。每个目录都有自己的 Git 历史、依赖锁文件和构建命令。主仓忽略 `external/`。下表的功能仓链接用于追溯现有发行归档的源码。
 
 | 归档来源 | 独立插件 ID |
 | --- | --- |
@@ -22,7 +22,7 @@ Runtime 通过 npm 依赖安装 Web 控制台、插件市场、托管与调度�
 | [Community](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Community) | community |
 | [MCP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-MCP) | mcp |
 
-普通构建只打包本仓 19 个插件、SDK 和 Runtime，共 21 个包。Runtime 的发行清单位于 `packages/runtime/package.json`，直接声明 npm 依赖和兼容范围。npm 在安装时解析依赖。本地构建产物和本次归档的摘要写入 `release/npm/` 与其中的 `index.json`。联调已有的外仓候选时，将 `MAS_PLUGIN_CANDIDATES` 指向包含全部 40 个归档与候选 `index.json` 的目录。
+普通构建只打包本仓 20 个插件、SDK 和 Runtime，共 22 个包。Runtime 的发行清单位于 `packages/runtime/package.json`，直接声明 npm 依赖和兼容范围。npm 在安装时解析依赖。本地构建产物和本次归档的摘要写入 `release/npm/` 与其中的 `index.json`。联调已有的外仓候选时，将 `MAS_PLUGIN_CANDIDATES` 指向包含全部 40 个归档与候选 `index.json` 的目录。
 
 **从独立仓联合构建** 适用于新宿主接口还没有配套的公开版本时。将全部 40 个独立仓放在 `external/plugin-<ID>/`，逐仓安装依赖并构建，再从主仓执行下列命令。构建读取各仓现有的 `dist`，请在插件修改后先重新构建该插件。
 
@@ -31,7 +31,7 @@ corepack yarn build:packages --from-workspaces
 corepack yarn pack:plugins
 ```
 
-只准备源码调试缓存可用 `corepack yarn prepare:plugins --from-workspaces`。联合构建额外打包 40 个独立插件，共 61 个包。用户的实际依赖树由各自的 `package-lock.json` 记录。独立仓构建用的本地 SDK 开发版本可以和发行 peer 不同，候选验收须使用实际目标 SDK 和 Runtime。先在隔离的 npm 项目中用 `--strict-peer-deps` 安装候选，核对共享库、入口导入和服务状态。本地归档摘要只用于核对该次构建的产物。
+只准备源码调试缓存可用 `corepack yarn prepare:plugins --from-workspaces`。联合构建额外打包 40 个独立插件，共 62 个包。用户的实际依赖树由各自的 `package-lock.json` 记录。独立仓构建用的本地 SDK 开发版本可以和发行 peer 不同，候选验收须使用实际目标 SDK 和 Runtime。先在隔离的 npm 项目中用 `--strict-peer-deps` 安装候选，核对共享库、入口导入和服务状态。本地归档摘要只用于核对该次构建的产物。
 
 在插件仓根目录运行 `corepack yarn install --immutable` 和 `corepack yarn build`。宿主按清单的开发入口加载后端源码，包含前端的插件需要重新构建浏览器资源。在宿主检出目录的 `.mas-data/official-plugin-workspaces.json` 中登记要联调的插件 ID 和仓根绝对路径，例如：
 

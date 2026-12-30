@@ -17,6 +17,7 @@
 - 给 2、3 级可用的操作，以及不可恢复或影响主机的操作，在 `ui.scope` 的 `operations` 里写名称、说明、参数和 `effect`。MCP 和工作流据此展示，`destructive`、`host` 的操作由令牌调用时会先要求确认。[能力清单契约](../../../../docs/contracts/capabilities.md)
 - 直接给 HTTP 客户端调用时用同一作用域的 `ui.route` 注册带版本号的路径。宿主先校验会话、方法和路由权限。需要登录账号的路由声明 `account: true`，客户端用访问令牌连接，`MAS_TOKEN` 会被拒绝。验证时用隔离实例。[路由注册](../../../../server/ui.ts)、[请求分派](../../../../server/app.ts)。MCP 插件（`external/plugin-mcp`）是现成示例。
 - 插件持久目录、账号目录与临时目录通过 `mas.files` 取得，用完在 `finally` 清理。[插件管理的文件](../../../../docs/plugin-development.md#插件管理的文件)
+- 访问互联网、启动会联网的子进程都用 `mas.network`：`network(ctx).fetch`、`websocket`、`env()`、`npm`。[网络访问契约](../../../../docs/contracts/network.md)
 
 ## 第三方插件开发与封包
 

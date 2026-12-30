@@ -80,6 +80,7 @@ type UpdateContext = {
   current?: string                                                         // 刚识别到的版本
   root: string                                                             // 安装根目录
   mirrorchyan?: MirrorChyan                                                // Mirror酱插件启用时提供
+  network: NetworkClient                                                   // 查询和下载用它，见 network.md
   cdk(): Promise<string | undefined>                                       // 本程序的 CDK，未填时为全局 CDK
   work: string                                                             // 仅 update 和 install：空的工作目录，结束后删除
 }

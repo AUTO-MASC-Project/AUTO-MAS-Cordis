@@ -238,9 +238,9 @@ export type CloudFetch = {
 
 - 只允许 `https:`，主机名必须在选项源的 `cloud` 列表里（重定向后的最终地址同样检查）。没有声明 `cloud` 的选项源调用即抛错。
 - 响应按"选项源名 + URL + 请求头"缓存在内存和 `<dataDir>/option-cache/fetch/` 下，不同选项源、不同请求头之间不共用；带 `Authorization`、`Cookie`、`Proxy-Authorization` 请求头的响应只放内存，不落盘。`ttlMs` 内直接返回缓存；`refresh` 时重新请求，但同一 URL 10 秒内只请求一次。
-- 代理：Mirror酱插件的「代理」设置同时用于云端选项，留空或插件停用时直连。宿主只有这一处代理设置，选项源不自己处理代理。
+- 代理：请求经过 `mas.network`，见 [network.md](network.md)。选项源不自己处理代理。
 - 请求失败（网络、HTTP 状态、超时、超限）时：有上次成功的响应就返回它，并自动调用 `context.stale('云端数据暂不可用（原因），使用 {时间} 的缓存')`；没有就抛出 `云端数据获取失败：原因`，由选项源决定是否只用本地数据继续（这时应调用 `context.stale`）。
-- **缓存型**云端选项源必须走 `context.fetch`。**即时型**（`cache: false`，用于更新、安装等动作向导，列表必须和随后的动作用同一个客户端校验）可以复用插件已有的下载客户端（代理由该客户端自己负责），失败即 `failed`；同样要声明 `cloud` 和 `option.cloud`。
+- **缓存型**云端选项源必须走 `context.fetch`。**即时型**（`cache: false`，用于更新、安装等动作向导，列表必须和随后的动作用同一个客户端校验）可以复用插件已有的下载客户端（该客户端经 `mas.network` 请求），失败即 `failed`；同样要声明 `cloud` 和 `option.cloud`。
 
 ### 2.7 前端（web/WidgetSection.vue）
 

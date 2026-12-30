@@ -464,6 +464,7 @@ export function hostNotices(service: NotificationService): {
   - 新增 `splitText(text, limit)`，按换行优先分段。
   - `templateValues(message, message.text)`、`parseJsonTemplate(text)`、`fillJsonTemplate(template, values)`：渠道自己的 JSON 模板，占位符与 §2.7 相同。只替换字符串值，替换后的内容不会改变 JSON 结构。
   - 渠道插件从 SDK 导入这些函数，不自己复制一份；通知正文用 `message.text`。
+  - `channelFeature` 的 `send` 上下文另有 `network`（[network.md](network.md)）。`postJson` 的第一个参数是要用的 fetch，传 `network.fetch`。
 - **账号表单**：「单独通知」分组的字段由 `accountFields(adapter)` 生成：
   - `notifyEnabled`：布尔。
   - `notifyKinds`：多选，选项是本专项和宿主的运行级种类（`hostRunKeys`），再加上非专项插件（如游戏社区）的通用消息，默认值取各自的 `account` 默认，通用消息默认不选。非专项插件的消息要在 `context.accountId` 写明账号，才会发给该账号的接收方。保存规则见 §2.6 第 3 步。

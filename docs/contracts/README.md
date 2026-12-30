@@ -1,6 +1,6 @@
 # 契约体系（总纲）
 
-> 状态：C1–C11 已实现；C10、C11 随下一个 Runtime 和 SDK 版本发布。
+> 状态：C1–C12 已实现；C10、C11、C12 随下一个 Runtime 和 SDK 版本发布。
 
 ## 0. 原则：尽量契约，允许例外
 
@@ -39,6 +39,7 @@ export type AdapterSpec = {
 
 - 托管详情页的「本专项的特殊行为」列出全部例外的 `summary` 和 `reason`，所以两者都要写成用户能看懂的话。
 - 宿主只放行 `scope` 内的行为，超出范围照样拒绝。
+- 网络例外不写在这里：普通插件也需要声明，见 [network.md](network.md) §3。
 
 ## 1. 分册
 
@@ -56,6 +57,7 @@ export type AdapterSpec = {
 | C9 权限等级 | [access.md](access.md) | 页面、操作、字段和插件配置用同一个 `level` 声明，不声明就只有管理员可见；用户只能操作自己的账号 | 已实现 |
 | C10 访问令牌 | [tokens.md](tokens.md) | 程序以某个登录账号的身份访问，权限与该账号登录网页相同，令牌本身不带权限 | 已实现 |
 | C11 能力清单 | [capabilities.md](capabilities.md) | 按等级和归属自动算出账号能用的页面与操作，控制台和 MCP 走同一个调用入口 | 已实现 |
+| C12 网络访问 | [network.md](network.md) | 插件统一经 `mas.network` 访问互联网，代理和 npm 源只有一处设置（不限专项） | 已实现 |
 | 工作流节点 | [workflow-nodes.md](workflow-nodes.md) | 插件怎么给工作流贡献节点、触发器和开放方法（不限专项） | 已实现 |
 | 依赖声明 | [dependencies.md](dependencies.md) | 插件用 `inject`、`want`、`provide` 声明依赖和提供的服务，可选依赖自动接上和撤掉（不限专项） | 已实现 |
 
