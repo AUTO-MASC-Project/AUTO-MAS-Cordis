@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { Context } from 'cordis'
 import { createApp } from './app.ts'
 import { randomBytes } from 'node:crypto'
-import { SettingsService } from './settings.ts'
+import { SettingsService, type PluginSettings } from './settings.ts'
 import { UiRegistry, type Component, type Page } from './ui.ts'
 
 test('settings contributions and plugin panels follow their owners', async () => {
@@ -72,8 +72,8 @@ test('settings contributions and plugin panels follow their owners', async () =>
     assert(fallback.panels.some(component => component.action === 'notifications.add'))
     await call('actions', 'plugins.toggle', { id: 'settings', enabled: true })
     assert.equal((await page('/notifications')).path, '/settings?tab=notifications')
-    const placed = await call<{ href: string; panels: Component[] }>('query', 'plugins.detail', { id: 'notifications' })
-    assert.equal(placed.href, '/settings?tab=notifications')
+    const placed = await call<{ settingsHref: string; panels: Component[] }>('query', 'plugins.detail', { id: 'notifications' })
+    assert.equal(placed.settingsHref, '/settings?tab=notifications')
     assert.equal(placed.panels.length, 0)
 
     const navigation = (await (await fetch(`${api}/pages`, { headers })).json()).pages as Page[]
@@ -85,8 +85,12 @@ test('settings contributions and plugin panels follow their owners', async () =>
       ['data-management', 'backup.restore'],
     ]) {
       assert(!navigation.some(entry => entry.id === id && entry.nav !== false), id)
-      const plugin = await call<{ panels: Component[] }>('query', 'plugins.detail', { id })
-      assert(plugin.panels.some(component => component.query === name || component.action === name), id)
+      // 设置插件启用时，插件自己的面板在它的设置标签里，详情不再重复给出。
+      const plugin = await call<{ settingsHref: string; panels: Component[] }>('query', 'plugins.detail', { id })
+      assert.equal(plugin.settingsHref, `/settings?tab=plugin-${id}`)
+      assert.equal(plugin.panels.length, 0, id)
+      const tab = await page(plugin.settingsHref)
+      assert(tab.components.some(component => component.query === name || component.action === name), id)
     }
     // 桌面端更新只在桌面宿主报告版本时出现，独立运行的控制台不显示它的面板。
     assert(!navigation.some(entry => entry.id === 'updates' && entry.nav !== false))
@@ -156,4 +160,34 @@ test('settings publishes scoped tab changes and leaves an empty tab set when no 
     assert.deepEqual(empty.tabs, [])
     assert.deepEqual(empty.components, [])
   } finally { await ctx.fiber.dispose() }
+})
+
+test('every enabled plugin with settings of its own gets a tab, unless a section already shows them', async () => {
+  const ctx = new Context()
+  const ui = new UiRegistry()
+  const settings = new SettingsService(ctx, ui)
+  settings.section(ctx, 'notifications', { title: '通知', order: 10, components: [{ type: 'plugin-config', title: '邮件', fixed: { id: 'smtp' } }] })
+  settings.section(ctx, 'appearance', { title: '外观', order: -10, pluginId: 'appearance', components: [] })
+  const panel: Component = { type: 'text', title: '工具', text: '内容' }
+  const plugins: PluginSettings[] = [
+    { id: 'smtp', title: '邮件', configurable: true, panels: [] },
+    { id: 'appearance', title: '外观', configurable: false, panels: [panel] },
+    { id: 'local:My Tool/index.ts', title: '我的工具', description: '说明', configurable: true, panels: [panel] },
+    { id: 'plain', title: '没有设置', configurable: false, panels: [] },
+  ]
+  const owner = await ctx.plugin({ apply(scope: Context) { settings.plugins(scope, () => plugins) } })
+  const tab = '/settings?tab=plugin-local-my-tool-index-ts'
+  assert.deepEqual(ui.resolve('/settings')?.tabs?.map(item => item.label), ['外观', '通知', '我的工具'])
+  const page = ui.resolve(tab)
+  assert.equal(page?.description, '说明')
+  assert.deepEqual(page?.components, [{ type: 'plugin-config', title: '我的工具', fixed: { id: 'local:My Tool/index.ts' } }, panel])
+  assert.deepEqual([...settings.locations()].sort(), [
+    ['appearance', '/settings?tab=appearance'], ['local:My Tool/index.ts', tab], ['smtp', '/settings?tab=notifications'],
+  ])
+  // A plugin that is switched off leaves without anything being registered again.
+  plugins.splice(2, 1)
+  assert.equal(ui.resolve('/settings')?.tabs?.length, 2)
+  await owner.dispose()
+  assert.equal(settings.locationFor('smtp'), '/settings?tab=notifications')
+  await ctx.fiber.dispose()
 })

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { runNpm } from './environment-install.ts'
+import { dropPackages, runNpm, verifyEnvironment } from './environment-install.ts'
 import { environmentManager } from './runtime-releases.ts'
 
 type Manifest = { name: string; version: string; [key: string]: unknown }
@@ -18,6 +18,7 @@ const sdk = '@auto-mas/plugin-sdk'
 const stale = '@auto-mas/auto-mas-plugin-stale'
 const joined = '@auto-mas/auto-mas-plugin-joined'
 const helper = '@auto-mas/stale-helper'
+const home = '@auto-mas/auto-mas-plugin-home'
 const runtimePeer = (range: string) => ({ peerDependencies: { [runtime]: range }, peerDependenciesMeta: { [runtime]: { optional: true } } })
 const plugin = (name: string, version: string, range: string, extra: Record<string, unknown> = {}): Manifest =>
   ({ name, version, type: 'module', keywords: ['auto-mas-plugin'], ...runtimePeer(range), ...extra })
@@ -26,12 +27,15 @@ const plugin = (name: string, version: string, range: string, extra: Record<stri
 const packages: Manifest[] = [
   { name: sdk, version: '0.5.0' },
   { name: sdk, version: '0.6.0' },
-  { name: runtime, version: '0.15.0', autoMasRuntime: { launcher: 2 }, dependencies: { [sdk]: '0.5.0' } },
-  { name: runtime, version: '0.16.0', autoMasRuntime: { launcher: 2 }, dependencies: { [sdk]: '0.6.0' } },
+  { name: runtime, version: '0.15.0', autoMasRuntime: { launcher: 2 }, dependencies: { [sdk]: '0.5.0', [home]: '^0.5.0' } },
+  { name: runtime, version: '0.16.0', autoMasRuntime: { launcher: 2 }, dependencies: { [sdk]: '0.6.0', [home]: '^0.6.1' } },
   { name: helper, version: '1.0.0', peerDependencies: { [sdk]: '^0.5.0' } },
   plugin(stale, '1.0.0', '^0.15.0', { dependencies: { [helper]: '1.0.0' } }),
   plugin(joined, '1.0.0', '^0.15.0'),
   plugin(joined, '1.1.0', '^0.16.0'),
+  // 默认插件。0.6.0 超出 Runtime 0.15.0 的依赖范围，但声明兼容它。
+  ...[['0.5.0', '^0.15.0'], ['0.5.1', '^0.15.0'], ['0.6.0', '^0.15.0'], ['0.6.1', '^0.16.0']]
+    .map(([version, range]) => plugin(home!, version!, range!, { autoMas: { id: 'home', abi: 1 } })),
 ]
 
 /** 一个只含 package/package.json 的 npm 包。 */
@@ -91,18 +95,20 @@ async function startRegistry(t: TestContext) {
 }
 
 /** 装着 Runtime 0.15.0、stale 和 joined 的受管环境；node_modules 只放清单，预检只读它们。 */
-async function startEnvironment(t: TestContext) {
+async function startEnvironment(t: TestContext, { extras = { [stale]: '1.0.0', [joined]: '1.0.0' } as Record<string, string>, direct = '' } = {}) {
   const registry = await startRegistry(t)
   const data = await mkdtemp(join(tmpdir(), 'mas-runtime-releases-'))
   t.after(() => rm(data, { recursive: true, force: true }))
   const root = join(data, 'environment', 'releases', 'r1')
   mkdirSync(root, { recursive: true })
   writeFileSync(join(data, 'environment', 'state.json'), JSON.stringify({ format: 1, current: 'r1', registry }))
-  const installed = { [runtime]: '0.15.0', [stale]: '1.0.0', [joined]: '1.0.0' }
+  const installed: Record<string, string> = { [runtime]: '0.15.0', ...extras, [home]: direct || '0.5.0' }
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'masc-environment', private: true, dependencies: {} }))
   await runNpm(root, registry, 'plan', installed)
+  // 去掉直接依赖后，锁文件仍留着 Runtime 带来的那一份。
+  if (!direct) await dropPackages(root, registry, [home])
   for (const manifest of packages) {
-    const version = installed[manifest.name as keyof typeof installed] ?? (manifest.name === sdk ? '0.5.0' : manifest.name === helper ? '1.0.0' : '')
+    const version = installed[manifest.name] ?? (manifest.name === sdk ? '0.5.0' : manifest.name === helper ? '1.0.0' : '')
     if (manifest.version !== version) continue
     mkdirSync(join(root, 'node_modules', manifest.name), { recursive: true })
     writeFileSync(join(root, 'node_modules', manifest.name, 'package.json'), JSON.stringify(manifest))
@@ -158,4 +164,38 @@ test('an explicitly requested incompatible version is named before npm resolves'
   const report = await manager.previewEnvironment({ [runtime]: '0.16.0', [stale]: null, [joined]: '1.0.0' }, registry)
   assert.deepEqual(report.errors, [`${joined}@1.0.0 需要 Runtime ^0.15.0，目标为 0.16.0`])
   assert.deepEqual(report.changes, [])
+})
+
+test('a default plugin is updated on its own while the Runtime stays', { timeout: 120_000 }, async t => {
+  const { data, registry, manager } = await startEnvironment(t, { extras: {} })
+  assert.deepEqual(manager.environment().defaults, [home])
+  // 0.5.1 在 Runtime 的依赖范围内，0.6.0 不在，但两者都声明兼容这个 Runtime。
+  for (const version of ['0.5.1', '0.6.0']) {
+    const report = await manager.previewEnvironment({ [home]: version }, registry)
+    assert.deepEqual(report.errors, [])
+    assert.deepEqual(report.changes, [{ name: home, before: '0.5.0', after: version, reason: undefined }])
+  }
+  const locked = lockedNames(data)
+  assert.equal(locked[runtime], '0.15.0')
+  assert.equal(locked[home], '0.6.0')
+  const root = join(data, 'environment', 'releases', readdirSync(join(data, 'environment', 'releases')).find(name => name.startsWith('npm-'))!)
+  await runNpm(root, registry, 'ci')
+  verifyEnvironment(root, { [runtime]: '0.15.0', [home]: '0.6.0' })
+})
+
+test('a default plugin that needs a newer Runtime is refused with the reason', { timeout: 120_000 }, async t => {
+  const { registry, manager } = await startEnvironment(t, { extras: {} })
+  const report = await manager.previewEnvironment({ [home]: 'latest' }, registry)
+  assert.deepEqual(report.errors, [`${home} 最新版 0.6.1 需要 Runtime ^0.16.0，目标为 0.15.0。请同时更新 Runtime，或指定兼容版本`])
+  assert.deepEqual((await manager.previewEnvironment({ [home]: null }, registry)).errors, [`${home} 是 Runtime 的必需依赖，不能卸载`])
+})
+
+test('a Runtime update takes back a default plugin that was updated on its own', { timeout: 120_000 }, async t => {
+  const { data, registry, manager } = await startEnvironment(t, { extras: {}, direct: '0.6.0' })
+  assert.deepEqual(manager.environment().defaults, [home])
+  const report = await manager.previewEnvironment({ [runtime]: '0.16.0' }, registry)
+  assert.deepEqual(report.errors, [])
+  assert.deepEqual(report.changes.find(change => change.name === home), { name: home, before: '0.6.0', after: '0.6.1', reason: 'Runtime 依赖' })
+  const root = join(data, 'environment', 'releases', readdirSync(join(data, 'environment', 'releases')).find(name => name.startsWith('npm-'))!)
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies, { [runtime]: '0.16.0' })
 })

@@ -44,9 +44,8 @@ test.afterAll(async () => {
 
 test('settings opens the first panel and keeps tab changes in browser history', async ({ page }) => {
   await page.goto(`${address}/devices`)
-  await expect(page).toHaveURL(`${address}/plugins?plugin=devices`)
-  await expect(page.getByRole('heading', { name: 'devices', exact: true })).toBeVisible()
-  await expect(page.getByRole('region', { name: '插件工具' })).toBeVisible()
+  await expect(page).toHaveURL(`${address}/settings?tab=plugin-devices`)
+  await expect(page.getByRole('tab', { name: '主机设备' })).toHaveAttribute('aria-selected', 'true')
   const nav = page.getByRole('navigation', { name: '控制台页面' })
   for (const title of ['设备', '通知', '应用更新', 'MaaFramework']) {
     await expect(nav.getByRole('link', { name: title, exact: true })).toHaveCount(0)

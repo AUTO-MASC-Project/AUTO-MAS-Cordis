@@ -59,14 +59,14 @@ test('find a plugin and save its conditional configuration in the MASC console',
     await page.getByRole('button', { name: '收起侧栏' }).click()
     await page.reload()
     await expect(page.getByRole('button', { name: '固定侧栏' })).toBeAttached()
-    await expect(page.getByRole('navigation').getByRole('link', { name: '插件配置' })).toHaveAttribute('title', '插件配置')
+    await expect(page.getByRole('navigation').getByRole('link', { name: '插件管理' })).toHaveAttribute('title', '插件管理')
 
     const search = page.getByRole('textbox', { name: '搜索插件' })
-    await search.fill('@auto-masc/adapter-maa')
-    await expect(page.getByText('adapter-maa', { exact: true })).toBeVisible()
-    const plugin = page.getByRole('button', { name: /^sample-config/ })
-    await search.fill('sample-config')
-    const group = page.getByRole('button', { name: /^external/ })
+    await search.fill('@auto-mas/auto-mas-plugin-adapter-maa')
+    await expect(page.getByRole('button', { name: '明日方舟 · MAA，查看详情' })).toBeVisible()
+    await search.fill('')
+    const plugin = page.getByRole('button', { name: '配置示例，查看详情' })
+    const group = page.getByRole('button', { name: /^外部插件/ })
     await expect(plugin).toBeVisible()
     await group.click()
     await expect(plugin).toBeHidden()
@@ -77,7 +77,7 @@ test('find a plugin and save its conditional configuration in the MASC console',
     const optional = page.locator('dt', { hasText: '可选依赖' }).locator('xpath=..')
     await expect(optional.getByText('sample.optional', { exact: true })).toBeVisible()
 
-    const editor = page.getByRole('region', { name: '配置项' })
+    const editor = page.locator('.settings-plugin-config')
     const shared = editor.getByRole('textbox', { name: 'shared' })
     const extra = editor.getByRole('textbox', { name: 'extra' })
     const payload = editor.getByRole('textbox', { name: 'payload' })
@@ -107,9 +107,10 @@ test('find a plugin and save its conditional configuration in the MASC console',
     // A missing optional dependency does not keep the plugin from running.
     await expect(optional.getByText('sample.optional', { exact: true })).toBeVisible()
 
+    // Once enabled its settings are on a page of their own.
+    await page.getByRole('button', { name: '打开设置' }).click()
+    await expect(page.getByRole('tab', { name: '配置示例' })).toHaveAttribute('aria-selected', 'true')
     await page.reload()
-    await search.fill('sample-config')
-    await plugin.click()
     await expect(shared).toHaveValue('changed')
     await expect(extra).toHaveValue('custom')
     await expect(table.getByRole('textbox')).toHaveValue('edited row')
@@ -132,7 +133,7 @@ test('signing out locks every open console tab until the admin logs in again', a
     const other = await page.context().newPage()
     await other.goto(`${address}/scheduler`)
     await expect(other.getByRole('status', { name: '服务已连接' })).toBeVisible()
-    await page.goto(`${address}/plugins?plugin=auth`)
+    await page.goto(`${address}/settings?tab=plugin-auth`)
     await expect(page.getByRole('status', { name: '服务已连接' })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '控制台页面' })).toBeVisible()
 
@@ -151,7 +152,7 @@ test('signing out locks every open console tab until the admin logs in again', a
     await expect(page.getByRole('navigation', { name: '控制台页面' })).toHaveCount(0)
     await page.getByLabel('密码', { exact: true }).fill(adminPassword)
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await expect(page).toHaveURL(`${address}/plugins?plugin=auth`)
+    await expect(page).toHaveURL(`${address}/settings?tab=plugin-auth`)
     await expect(page.getByRole('navigation', { name: '控制台页面' })).toBeVisible()
     // The other tab shares the new session, so reopening it goes back to where it was.
     await other.reload()
@@ -186,19 +187,23 @@ test('a plugin that failed to start shows the redacted reason until it starts ag
     await expect(failure).toContainText('连接 https://******@example.com/api 失败 token=****** 已过期')
     await expect(page.locator('body')).not.toContainText(/private-url|private-token|alice/u)
 
-    // 启用失败的插件保持停用，原因留着；外部原因排除后从右键菜单再启用，提示随之消失。
-    // 停用的插件没有可重载的实例，菜单里不给「重载配置」。
+    // 启用失败的插件保持停用，原因留着；外部原因排除后再启用，提示随之消失。
+    // 停用的插件没有可重载的实例，菜单里不给「重新加载」。
     delete (globalThis as Record<string, unknown>)[flag]
-    const row = page.locator('.plugin-tree-item', { hasText: '上次出错示例' })
+    await page.getByRole('button', { name: 'Close this dialog' }).or(page.locator('.el-dialog__headerbtn')).first().click()
+    const row = page.locator('.plugin-row', { hasText: '上次出错示例' })
+    const enable = page.getByRole('switch', { name: '启用上次出错示例' })
     const menu = page.getByRole('menu', { name: '插件操作' })
     await row.click({ button: 'right' })
     await expect(menu.getByRole('menuitem', { name: '重命名' })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: '重载配置' })).toHaveCount(0)
-    await menu.getByRole('menuitem', { name: '启用插件' }).click()
+    await expect(menu.getByRole('menuitem', { name: '重新加载' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await row.locator('.el-switch').click()
+    await expect(enable).toBeChecked()
     await expect(page.locator('.el-message', { hasText: '插件已启用' })).toBeVisible()
     await expect(failure).toHaveCount(0)
     await row.click({ button: 'right' })
-    await expect(menu.getByRole('menuitem', { name: '重载配置' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: '重新加载' })).toBeVisible()
     await page.keyboard.press('Escape')
     expect((await app.query<{ status: string; error?: string }>('plugins.detail', { id: plugin.id })).error).toBeUndefined()
   } finally {
