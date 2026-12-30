@@ -41,7 +41,7 @@ corepack yarn pack:plugins
 }
 ```
 
-在宿主运行 `corepack yarn dev`，打开「插件配置 → 加载插件」，搜索「本地源码」或插件名。源码沿用原插件 ID、配置表单和服务。首次使用 SMTP 时，在插件详情保存服务器、加密方式和邮箱，再从加载对话框启用。修改映射后重启宿主。源码覆盖默认使用 `~/.cordis-mas-official-dev` 作为数据目录，可以用 `MAS_DATA_DIR` 指定其他目录。
+在宿主运行 `corepack yarn dev`，打开「插件管理 → 加载插件」，搜索「本地源码」或插件名。源码沿用原插件 ID、配置表单和服务。首次使用 SMTP 时，在插件详情保存服务器、加密方式和邮箱，再从加载对话框启用。修改映射后重启宿主。源码覆盖默认使用 `~/.cordis-mas-official-dev` 作为数据目录，可以用 `MAS_DATA_DIR` 指定其他目录。
 
 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 的 JSON 映射优先于本地文件，也支持旧功能仓根目录。普通第三方插件仍可直接放入 `external/`，经信任确认后加载。公开版本已兼容当前宿主时，`prepare:plugins` 可通过 npm pack 获取开发缓存所需的归档。
 
@@ -63,7 +63,7 @@ corepack yarn trust:npm external/plugin-maa external/plugin-home
 
 发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime -- masuzuran`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `masuzuran`（0.15.1 起的命令名，0.15.0 是 `maszuran`）。
 
-在受管环境中，管理员进入「插件市场 → 环境与依赖」，选择安装、更新或卸载。预检会显示 Runtime、插件、级联变更与冲突，确认后在新目录安装。托盘的预检操作不会应用变更。数据库继续按插件 ID 保存配置和启停状态。
+在受管环境中，管理员在「插件管理」更新或卸载 Runtime 和插件，在「插件市场」安装新插件。随 Runtime 安装的默认插件（Web 控制台、调度等）也能单独更新：只要新版本的对等依赖接受当前 Runtime，就不必发布或更新 Runtime。之后更新 Runtime 时，没有锁定的默认插件回到新 Runtime 自带的版本范围。默认插件不能卸载。预检会显示 Runtime、插件、级联变更与冲突，确认后在新目录安装。托盘的预检操作不会应用变更。数据库继续按插件 ID 保存配置和启停状态。
 
 市场插件的 `search.endpoint` 默认从[官方插件中心目录](https://auto-masc-project.github.io/AUTO-MASC-Plugin-Center/index.json)读取名称、简介、关键词及版本历史。部署方可设置 `MASC_MARKET_DATA_CENTER_URL` 为数据中心文件的固定 `/download` 地址，市场插件优先访问该地址，获取失败时回退到 Pages。可用 `MASC_MARKET_PAGES_URL` 指定演练目录。两个环境变量均接受 HTTPS 或本机回环 HTTP 地址。目录按来源缓存一分钟，网络不可用时可使用数据目录中最近成功的快照。
 

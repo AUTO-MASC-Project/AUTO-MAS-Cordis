@@ -1,5 +1,5 @@
 import type { Context } from 'cordis'
-import type { Component, Page, PageTab, UiRegistry } from './ui.ts'
+import type { Component, Page, UiRegistry } from './ui.ts'
 
 interface SectionContribution {
   title: string
@@ -10,20 +10,40 @@ interface SectionContribution {
   components: Component[]
 }
 
+/** What a plugin offers for its own settings page: its configuration schema, its panels or both. */
+export interface PluginSettings {
+  id: string
+  title: string
+  description?: string
+  configurable: boolean
+  panels: Component[]
+}
+
 const settingsPath = '/settings'
 const settingsDescription = '管理当前 MASuzuran 实例的设置'
 const tabPath = (id: string) => `${settingsPath}?tab=${id}`
+const showsConfig = (section: SectionContribution, pluginId: string) =>
+  section.components.some(component => component.type === 'plugin-config' && component.fixed?.id === pluginId)
+
+type TabContent = { title: string; description?: string; components: Component[] }
 
 export class SettingsService {
   private readonly sections = new Map<string, Set<SectionContribution>>()
   private readonly changed: () => void
-  private readonly root: Page & { tabs: PageTab[] } = {
-    id: 'settings', path: settingsPath, title: '全局设置', icon: 'settings', description: settingsDescription,
-    tabs: [], components: [],
-  }
+  private readonly sources = new Set<() => PluginSettings[]>()
+  private readonly root: Page
 
   constructor(ctx: Context, ui: UiRegistry, changed: () => void = () => {}) {
     this.changed = changed
+    const pages = () => this.pages()
+    // Plugin pages come and go with their plugins, so the first page is read each time it is asked for.
+    this.root = {
+      id: 'settings', path: settingsPath, title: '全局设置', icon: 'settings',
+      get tabs() { return [...pages()].map(([id, page]) => ({ id, label: page.title, href: tabPath(id) })) },
+      get activeTab() { return pages().keys().next().value },
+      get description() { return pages().values().next().value?.description ?? settingsDescription },
+      get components() { return pages().values().next().value?.components ?? [] },
+    }
     ui.scope(ctx, this.root)
     ui.pageRoutes(ctx, path => this.resolve(path))
   }
@@ -37,33 +57,76 @@ export class SettingsService {
       const registered = { ...contribution }
       sections.add(registered)
       this.sections.set(id, sections)
-      this.updateRoot()
+      this.changed()
       return () => {
         sections.delete(registered)
         if (!sections.size) this.sections.delete(id)
-        this.updateRoot()
+        this.changed()
       }
     })
   }
 
-  /** Returns the active placement for a plugin panel, when one exists. */
-  locationFor(pluginId: string): string | undefined {
-    for (const [id, sections] of this.sections) {
-      if ([...sections].some(section => section.pluginId === pluginId)) return tabPath(id)
-    }
+  /**
+   * Gives every listed plugin a tab of its own after the sections, titled with its name. Configuration and panels that a section
+   * already shows are left out, and a plugin with nothing left gets no tab. `source` is read on every request.
+   */
+  plugins(ctx: Context, source: () => PluginSettings[]) {
+    ctx.effect(() => {
+      this.sources.add(source)
+      this.changed()
+      return () => {
+        this.sources.delete(source)
+        this.changed()
+      }
+    })
   }
 
-  private updateRoot() {
-    const ordered = [...this.sections].flatMap(([id, contributions]) => {
+  /** Where the settings of a plugin are, when a tab shows them. */
+  locationFor(pluginId: string): string | undefined {
+    return this.locations().get(pluginId)
+  }
+
+  /** The tab of every plugin that has one, by plugin ID. A tab with its configuration counts before one with only its panels. */
+  locations(): Map<string, string> {
+    const found = new Map<string, string>()
+    const sections = [...this.sections].flatMap(([id, contributions]) => [...contributions].map(section => ({ id, section })))
+    for (const { id, section } of sections) if (section.pluginId) found.set(section.pluginId, tabPath(id))
+    for (const { id, section } of sections) for (const { type, fixed } of section.components) {
+      if (type === 'plugin-config' && typeof fixed?.id === 'string') found.set(fixed.id, tabPath(id))
+    }
+    for (const page of this.generated()) found.set(page.pluginId, tabPath(page.id))
+    return found
+  }
+
+  private shown(matches: (section: SectionContribution) => boolean) {
+    return [...this.sections.values()].some(sections => [...sections].some(matches))
+  }
+
+  private generated() {
+    const used = new Set(this.sections.keys())
+    return [...this.sources].flatMap(source => source()).flatMap(plugin => {
+      const components: Component[] = []
+      if (plugin.configurable && !this.shown(section => showsConfig(section, plugin.id))) {
+        components.push({ type: 'plugin-config', title: plugin.title, fixed: { id: plugin.id } })
+      }
+      if (!this.shown(section => section.pluginId === plugin.id)) components.push(...plugin.panels)
+      if (!components.length) return []
+      const base = `plugin-${plugin.id.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '')}`
+      let id = base
+      for (let index = 2; used.has(id); index++) id = `${base}-${index}`
+      used.add(id)
+      return [{ id, pluginId: plugin.id, title: plugin.title, description: plugin.description, components }]
+    })
+  }
+
+  /** Every tab in display order: the sections by their order, then the plugins. */
+  private pages() {
+    const sections = [...this.sections].flatMap(([id, contributions]) => {
       const first = contributions.values().next().value
-      return first ? [{ id, label: first.title, href: tabPath(id), order: first.order ?? 0 }] : []
+      return first ? [{ id, title: first.title, description: first.description, order: first.order ?? 0,
+        components: [...contributions].flatMap(section => section.components) }] : []
     }).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
-    this.root.tabs = ordered.map(({ id, label, href }) => ({ id, label, href }))
-    this.root.activeTab = this.root.tabs[0]?.id
-    const active = this.root.activeTab === undefined ? undefined : this.sections.get(this.root.activeTab)
-    this.root.description = active?.values().next().value?.description ?? settingsDescription
-    this.root.components = active ? [...active].flatMap(section => section.components) : []
-    this.changed()
+    return new Map<string, TabContent>([...sections, ...this.generated()].map(page => [page.id, page]))
   }
 
   private resolve(path: string): Page | undefined {
@@ -84,11 +147,8 @@ export class SettingsService {
   }
 
   private tab(id: string): Page | undefined {
-    const active = this.sections.get(id)
+    const active = this.pages().get(id)
     if (!active) return
-    return { ...this.root, activeTab: id, path: tabPath(id),
-      description: active.values().next().value?.description ?? settingsDescription,
-      components: [...active].flatMap(section => section.components),
-    }
+    return { ...this.root, activeTab: id, path: tabPath(id), description: active.description ?? settingsDescription, components: active.components }
   }
 }

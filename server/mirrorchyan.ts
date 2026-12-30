@@ -326,7 +326,7 @@ export class MirrorChyan {
 
 const config = Schema.object({
   cdk: Schema.string().role('secret').default('').description(`Mirror酱 CDK。脚本程序和托管未单独填写时使用；留空时只检查版本，下载改用 GitHub 等其它来源。获取 CDK：${mirrorChyanSite}`),
-  proxy: Schema.string().default('').description('访问 Mirror酱、下载更新包和读取云端选项（如 MAA 关卡）时使用的 HTTP(S) 代理，例如 http://127.0.0.1:7890。留空直连。'),
+  proxy: Schema.string().default('').description('HTTP(S) 代理。访问 Mirror酱、下载更新包和读取云端选项（如 MAA 关卡）时使用，例如 http://127.0.0.1:7890。留空直连。'),
 })
 
 function formatTime(at?: number) {

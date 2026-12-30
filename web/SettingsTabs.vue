@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { internalHref } from './navigation'
 import { tr } from './locale'
 
@@ -16,6 +16,17 @@ const tabStop = computed(() => {
     ?? links.value.find(tab => tab.id === props.active)?.id
     ?? links.value[0]?.id
 })
+
+const list = ref<HTMLElement>()
+/** Brings the open tab into a row that is wider than the window, without moving the page. */
+async function showActive() {
+  await nextTick()
+  const row = list.value
+  const tab = row?.querySelector<HTMLElement>('[aria-selected="true"]')
+  if (row && tab) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2
+}
+watch(() => props.active, showActive)
+onMounted(showActive)
 
 function resetFocus(event: FocusEvent) {
   const tablist = event.currentTarget as HTMLElement
@@ -45,7 +56,7 @@ function navigateTabs(event: KeyboardEvent, position: number) {
 </script>
 
 <template>
-  <div v-if="links.length" class="settings-tabs" role="tablist" :aria-label="label ?? '设置分类'" @focusout="resetFocus">
+  <div v-if="links.length" ref="list" class="settings-tabs" role="tablist" :aria-label="label ?? '设置分类'" @focusout="resetFocus">
     <a
       v-for="(tab, index) in links" :id="`settings-tab-${tab.id}`" :key="tab.id" :href="tab.href"
       class="settings-tab" role="tab" :aria-selected="tab.id === active" aria-controls="settings-tabpanel"
@@ -56,6 +67,7 @@ function navigateTabs(event: KeyboardEvent, position: number) {
 
 <style scoped>
 .settings-tabs {
+  position: relative;
   display: flex;
   flex: 1 1 100%;
   flex-wrap: wrap;
@@ -89,6 +101,11 @@ function navigateTabs(event: KeyboardEvent, position: number) {
   font-weight: 650;
 }
 .settings-tab:focus-visible { outline: 2px solid var(--mas-focus); outline-offset: -3px; }
+/* Every plugin adds a tab, so a narrow window keeps them in one row that scrolls. */
+@media (max-width: 800px) {
+  .settings-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--mas-accent-border) transparent; }
+  .settings-tab { flex: none; max-width: none; white-space: nowrap; }
+}
 @media (max-width: 480px) {
   .settings-tabs { gap: 4px; padding-inline: 7px; }
   .settings-tab { min-height: 44px; padding-inline: 10px; }

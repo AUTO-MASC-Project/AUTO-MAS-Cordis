@@ -53,6 +53,8 @@ export interface PluginSummary {
   required: boolean
   description: string
   configurable: boolean
+  /** Where its settings are, while the plugin is switched on and has any. */
+  settingsHref?: string
 }
 
 export interface PluginDetail extends PluginSummary {

@@ -3,10 +3,13 @@ import { computed, inject, onUnmounted, ref, useId, watch } from 'vue'
 import type { SchemaNode } from '../server/schema'
 import PathPicker from './PathPicker.vue'
 import { tr } from './locale'
+import { splitDescription } from './schema-label'
 import { schemaSecrets, useSavedSecret, type SecretPath } from './saved-secret'
 
 defineOptions({ name: 'SchemaField' })
-const props = defineProps<{ node: SchemaNode; modelValue: unknown; references: Map<string | number, SchemaNode>; depth: number; label?: string; disabled?: boolean; omit?: string[]; path?: SecretPath }>()
+const props = defineProps<{ node: SchemaNode; modelValue: unknown; references: Map<string | number, SchemaNode>; depth: number; label?: string; disabled?: boolean; omit?: string[]; path?: SecretPath
+  /** Only the control: the table around it already names the setting. */
+  bare?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: unknown] }>()
 const validity = inject<(item: symbol, invalid: boolean) => void>('schema-validity')
 const validationId = Symbol()
@@ -49,7 +52,13 @@ const requiredError = computed(() => !disabled.value && !password.value && meta.
   !['const', 'function', 'never'].includes(node.value.type) && props.depth < 40 && missingRequired.value)
 const description = computed(() => extract(meta.value.description))
 const help = computed(() => extract(meta.value.comment))
-const heading = computed(() => extract(meta.value.title) || props.label || (structural.value ? description.value : ''))
+const described = computed(() => splitDescription(description.value))
+const heading = computed(() => extract(meta.value.title) || described.value.title || props.label || '')
+/** What the title does not say yet. */
+const hint = computed(() => extract(meta.value.title) ? description.value : described.value.hint)
+/** Groups of settings become titled sections, everything else a labelled field. */
+const section = computed(() => ['object', 'intersect'].includes(node.value.type) && !!heading.value && !recursive.value)
+const wide = computed(() => structural.value && !literalUnion.value || node.value.type === 'any' || ['textarea', 'code', 'markdown'].includes(role.value))
 const link = computed(() => safeLink(meta.value.link))
 const badges = computed(() => Array.isArray(meta.value.badges) ? meta.value.badges.filter(item => item && typeof item.text === 'string') : [])
 
@@ -61,7 +70,7 @@ function extract(value: unknown): string {
 function safeLink(value: unknown) {
   try { const href = new URL(String(value)); return ['http:', 'https:'].includes(href.protocol) ? href.href : undefined } catch { return undefined }
 }
-const descriptionParts = computed(() => description.value
+const hintParts = computed(() => hint.value
   .split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/g)
   .map(value => {
     const link = /^\[([^\]]+)\]\((.*)\)$/.exec(value)
@@ -81,6 +90,10 @@ function objectValue(key: string, value: unknown) {
   if (value === undefined) delete copy[key]
   else Object.defineProperty(copy, key, { value, writable: true, configurable: true, enumerable: true })
   update(copy)
+}
+function columnTitle(column: { key?: string; schema: SchemaNode }) {
+  const child = schema(column.schema)
+  return extract(child.meta?.title) || splitDescription(extract(child.meta?.description)).title || column.key || '值'
 }
 function text(value: unknown) { return typeof value === 'string' ? value : value == null ? '' : String(value) }
 function initial(item: SchemaNode): unknown {
@@ -166,7 +179,7 @@ const branch = computed(() => {
 })
 function branchLabel(item: SchemaNode, index: number) {
   const target = schema(item)
-  return extract(target.meta?.description) || (target.type === 'const' ? text(target.value) || '空值' : `${target.type} · ${index + 1}`)
+  return extract(target.meta?.title) || extract(target.meta?.description) || (target.type === 'const' ? text(target.value) || '空值' : `${target.type} · ${index + 1}`)
 }
 function choose(index: number) {
   const item = values.value[index]
@@ -301,18 +314,13 @@ function updateDate(value: string) {
 </script>
 
 <template>
-  <section v-if="meta.hidden !== true && depth < 40" class="s-node" :class="{ 's-structure': structural, 's-child': depth > 0 }">
-    <div v-if="heading || description || badges.length || meta.collapse" class="s-label">
+  <section v-if="meta.hidden !== true && depth < 40" class="s-node" :class="{ 's-section': section, 's-wide': wide }">
+    <div v-if="!bare && (heading || badges.length || meta.collapse || section && (hint || link))" class="s-label">
       <div>
         <strong v-if="heading">{{ heading }}<span v-if="meta.required" class="s-required"> *</span></strong>
         <span v-for="(badge, index) in badges" :key="index" class="s-badge" :data-tone="badge.type">{{ badge.text }}</span>
-        <p v-if="description && description !== heading">
-          <template v-for="(part, index) in descriptionParts" :key="index">
-            <a v-if="part.kind === 'a'" :href="part.href" target="_blank" rel="noreferrer">{{ part.value }}</a>
-            <component :is="part.kind" v-else>{{ part.value }}</component>
-          </template>
-        </p>
-        <a v-if="link" :href="link" target="_blank" rel="noreferrer">说明 ↗</a>
+        <p v-if="section && hint">{{ hintParts.map(part => part.value).join('') }}</p>
+        <a v-if="section && link" :href="link" target="_blank" rel="noreferrer">说明 ↗</a>
       </div>
       <el-button v-if="meta.collapse" size="small" :aria-expanded="!collapse" @click="collapse = !collapse">{{ collapse ? '展开' : '收起' }}</el-button>
     </div>
@@ -332,13 +340,13 @@ function updateDate(value: string) {
           <table class="s-table">
             <thead><tr>
               <th v-if="dictTable" scope="col">键名</th>
-              <th v-for="column in tableColumns" :key="column.key ?? ''" scope="col">{{ column.key ?? '值' }}</th>
+              <th v-for="column in tableColumns" :key="column.key ?? ''" scope="col">{{ columnTitle(column) }}</th>
               <th scope="col">操作</th>
             </tr></thead>
             <tbody><tr v-for="[rowKey, value] in tableRows" :key="rowKey">
               <th v-if="dictTable" scope="row">{{ rowKey }}</th>
               <td v-for="column in tableColumns" :key="column.key ?? ''">
-                <SchemaField :node="column.schema" :model-value="column.key === undefined ? value : record(value)[column.key]"
+                <SchemaField bare :node="column.schema" :model-value="column.key === undefined ? value : record(value)[column.key]"
                   :path="[...inside(dictTable ? rowKey : Number(rowKey)), ...column.key === undefined ? [] : [column.key]]"
                   :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="setCell(rowKey, column.key, $event)" />
               </td>
@@ -363,7 +371,7 @@ function updateDate(value: string) {
         <el-button v-else-if="!dictTable" size="small" :disabled="!canAddRow" @click="addItem">添加行</el-button>
       </template>
       <div v-else-if="node.type === 'array' && arrayOptions.length && ['checkbox', 'select'].includes(role)" class="s-stack">
-        <el-select v-if="role === 'select'" multiple :model-value="Array.isArray(actual) ? actual : []" :aria-label="label" :disabled="disabled" @update:model-value="update">
+        <el-select v-if="role === 'select'" multiple :model-value="Array.isArray(actual) ? actual : []" :aria-label="heading" :disabled="disabled" @update:model-value="update">
           <el-option v-for="(item, index) in arrayOptions" :key="index" :label="branchLabel(item, index)" :value="item.value" />
         </el-select>
         <template v-else>
@@ -410,7 +418,7 @@ function updateDate(value: string) {
         <div v-if="literalUnion && role === 'radio'" class="s-stack">
           <label v-for="(item, index) in values" :key="index" class="s-radio"><input :name="radioName" type="radio" :checked="branch === index" :disabled="disabled" @change="choose(index)" />{{ branchLabel(item, index) }}</label>
         </div>
-        <select v-else :value="branch" :aria-label="label || '选择类型'" :disabled="disabled" @change="choose(Number(($event.target as HTMLSelectElement).value))">
+        <select v-else :value="branch" :aria-label="heading || '选择类型'" :disabled="disabled" @change="choose(Number(($event.target as HTMLSelectElement).value))">
           <option v-if="branch === -1" :value="-1" disabled>请选择</option>
           <option v-for="(item, index) in values" :key="index" :value="index">{{ branchLabel(item, index) }}</option>
         </select>
@@ -418,24 +426,24 @@ function updateDate(value: string) {
           :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="update" />
       </template>
       <SchemaField v-else-if="node.type === 'transform' && node.inner" :node="node.inner" :model-value="actual" :references="references" :depth="depth + 1" :disabled="disabled" :path="path" @update:model-value="update" />
-      <PathPicker v-else-if="node.type === 'string' && isPath" :model-value="text(actual)" :directory="directory" :label="label" :disabled="disabled"
+      <PathPicker v-else-if="node.type === 'string' && isPath" :model-value="text(actual)" :directory="directory" :label="heading" :disabled="disabled"
         :allow-directory="pathFilters.includes('directory')" :filters="pathFilters" :allow-create="extra.allowCreate === true" @update:model-value="update" />
-      <el-select v-else-if="node.type === 'boolean' && meta.required" :model-value="actual" :aria-label="label" :disabled="disabled" placeholder="请选择" @update:model-value="update">
+      <el-select v-else-if="node.type === 'boolean' && meta.required" :model-value="actual" :aria-label="heading" :disabled="disabled" placeholder="请选择" @update:model-value="update">
         <el-option label="是" :value="true" />
         <el-option label="否" :value="false" />
       </el-select>
       <el-switch v-else-if="node.type === 'boolean'" :model-value="actual === true" :aria-label="heading" :disabled="disabled" @update:model-value="update" />
       <template v-else-if="node.type === 'number'">
         <div v-if="isSlider" class="s-range">
-          <input type="range" :aria-label="label" :value="actual as number" :min="meta.min as number" :max="meta.max as number" :step="meta.step as number || 'any'" :disabled="disabled"
+          <input type="range" :aria-label="heading" :value="actual as number" :min="meta.min as number" :max="meta.max as number" :step="meta.step as number || 'any'" :disabled="disabled"
             @input="update(($event.target as HTMLInputElement).valueAsNumber)" />
           <output>{{ actual }}</output>
         </div>
-        <el-input-number v-else :model-value="typeof actual === 'number' ? actual : undefined" :aria-label="label" :min="typeof meta.min === 'number' ? meta.min : undefined"
+        <el-input-number v-else :model-value="typeof actual === 'number' ? actual : undefined" :aria-label="heading" :min="typeof meta.min === 'number' ? meta.min : undefined"
           :max="typeof meta.max === 'number' ? meta.max : undefined" :step="typeof meta.step === 'number' ? meta.step : 1" :disabled="disabled" @update:model-value="update" />
       </template>
       <div v-else-if="node.type === 'bitset'" class="s-stack">
-        <el-select v-if="role === 'select'" multiple :model-value="selectedBits" :aria-label="label" :disabled="disabled" @update:model-value="setBits">
+        <el-select v-if="role === 'select'" multiple :model-value="selectedBits" :aria-label="heading" :disabled="disabled" @update:model-value="setBits">
           <el-option v-for="[name] in bits" :key="name" :label="name" :value="name" />
         </el-select>
         <template v-else>
@@ -443,54 +451,66 @@ function updateDate(value: string) {
             :checked="selectedBits.includes(name)" @change="bit(name, mask, ($event.target as HTMLInputElement).checked)" />{{ name }}</label>
         </template>
       </div>
-      <input v-else-if="dateInput" :type="dateInput" :aria-label="label" :disabled="disabled" :value="dateValue" @input="updateDate(($event.target as HTMLInputElement).value)" />
+      <input v-else-if="dateInput" :type="dateInput" :aria-label="heading" :disabled="disabled" :value="dateValue" @input="updateDate(($event.target as HTMLInputElement).value)" />
       <template v-else-if="node.type === 'string' || ['date', 'regexp', 'regExp', 'binary', 'arrayBuffer'].includes(node.type)">
-        <el-input v-if="['textarea', 'code', 'markdown'].includes(role)" type="textarea" :aria-label="label" :disabled="disabled" :model-value="text(actual)"
+        <el-input v-if="['textarea', 'code', 'markdown'].includes(role)" type="textarea" :aria-label="heading" :disabled="disabled" :model-value="text(actual)"
           :autosize="Array.isArray(extra.rows) ? { minRows: Number(extra.rows[0]) || 2, maxRows: Number(extra.rows[1]) || 8 } : { minRows: 2, maxRows: 8 }" @update:model-value="update" />
         <div v-else-if="password || role === 'link'" class="s-input-with-action">
-          <input v-if="secret !== undefined" type="text" readonly autocomplete="off" :aria-label="label" :value="secret" />
-          <input v-else :type="password && !showPassword ? 'password' : 'text'" :aria-label="label" :disabled="disabled" :autocomplete="password ? 'new-password' : undefined"
+          <input v-if="secret !== undefined" type="text" readonly autocomplete="off" :aria-label="heading" :value="secret" />
+          <input v-else :type="password && !showPassword ? 'password' : 'text'" :aria-label="heading" :disabled="disabled" :autocomplete="password ? 'new-password' : undefined"
             :placeholder="password ? '留空保留已有值' : typeof meta.default === 'string' ? meta.default : undefined" :value="password ? text(modelValue) : text(actual)" @input="update(($event.target as HTMLInputElement).value)" />
           <el-button v-if="revealable" size="small" :loading="revealing" @click="toggleSecret">{{ tr(secret === undefined ? '查看' : '隐藏') }}</el-button>
           <el-button v-else-if="password" size="small" :disabled="disabled" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</el-button>
           <el-button tag="a" size="small" v-else-if="safeLink(actual)" :href="safeLink(actual)" target="_blank" rel="noreferrer">打开链接 ↗</el-button>
         </div>
-        <input v-else :type="role === 'color' ? 'color' : 'text'" :aria-label="label" :disabled="disabled"
+        <input v-else :type="role === 'color' ? 'color' : 'text'" :aria-label="heading" :disabled="disabled"
           :placeholder="typeof meta.default === 'string' ? meta.default : undefined" :value="text(actual)" @input="update(($event.target as HTMLInputElement).value)" />
       </template>
       <code v-else-if="node.type === 'const'">{{ JSON.stringify(node.value) }}</code>
       <span v-else-if="['never', 'function'].includes(node.type) || node.type === 'ref'" class="s-hint">{{ node.type === 'function' ? '由插件代码提供' : '此项没有可编辑值' }}</span>
-      <textarea v-else :aria-label="label || 'JSON 配置'" :disabled="disabled" :value="jsonDraft ?? (actual === undefined ? '' : JSON.stringify(actual, null, 2))" @input="editJson(($event.target as HTMLTextAreaElement).value)" />
+      <textarea v-else :aria-label="heading || 'JSON 配置'" :disabled="disabled" :value="jsonDraft ?? (actual === undefined ? '' : JSON.stringify(actual, null, 2))" @input="editJson(($event.target as HTMLTextAreaElement).value)" />
       <el-button v-if="!disabled && emptyContainer !== undefined" size="small" @click="update(emptyContainer)">
         {{ node.type === 'array' ? '使用空列表' : node.type === 'bitset' ? '不选任何项' : '使用空对象' }}
       </el-button>
       <span v-if="feedback" class="s-error" role="alert">{{ feedback }}</span>
       <span v-else-if="requiredError" class="s-error">此项为必填</span>
       <span v-else-if="help" class="s-hint">{{ help }}</span>
+      <p v-if="!bare && !section && (hint || link)" class="s-hint">
+        <template v-for="(part, index) in hintParts" :key="index">
+          <a v-if="part.kind === 'a'" :href="part.href" target="_blank" rel="noreferrer">{{ part.value }}</a>
+          <component :is="part.kind" v-else>{{ part.value }}</component>
+        </template>
+        <a v-if="link" :href="link" target="_blank" rel="noreferrer">说明 ↗</a>
+      </p>
     </div>
   </section>
 </template>
 
 <style scoped>
-.s-node { min-width: 0; display: grid; gap: 9px; }
-.s-object > .s-node { padding: 13px 0; border-block-end: 1px solid var(--schema-border); }
-.s-object > .s-node:last-child { border-block-end: 0; }
+.s-node { min-width: 0; display: grid; align-content: start; gap: 7px; }
+.s-object { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 18px; min-width: 0; }
+.s-object > .s-wide, .s-object > .s-section { grid-column: 1 / -1; }
+.s-section { container-type: inline-size; gap: 0; border: 1px solid var(--schema-border); border-radius: 10px; background: var(--mas-subtle); }
+.s-section > .s-label { padding: 12px 16px; border-block-end: 1px solid var(--schema-border); }
+.s-section > .s-control { padding: 14px 16px 16px; }
+@container (max-width: 640px) { .s-object { grid-template-columns: minmax(0, 1fr); } }
 .s-label { display: flex; align-items: start; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
-.s-label p { color: var(--schema-muted); margin: 4px 0 0; font-size: .88rem; }
+.s-label strong { color: var(--mas-secondary-text); font-size: 14px; font-weight: 600; }
+.s-section > .s-label strong { color: var(--mas-text); }
+.s-label p { color: var(--schema-muted); margin: 2px 0 0; font-size: 12px; line-height: 1.5; }
 .s-label a { color: var(--schema-accent); font-size: .82rem; }
 .s-required,.s-error { color: var(--mas-danger); }
 .s-badge { border-radius: 4px; background: var(--mas-hover); color: var(--mas-primary); margin-inline-start: 8px; padding: 2px 6px; font-size: .75rem; }
 .s-badge[data-tone='warning'] { background: var(--mas-warning-bg); color: var(--mas-warning); }
 .s-control { display: grid; gap: 8px; min-width: 0; align-items: start; }
-.s-control > input:not([type='radio']):not([type='checkbox']),.s-control > textarea,.s-control > select,.s-add > input,.s-add > select,.s-input-with-action > input { width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: 7px 10px; border: 1px solid var(--schema-border); border-radius: 7px; background: var(--mas-surface); color: inherit; font: inherit; }
+.s-control > input:not([type='radio']):not([type='checkbox']),.s-control > textarea,.s-control > select,.s-add > input,.s-add > select,.s-input-with-action > input { width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: 7px 10px; border: 1px solid var(--schema-border); border-radius: 7px; background: var(--mas-surface); color: inherit; font: inherit; font-size: 14px; }
 .s-control > input[type='color'],.s-control > input[type='date'],.s-control > input[type='time'],.s-control > input[type='datetime-local'] { width: auto; justify-self: start; }
 .s-input-with-action { display: flex; align-items: center; gap: 6px; }
 .s-control > textarea { min-height: 82px; resize: vertical; }
-.s-control > .el-input-number,.s-control > .el-switch,.s-control > .el-button { justify-self: start; }
-.s-structure .s-object,.s-intersect { padding-inline-start: 12px; border-inline-start: 1px solid var(--schema-border); }
-.masc-schema > .s-node > .s-control > .s-object { border: none; padding: 0; }
-.s-stack,.s-intersect { display: grid; gap: 10px; }
-.s-intersect > :deep(.s-node) { border-block-end: 1px solid var(--schema-border); padding-block-end: 9px; }
+.s-control > .el-input-number { width: 100%; }
+.s-control > .el-switch,.s-control > .el-button { justify-self: start; }
+.s-stack { display: grid; gap: 10px; }
+.s-intersect { display: grid; gap: 18px; min-width: 0; }
 .s-repeat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px; border-radius: 8px; background: var(--mas-subtle); }
 .s-operations,.s-add,.s-range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .s-operations .el-button,.s-add .el-button { margin: 0; }
@@ -505,7 +525,8 @@ function updateDate(value: string) {
 .s-range input { flex: 0 1 22rem; min-width: 0; accent-color: var(--schema-accent); }
 .s-radio { display: flex; align-items: center; gap: 8px; font-size: .9rem; }
 .s-radio input { accent-color: var(--schema-accent); }
-.s-hint,.s-error { color: var(--schema-muted); font-size: .81rem; overflow-wrap: anywhere; }
+.s-hint,.s-error { margin: 0; color: var(--schema-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.s-hint a { color: var(--schema-accent); }
 .s-error { color: var(--mas-danger); }
 @media (max-width: 600px) { .s-repeat { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -342,8 +342,8 @@ async function main() {
   if (workspaceData && data === workspaceData && !await linkYarnWorkspace(projectRoot)) {
     console.log('使用 Yarn 操作新插件包前，请在工作区运行 corepack yarn install。')
   }
-  const registrationHelp = data ? `在使用同一数据目录的 WebUI 打开「插件配置 → 加载插件」，选择 ${plugin.packageName}。`
-    : `运行 npm run dev，在「插件配置 → 加载插件」中选择 ${plugin.packageName}。`
+  const registrationHelp = data ? `在使用同一数据目录的 WebUI 打开「插件管理 → 加载插件」，选择 ${plugin.packageName}。`
+    : `运行 npm run dev，在「插件管理 → 加载插件」中选择 ${plugin.packageName}。`
   if (!origin) {
     console.log(registrationHelp)
     return

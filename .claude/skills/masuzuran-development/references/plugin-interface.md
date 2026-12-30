@@ -21,7 +21,7 @@
 ## 第三方插件开发与封包
 
 1. 在宿主仓根用 `corepack yarn plugin:new <名称>` 创建插件，或用 `corepack yarn workspace:new <工作区路径>` 管理一组插件。
-2. 运行开发实例，在「插件配置 → 加载插件」选择源码并确认信任。验证启用、功能、重新加载和停用。
+2. 运行开发实例，在「插件管理 → 加载插件」选择源码并确认信任。验证启用、功能、重新加载和停用。
 3. 交付独立包时运行 `npm pack`，检查归档含可运行的 JavaScript、客户端资源、包元数据和非可选运行依赖。包名用 `auto-mas-plugin-<名称>` 或 `@scope/auto-mas-plugin-<名称>`，官方插件用 `@auto-mas/auto-mas-plugin-<名称>`。[开发工作区](../../../../docs/plugin-development.md#插件开发工作区)、[市场元数据](../../../../docs/plugin-market-plan.md#插件发布元数据)、市场实现在 `external/plugin-market`。
 
 ## Ping 参考示例

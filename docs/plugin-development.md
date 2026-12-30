@@ -11,7 +11,7 @@ npm run dev
 
 脚本在 `external/` 下生成可直接运行的 TypeScript 插件与示例页面，入口分别为 `index.ts` 和 `client/index.ts`。插件仓根目录附带 SDK 提供的 `AGENTS.md`（插件开发约定）和发布工作流。默认初始化独立 Git 仓库，示例路径为 `external/plugin-team--hello`。可加 `--no-git` 跳过初始化。宿主 Git 忽略整个 `external/`，有额外依赖的插件在自己的目录里安装并维护锁文件。已有仓库可用 `git clone <仓库地址> external/hello` 加入工作区。
 
-在开发版 WebUI 打开「插件配置 → 加载插件」，可看到已安装插件和 `external/` 下具有有效清单的插件。选择新插件并确认信任后，点击加载。后端和页面源码修改可热重载。登记和配置归属当前源码检出目录。切换到另一份检出目录或移动源码后，需要重新登记。
+在开发版 WebUI 打开「插件管理 → 加载插件」，可看到已安装插件和 `external/` 下具有有效清单的插件。选择新插件并确认信任后，点击加载。后端和页面源码修改可热重载。登记和配置归属当前源码检出目录。切换到另一份检出目录或移动源码后，需要重新登记。
 
 需要单独的宿主数据和一个集中管理多个插件的 Git 仓库时，可以创建独立工作区。
 
@@ -105,9 +105,9 @@ Schema 也支持说明、隐藏或禁用、折叠、正则和范围，以及对�
 
 路径可用 `Schema.string().role('path', { filters: ['.json', 'directory'], allowCreate: true })` 声明。仓库内部也提供 `server/schema.ts` 中等价的 `Schema.path()`。浏览器选择器提供文件名或目录名，控制台用名称查找 `MAS_WORK_ROOTS` 下的候选路径。确认后表单使用后端校验过的绝对路径。浏览器也可直接浏览后端目录，整个选择流程只提交路径。
 
-从侧边栏「系统 → 全局设置」或直接访问 `/settings`，可以管理外观与语言、服务与访问、通知。控制台语言存于当前浏览器或桌面客户端，服务与访问用于配置 Runtime 监听、HTTPS 反代地址和访问控制。
+从侧边栏「系统 → 全局设置」或直接访问 `/settings`，可以管理外观与语言、服务与访问、通知，以及每个已启用插件的设置。插件声明了 `Config` 或登记了面板，就自动得到一个以插件名称为标题的标签页，不用另写页面（[界面契约 §2.7](contracts/ui.md#27-插件设置页)）。控制台语言存于当前浏览器或桌面客户端，服务与访问用于配置 Runtime 监听、HTTPS 反代地址和访问控制。
 
-插件可通过 `mas.ui` 的 `panel(ctx, pluginId, components, queries?, actions?)` 在自身详情中登记控件及操作。`pluginId` 使用插件列表中的 ID。设置插件提供可选的 `mas.settings` 服务，业务插件把它写成[可选依赖](#依赖声明)，在接线函数里调用 `section(scope, id, { title, description?, aliases?, pluginId?, order?, components })`。每个设置分组 ID 对应设置页顶部的一个标签，同组插件声明的控件会依次显示在该标签下方。进入 `/settings` 时直接展示第一个标签，可通过 `/settings?tab=<id>` 分享具体设置。旧链接 `/settings/<id>` 和已登记别名也能定位到对应标签。`order` 较小的分组排在前面。声明 `pluginId` 时，设置插件会将该插件面板移至对应标签，停用设置后则恢复到插件详情。Webhook 通知采用此方式，通知发送由其业务插件负责。
+插件可通过 `mas.ui` 的 `panel(ctx, pluginId, components, queries?, actions?)` 登记自己的控件及操作，它们显示在「全局设置」里该插件的标签页。`pluginId` 使用插件列表中的 ID。设置插件提供可选的 `mas.settings` 服务，业务插件把它写成[可选依赖](#依赖声明)，在接线函数里调用 `section(scope, id, { title, description?, aliases?, pluginId?, order?, components })`。每个设置分组 ID 对应设置页顶部的一个标签，同组插件声明的控件会依次显示在该标签下方。进入 `/settings` 时直接展示第一个标签，可通过 `/settings?tab=<id>` 分享具体设置。旧链接 `/settings/<id>` 和已登记别名也能定位到对应标签。`order` 较小的分组排在前面。声明 `pluginId` 时，该插件的面板只显示在这个标签，不再另外生成标签页。停用设置插件后，配置和面板显示在「插件管理」的插件详情里。Webhook 通知采用此方式，通知发送由其业务插件负责。
 
 ## 插件业务页面
 

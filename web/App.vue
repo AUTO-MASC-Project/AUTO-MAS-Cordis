@@ -125,8 +125,7 @@ const systemDark = ref(systemColor.matches)
 const appearanceScreen = computed(() => {
   if (needsLogin.value) return false
   return (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
-    location.value.pathname === '/settings/appearance' ||
-    (location.value.pathname === '/plugins' && shortBuiltinPackageName(selectedPlugin.value ?? '') === 'appearance')
+    location.value.pathname === '/settings/appearance'
 })
 const theme = computed(() => resolveTheme(appearance.value, appearanceScreen.value ? themePreview.value : undefined, systemDark.value))
 const wallpaper = computed(() => wallpaperLayer(theme.value))
@@ -256,7 +255,7 @@ const movedPages = new Map([
 function canonicalPluginRoute(url: URL) {
   const old = url.pathname === '/' ? url.hash.slice(1) : url.pathname.replace(/^\/|\/$/g, '')
   const plugin = movedPages.get(old)
-  if (plugin) return `/plugins?plugin=${encodeURIComponent(plugin)}`
+  if (plugin) return `/settings?tab=plugin-${plugin}`
   if (url.pathname === '/' && old === 'notifications') return '/settings/notifications'
 }
 
@@ -293,10 +292,16 @@ function goBack() {
   else if (parentPage.value) navigate(pageHref(parentPage.value))
 }
 
+/** Another path, or another tab of the settings. */
+function leavesPage(target: URL) {
+  return target.pathname !== location.value.pathname ||
+    target.pathname === '/settings' && target.searchParams.get('tab') !== location.value.searchParams.get('tab')
+}
+
 /** Browser back / forward: a page with unsaved changes may keep the user, which puts the left entry back. */
 function changeHistory() {
   const updated = new URL(window.location.href)
-  if (updated.pathname !== location.value.pathname && !mayLeavePage()) {
+  if (leavesPage(updated) && !mayLeavePage()) {
     window.history.pushState({ masDepth: historyDepth.value }, '', location.value.href)
     return
   }
@@ -329,7 +334,7 @@ function navigate(href: string) {
   if (!target) return
   mobileNav.value = false
   if (target.href === location.value.href) return
-  if (target.pathname !== location.value.pathname && !mayLeavePage()) return
+  if (leavesPage(target) && !mayLeavePage()) return
   window.history.pushState({ masDepth: historyDepth.value + 1 }, '', target.href)
   changeLocation()
 }
@@ -960,13 +965,11 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
               <template v-for="(widget, index) in pageWidgets" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
                 <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion"
                   :selected-plugin="selectedPlugin" :compact-tables="compactTables"
-                  :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
-                  @changed="refreshSoon" @navigate="navigate" @auth-changed="refreshAuth"
-                  @theme-preview="previewTheme" @theme-saved="saveTheme" />
+                  @changed="refreshSoon" @navigate="navigate" @auth-changed="refreshAuth" />
                 <WidgetSection v-else
                   :widget="widget" :refresh="refreshVersion" :compact-tables="compactTables"
                   :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
-                  @changed="refreshSoon" @navigate="navigate" @theme-preview="previewTheme" @theme-saved="saveTheme" />
+                  @changed="refreshSoon" @navigate="navigate" @auth-changed="refreshAuth" @theme-preview="previewTheme" @theme-saved="saveTheme" />
               </template>
             </template>
           </div>

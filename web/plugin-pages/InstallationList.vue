@@ -233,7 +233,7 @@ async function discover(kind: Kind) {
       </div>
       <div class="management-actions">
         <el-button v-if="mirror.enabled && mirror.hasGlobalCdk" size="small" :loading="verifying" @click="verifyCdk">验证 CDK</el-button>
-        <el-button tag="a" size="small" href="/plugins?plugin=mirrorchyan">设置 CDK</el-button>
+        <el-button tag="a" size="small" href="/settings?tab=plugin-mirrorchyan">设置 CDK</el-button>
         <el-button tag="a" size="small" :href="mirror.site" target="_blank" rel="noopener noreferrer" :icon="TopRight">获取 CDK</el-button>
       </div>
     </div>

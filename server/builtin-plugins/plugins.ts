@@ -1,10 +1,11 @@
-import { text, ui } from '../features.ts'
+import { definePlugin, text, ui } from '../features.ts'
 import type { PluginLoadKind } from '../plugin-workspace.ts'
 import type { Row } from '../database.ts'
 import type { Feature } from '../features.ts'
 import type { AccessLevel } from '../access-policy.ts'
 import { textParams } from '../operations.ts'
 import { Schema } from '../schema.ts'
+import type { PluginSettings, SettingsService } from '../settings.ts'
 
 type PluginManager = {
   list(): Row[]; toggle(id: string, enabled?: boolean): Promise<unknown>;
@@ -12,6 +13,10 @@ type PluginManager = {
   ownerOnly(id: string): boolean;
   /** The lowest level that sees anything of a plugin's settings. */
   configLevel(id: string): AccessLevel;
+  /** What the settings page shows of the plugins that are switched on. */
+  settings(): PluginSettings[];
+  /** Where the settings page shows a plugin, by plugin ID. */
+  settingsLocations(): Map<string, string>;
   detail(id: string, level?: AccessLevel): Promise<unknown>; save(id: string, config: unknown, profileId?: string, level?: AccessLevel): Promise<unknown>;
   /** One secret of a plugin's saved settings. `path` leads to it; numbers are list positions. */
   reveal(id: string, path: readonly (string | number)[], level: AccessLevel): Promise<string | undefined>;
@@ -28,17 +33,23 @@ type PluginManager = {
 }
 
 export default function createFeature(): Feature {
-  return { id: 'plugins', name: '插件中心', description: '控制当前发行版的 Cordis 组件', required: true, component: { inject: ['mas.ui', 'mas.plugins'], apply(ctx) {
+  return { id: 'plugins', name: '插件中心', description: '控制当前发行版的 Cordis 组件', required: true, component: definePlugin({ inject: ['mas.ui', 'mas.plugins'], want: {
+    // The settings plugin is updated on its own. One without plugin pages leaves the settings in the plugin's details.
+    'mas.settings': scope => (scope.get('mas.settings') as Partial<SettingsService>).plugins?.(scope, () => (scope.get('mas.plugins') as PluginManager).settings()),
+  }, apply(ctx) {
     const manager = ctx.get('mas.plugins') as PluginManager
     ui(ctx).secretSource(ctx, 'plugins.secret', { reveal(input, actor) {
       const { path } = input
       if (!Array.isArray(path) || path.length > 40 || path.some(key => typeof key !== 'string' && !Number.isInteger(key))) throw new Error('配置项无效')
       return manager.reveal(text(input, 'id', '插件 ID'), path, actor.level)
     } })
-    ui(ctx).scope(ctx, { id: 'plugins', title: '插件配置', icon: 'plugins', description: '按分组管理插件、运行状态与配置', components: [
-      { type: 'plugin-manager', title: '插件配置' },
+    ui(ctx).scope(ctx, { id: 'plugins', title: '插件管理', icon: 'plugins', description: '启停插件，查看权限与依赖，更新 Runtime 和插件', components: [
+      { type: 'plugin-manager', title: '插件管理' },
     ] }, {
-      'plugins.list': () => manager.list(),
+      'plugins.list': () => {
+        const locations = manager.settingsLocations()
+        return manager.list().map(plugin => ({ ...plugin, settingsHref: locations.get(plugin.id as string) }))
+      },
       'plugins.detail': (input, actor) => manager.detail(text(input, 'id', '插件 ID'), actor?.level),
       ...(manager.loadOptions && { 'plugins.load-options': () => manager.loadOptions!() }),
       ...(manager.workspaceOptions && { 'plugins.workspace-options': manager.workspaceOptions }),
@@ -112,5 +123,5 @@ export default function createFeature(): Feature {
         'plugins.profile-remove': { name: '删除配置方案', params: textParams({ id: '插件 ID', profileId: '方案 ID' }), effect: 'destructive' },
       },
     })
-  } } }
+  } }) }
 }

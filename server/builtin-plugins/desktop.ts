@@ -50,7 +50,7 @@ async function registerTrayActions(ctx: Context, host: DesktopHost, owner: strin
       const { changes, warnings, errors } = await market.previewAll()
       if (!active) return
       const summary = errors.length ? '预检发现冲突，已保留当前环境。'
-        : changes.length ? `发现 ${changes.length} 项变更，请在「插件市场 → 环境与依赖」中预检并确认。`
+        : changes.length ? `发现 ${changes.length} 项变更，请在「插件管理」中预检并确认。`
           : warnings.length ? '部分版本无法确认，请查看详情。' : '未发现可用更新。'
       const detail = [...errors, ...warnings, ...changes.map(({ name, before, after }) =>
         `${name}  ${before ?? '未安装'} → ${after ?? '卸载'}`)]

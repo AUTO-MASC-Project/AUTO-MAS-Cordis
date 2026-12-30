@@ -45,7 +45,7 @@ npm run dev
 npm run plugin:new -- hello
 \`\`\`
 
-在终端给出的 WebUI 中打开「插件配置 → 加载插件」，选择 \`auto-mas-plugin-hello\` 并确认信任。正在运行开发后端时，也可以在创建插件的命令中加 \`--register <本机 WebUI URL>\`，随后在 WebUI 启用已登记的插件。令牌模式可通过环境变量 \`MAS_TOKEN\` 身份验证。
+在终端给出的 WebUI 中打开「插件管理 → 加载插件」，选择 \`auto-mas-plugin-hello\` 并确认信任。正在运行开发后端时，也可以在创建插件的命令中加 \`--register <本机 WebUI URL>\`，随后在 WebUI 启用已登记的插件。令牌模式可通过环境变量 \`MAS_TOKEN\` 身份验证。
 
 修改插件后端入口、浏览器模块或 CSS，然后观察开发控制台。后端用 Cordis HMR 重载，当前插件页面会在客户端文件变更后重新挂载。样例 TypeScript 源码可直接加载。准备打包时，安装插件的开发依赖并运行 \`npm pack\`，打包前会编译源码并复制浏览器样式表。
 

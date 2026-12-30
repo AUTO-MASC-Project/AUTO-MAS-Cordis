@@ -34,7 +34,7 @@ export default definePlugin({
 
 - `registerNode` 和 `registerTrigger` 返回注销函数，交给 `scope.effect` 即可。
 - 工作流插件停用时作用域收起，节点消失。贡献方停用时自动注销。两边互不连坐。
-- 插件中心按 `want` 显示「可选依赖」。
+- 「插件管理」按 `want` 显示「可选依赖」。
 - 旧宿主没有这个服务，作用域不会进入。从 SDK 取类型时用 `import type`，取 `workflowNodes` 的插件把 Runtime 下限设为首次提供它的版本。
 
 ## 2. 节点

@@ -29,7 +29,7 @@ import type { StorageStatus } from './storage-bootstrap.ts'
 import { operationStatus, viewAssetPrefix, type LevelEntry, type UiAccess, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
 import { FieldError } from './fields.ts'
-import type { SettingsService } from './settings.ts'
+import type { PluginSettings, SettingsService } from './settings.ts'
 import { confirmationOf } from './confirmations.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
@@ -649,6 +649,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     rollbackEnvironment: updates.rollbackEnvironment,
     builtinId: builtinPluginId,
     list: () => [...catalog.values(), ...[...external.values()].map(externalFeature)].map(describe),
+    /** Where the settings page shows a plugin, by plugin ID. */
+    settingsLocations: () => (context.get('mas.settings') as Partial<SettingsService> | undefined)?.locations?.() ?? new Map<string, string>(),
     groups: () => customPluginGroups(display),
     async createGroup(name: string): Promise<void> {
       const group = displayName(name, 48)
@@ -681,6 +683,17 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const level = schema && schemaLevel(describeSchema(schema))
       return level === undefined || level > adminLevel ? adminLevel : level
     },
+    /** What the settings page shows of the plugins that are switched on. */
+    settings(): PluginSettings[] {
+      return pluginManager.list().flatMap(plugin => {
+        if (!plugin.enabled) return []
+        const schema = schemas.get(plugin.id)
+        const node = schema ? describeSchema(schema) : pluginSchemas.get(plugin.id)?.schema
+        const configurable = !!node && !(node.type === 'object' && !Object.keys(node.dict ?? {}).length)
+        return [{ id: plugin.id, title: plugin.label ?? plugin.name, description: plugin.description, configurable,
+          panels: getUI().panels.get(plugin.id) ?? [] }]
+      })
+    },
     async detail(id: string, level: AccessLevel = 5) {
       const feature = installedFeature(id)
       if (!feature) throw new Error('插件不存在')
@@ -689,12 +702,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const wire = declared && schemaForLevel(declared, level)
       const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', hosting: '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
         market: '/market', settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', environment: '/environment', workflow: '/workflows' }
-      const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
+      const settingsHref = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
       const credential = id === 'auth' ? auth.configuration() : undefined
       const profiles = schema && id !== 'auth' ? publicPluginProfiles(await readPluginProfiles(database, id)) : undefined
       const config = credential ? authPluginConfig() : await readConfig(id).catch(() => undefined)
       const summary = describe(feature)
-      const target = placement ?? (feature.adapter ? `/scripts/new/${feature.id}` : featureLinks[id])
+      const target = feature.adapter ? `/scripts/new/${feature.id}` : featureLinks[id]
       const href = summary.status === '已启用' && target && getUI().resolve(target) ? target : undefined
       const configError = unreadableConfigs.has(id) ? configUnavailable : undefined
       let configValidationError: string | undefined
@@ -702,7 +715,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         try { parseConfig(schema, config) }
         catch (error) { configValidationError = (error as Error).message }
       }
-      const settings = { schema: wire, editable: !!schema && !configError, configError, configValidationError,
+      const settings = { schema: wire, editable: !!schema && !configError && (level >= 5 || !this.ownerOnly(id)), configError, configValidationError,
         config: wire ? publicConfig(wire,
           config === undefined && wire.meta?.required !== true && ['object', 'intersect', 'dict'].includes(wire.type) ? {} : config) : undefined }
       // Below level 4 only the settings opened to that level are shown, not the plugin's state on this host.
@@ -717,7 +730,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         ...fiber ? getUI().levelsOf(fiber) : [],
         ...declared ? schemaLevels(declared).map(({ key, ...item }): LevelEntry => ({ kind: 'config', label: key, ...item })) : [],
       ]
-      return { ...summary, href, provides, dependsOn, want, levels, panels: placement ? [] : getUI().panels.get(id) ?? [],
+      return { ...summary, href, settingsHref, provides, dependsOn, want, levels, panels: settingsHref ? [] : getUI().panels.get(id) ?? [],
         profiles: configError ? undefined : profiles,
         error: importErrors.get(id) ?? startErrors.get(id)?.reason,
         credentialConfigured: credential?.configured, ...settings,

@@ -1,906 +1,383 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowLeft, ArrowRight, Box, CopyDocument, Delete, EditPen, FolderOpened, FolderAdd, List, Plus, Refresh, Search, SwitchButton } from '@element-plus/icons-vue'
-import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { ArrowDown, ArrowRight, Box, Delete, EditPen, FolderAdd, FolderOpened, InfoFilled, MoreFilled, Plus, Refresh, RefreshLeft, Search, Setting, Upload } from '@element-plus/icons-vue'
+import { ElDialog, ElMessage } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
-import 'element-plus/es/components/message-box/style/css'
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { canonicalBuiltinPackageName, shortBuiltinPackageName } from '../server/builtin-sources'
-import { act, ApiError, errorMessage, query } from './api'
-import type { PluginConfigProfile, PluginDetail, PluginSummary } from './api'
-import { internalHref } from './navigation'
-import PathPicker from './PathPicker.vue'
-import SchemaEditor from './SchemaEditor.vue'
+import { act, errorMessage, query } from './api'
+import type { PluginDetail, PluginSummary } from './api'
 import PluginContextMenu from './PluginContextMenu.vue'
-import PluginLevels from './PluginLevels.vue'
-import WidgetSection from './WidgetSection.vue'
-import type { AppearanceSnapshot, ThemePreference, ThemePreview } from './theme'
+import EnvironmentPlan from './plugin-manager/EnvironmentPlan.vue'
+import PluginDetailDialog from './plugin-manager/PluginDetailDialog.vue'
+import PluginLoader from './plugin-manager/PluginLoader.vue'
+import { packageName, pluginTitle, statusLabel, statusTone } from './plugin-manager/presentation'
+import { confirmAction, promptName } from './plugin-manager/prompts'
+import { runtimeName, useVersions, type VersionRow } from './plugin-manager/versions'
 
-interface Draft {
-  value: unknown
-  baseline?: string
-  profileId?: string
-  valid: boolean
-}
-
-type PluginOperation = 'save' | 'toggle' | 'inspect' | 'reload'
-type LoadOption = {
-  kind: 'installed' | 'workspace' | 'development'
-  id: string
-  label: string
-  packageName?: string
-  enabled?: boolean
-  available?: boolean
-}
-
+/** Installed plugins with their versions: switching on and off, details and updates. Settings live on the settings page. */
+type Filter = 'all' | 'updates' | 'problems'
 const collapsedGroupsKey = 'masc.plugin-collapsed-groups'
-const loadSourceLabels = { installed: '已安装', workspace: '源码工作区', development: '开发目录' }
-const moduleExtensions = ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts']
+const groupTitles: Record<string, string> = {
+  core: '核心', storage: '存储', adapter: '专项适配', notification: '通知', workspace: '工作区', theme: '主题', external: '外部插件',
+}
 
-const props = defineProps<{ refresh: number; selectedPlugin?: string; compactTables: boolean; appearancePreference?: ThemePreference }>()
-const emit = defineEmits<{
-  changed: []
-  navigate: [href: string]
-  authChanged: []
-  themePreview: [preview?: ThemePreview]
-  themeSaved: [snapshot: AppearanceSnapshot]
-}>()
+const props = defineProps<{ refresh: number; selectedPlugin?: string; compactTables: boolean }>()
+const emit = defineEmits<{ changed: []; navigate: [href: string]; authChanged: [] }>()
 
 const plugins = ref<PluginSummary[]>([])
 const customGroups = ref<string[]>([])
-const preferenceActionsAvailable = ref(false)
-const selectedId = ref('')
-const detail = ref<PluginDetail>()
-const drafts = reactive(new Map<string, Draft>())
 const search = ref('')
+const filter = ref<Filter>('all')
 const collapsed = reactive(new Set(readCollapsedGroups()))
-const searchCollapsed = reactive(new Set<string>())
-const mobileDetail = ref(false)
-const listHeading = ref<HTMLElement>()
-const detailHeading = ref<HTMLElement>()
-
-const listLoading = ref(false)
+const loading = ref(false)
 const listError = ref('')
-const detailLoading = ref(false)
-const detailError = ref('')
 const actionError = ref('')
-const operation = ref<{ id: string; kind: PluginOperation }>()
-const contextMenu = ref<{ id: string; anchor: { x: number; y: number }; origin: HTMLElement }>()
-const draggingId = ref<string>()
-const dropTarget = ref<string | null>()
+const activeId = ref('')
 const layoutBusy = ref(false)
-const profilesOpen = ref(false)
+const version = ref(0)
+const loaderOpen = ref(false)
+const menu = ref<{ id?: string; anchor: { x: number; y: number }; origin: HTMLElement }>()
 const moveTarget = ref<PluginSummary>()
 const chosenGroup = ref('')
-const loader = reactive({
-  open: false, manual: false, search: '', options: [] as LoadOption[], selected: '',
-  trusted: false, name: '', path: '', reading: false, busy: false, error: '', lookupError: '', legacy: false,
-})
-const selectedLoadOption = computed(() => loader.options.find(option => loadKey(option) === loader.selected))
-const filteredLoadOptions = computed(() => {
-  const keyword = loader.search.trim().toLocaleLowerCase()
-  return loader.options.filter(option => !keyword || [option.label, option.packageName, loadSourceLabels[option.kind]]
-    .some(text => text?.toLocaleLowerCase().includes(keyword)))
-})
-const needsLoadTrust = computed(() => loader.manual || !!selectedLoadOption.value && selectedLoadOption.value.kind !== 'installed')
-const manualLoadName = computed(() => loader.name.trim() || loader.path.trim().split(/[/\\]/u).at(-1)?.replace(/\.[^.]+$/u, '') || '')
-const canLoad = computed(() => {
-  if (loader.reading || loader.busy || needsLoadTrust.value && !loader.trusted) return false
-  if (loader.manual) return !!manualLoadName.value && !!loader.path.trim()
-  const option = selectedLoadOption.value
-  return !!option && (option.available !== false || option.enabled)
-})
-const activeOperation = computed(() => {
-  const active = operation.value
-  return active?.id === selectedId.value ? active.kind : undefined
-})
+const plan = ref<InstanceType<typeof EnvironmentPlan>>()
+const { rows, environment, available, checking, error: versionError, load: loadVersions, runtime, byPlugin, updates, unresolved, editable } = useVersions()
 
-const filterText = computed(() => canonicalBuiltinPackageName(search.value.trim().toLocaleLowerCase()))
+const busy = computed(() => !!activeId.value || layoutBusy.value)
+const selected = computed(() => findPlugin(props.selectedPlugin))
+const problems = computed(() => plugins.value.filter(plugin => statusTone(plugin) === 'error').length)
+/** Installed packages whose plugin never got registered still need a way to be repaired or removed. */
+const orphans = computed(() => {
+  const known = new Set(plugins.value.map(plugin => plugin.id))
+  return rows.value.filter(row => row.name !== runtimeName && !known.has(row.id))
+})
 const groupNames = computed(() => [...new Set([
-  ...plugins.value.map(plugin => plugin.defaultGroup ?? (!preferenceActionsAvailable.value ? plugin.group : undefined))
-    .filter((name): name is string => !!name),
-  ...customGroups.value,
+  ...plugins.value.map(plugin => plugin.defaultGroup).filter((name): name is string => !!name), ...customGroups.value,
 ])])
 const groups = computed(() => {
-  const grouped = new Map(groupNames.value.map(name => [name, [] as PluginSummary[]]))
-  const ungrouped: PluginSummary[] = []
+  const keyword = canonicalBuiltinPackageName(search.value.trim().toLocaleLowerCase())
+  const grouped = new Map<string, PluginSummary[]>(groupNames.value.map(name => [name, []]))
   for (const plugin of plugins.value) {
-    const group = plugin.group
-    if (filterText.value && ![canonicalBuiltinPackageName(packageName(plugin)), displayName(plugin), plugin.name, group, plugin.description]
-      .some(text => text?.toLocaleLowerCase().includes(filterText.value))) continue
-    if (!group) {
-      ungrouped.push(plugin)
-      continue
-    }
-    if (!grouped.has(group)) grouped.set(group, [])
-    grouped.get(group)!.push(plugin)
+    if (filter.value === 'updates' && !canUpdate(byPlugin.value.get(plugin.id))) continue
+    if (filter.value === 'problems' && statusTone(plugin) !== 'error') continue
+    if (keyword && ![canonicalBuiltinPackageName(packageName(plugin)), pluginTitle(plugin), plugin.name, plugin.group, plugin.description]
+      .some(text => text?.toLocaleLowerCase().includes(keyword))) continue
+    const name = plugin.group ?? ''
+    grouped.set(name, [...grouped.get(name) ?? [], plugin])
   }
-  const sections: { name?: string; items: PluginSummary[] }[] = [...grouped]
-    .filter(([, items]) => !filterText.value || items.length).map(([name, items]) => ({ name, items }))
-  if (ungrouped.length) sections.push({ items: ungrouped })
-  if (filterText.value && draggingId.value) {
-    for (const [name, items] of grouped) if (!items.length) sections.push({ name, items })
-  }
-  return sections
+  const filtered = !!keyword || filter.value !== 'all'
+  const ungrouped = grouped.get('')
+  grouped.delete('')
+  return [...grouped, ...ungrouped ? [['', ungrouped] as const] : []].filter(([, items]) => !filtered || items.length)
+    .map(([name, items]) => ({ name, title: name ? groupTitles[name] ?? name : '其他', items, open: filtered || !collapsed.has(name) }))
 })
-const currentDraft = computed(() => drafts.get(selectedId.value))
-const dirty = computed(() => hasChanges(currentDraft.value))
-const relatedPage = computed(() => detail.value?.href ? internalHref(detail.value.href) : undefined)
-const activeProfileName = computed(() => detail.value?.profiles?.items.find(profile => profile.id === detail.value?.profiles?.active)?.name)
-const contextPlugin = computed(() => plugins.value.find(plugin => plugin.id === contextMenu.value?.id))
-const contextActions = computed(() => {
-  const plugin = contextPlugin.value
-  if (!plugin) return []
-  const busy = !!operation.value || layoutBusy.value
-  const preferencesDisabled = busy || !preferenceActionsAvailable.value
+const menuPlugin = computed(() => plugins.value.find(plugin => plugin.id === menu.value?.id))
+const menuItems = computed(() => {
+  const plugin = menuPlugin.value
+  if (!plugin) return [
+    { id: 'group', label: '新建分组', icon: FolderAdd, disabled: busy.value },
+    ...environment.value?.previous ? [{ id: 'restore', label: '恢复上一套环境', icon: RefreshLeft, disabled: !editable.value }] : [],
+  ]
   return [
-    { id: 'toggle', label: plugin.enabled ? '停用插件' : '启用插件', icon: SwitchButton,
-      disabled: busy || plugin.required || !plugin.enabled && detail.value?.id === plugin.id && detail.value.credentialConfigured === false },
+    { id: 'details', label: '查看详情', icon: InfoFilled },
     // 停用的插件没有可重载的实例。
-    ...plugin.enabled ? [{ id: 'reload', label: '重载配置', icon: Refresh, disabled: preferencesDisabled }] : [],
-    { id: 'rename', label: '重命名', icon: EditPen, separator: true, disabled: preferencesDisabled },
-    { id: 'uninstall', label: '移除插件', icon: Delete, disabled: busy || !plugin.canUninstall, danger: true },
-    { id: 'clone', label: '克隆配置', icon: CopyDocument, separator: true, disabled: preferencesDisabled || !plugin.canManageProfiles },
-    { id: 'profiles', label: '管理多份配置', icon: List, disabled: preferencesDisabled || !plugin.canManageProfiles },
-    { id: 'move', label: '移至分组', icon: FolderOpened, separator: true, disabled: preferencesDisabled },
+    ...plugin.enabled ? [{ id: 'reload', label: '重新加载', icon: Refresh, disabled: busy.value }] : [],
+    { id: 'rename', label: '重命名', icon: EditPen, separator: true, disabled: busy.value },
+    { id: 'move', label: '移至分组', icon: FolderOpened, disabled: busy.value },
+    ...plugin.canUninstall ? [{ id: 'remove', label: '移除插件', icon: Delete, separator: true, danger: true, disabled: busy.value }] : [],
   ]
 })
 
-let listRequest: AbortController | undefined
-let detailRequest: AbortController | undefined
-let loadRequest: AbortController | undefined
+let request: AbortController | undefined
 let disposed = false
 
-function packageName(plugin: PluginSummary) {
-  return plugin.packageName || plugin.id
-}
-
-function displayName(plugin: PluginSummary) {
-  return plugin.label || shortBuiltinPackageName(packageName(plugin))
-}
+const canUpdate = (row?: VersionRow) => !!row?.managed && !row.pinned && !!row.update
 
 function findPlugin(identifier?: string) {
   if (!identifier) return undefined
   const canonical = canonicalBuiltinPackageName(identifier)
   return plugins.value.find(plugin => plugin.id === identifier || canonicalBuiltinPackageName(packageName(plugin)) === canonical ||
-    shortBuiltinPackageName(packageName(plugin)) === identifier || plugin.label === identifier)
-}
-
-function statusLabel(plugin: PluginSummary) {
-  return plugin.status || (plugin.enabled ? '已启用' : '已停用')
-}
-
-function statusTone(plugin: PluginSummary) {
-  const status = statusLabel(plugin)
-  if (/失败|错误|不可读|fail|error/i.test(status)) return 'error'
-  if (/等待|启动中|wait|pending|starting/i.test(status)) return 'pending'
-  if (/停用|禁用|未启用|未加载|disabled|inactive|unloaded/i.test(status)) return 'disabled'
-  return plugin.enabled ? 'active' : 'disabled'
-}
-
-function setDraft(value: unknown) {
-  if (currentDraft.value && detail.value?.id === selectedId.value && detail.value.editable !== false) currentDraft.value.value = value
-}
-
-function setValidity(valid: boolean) {
-  if (currentDraft.value && detail.value?.id === selectedId.value) currentDraft.value.valid = valid
-}
-
-function hasChanges(draft?: Draft) {
-  return !!draft && JSON.stringify(draft.value) !== draft.baseline
+    shortBuiltinPackageName(packageName(plugin)) === identifier)
 }
 
 function readCollapsedGroups(): string[] {
   try {
     const saved: unknown = JSON.parse(window.localStorage.getItem(collapsedGroupsKey) ?? '[]')
     return Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-function collapsedGroups() {
-  return filterText.value ? searchCollapsed : collapsed
+  } catch { return [] }
 }
 
 function toggleGroup(name: string) {
-  const targets = collapsedGroups()
-  if (targets.has(name)) targets.delete(name)
-  else targets.add(name)
-}
-
-function groupId(name: string) {
-  return `plugin-group-${encodeURIComponent(name)}`
-}
-
-function setSelection(id: string) {
-  if (id === selectedId.value) return
-  selectedId.value = id
-  detail.value = undefined
-  detailError.value = ''
-  actionError.value = ''
-  void loadDetail()
-}
-
-function focusDetail() {
-  void nextTick(() => {
-    detailHeading.value?.focus({ preventScroll: true })
-    detailHeading.value?.scrollIntoView({ block: 'nearest' })
-  })
-}
-
-function selectPlugin(id: string, navigate = false) {
-  setSelection(id)
-  mobileDetail.value = true
-  if (navigate) emit('navigate', `/plugins?plugin=${encodeURIComponent(id)}`)
-  if (window.matchMedia('(max-width: 920px)').matches && detail.value) focusDetail()
-}
-
-function showList(navigate = false) {
-  mobileDetail.value = false
-  if (navigate) emit('navigate', '/plugins')
-  void nextTick(() => {
-    listHeading.value?.focus({ preventScroll: true })
-    listHeading.value?.scrollIntoView({ block: 'nearest' })
-  })
+  if (!collapsed.delete(name)) collapsed.add(name)
+  try { window.localStorage.setItem(collapsedGroupsKey, JSON.stringify([...collapsed])) }
+  catch { /* Browsers can disable storage for a session. */ }
 }
 
 async function loadList() {
-  listRequest?.abort()
-  const request = new AbortController()
-  listRequest = request
-  listLoading.value = true
-  listError.value = ''
+  request?.abort()
+  const active = request = new AbortController()
+  loading.value = true
   try {
-    const [response, names] = await Promise.all([
-      query('plugins.list', undefined, request.signal),
-      query('plugins.groups', undefined, request.signal).catch(error => {
-        if (error instanceof ApiError && error.status === 404) return undefined
-        throw error
-      }),
-    ])
-    if (request.signal.aborted) return
-    if (!Array.isArray(response)) throw new Error('服务器返回了无效的插件列表。')
-    plugins.value = response as PluginSummary[]
-    preferenceActionsAvailable.value = Array.isArray(names)
-    customGroups.value = Array.isArray(names) ? names as string[] : []
-    const selected = findPlugin(props.selectedPlugin)
-    if (selected) {
-      selectPlugin(selected.id)
-      return
-    }
-    if (!plugins.value.some(plugin => plugin.id === selectedId.value)) {
-      const first = plugins.value.find(plugin => plugin.configurable) ?? plugins.value[0]
-      setSelection(first?.id ?? '')
-    }
-  } catch (error) {
-    if (!request.signal.aborted) {
-      listError.value = error instanceof Error && error.name !== 'TypeError' ? error.message : errorMessage(error)
-    }
+    const [list, names] = await Promise.all([query('plugins.list', undefined, active.signal), query('plugins.groups', undefined, active.signal)])
+    if (active.signal.aborted) return
+    plugins.value = list as PluginSummary[]
+    customGroups.value = names as string[]
+    listError.value = ''
+    version.value++
+  } catch (cause) {
+    if (!active.signal.aborted) listError.value = errorMessage(cause)
   } finally {
-    if (listRequest === request) {
-      listRequest = undefined
-      listLoading.value = false
-    }
+    if (request === active) loading.value = false
   }
 }
 
-async function loadDetail() {
-  detailRequest?.abort()
-  const id = selectedId.value
-  if (!id) {
-    detailLoading.value = false
-    return
-  }
-  const request = new AbortController()
-  detailRequest = request
-  detailLoading.value = true
-  detailError.value = ''
-  try {
-    const response = await query('plugins.detail', { id }, request.signal) as PluginDetail
-    if (request.signal.aborted) return
-    const firstLoad = !detail.value
-    detail.value = response
-    const previous = drafts.get(id)
-    const profileId = response.profiles?.active
-    if (response.configurable && (profileId !== previous?.profileId || previous?.valid !== false && !hasChanges(previous))) {
-      const baseline = JSON.stringify(response.config)
-      drafts.set(id, { baseline, profileId, valid: true, value: baseline === undefined ? undefined : JSON.parse(baseline) })
-    }
-    if (firstLoad && mobileDetail.value && window.matchMedia('(max-width: 920px)').matches) focusDetail()
-  } catch (error) {
-    if (!request.signal.aborted) detailError.value = errorMessage(error)
-  } finally {
-    if (detailRequest === request) {
-      detailRequest = undefined
-      detailLoading.value = false
-    }
-  }
+function open(plugin: { id: string }) {
+  actionError.value = ''
+  emit('navigate', `/plugins?plugin=${encodeURIComponent(plugin.id)}`)
 }
 
-function reload() {
-  void loadList()
-  if (selectedId.value) void loadDetail()
+function close() {
+  actionError.value = ''
+  emit('navigate', '/plugins')
 }
 
-function loadKey(option: Pick<LoadOption, 'kind' | 'id'>) {
-  return `${option.kind}:${option.id}`
-}
-
-function loadStatus(option: LoadOption) {
-  if (option.enabled) return '已启用'
-  if (option.available === false) return '不可用'
-  return option.kind === 'installed' ? '未启用' : '待加载'
-}
-
-function loadError(error: unknown) {
-  return error instanceof Error && error.name !== 'TypeError' ? error.message : errorMessage(error)
-}
-
-async function loadPluginOptions() {
-  loadRequest?.abort()
-  const request = new AbortController()
-  loadRequest = request
-  loader.reading = true
-  loader.lookupError = ''
-  try {
-    const response = await query('plugins.load-options', undefined, request.signal)
-    if (request.signal.aborted) return
-    if (!Array.isArray(response)) throw new Error('服务器返回了无效的加载列表。')
-    loader.options = response
-    loader.legacy = false
-  } catch (error) {
-    if (request.signal.aborted) return
-    if (error instanceof ApiError && error.status === 404) {
-      loader.legacy = true
-      loader.options = plugins.value.map(plugin => ({
-        kind: 'installed', id: plugin.id, label: displayName(plugin), packageName: packageName(plugin),
-        enabled: plugin.enabled, available: plugin.enabled || !plugin.required,
-      }))
-    } else loader.lookupError = loadError(error)
-  } finally {
-    if (loadRequest === request) {
-      loadRequest = undefined
-      loader.reading = false
-    }
-  }
-}
-
-function openPluginLoader() {
-  Object.assign(loader, { open: true, manual: false, search: '', options: [], selected: '', trusted: false, name: '', path: '', error: '', legacy: false })
-  void loadPluginOptions()
-}
-
-function chooseLoadOption(option: LoadOption) {
-  const key = loadKey(option)
-  if (loader.selected === key) return
-  loader.selected = key
-  loader.trusted = false
-  loader.error = ''
-}
-
-function showManualLoad(manual: boolean) {
-  loader.manual = manual
-  loader.trusted = false
-  loader.error = ''
-}
-
-function chooseManualPath(path: string) {
-  loader.path = path
-  loader.trusted = false
-}
-
-function openLoadedPlugin(id: string) {
-  loader.open = false
-  search.value = ''
-  selectPlugin(id, true)
-}
-
-async function loadPlugin() {
-  if (!canLoad.value) return
-  const option = loader.manual ? undefined : selectedLoadOption.value
-  if (option?.enabled) {
-    openLoadedPlugin(option.id)
-    return
-  }
-  loader.busy = true
-  loader.error = ''
-  let installedId: string | undefined
-  try {
-    if (loader.manual) {
-      const registered = await act('plugins.install', { name: manualLoadName.value, source: loader.path.trim(), trusted: true }) as { id?: unknown }
-      if (typeof registered?.id !== 'string') throw new Error('服务器未返回登记的插件。')
-      installedId = registered.id
-    }
-    const target = installedId ? { kind: 'installed', id: installedId } as const : option
-    if (!target) return
-    const { kind, id } = target
-    const result = await (loader.legacy ? act('plugins.toggle', { id, enabled: true })
-      : act('plugins.load', { kind, id, ...(kind !== 'installed' && { trusted: true }) })) as { id?: unknown; enabled?: boolean }
-    if (typeof result?.id !== 'string' || result.enabled !== true) throw new Error('服务器未确认插件已启用。')
-    if (disposed) return
-    openLoadedPlugin(result.id)
-    ElMessage.success('插件已启用')
-    if (result.id === 'auth') emit('authChanged')
-    reload()
-    emit('changed')
-  } catch (error) {
-    if (disposed) return
-    if (installedId || option && option.kind !== 'installed') {
-      showManualLoad(false)
-      if (installedId) loader.search = ''
-      await loadList()
-      await loadPluginOptions()
-      loader.selected = installedId ? loadKey({ kind: 'installed', id: installedId }) : ''
-      emit('changed')
-    }
-    loader.error = loadError(error)
-  } finally {
-    loader.busy = false
-  }
-}
-
-async function changePlugin(kind: PluginOperation, plugin: PluginSummary | undefined = detail.value) {
-  if (!plugin || operation.value || layoutBusy.value) return
-  const id = plugin.id
-  const target = detail.value?.id === id ? detail.value : undefined
-  if (kind === 'toggle' && (plugin.required || !plugin.enabled && target?.credentialConfigured === false)) return
-  const draft = drafts.get(id)
-  const save = kind === 'save' || kind === 'reload' && hasChanges(draft)
-  if (save && (!draft?.valid || target?.editable === false || !hasChanges(draft))) {
-    if (kind === 'reload') ElMessage.error('请先修正当前配置。')
-    return
-  }
-  const input = save ? { id, config: draft?.value ?? null, profileId: draft?.profileId }
-    : kind === 'toggle' ? { id, enabled: !plugin.enabled } : { id }
-  operation.value = { id, kind }
+/** Runs one operation of a plugin. A refusal is explained in its details, where missing settings can be filled in. */
+async function run(plugin: PluginSummary, action: 'toggle' | 'reload' | 'inspect', input: object, message?: string) {
+  if (busy.value) return
+  activeId.value = plugin.id
   actionError.value = ''
   try {
-    const result = await act(`plugins.${save ? 'save' : kind}`, input)
+    await act(`plugins.${action}`, { id: plugin.id, ...input })
     if (disposed) return
-    if (save && draft) {
-      const saved = JSON.stringify(result)
-      draft.baseline = saved
-      draft.value = saved === undefined ? undefined : JSON.parse(saved)
-    }
-    if (kind !== 'inspect') ElMessage.success(kind === 'reload' ? '插件配置已重载'
-      : kind === 'save' ? '插件配置已保存' : plugin.enabled ? '插件已停用' : '插件已启用')
-    if (id === 'auth') emit('authChanged')
-    reload()
-    emit('changed')
-  } catch (error) {
-    if (!disposed) {
-      if (selectedId.value === id && kind !== 'reload') actionError.value = errorMessage(error)
-      else ElMessage.error(errorMessage(error))
-    }
+    if (message) ElMessage.success(message)
+    if (plugin.id === 'auth') emit('authChanged')
+  } catch (cause) {
+    if (disposed) return
+    if (selected.value?.id !== plugin.id) open(plugin)
+    actionError.value = errorMessage(cause)
   } finally {
-    operation.value = undefined
+    activeId.value = ''
   }
+  await loadList()
+  emit('changed')
 }
 
-async function updatePreferences(action: string, input: unknown, message?: string) {
-  if (layoutBusy.value || operation.value) return false
+function toggle(plugin: PluginSummary | PluginDetail) {
+  void run(plugin, 'toggle', { enabled: !plugin.enabled }, plugin.enabled ? '插件已停用' : '插件已启用')
+}
+
+async function change(action: string, input: unknown, message?: string) {
+  if (busy.value) return false
   layoutBusy.value = true
   try {
     await act(`plugins.${action}`, input)
     if (disposed) return false
     if (message) ElMessage.success(message)
-    await Promise.all([loadList(), loadDetail()])
+    await loadList()
     emit('changed')
     return true
-  } catch (error) {
-    if (!disposed) ElMessage.error(errorMessage(error))
+  } catch (cause) {
+    if (!disposed) ElMessage.error(errorMessage(cause))
     return false
   } finally { layoutBusy.value = false }
 }
 
-async function promptName(title: string, value = '', limit = 80, optional = false, message = '输入名称') {
-  try {
-    const result = await ElMessageBox.prompt(message, title, {
-      inputValue: value, confirmButtonText: '确定', cancelButtonText: '取消',
-      inputValidator: (input: string) => {
-        if (!optional && !input.trim()) return '请输入名称'
-        if (input.trim().length > limit) return `名称最多 ${limit} 个字符`
-        return true
-      },
-    })
-    return result.value.trim()
-  } catch { return undefined }
-}
-
-async function confirmAction(message: string, title: string, confirmButtonText = '确定') {
-  try {
-    await ElMessageBox.confirm(message, title, { type: 'warning', confirmButtonText, cancelButtonText: '取消' })
-    return true
-  } catch { return false }
-}
-
-async function createGroup() {
-  const name = await promptName('新建分组', '', 48)
-  if (name === undefined) return
-  const saved = await updatePreferences('group-create', { name })
-  if (saved) search.value = ''
-}
-
-function openContextMenu(event: MouseEvent | KeyboardEvent, plugin: PluginSummary) {
-  if (event instanceof KeyboardEvent && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
-  const origin = event.currentTarget
-  if (!(origin instanceof HTMLElement)) return
+function openMenu(event: MouseEvent, plugin?: PluginSummary) {
   event.preventDefault()
+  const origin = event.currentTarget as HTMLElement
   const rect = origin.getBoundingClientRect()
-  const anchor = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0)
-    ? { x: event.clientX, y: event.clientY } : { x: rect.left + 8, y: rect.bottom }
-  contextMenu.value = { id: plugin.id, anchor, origin }
+  const pointer = event.type === 'contextmenu' && (event.clientX !== 0 || event.clientY !== 0)
+  menu.value = { id: plugin?.id, origin, anchor: pointer ? { x: event.clientX, y: event.clientY } : { x: rect.left, y: rect.bottom + 4 } }
 }
 
-function closeContextMenu(restoreFocus = false) {
-  const origin = contextMenu.value?.origin
-  contextMenu.value = undefined
+function closeMenu(restoreFocus = false) {
+  const origin = menu.value?.origin
+  menu.value = undefined
   if (restoreFocus) origin?.focus({ preventScroll: true })
 }
 
-async function contextAction(action: string) {
-  const plugin = contextPlugin.value
-  if (!plugin || contextActions.value.find(item => item.id === action)?.disabled) return
-  closeContextMenu(true)
-  const { id } = plugin
-  switch (action) {
-    case 'toggle':
-    case 'reload':
-      await changePlugin(action, plugin)
-      break
-    case 'rename': {
-      const name = await promptName('重命名插件', displayName(plugin), 80, true, '输入新的显示名称。留空可恢复默认名称。')
-      if (name !== undefined) await updatePreferences('rename', { id, name })
-      break
-    }
-    case 'uninstall':
-      if (await confirmAction(`确定移除「${displayName(plugin)}」及其配置吗？`, '移除插件', '移除')) {
-        if (await updatePreferences('uninstall', { id }, '插件已移除') && props.selectedPlugin === id) emit('navigate', '/plugins')
-      }
-      break
-    case 'clone':
-      selectPlugin(id, true)
-      await loadDetail()
-      if (detail.value?.id === id) await cloneProfile()
-      break
-    case 'profiles':
-      selectPlugin(id, true)
-      profilesOpen.value = true
-      break
-    case 'move':
-      chosenGroup.value = plugin.group ?? ''
-      moveTarget.value = plugin
-      break
-  }
-}
-
-async function movePlugin(plugin: PluginSummary, group?: string | null) {
-  if (group !== undefined && plugin.group === (group ?? undefined)) return true
-  if (group) collapsedGroups().delete(group)
-  return updatePreferences('group-move', { id: plugin.id, group })
-}
-
-function startDragging(event: DragEvent, plugin: PluginSummary) {
-  if (layoutBusy.value || operation.value || !event.dataTransfer) {
-    event.preventDefault()
+async function menuAction(action: string) {
+  const plugin = menuPlugin.value
+  closeMenu(true)
+  if (action === 'restore') return plan.value?.restore()
+  if (action === 'group') {
+    const name = await promptName('新建分组', '', 48)
+    if (name !== undefined) await change('group-create', { name })
     return
   }
-  closeContextMenu()
-  event.dataTransfer.setData('text/plain', plugin.id)
-  event.dataTransfer.effectAllowed = 'move'
-  draggingId.value = plugin.id
+  if (!plugin) return
+  if (action === 'details') open(plugin)
+  else if (action === 'reload') await run(plugin, 'reload', {}, '插件已重新加载')
+  else if (action === 'rename') {
+    const name = await promptName('重命名插件', pluginTitle(plugin), 80, true, '输入新的显示名称。留空可恢复默认名称。')
+    if (name !== undefined) await change('rename', { id: plugin.id, name })
+  } else if (action === 'move') {
+    chosenGroup.value = plugin.group ?? ''
+    moveTarget.value = plugin
+  } else if (await confirmAction(`确定移除「${pluginTitle(plugin)}」及其配置吗？`, '移除插件', '移除')) {
+    if (await change('uninstall', { id: plugin.id }, '插件已移除') && selected.value?.id === plugin.id) close()
+  }
 }
 
-function hoverGroup(event: DragEvent, group: string | null) {
-  if (!draggingId.value) return
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  dropTarget.value = group
-}
-
-function endDragging() {
-  draggingId.value = undefined
-  dropTarget.value = undefined
-}
-
-async function dropIntoGroup(event: DragEvent, group: string | null) {
-  if (!draggingId.value) return
-  event.preventDefault()
-  const plugin = plugins.value.find(item => item.id === draggingId.value)
-  endDragging()
-  if (plugin) await movePlugin(plugin, group)
-}
-
-async function applyGroupChoice(reset = false) {
+async function move(reset = false) {
   const plugin = moveTarget.value
-  if (plugin && await movePlugin(plugin, reset ? undefined : chosenGroup.value || null)) moveTarget.value = undefined
+  if (plugin && await change('group-move', { id: plugin.id, group: reset ? undefined : chosenGroup.value || null })) moveTarget.value = undefined
 }
 
-async function cloneProfile() {
-  const plugin = detail.value
-  if (!plugin?.profiles) return
-  const base = `${(activeProfileName.value || '配置').slice(0, 67)}副本`
-  let name = base
-  for (let index = 2; plugin.profiles.items.some(item => item.name === name); index++) name = `${base} ${index}`
-  const chosen = await promptName('克隆配置', name, 80, false, '为当前已保存配置的副本命名。')
-  if (chosen !== undefined && await updatePreferences('profile-clone', { id: plugin.id, name: chosen }, '配置已克隆')) profilesOpen.value = true
+function updateAll() {
+  void plan.value?.preview(Object.fromEntries(updates.value.map(row => [row.name, 'latest'])))
 }
 
-async function editProfile(action: 'switch' | 'rename' | 'remove', profile: PluginConfigProfile) {
-  const id = detail.value?.id
-  if (!id) return
-  const input = { id, profileId: profile.id }
-  if (action === 'rename') {
-    const name = await promptName('重命名配置', profile.name)
-    if (name !== undefined) await updatePreferences('profile-rename', { ...input, name })
-  } else if (action === 'remove') {
-    if (await confirmAction(`确定删除「${profile.name}」吗？`, '删除配置', '删除')) await updatePreferences('profile-remove', input)
-  } else {
-    if (dirty.value && !await confirmAction('切换后会丢弃当前未保存的修改。', '切换配置', '切换')) return
-    await updatePreferences('profile-switch', input, '已切换生效配置')
-  }
-}
-
-watch(() => [...collapsed], groups => {
+async function togglePin(row: VersionRow) {
+  layoutBusy.value = true
   try {
-    window.localStorage.setItem(collapsedGroupsKey, JSON.stringify(groups))
-  } catch {
-    // Browsers can disable storage for a session.
-  }
-}, { flush: 'sync' })
-watch(filterText, () => searchCollapsed.clear())
-watch(() => loader.search, () => {
-  loader.selected = ''
-  loader.trusted = false
-})
-watch(() => props.refresh, reload)
-watch(() => props.selectedPlugin, (id, before) => {
-  const selected = findPlugin(id)
-  if (selected) selectPlugin(selected.id)
-  else if (!id && before) showList()
-})
-onMounted(reload)
-onUnmounted(() => {
-  disposed = true
-  listRequest?.abort()
-  detailRequest?.abort()
-  loadRequest?.abort()
-})
+    await act('market.pin', { name: row.name, pinned: !row.pinned, confirmed: true })
+    await loadVersions()
+  } catch (cause) { ElMessage.error(errorMessage(cause)) }
+  finally { layoutBusy.value = false }
+}
+
+watch(() => props.refresh, loadList)
+// Other changes in the console do not touch the installed versions, so the registry is only asked when they may have changed.
+watch(() => plugins.value.map(plugin => `${plugin.id}@${plugin.version}`).join(), (now, before) => { if (before) void loadVersions() })
+onMounted(() => { void loadList(); void loadVersions() })
+onUnmounted(() => { disposed = true; request?.abort() })
 </script>
 
 <template>
-  <section class="plugin-manager" :class="{ 'plugin-manager-detail': mobileDetail }" data-mas-surface="panel" aria-label="插件配置">
-    <aside class="plugin-index" aria-label="已安装插件">
-      <header class="plugin-index-header">
-        <div class="plugin-index-title">
-          <h2 ref="listHeading" tabindex="-1">已安装插件</h2>
-          <div class="plugin-index-actions">
-            <span v-if="plugins.length" class="plugin-count">{{ plugins.length }}</span>
-            <el-button v-if="preferenceActionsAvailable" :icon="FolderAdd" text circle aria-label="新建分组" title="新建分组"
-              :disabled="layoutBusy || !!operation" @click="createGroup" />
-            <el-button :icon="Plus" text circle aria-label="加载插件" title="加载插件"
-              :disabled="layoutBusy || !!operation" @click="openPluginLoader" />
-          </div>
-        </div>
-        <el-input v-model="search" :prefix-icon="Search" clearable placeholder="搜索插件" aria-label="搜索插件" />
-        <div v-if="draggingId" class="plugin-drop-root" :class="{ 'plugin-drop-active': dropTarget === null }"
-          @dragover="hoverGroup($event, null)" @drop="dropIntoGroup($event, null)">拖到这里取消分组</div>
-      </header>
-
-      <div v-if="listLoading && !plugins.length" class="plugin-index-state" role="status">
-        <span class="loading-spinner" />正在加载插件…
-      </div>
-      <div v-else class="plugin-list" :aria-busy="listLoading">
-        <div v-if="listError" class="plugin-index-state plugin-list-error">
-          <p>{{ listError }}</p><el-button size="small" :icon="Refresh" @click="loadList">重试</el-button>
-        </div>
-        <p v-else-if="!groups.length" class="plugin-index-state">{{ filterText ? '没有匹配的插件。' : '还没有安装插件。' }}</p>
-        <ul v-if="groups.length" class="plugin-groups">
-          <li v-for="group in groups" :key="group.name ?? ''" class="plugin-group"
-            :class="{ 'plugin-drop-active': draggingId && dropTarget === (group.name ?? null) }"
-            @dragover="hoverGroup($event, group.name ?? null)" @drop="dropIntoGroup($event, group.name ?? null)">
-            <button v-if="group.name" class="plugin-group-toggle" type="button" :aria-expanded="!collapsedGroups().has(group.name)"
-              :aria-controls="groupId(group.name)" @click="toggleGroup(group.name)">
-              <ArrowRight v-if="collapsedGroups().has(group.name)" aria-hidden="true" />
-              <ArrowDown v-else aria-hidden="true" />
-              <span>{{ group.name }}</span><span class="plugin-group-count">{{ group.items.length }}</span>
-            </button>
-            <ul v-show="!group.name || !collapsedGroups().has(group.name)" :id="group.name ? groupId(group.name) : undefined" class="plugin-group-items">
-              <li v-for="plugin in group.items" :key="plugin.id">
-                <button class="plugin-tree-item" type="button" :aria-pressed="selectedId === plugin.id" aria-haspopup="menu" :draggable="preferenceActionsAvailable"
-                  :class="{ 'plugin-dragging': draggingId === plugin.id }" @click="selectPlugin(plugin.id, true)"
-                  @contextmenu="openContextMenu($event, plugin)" @keydown="openContextMenu($event, plugin)"
-                  @dragstart="startDragging($event, plugin)" @dragend="endDragging">
-                  <span class="plugin-tree-name" :title="packageName(plugin)">{{ displayName(plugin) }}</span>
-                  <span class="plugin-tree-item-meta">
-                    <span v-if="plugin.name && plugin.name !== displayName(plugin)" class="plugin-display-name">{{ plugin.name }}</span>
-                    <span class="plugin-state" :data-tone="statusTone(plugin)"><i aria-hidden="true" />{{ statusLabel(plugin) }}</span>
-                  </span>
-                </button>
-              </li>
-            </ul>
-          </li>
-        </ul>
-      </div>
-
-    </aside>
-
-    <div class="plugin-detail" :aria-busy="detailLoading">
-      <div v-if="mobileDetail" class="plugin-mobile-back">
-        <el-button :icon="ArrowLeft" size="small" @click="showList(true)">返回插件列表</el-button>
-      </div>
-
-      <div v-if="detailLoading && !detail" class="plugin-detail-state" role="status">
-        <span class="loading-spinner" />正在加载配置…
-      </div>
-      <template v-else-if="detail">
-        <header class="plugin-detail-header">
-          <div class="plugin-detail-identity">
-            <span class="plugin-detail-icon"><Box aria-hidden="true" /></span>
-            <div class="plugin-detail-name">
-              <h2 ref="detailHeading" tabindex="-1" :title="packageName(detail)">{{ displayName(detail) }}</h2>
-              <p v-if="detail.name && detail.name !== displayName(detail)">{{ detail.name }}</p>
-              <div class="plugin-detail-meta">
-                <span class="plugin-state" :data-tone="statusTone(detail)"><i aria-hidden="true" />{{ statusLabel(detail) }}</span>
-                <span v-if="detail.required" class="plugin-required">必需插件</span>
-                <span v-if="detail.version">v{{ detail.version }}</span>
-              </div>
-            </div>
-          </div>
-          <div class="plugin-detail-actions">
-            <el-button v-if="relatedPage" tag="a" :href="relatedPage" :icon="ArrowRight">打开功能页</el-button>
-            <el-button v-if="detail.canInspect" :loading="activeOperation === 'inspect'" :disabled="Boolean(operation)"
-              @click="changePlugin('inspect')">读取配置声明</el-button>
-            <el-button v-if="!detail.required" :loading="activeOperation === 'toggle'"
-              :disabled="Boolean(operation) || !detail.enabled && detail.credentialConfigured === false"
-              @click="changePlugin('toggle')">{{ detail.enabled ? '停用插件' : '启用插件' }}</el-button>
-            <el-button v-if="detail.configurable && detail.schema && detail.editable !== false" type="primary" :loading="activeOperation === 'save'"
-              :disabled="Boolean(operation) || !dirty || currentDraft?.valid === false"
-              @click="changePlugin('save')">保存配置</el-button>
-          </div>
-        </header>
-
-        <div class="plugin-detail-body">
-          <p v-if="detail.description" class="plugin-description">{{ detail.description }}</p>
-          <dl class="plugin-services">
-            <div>
-              <dt>提供服务</dt>
-              <dd v-if="detail.provides?.length"><code v-for="name in detail.provides" :key="name">{{ name }}</code></dd>
-              <dd v-else>无</dd>
-            </div>
-            <div>
-              <dt>依赖服务</dt>
-              <dd v-if="detail.dependsOn?.length"><code v-for="name in detail.dependsOn" :key="name">{{ name }}</code></dd>
-              <dd v-else>无</dd>
-            </div>
-            <div v-if="detail.want?.length">
-              <dt>可选依赖</dt>
-              <dd><code v-for="name in detail.want" :key="name">{{ name }}</code></dd>
-            </div>
-          </dl>
-          <el-alert v-if="actionError || detailError || detail.configError || detail.configValidationError" class="plugin-detail-alert"
-            :title="actionError || detailError || detail.configError || detail.configValidationError" type="error" :closable="false" show-icon />
-          <el-alert v-if="detail.error" class="plugin-detail-alert plugin-failure" title="上次载入出错" :description="detail.error"
-            type="error" :closable="false" show-icon />
-          <p v-if="detail.credentialConfigured === false" class="plugin-settings-note">先设置并保存账号和密码，再启用认证。</p>
-          <section v-if="detail.configurable && detail.schema" class="plugin-settings" aria-label="配置项">
-            <div class="plugin-settings-heading">
-              <h3>配置项</h3>
-              <el-button v-if="detail.profiles && detail.profiles.items.length > 1" text size="small" @click="profilesOpen = true">
-                {{ activeProfileName }}
-              </el-button>
-              <span v-if="dirty && detail.editable !== false" class="plugin-unsaved" role="status">有未保存的更改</span>
-            </div>
-            <p v-if="detail.canInspect" class="plugin-settings-note">读取声明会载入插件模块。可先填写配置，再启用插件。</p>
-            <SchemaEditor :key="`${detail.id}:${detail.profiles?.active ?? ''}`" :schema="detail.schema" :model-value="currentDraft?.value" :disabled="detail.editable === false"
-              :saved="detail.id === 'auth' ? undefined : { plugin: detail.id, config: detail.config }" @update:model-value="setDraft" @validity="setValidity" />
-          </section>
-          <p v-else-if="detail.canInspect" class="plugin-no-config">读取声明后可查看配置项。此操作会载入插件模块。</p>
-          <p v-else-if="!detail.configError && !detail.panels?.length" class="plugin-no-config">此插件没有可配置项。</p>
-          <PluginLevels v-if="detail.levels?.length" :key="`levels:${detail.id}`" :levels="detail.levels" />
-          <section v-if="detail.panels?.length" :key="detail.id" class="plugin-panel-list widget-list" aria-label="插件工具">
-            <WidgetSection v-for="(widget, index) in detail.panels" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`"
-              :widget="widget" :refresh="refresh" :compact-tables="compactTables"
-              :appearance-preference="detail.id === 'appearance' ? appearancePreference : undefined"
-              @changed="emit('changed')" @navigate="emit('navigate', $event)"
-              @theme-preview="emit('themePreview', $event)" @theme-saved="emit('themeSaved', $event)" />
-          </section>
-        </div>
-      </template>
-      <div v-else class="plugin-detail-state plugin-detail-empty">
-        <span class="plugin-detail-icon"><Box aria-hidden="true" /></span>
-        <p>{{ detailError || '从左侧选择插件以查看配置。' }}</p>
-        <el-button v-if="detailError" :icon="Refresh" @click="loadDetail">重试</el-button>
+  <section class="plugin-manager" aria-label="插件管理">
+    <EnvironmentPlan ref="plan" @applied="loadVersions(); emit('changed')" />
+    <div class="plugin-toolbar" data-mas-surface="panel">
+      <el-input v-model="search" :prefix-icon="Search" clearable placeholder="搜索插件" aria-label="搜索插件" />
+      <el-select v-model="filter" class="plugin-filter" aria-label="筛选插件">
+        <el-option value="all" :label="`全部（${plugins.length}）`" />
+        <el-option v-if="available" value="updates" :label="`可更新（${updates.filter(row => row.name !== runtimeName).length}）`" />
+        <el-option value="problems" :label="`异常（${problems}）`" />
+      </el-select>
+      <div class="plugin-toolbar-actions">
+        <el-button v-if="available && updates.length" type="primary" :icon="Upload" :disabled="!editable || busy" @click="updateAll">全部更新（{{ updates.length }}）</el-button>
+        <el-button v-if="available && environment?.managed" :icon="Refresh" :loading="checking" @click="loadVersions(true)">检查更新</el-button>
+        <el-button :icon="Plus" :disabled="busy" @click="loaderOpen = true">加载插件</el-button>
+        <el-button :icon="MoreFilled" aria-label="更多操作" title="更多操作" aria-haspopup="menu" @click="openMenu($event)" />
       </div>
     </div>
-    <PluginContextMenu v-if="contextMenu && contextPlugin" :anchor="contextMenu.anchor" :items="contextActions"
-      @close="closeContextMenu" @action="contextAction" />
-    <ElDialog v-model="loader.open" title="加载插件" width="min(560px, calc(100% - 32px))" append-to-body
-      :show-close="!loader.busy" :close-on-press-escape="!loader.busy" :close-on-click-modal="!loader.busy"
-      @close="loadRequest?.abort()">
-      <template v-if="!loader.manual">
-        <el-input v-model="loader.search" :prefix-icon="Search" clearable placeholder="搜索可加载插件" aria-label="搜索可加载插件" />
-        <p v-if="loader.reading" class="plugin-load-state" role="status">正在读取插件…</p>
-        <div v-else-if="loader.lookupError" class="plugin-load-state">
-          <p role="alert">{{ loader.lookupError }}</p>
-          <el-button size="small" :icon="Refresh" @click="loadPluginOptions">重试</el-button>
-        </div>
-        <p v-else-if="!filteredLoadOptions.length" class="plugin-load-state" role="status">
-          {{ loader.search ? '没有匹配的插件。' : '没有可加载的插件。' }}
-        </p>
-        <ul v-else class="plugin-load-options" aria-label="可加载插件">
-          <li v-for="option in filteredLoadOptions" :key="loadKey(option)">
-            <button type="button" class="plugin-load-option" :aria-pressed="loader.selected === loadKey(option)"
-              :disabled="loader.busy || option.available === false && !option.enabled" @click="chooseLoadOption(option)">
-              <span class="plugin-load-option-name">
-                <strong>{{ option.label }}</strong>
-                <small v-if="option.packageName && option.packageName !== option.label">{{ option.packageName }}</small>
-              </span>
-              <span class="plugin-load-option-meta">
-                <small>{{ loadSourceLabels[option.kind] }}</small>
-                <span class="plugin-state" :data-tone="option.enabled ? 'active' : 'disabled'"><i aria-hidden="true" />{{ loadStatus(option) }}</span>
-              </span>
-            </button>
-          </li>
-        </ul>
-      </template>
-      <div v-else class="plugin-load-manual">
-        <label for="plugin-load-name">显示名称</label>
-        <el-input id="plugin-load-name" v-model="loader.name" placeholder="默认使用文件名" :disabled="loader.busy" />
-        <PathPicker :model-value="loader.path" label="插件模块" :filters="moduleExtensions" :disabled="loader.busy"
-          @update:model-value="chooseManualPath" />
+
+    <el-alert v-if="listError || versionError" type="error" :title="listError || versionError" :closable="false" show-icon />
+    <el-alert v-if="environment?.failed" type="warning" title="上一次更新后的环境启动失败，当前仍在原环境中运行。请检查启动日志。" :closable="false" show-icon />
+    <el-alert v-if="environment?.pending" type="info" title="新环境已准备好，Runtime 会在空闲时重启并切换。" :closable="false" show-icon />
+    <el-alert v-if="unresolved" type="warning" :title="`有 ${unresolved} 个软件包无法确认推荐版本，「全部更新」不包含它们。`" :closable="false" show-icon />
+
+    <section v-if="environment" class="plugin-card" data-mas-surface="panel" aria-label="Runtime">
+      <div class="plugin-row">
+        <span class="plugin-row-name"><strong>Runtime</strong><small>{{ environment.managed ? runtimeName : '当前环境不受管理，请在所属 npm 或源码项目中更新' }}</small></span>
+        <span class="plugin-row-version">
+          <span>{{ environment.version }}</span>
+          <el-tag v-if="canUpdate(runtime)" size="small">→ {{ runtime!.update }}</el-tag>
+          <el-tag v-else-if="runtime?.pinned" size="small" type="info">已锁定</el-tag>
+        </span>
+        <span class="plugin-row-actions">
+          <el-button v-if="canUpdate(runtime)" size="small" type="primary" plain :disabled="!editable || busy" @click="plan?.preview({ [runtimeName]: 'latest' })">更新</el-button>
+          <el-button v-if="runtime?.canPin" size="small" :disabled="!editable || busy" @click="togglePin(runtime)">{{ runtime.pinned ? '解锁版本' : '锁定版本' }}</el-button>
+        </span>
       </div>
-      <label v-if="needsLoadTrust" class="plugin-load-trust">
-        <input v-model="loader.trusted" type="checkbox" :disabled="loader.busy" />
-        信任此插件在后端执行
-      </label>
-      <el-alert v-if="loader.error" class="plugin-detail-alert" type="error" :title="loader.error" :closable="false" show-icon />
-      <template #footer>
-        <div class="plugin-load-actions">
-          <el-button :icon="loader.manual ? ArrowLeft : FolderOpened" :disabled="loader.busy" @click="showManualLoad(!loader.manual)">
-            {{ loader.manual ? '返回插件列表' : '选择本地文件' }}
-          </el-button>
-          <div>
-            <el-button :disabled="loader.busy" @click="loader.open = false">取消</el-button>
-            <el-button type="primary" :loading="loader.busy" :disabled="!canLoad" @click="loadPlugin">
-              {{ !loader.manual && selectedLoadOption?.enabled ? '查看配置' : '加载' }}
-            </el-button>
-          </div>
-        </div>
-      </template>
-    </ElDialog>
+    </section>
+
+    <p v-if="loading && !plugins.length" class="plugin-empty" role="status"><span class="loading-spinner" />正在加载插件…</p>
+    <p v-else-if="!groups.length && !listError" class="plugin-empty">{{ search || filter !== 'all' ? '没有匹配的插件。' : '还没有安装插件。' }}</p>
+    <section v-for="group in groups" :key="group.name" class="plugin-card" data-mas-surface="panel" :aria-label="group.title">
+      <button type="button" class="plugin-group-toggle" :aria-expanded="group.open" @click="toggleGroup(group.name)">
+        <ArrowDown v-if="group.open" aria-hidden="true" /><ArrowRight v-else aria-hidden="true" />
+        <strong>{{ group.title }}</strong><small>{{ group.items.length }}</small>
+      </button>
+      <ul v-if="group.open">
+        <li v-for="plugin in group.items" :key="plugin.id" class="plugin-row" @contextmenu="openMenu($event, plugin)">
+          <button type="button" class="plugin-row-name" :aria-label="`${pluginTitle(plugin)}，查看详情`" @click="open(plugin)">
+            <strong>{{ pluginTitle(plugin) }}</strong>
+            <small :title="packageName(plugin)">{{ plugin.description || packageName(plugin) }}</small>
+          </button>
+          <span class="plugin-row-version">
+            <span v-if="plugin.version">{{ plugin.version }}</span>
+            <el-tag v-if="canUpdate(byPlugin.get(plugin.id))" size="small">→ {{ byPlugin.get(plugin.id)!.update }}</el-tag>
+            <el-tag v-else-if="byPlugin.get(plugin.id)?.pinned" size="small" type="info">已锁定</el-tag>
+            <el-tag v-else-if="byPlugin.get(plugin.id)?.source" size="small" type="info">本地源码</el-tag>
+          </span>
+          <span v-if="plugin.enabled && statusTone(plugin) !== 'active' || statusTone(plugin) === 'error'" class="plugin-state" :data-tone="statusTone(plugin)">
+            <i aria-hidden="true" />{{ statusLabel(plugin) }}
+          </span>
+          <span class="plugin-row-actions">
+            <el-button v-if="canUpdate(byPlugin.get(plugin.id))" size="small" type="primary" plain :disabled="!editable || busy"
+              @click="plan?.preview({ [packageName(plugin)]: 'latest' })">更新</el-button>
+            <el-button v-if="plugin.settingsHref" text circle :icon="Setting" :aria-label="`${pluginTitle(plugin)}设置`" title="设置" @click="emit('navigate', plugin.settingsHref)" />
+            <el-button text circle :icon="MoreFilled" aria-haspopup="menu" :aria-label="`${pluginTitle(plugin)}更多操作`" title="更多操作" @click="openMenu($event, plugin)" />
+            <el-switch :model-value="plugin.enabled" :loading="activeId === plugin.id" :disabled="busy || plugin.required"
+              :aria-label="`启用${pluginTitle(plugin)}`" :title="plugin.required ? '必需插件，不能停用' : undefined" @change="toggle(plugin)" />
+          </span>
+        </li>
+      </ul>
+    </section>
+    <section v-if="orphans.length && filter === 'all' && !search" class="plugin-card" data-mas-surface="panel" aria-label="未能载入">
+      <h2><Box aria-hidden="true" />未能载入</h2>
+      <ul>
+        <li v-for="row in orphans" :key="row.name" class="plugin-row">
+          <span class="plugin-row-name"><strong>{{ row.title }}</strong><small>已安装，但没有载入为插件。可以更新或卸载。</small></span>
+          <span class="plugin-row-version">{{ row.version }}</span>
+          <span class="plugin-row-actions">
+            <el-button v-if="canUpdate(row)" size="small" type="primary" plain :disabled="!editable || busy" @click="plan?.preview({ [row.name]: 'latest' })">更新</el-button>
+            <el-button v-if="row.canUninstall && !row.pinned" size="small" type="danger" plain :disabled="!editable || busy" @click="plan?.preview({ [row.name]: null })">卸载</el-button>
+          </span>
+        </li>
+      </ul>
+    </section>
+
+    <PluginDetailDialog v-if="selected" :id="selected.id" :key="selected.id" :refresh="version" :busy="busy" :compact-tables="compactTables"
+      :action-error="actionError" :row="byPlugin.get(selected.id)" :versions-editable="editable && !busy"
+      @close="close" @navigate="emit('navigate', $event)" @toggle="toggle" @inspect="run(selected, 'inspect', {})" @pin="togglePin"
+      @preview="plan?.preview($event)" @changed="loadList(); emit('changed')" @auth-changed="emit('authChanged')" />
+    <PluginContextMenu v-if="menu" :anchor="menu.anchor" :items="menuItems" @close="closeMenu" @action="menuAction" />
+    <PluginLoader v-model="loaderOpen" @loaded="loadList(); emit('changed'); open({ id: $event })" @changed="loadList(); emit('changed')" />
     <ElDialog :model-value="!!moveTarget" title="移至分组" width="min(400px, calc(100% - 32px))" append-to-body
       @update:model-value="value => { if (!value) moveTarget = undefined }">
       <el-select v-model="chosenGroup" aria-label="目标分组" :empty-values="[null, undefined]" style="width: 100%">
-        <el-option value="" label="未分组" />
-        <el-option v-for="name in groupNames" :key="name" :value="name" :label="name" />
+        <el-option value="" label="其他（不分组）" />
+        <el-option v-for="name in groupNames" :key="name" :value="name" :label="groupTitles[name] ?? name" />
       </el-select>
       <template #footer>
-        <el-button v-if="moveTarget?.groupOverridden" :disabled="layoutBusy" @click="applyGroupChoice(true)">恢复默认分组</el-button>
-        <el-button type="primary" :loading="layoutBusy" @click="applyGroupChoice()">移动</el-button>
-      </template>
-    </ElDialog>
-    <ElDialog v-model="profilesOpen" title="管理多份配置" width="min(570px, calc(100% - 32px))" append-to-body>
-      <template v-if="detail?.profiles">
-        <p class="plugin-profile-note">同一时间使用一份配置。切换后可在插件详情中编辑当前配置。</p>
-        <ul class="plugin-profile-list">
-          <li v-for="profile in detail.profiles.items" :key="profile.id" class="plugin-profile-row">
-            <strong>{{ profile.name }}</strong>
-            <el-tag v-if="profile.id === detail.profiles.active" size="small">当前配置</el-tag>
-            <div class="plugin-profile-actions">
-              <el-button v-if="profile.id !== detail.profiles.active" size="small" type="primary" plain :disabled="layoutBusy" @click="editProfile('switch', profile)">使用此配置</el-button>
-              <el-button size="small" :disabled="layoutBusy" @click="editProfile('rename', profile)">重命名</el-button>
-              <el-button v-if="profile.id !== detail.profiles.active" size="small" type="danger" plain :disabled="layoutBusy" @click="editProfile('remove', profile)">删除</el-button>
-            </div>
-          </li>
-        </ul>
-      </template>
-      <p v-else-if="detailError" role="alert">{{ detailError }}</p>
-      <p v-else role="status">正在加载配置…</p>
-      <template #footer>
-        <el-button :icon="Plus" :disabled="!detail?.profiles || layoutBusy" @click="cloneProfile">克隆当前配置</el-button>
-        <el-button type="primary" @click="profilesOpen = false">完成</el-button>
+        <el-button v-if="moveTarget?.groupOverridden" :disabled="layoutBusy" @click="move(true)">恢复默认分组</el-button>
+        <el-button type="primary" :loading="layoutBusy" @click="move()">移动</el-button>
       </template>
     </ElDialog>
   </section>
 </template>
+
+<style scoped>
+.plugin-manager { container-type: inline-size; display: grid; gap: 14px; min-width: 0; }
+.plugin-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 13px; background: var(--mas-surface); }
+.plugin-toolbar > .el-input { flex: 1 1 200px; width: auto; }
+.plugin-filter { flex: 0 1 150px; }
+.plugin-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.plugin-toolbar-actions .el-button, .plugin-row-actions .el-button { margin-left: 0; }
+.plugin-card { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 13px; background: var(--mas-surface); }
+.plugin-card h2, .plugin-group-toggle { display: flex; width: 100%; align-items: center; gap: 8px; margin: 0; padding: 12px 16px; font-size: 14px; }
+.plugin-card h2 svg, .plugin-group-toggle svg { width: 14px; height: 14px; color: var(--mas-muted); }
+.plugin-group-toggle { border: 0; background: none; color: var(--mas-text); font-family: inherit; text-align: left; cursor: pointer; }
+.plugin-group-toggle:hover, .plugin-group-toggle:focus-visible { background: var(--mas-hover); }
+.plugin-group-toggle small, .plugin-row-name small { color: var(--mas-muted); font-size: 12px; }
+.plugin-card ul { margin: 0; padding: 0; list-style: none; }
+.plugin-row { display: flex; align-items: center; gap: 8px 16px; min-height: 56px; padding: 8px 16px; }
+li.plugin-row { border-top: 1px solid var(--mas-border); }
+.plugin-row-name { display: grid; flex: 1 1 0; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; color: var(--mas-text); font: inherit; text-align: left; }
+.plugin-row-name strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.plugin-row-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.plugin-row-name { cursor: pointer; }
+button.plugin-row-name:hover strong, button.plugin-row-name:focus-visible strong { color: var(--mas-primary); }
+.plugin-row-version { display: flex; flex: none; align-items: center; gap: 8px; color: var(--mas-muted); font-size: 12px; }
+.plugin-row-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; min-width: 124px; }
+.plugin-row-actions .el-switch { margin-left: 6px; }
+.plugin-empty { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 40px 16px; color: var(--mas-muted); font-size: 13px; }
+@container (max-width: 640px) {
+  .plugin-row { flex-wrap: wrap; }
+  .plugin-row-name { flex-basis: 100%; }
+  .plugin-row-name small { white-space: normal; }
+  .plugin-row-actions { margin-left: auto; }
+  .plugin-toolbar-actions { margin-left: 0; }
+}
+</style>

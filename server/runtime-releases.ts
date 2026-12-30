@@ -236,9 +236,8 @@ export function environmentManager(data: string, version: string, restart: () =>
     environment() {
       const state = project && readState(data)
       return { managed: !!project, version, packages: { ...project?.dependencies },
-        /** Default plugins still at the version the Runtime brings along. They can be updated on their own. */
-        bundled: project ? Object.keys(installedManifest(project.root, runtimeName).dependencies ?? {})
-          .filter(name => isDefaultPlugin(name) && !Object.hasOwn(project.dependencies, name)) : [], pinned: [...state?.pinned ?? []],
+        /** Default plugins, which come with the Runtime. They can be updated on their own but not uninstalled. */
+        defaults: project ? Object.keys(installedManifest(project.root, runtimeName).dependencies ?? {}).filter(isDefaultPlugin) : [], pinned: [...state?.pinned ?? []],
         pending: !!state?.pending, previous: !!state?.previous, registry: state?.registry, failed: state?.failed }
     },
     previewEnvironment,

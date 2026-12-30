@@ -24,6 +24,7 @@ type Row = Record<string, unknown>
 const props = defineProps<{ widget: Widget; refresh: number; compactTables: boolean; appearancePreference?: ThemePreference }>()
 const emit = defineEmits<{
   changed: []
+  authChanged: []
   navigate: [href: string]
   themePreview: [preview?: ThemePreview]
   themeSaved: [snapshot: AppearanceSnapshot]
@@ -539,7 +540,7 @@ onUnmounted(() => {
     <el-alert v-if="actionError" class="widget-action-error" :title="actionError" type="error" :closable="false" show-icon />
 
     <SettingsPluginConfig v-if="widget.type === 'plugin-config' && typeof widget.fixed?.id === 'string'" :key="widget.fixed.id"
-      :id="widget.fixed.id" :refresh="refresh" @changed="emit('changed')" />
+      :id="widget.fixed.id" :refresh="refresh" @changed="emit('changed')" @auth-changed="emit('authChanged')" />
     <form v-else-if="widget.type === 'schema-form' && widget.schema" @submit.prevent="submitSchema">
       <SchemaEditor :schema="widget.schema" :model-value="schemaDraft" @validity="schemaValid = $event" @update:model-value="schemaDraft = $event; schemaEdited = true" />
       <div v-if="widget.action" class="form-actions">

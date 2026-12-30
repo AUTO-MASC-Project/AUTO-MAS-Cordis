@@ -18,7 +18,7 @@
 
 | 层级 | 作用范围 | 声明在哪里 | 存在哪里 | 谁渲染 | 谁校验 |
 |---|---|---|---|---|---|
-| 插件配置（用户级） | 整个插件 | 插件组件的 `Config`（Schemastery） | `plugin-config` 集合，整体加密（`server/app.ts:285`、`:589`） | 插件中心配置页（`SchemaEditor`） | Schemastery |
+| 插件配置（用户级） | 整个插件 | 插件组件的 `Config`（Schemastery） | `plugin-config` 集合，整体加密（`server/app.ts:285`、`:589`） | 全局设置里该插件的标签页（`plugin-config` 组件，§2.7） | Schemastery |
 | 插件设置页 / 面板表单（用户级） | 插件自管 | `mas.settings.section`、`ui.panel` 里的 `form` 组件，字段是 `Field` | 插件自己的存储 | `WidgetSection` | 前端按本契约即时校验；服务端由宿主在动作执行前自动校验（§2.4） |
 | 托管级 | 一个托管 | `AdapterSpec.scriptFields`、`scriptSections` | `scripts` 集合的 `adapterConfig`（`script-manager.ts:238`） | 托管编辑页（`server/workspace.ts`） | 宿主 `parseFields` → 密封密码（C5）→ `spec.prepare` |
 | 账号级 | 托管下的一个账号 | `AdapterSpec.accountFields`、`accountSections` | `accounts` 集合的 `accountConfig`（`script-manager.ts:334`） | 账号编辑页 | 宿主 `parseFields` → 密封 → `prepareAccount` → `validateAccount` |
@@ -429,6 +429,20 @@ export type ListItemField = Field & {
 | baah | 账号 `profile` | 普通 `select` 加 `source`，生成推荐配置用字段的 `actions` |
 
 宿主里不出现任何专项的插件 id 或专项值格式。托管编辑页的附加链接由 `AdapterSpec.links` 声明（maafw、m9a、mss 用它链到 maafw-projects 的项目预览）。
+
+### 2.7 插件设置页
+
+「全局设置」为每个已启用的插件自动生成一个标签页，插件不为此写页面。「插件管理」只管启停、详情、依赖和版本，不显示配置表单。
+
+1. **标签页**：地址是 `/settings?tab=plugin-<插件 ID>`（ID 里的其他字符换成 `-`），标签和卡片标题是插件名称，用户重命名后跟着变，页面说明是插件的 `description`。排在 `section` 登记的分组之后，顺序与插件列表一致。
+2. **内容**：插件声明的 `Config` 生成一张 `plugin-config` 卡片，`ui.panel` 登记的面板依次排在后面。两样都没有的插件（包括空的 `Schema.object({})`）没有标签页。
+3. **不重复显示**：某个分组里已有这个插件的 `plugin-config`，就不再生成配置卡片（通知渠道在「通知」里）；分组声明了 `pluginId`，就不再显示它的面板。
+4. **停用的插件**没有标签页，启用前要填的配置在「插件管理」的插件详情里填写。没有设置服务时，已启用的插件也在那里显示配置和面板。
+5. **字段标题**依次取 `meta.title`、`description` 的第一句、键名。第一句指第一个「。」「；」「：」或换行之前的文字，不超过 28 个汉字宽（英文按半个算）才当标题，其余文字显示在控件下方。过长时先去掉句末括号里的说明再比。所以 `description` 先写名称，再写说明，例如「HTTP(S) 代理。留空直连。」。
+6. **分栏**：有标题的 `Schema.object` 和 `Schema.intersect` 各成员显示为带标题的分栏，其余字段按宽度排成一列或两列，列表、表格和多行文本占整行。
+7. 有未保存的修改时，换标签或离开页面要先确认。
+
+链接到插件的设置时用上面的地址；插件可能停用时链接到 `/plugins?plugin=<插件 ID>`，详情里有「打开设置」。实现：`SettingsService.plugins`（`server/settings.ts` 与设置插件）、`web/SettingsPluginConfig.vue`、`web/schema-label.ts`。
 
 ## 3. 将来 / 待定
 

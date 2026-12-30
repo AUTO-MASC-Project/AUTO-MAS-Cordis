@@ -51,6 +51,6 @@ const references = computed(() => {
 </template>
 
 <style>
-.masc-schema { --schema-border: var(--mas-border); --schema-muted: var(--mas-muted); --schema-accent: var(--mas-primary); color: var(--mas-text); min-width: 0; }
+.masc-schema { --schema-border: var(--mas-border); --schema-muted: var(--mas-muted); --schema-accent: var(--mas-primary); color: var(--mas-text); min-width: 0; container-type: inline-size; }
 .masc-schema button:not(.el-button) { font: inherit; }
 </style>
