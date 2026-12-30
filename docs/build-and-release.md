@@ -61,7 +61,7 @@ corepack yarn trust:npm external/plugin-maa external/plugin-home
 
 不带参数时登记本仓的包，传入插件仓根目录时登记对应外仓插件。npm 登记可信发布者需要声明发布权限，脚本固定调用支持该参数的 npm 11.21.3，本机 npm 无需升级。每登记一个包都要通过一次 2FA，已登记过的包会报错，可只传入需要补登的插件。加 `--check` 时只列出各包在 npm 上的登记和期望的仓库，用于核对，同样需要 2FA。npm 只接受已存在的包，新插件需先在本机手动发布一次，再运行该命令。
 
-发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime -- masuzuran`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `masuzuran`（0.15.0 及之前发布的版本命令名是 `maszuran`）。
+发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime -- masuzuran`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `masuzuran`（0.15.1 起的命令名，0.15.0 是 `maszuran`）。
 
 在受管环境中，管理员进入「插件市场 → 环境与依赖」，选择安装、更新或卸载。预检会显示 Runtime、插件、级联变更与冲突，确认后在新目录安装。托盘的预检操作不会应用变更。数据库继续按插件 ID 保存配置和启停状态。
 

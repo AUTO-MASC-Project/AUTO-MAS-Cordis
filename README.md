@@ -92,11 +92,9 @@ MASuzuran 负责调度，实际的游戏操作由各上游脚本完成。请先�
 需要 [Node.js 24](https://nodejs.org/) 或更高版本及 npm。首次创建受管环境时只运行一次第一条命令，可在其后附加需要的插件全名。以后直接运行第二条命令。
 
 ```sh
-npx --package=@auto-mas/runtime maszuran --init-environment
-npx --package=@auto-mas/runtime maszuran
+npx --package=@auto-mas/runtime masuzuran --init-environment
+npx --package=@auto-mas/runtime masuzuran
 ```
-
-> 已发布的 0.15.0 命令名仍是 `maszuran`。下一版起改为 `masuzuran`，届时把上面两条命令里的 `maszuran` 换成 `masuzuran`，旧命令名不再保留。
 
 启动后在浏览器打开 <http://127.0.0.1:5141>。跳过第一条命令也能运行基础控制台，此时由部署者自行管理 npm 依赖。
 
