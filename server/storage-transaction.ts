@@ -71,9 +71,10 @@ export async function stageStorageTransaction<T>(source: DatabaseSession, run: (
     query: (collection, where) => perform(async () => {
       const list = collections.get(collection)
       if (list) return structuredClone(merge(collection, list.rows).filter(row => matchesRow(row, where)))
-      const rows = matching(await (source.query ? source.query(collection, where) : source.list(collection)), where)
-      queries.push({ collection, where: structuredClone(where), rows })
-      return structuredClone(merge(collection, rows).filter(row => matchesRow(row, where)))
+      const found = await (source.query ? source.query(collection, where) : source.list(collection))
+      queries.push({ collection, where: structuredClone(where), rows: matching(found, where) })
+      // Returned in the order of the store, like a read outside a transaction; only the comparison sorts by ID.
+      return structuredClone(merge(collection, found).filter(row => matchesRow(row, where)))
     }),
     put: (collection, row) => perform(() => { lookup(writes, collection).set(row.id, row) }),
     remove: (collection, id) => perform(() => { lookup(writes, collection).set(id, undefined) }),
