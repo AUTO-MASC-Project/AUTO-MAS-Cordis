@@ -14,7 +14,7 @@ import { consoleLocale, loadDesktopLocale, tr, trf } from './locale'
 import { desktop } from './desktop'
 import ThemeIcon from './ThemeIcon.vue'
 import WorkspaceWallpaper from './WorkspaceWallpaper.vue'
-import WidgetSection from './WidgetSection.vue'
+import ComponentList from './ComponentList.vue'
 import { pageIcon } from './icons'
 import { internalHref, internalUrl, mayLeavePage, pageHref } from './navigation'
 import { pluginViews } from './plugin-views'
@@ -962,15 +962,15 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
                 :collapsed="railCollapsed" @layout="setRailCollapsed" />
               <el-alert v-if="currentPage.id === 'settings' && currentPage.activeTab === 'notifications' && !pageWidgets.length"
                 :title="tr('启用通知插件后，可在这里配置通知渠道。')" type="info" :closable="false" show-icon />
-              <template v-for="(widget, index) in pageWidgets" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
-                <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion"
-                  :selected-plugin="selectedPlugin" :compact-tables="compactTables"
-                  @changed="refreshSoon" @navigate="navigate" @auth-changed="refreshAuth" />
-                <WidgetSection v-else
-                  :widget="widget" :refresh="refreshVersion" :compact-tables="compactTables"
-                  :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
-                  @changed="refreshSoon" @navigate="navigate" @auth-changed="refreshAuth" @theme-preview="previewTheme" @theme-saved="saveTheme" />
-              </template>
+              <ComponentList :widgets="pageWidgets" :refresh="refreshVersion" :compact-tables="compactTables"
+                :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
+                @changed="refreshSoon" @navigate="navigate" @relocate="replaceLocation" @auth-changed="refreshAuth"
+                @theme-preview="previewTheme" @theme-saved="saveTheme">
+                <template #plugin-manager>
+                  <PluginManager :refresh="refreshVersion" :selected-plugin="selectedPlugin" :compact-tables="compactTables"
+                    @changed="refreshSoon" @navigate="navigate" @auth-changed="refreshAuth" />
+                </template>
+              </ComponentList>
             </template>
           </div>
         </template>

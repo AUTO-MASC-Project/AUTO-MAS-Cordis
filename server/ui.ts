@@ -113,11 +113,17 @@ export type Component = {
   level?: AccessLevel
   /** Shows a form without letting the caller submit it. */
   readonly?: boolean
+  /** Page tab this belongs to, see docs/contracts/ui.md §2.8. */
+  tab?: string
+  /** A form behind a button of its title. */
+  dialog?: true
+  /** A text that starts closed; neighbours share one card. */
+  collapsed?: true
   query?: string; action?: string; text?: string; fields?: Field[]; download?: string; downloadAvailableQuery?: string; binaryDownload?: boolean; result?: boolean
   queryInput?: Input; initial?: Input; fixed?: Input; submitLabel?: string; successHref?: string; sections?: FormSection[]
   preview?: 'theme'
   schema?: SchemaNode; initialValue?: unknown
-  items?: { label: string; href: string; description?: string; tag?: string; access?: UiRule }[]
+  items?: { label: string; href: string; description?: string; tag?: string; group?: string; access?: UiRule }[]
   columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; confirm?: string; visibleWhen?: FieldCondition }[]
 }
 export type PageTab = { id: string; label: string; href: string }
@@ -959,6 +965,17 @@ export class UiRegistry {
       found = component
     }
     return found
+  }
+
+  /** The title of an action's form or button and its field labels, for records that only keep IDs. */
+  formLabels(id: string, input: Input = {}) {
+    const components = [...this.pages.values()].flatMap(page => page.components)
+    const title = components.find(component => component.type === 'form' && component.action === id)?.title
+      ?? components.flatMap(component => component.rowActions ?? []).find(action => action.id === id)?.label
+    let fields: readonly Field[] | undefined
+    // A form of one script may be gone together with it.
+    try { fields = this.formOf(id, input)?.fields } catch { fields = undefined }
+    return { title, labels: new Map((fields ?? []).map(field => [field.key, field.label])) }
   }
 
   private checkedInput(id: string, input: Input, actor?: AccessPrincipal): Input {

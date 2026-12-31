@@ -1,6 +1,6 @@
 import {
-  Bell, Box, Calendar, Collection, Connection, DataAnalysis, Download, FolderOpened, Grid, Histogram, Iphone, Key,
-  List, Medal, Monitor, Operation, Setting, ShoppingBag, Tickets, Timer, VideoPlay, Wallet,
+  Bell, Box, Calendar, Collection, Connection, Download, FolderOpened, Grid, Iphone, Key,
+  List, Medal, Monitor, Operation, Setting, ShoppingBag, Tickets, Timer, VideoPlay,
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
 
@@ -40,10 +40,4 @@ const icons: Record<string, Component> = {
 
 export function pageIcon(id: string, name?: string) {
   return icons[id] || (name && icons[name.toLowerCase()]) || Operation
-}
-
-const metricIcons = [Collection, List, Calendar, DataAnalysis, Histogram, Wallet]
-
-export function metricIcon(index: number) {
-  return metricIcons[index % metricIcons.length]
 }

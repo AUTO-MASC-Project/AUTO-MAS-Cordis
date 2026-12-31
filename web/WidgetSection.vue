@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ArrowRight, Download, Files, Refresh, Tickets } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowRight, Download, Files, Refresh, Search, Tickets } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox, ElPagination } from 'element-plus'
 import 'element-plus/es/components/message-box/style/css'
+import 'element-plus/es/components/pagination/style/css'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { act, ApiError, errorMessage, query } from './api'
 import FieldInput from './FieldInput.vue'
@@ -10,7 +11,6 @@ import { emptyValue, fieldIssue, fieldKinds, formIssues, visibleFields as shownF
 import { currentValues as selectedScalars, useOptionSources, type FormValue } from './field-options'
 import { desktop } from './desktop'
 import { tr } from './locale'
-import { metricIcon } from './icons'
 import { expandHref, internalHref } from './navigation'
 import RowActionButtons from './RowActionButtons.vue'
 import LogViewer from './LogViewer.vue'
@@ -21,13 +21,14 @@ const SettingsPluginConfig = defineAsyncComponent(() => import('./SettingsPlugin
 
 type Row = Record<string, unknown>
 
-const props = defineProps<{ widget: Widget; refresh: number; compactTables: boolean; appearancePreference?: ThemePreference }>()
+const props = defineProps<{ widget: Widget; refresh: number; compactTables: boolean; appearancePreference?: ThemePreference; inDialog?: boolean }>()
 const emit = defineEmits<{
   changed: []
   authChanged: []
   navigate: [href: string]
   themePreview: [preview?: ThemePreview]
   themeSaved: [snapshot: AppearanceSnapshot]
+  submitted: []
 }>()
 const themeKeys = ['themeId', 'mode'] as const
 const themeForm = computed(() => props.widget.type === 'form' && props.widget.preview === 'theme' && props.appearancePreference !== undefined)
@@ -116,6 +117,27 @@ const choices = computed(() => (props.widget.items ?? []).flatMap(item => {
   const href = internalHref(item.href)
   return href ? [{ ...item, href }] : []
 }))
+const choiceSearch = ref('')
+const choiceGroups = computed(() => {
+  const query = choiceSearch.value.trim().toLowerCase()
+  const groups = new Map<string, typeof choices.value>()
+  for (const item of choices.value) {
+    if (query && ![item.label, item.description, item.tag, item.group].some(text => text && tr(text).toLowerCase().includes(query))) continue
+    groups.set(item.group ?? '', [...groups.get(item.group ?? '') ?? [], item])
+  }
+  return [...groups].map(([title, items]) => ({ title, items }))
+})
+// A long form gets a directory of its sections and keeps its buttons in view.
+const sectionIndex = computed(() => {
+  const titled = fieldGroups.value.filter(group => group.title)
+  return !props.inDialog && titled.length >= 4 ? titled : []
+})
+async function showSection(group: FieldGroup) {
+  collapsedSections[group.id] = false
+  await nextTick()
+  const sections = [...root.value?.querySelectorAll<HTMLElement>('[data-section]') ?? []]
+  sections.find(element => element.dataset.section === group.id)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
 const metrics = computed(() => {
   if (Array.isArray(data.value)) {
     return data.value.flatMap((value, index) => isRecord(value) ? [{
@@ -130,9 +152,23 @@ const metrics = computed(() => {
 
 const rows = computed(() => toList(data.value).filter(isRecord))
 const columns = computed<TableColumn[]>(() => props.widget.columns ?? Object.keys(rows.value[0] ?? {}).map(key => ({ key, label: key })))
-const compactTitle = computed(() => columns.value.find(column => !column.toggle))
-const compactColumns = computed(() => columns.value.filter(column => column !== compactTitle.value))
 const rowActionCount = computed(() => rows.value.reduce((maximum, row) => Math.max(maximum, actionsFor(row).length), 0))
+// A column nothing fills is noise; toggles always show.
+const filledColumns = computed(() => !rows.value.length ? columns.value : columns.value.filter(column => column.toggle
+  || rows.value.some(row => display(row[column.key]) !== '—')))
+const compactTitle = computed(() => filledColumns.value.find(column => !column.toggle))
+const compactColumns = computed(() => filledColumns.value.filter(column => column !== compactTitle.value))
+const pageSize = 20
+const search = ref('')
+const pageNumber = ref(1)
+const matchingRows = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return query ? rows.value.filter(row => filledColumns.value.some(column => cellText(column.key, row[column.key]).toLowerCase().includes(query))) : rows.value
+})
+const pageCount = computed(() => Math.max(1, Math.ceil(matchingRows.value.length / pageSize)))
+const pageRows = computed(() => matchingRows.value.slice((pageNumber.value - 1) * pageSize, pageNumber.value * pageSize))
+watch(search, () => { pageNumber.value = 1 })
+watch(pageCount, count => { if (pageNumber.value > count) pageNumber.value = count })
 const logs = computed(() => {
   if (typeof data.value === 'string') return data.value.split(/\r?\n/).filter(Boolean)
   return toList(data.value).map(line => {
@@ -461,6 +497,7 @@ async function submitForm() {
         if (field.kind === 'password' && Object.hasOwn(values, field.key)) setField(field, '')
       }
       clearingSecrets.clear()
+      emit('submitted')
     }
   } finally {
     submitting.value = false
@@ -530,7 +567,11 @@ onUnmounted(() => {
     :aria-label="tr(widget.title)" :aria-busy="loading">
     <header class="widget-heading">
       <h2><Tickets v-if="widget.type === 'logs'" aria-hidden="true" />{{ tr(widget.title) }}</h2>
-      <span v-if="widget.type === 'table' && data !== undefined && !error" class="widget-count">{{ rows.length }} 条记录</span>
+      <div v-if="widget.type === 'table' && data !== undefined && !error" class="widget-tools">
+        <el-input v-if="rows.length > pageSize" v-model="search" class="widget-search" size="small" clearable :prefix-icon="Search"
+          :placeholder="tr('搜索')" :aria-label="`${tr('搜索')} ${tr(widget.title)}`" />
+        <span class="widget-count">{{ rows.length }} 条记录</span>
+      </div>
     </header>
 
     <div v-if="error" class="widget-alert">
@@ -548,9 +589,16 @@ onUnmounted(() => {
       </div>
     </form>
     <el-form v-else-if="widget.type === 'form' || (widget.query && widget.fields?.length)" label-position="top" class="schema-form"
-      :class="{ 'query-form': widget.type !== 'form' }" @submit.prevent="submitForm">
+      :class="{ 'query-form': widget.type !== 'form', 'long-form': sectionIndex.length }" @submit.prevent="submitForm">
       <p v-if="widget.type === 'form' && widget.text" class="form-text">{{ tr(widget.text) }}</p>
-      <div v-for="group in fieldGroups" :key="group.id" :class="group.title ? 'form-section' : 'form-section-plain'" :data-mas-surface="group.title ? 'card' : undefined">
+      <div class="form-layout">
+      <nav v-if="sectionIndex.length" class="form-index" :aria-label="tr('分区')">
+        <button v-for="group in sectionIndex" :key="group.id" type="button" :class="{ 'form-index-error': group.fields.some(field => fieldErrors[field.key]) }"
+          @click="showSection(group)">{{ tr(group.title!) }}</button>
+      </nav>
+      <div class="form-groups">
+      <div v-for="group in fieldGroups" :key="group.id" :class="group.title ? 'form-section' : 'form-section-plain'" :data-section="group.id || undefined"
+        :data-mas-surface="group.title ? 'card' : undefined">
         <button v-if="group.title" type="button" class="form-section-header" :aria-expanded="sectionOpen(group)"
           @click="collapsedSections[group.id] = sectionOpen(group)">
           <ArrowRight class="form-section-chevron" aria-hidden="true" />
@@ -571,6 +619,8 @@ onUnmounted(() => {
         </el-form-item>
       </div>
       </div>
+      </div>
+      </div>
       <div v-if="submittable || fieldSources.length" class="form-actions">
         <el-button v-if="submittable" type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ tr(widget.submitLabel ?? (widget.action ? '提交' : '查询')) }}</el-button>
         <el-button v-if="fieldSources.length" native-type="button" :icon="Refresh" :loading="refreshingOptions" @click="refreshOptions">{{ tr(refreshingOptions ? '正在刷新选项…' : '刷新选项') }}</el-button>
@@ -587,20 +637,21 @@ onUnmounted(() => {
     </div>
 
     <template v-else-if="widget.type === 'metrics'">
-      <div v-if="metrics.length" class="metric-grid">
-        <div v-for="(metric, index) in metrics" :key="index" class="metric-card" :class="`metric-tone-${index % 4}`" data-mas-surface="card">
-          <div class="metric-label"><span class="metric-icon"><component :is="metricIcon(index)" aria-hidden="true" /></span>{{ tr(display(metric.label)) }}</div>
-          <strong class="metric-value">{{ widget.query === 'settings.runtime' ? tr(display(metric.value)) : display(metric.value) }}</strong>
-          <p v-if="metric.detail !== undefined" class="metric-detail">{{ widget.query === 'settings.runtime' ? tr(display(metric.detail)) : display(metric.detail) }}</p>
+      <dl v-if="metrics.length" class="metric-grid" data-mas-surface="card">
+        <div v-for="(metric, index) in metrics" :key="index" class="metric-card">
+          <dt class="metric-label">{{ tr(display(metric.label)) }}</dt>
+          <dd class="metric-value">{{ widget.query === 'settings.runtime' ? tr(display(metric.value)) : display(metric.value) }}</dd>
+          <dd v-if="metric.detail !== undefined" class="metric-detail">{{ widget.query === 'settings.runtime' ? tr(display(metric.detail)) : display(metric.detail) }}</dd>
         </div>
-      </div>
+      </dl>
       <p v-else-if="!error" class="widget-empty compact">暂无状态数据</p>
     </template>
 
     <template v-else-if="widget.type === 'table'">
       <template v-if="rows.length">
-        <el-table v-if="!compactTables" :data="rows" class="data-table" scrollbar-always-on :scrollbar-tabindex="0">
-          <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="tr(column.label)" min-width="125">
+        <p v-if="!matchingRows.length" class="widget-empty compact">{{ tr('没有匹配的记录') }}</p>
+        <el-table v-else-if="!compactTables" :data="pageRows" class="data-table" scrollbar-always-on :scrollbar-tabindex="0">
+          <el-table-column v-for="column in filledColumns" :key="column.key" :prop="column.key" :label="tr(column.label)" min-width="110">
             <template #default="{ row, $index }">
               <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
                 :loading="busyAction($index) === column.toggle" :disabled="Boolean(activeRowAction)"
@@ -609,15 +660,15 @@ onUnmounted(() => {
               <span v-else>{{ cellText(column.key, row[column.key]) }}</span>
             </template>
           </el-table-column>
-          <el-table-column v-if="rowActionCount" label="操作" :min-width="Math.max(108, rowActionCount * 76)">
+          <el-table-column v-if="rowActionCount" label="操作" :min-width="Math.max(108, Math.min(rowActionCount, 3) * 76)">
             <template #default="{ row, $index }">
               <RowActionButtons :actions="actionsFor(row)" :row="row" :disabled="Boolean(activeRowAction)"
-                :busy="busyAction($index)" @execute="runRowAction($event, row, $index)" />
+                :busy="busyAction($index)" @execute="runRowAction($event, row, $index)" @navigate="emit('navigate', $event)" />
             </template>
           </el-table-column>
         </el-table>
         <ul v-else class="mobile-record-list">
-          <li v-for="(row, index) in rows" :key="String(row.id ?? index)" class="mobile-record">
+          <li v-for="(row, index) in pageRows" :key="String(row.id ?? index)" class="mobile-record">
             <h3 v-if="compactTitle">{{ display(row[compactTitle.key]) }}</h3>
             <dl v-if="compactColumns.length">
               <div v-for="column in compactColumns" :key="column.key">
@@ -632,9 +683,11 @@ onUnmounted(() => {
               </div>
             </dl>
             <RowActionButtons v-if="rowActionCount" :actions="actionsFor(row)" :row="row" :disabled="Boolean(activeRowAction)"
-              :busy="busyAction(index)" @execute="runRowAction($event, row, index)" />
+              :busy="busyAction(index)" @execute="runRowAction($event, row, index)" @navigate="emit('navigate', $event)" />
           </li>
         </ul>
+        <ElPagination v-if="pageCount > 1" v-model:current-page="pageNumber" class="widget-pagination" size="small" background
+          layout="prev, pager, next" :page-size="pageSize" :total="matchingRows.length" />
       </template>
       <div v-else-if="!error" class="widget-empty">
         <span class="empty-icon"><Files aria-hidden="true" /></span>
@@ -648,14 +701,19 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="widget.type === 'choices'">
-      <div v-if="choices.length" class="choice-grid">
-        <a v-for="item in choices" :key="item.href" class="choice-card" data-mas-surface="card" :href="item.href">
-          <div class="choice-title"><h3>{{ tr(item.label) }}</h3><ArrowRight aria-hidden="true" /></div>
-          <p v-if="item.description">{{ item.description }}</p>
-          <span v-if="item.tag" class="choice-tag">{{ item.tag }}</span>
-        </a>
-      </div>
-      <p v-else class="widget-empty compact">暂无可选项目</p>
+      <el-input v-if="choices.length > 8" v-model="choiceSearch" class="choice-search" clearable :prefix-icon="Search"
+        :placeholder="tr('搜索')" :aria-label="`${tr('搜索')} ${tr(widget.title)}`" />
+      <template v-for="group in choiceGroups" :key="group.title">
+        <h3 v-if="group.title" class="choice-group">{{ tr(group.title) }}</h3>
+        <div class="choice-grid">
+          <a v-for="item in group.items" :key="item.href" class="choice-card" data-mas-surface="card" :href="item.href">
+            <div class="choice-title"><h3>{{ tr(item.label) }}</h3><ArrowRight aria-hidden="true" /></div>
+            <p v-if="item.description" :title="item.description">{{ item.description }}</p>
+            <span v-if="item.tag" class="choice-tag">{{ item.tag }}</span>
+          </a>
+        </div>
+      </template>
+      <p v-if="!choiceGroups.length" class="widget-empty compact">{{ tr(choices.length ? '没有匹配的项目' : '暂无可选项目') }}</p>
     </template>
 
     <div v-else-if="widget.type === 'text'" class="widget-text">

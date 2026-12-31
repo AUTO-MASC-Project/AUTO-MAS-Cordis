@@ -108,7 +108,7 @@ export interface Widget {
   schema?: SchemaNode
   initialValue?: unknown
   fixed?: Record<string, FieldValue | FieldValue[]>
-  items?: { label: string; description?: string; href: string; tag?: string }[]
+  items?: { label: string; description?: string; href: string; tag?: string; group?: string }[]
   submitLabel?: string
   successHref?: string
   text?: string
@@ -120,6 +120,9 @@ export interface Widget {
   sections?: FormSection[]
   /** The account may look at this form but not submit it. */
   readonly?: boolean
+  tab?: string
+  dialog?: boolean
+  collapsed?: boolean
 }
 
 export interface Page {

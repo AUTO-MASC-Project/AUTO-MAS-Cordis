@@ -7,7 +7,7 @@ import { errorMessage, query, type PluginDetail } from '../api'
 import { internalHref, mayLeavePage } from '../navigation'
 import PluginLevels from '../PluginLevels.vue'
 import SettingsPluginConfig from '../SettingsPluginConfig.vue'
-import WidgetSection from '../WidgetSection.vue'
+import ComponentList from '../ComponentList.vue'
 import { packageName, pluginTitle, statusLabel, statusTone } from './presentation'
 import type { Changes, VersionRow } from './versions'
 
@@ -140,8 +140,8 @@ onUnmounted(() => { request?.abort(); versionRequest?.abort() })
           <p class="plugin-hint">{{ detail.credentialConfigured === false ? '先设置并保存账号和密码，再启用认证。' : detail.enabled ? '「全局设置」不可用，暂时在这里配置。' : '启用后移到「全局设置」。' }}</p>
           <SettingsPluginConfig :id="id" embedded :refresh="refresh" @changed="emit('changed')" @auth-changed="emit('authChanged')" />
         </section>
-        <WidgetSection v-for="(widget, index) in detail.panels" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`"
-          :widget="widget" :refresh="refresh" :compact-tables="compactTables" @changed="emit('changed')" @navigate="emit('navigate', $event)" />
+        <ComponentList v-if="detail.panels?.length" :widgets="detail.panels" :refresh="refresh" :compact-tables="compactTables"
+          @changed="emit('changed')" @navigate="emit('navigate', $event)" />
       </template>
       <p v-if="detail.canInspect" class="plugin-hint">
         <el-button size="small" :disabled="busy" @click="emit('inspect')">读取配置声明</el-button>
