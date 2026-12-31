@@ -7,7 +7,8 @@ import { columns, database as getDatabase, field, text, ui } from './features.ts
 import type { ScriptManager } from './script-manager.ts'
 import type { SettingsService } from './settings.ts'
 import type { RunStorageQueries } from './storage.ts'
-import { ownTokensPath, raiseWarning, registerTokenPages, tokenAccountWidgets, tokenSwitch } from './token-pages.ts'
+import { recordComponents } from './operation-records.ts'
+import { raiseWarning, registerTokenPages, tokenAccountWidgets, tokenSwitch } from './token-pages.ts'
 import type { Component, FieldOption, Input, Page } from './ui.ts'
 import { textParams } from './operations.ts'
 import { Schema } from './schema.ts'
@@ -16,15 +17,14 @@ const accessPath = '/settings/accounts'
 const settingsAccessPath = '/settings/access'
 const accountPath = `${accessPath}/users`
 const presetPath = `${accessPath}/levels`
-const guestPath = `${accessPath}/guest`
-const pagesPath = `${accessPath}/pages`
-const tokensPath = `${accessPath}/tokens`
 const historyPath = `${accessPath}/history`
+/** The home page keeps guests, page levels, tokens and records as tabs of its own (docs/contracts/ui.md §2.8). */
+const homeTab = (tab: string) => `${accessPath}?section=${encodeURIComponent(tab)}`
 const fixedPages = '4 级及以上账号能看到哪些页面只由等级决定，不能单独放行或隐藏。'
 const password = field('password', '密码', { kind: 'password', required: true })
 
 function accessSubpage(path: string) {
-  const match = /^(?:\/settings\/accounts|\/access)(?:\/(guest|pages|tokens|history(?:\/[\w-]+)?|levels\/[1-5]|users\/[\w-]+))?$/u.exec(path)
+  const match = /^(?:\/settings\/accounts|\/access)(?:\/(history\/[\w-]+|levels\/[1-5]|users\/[\w-]+))?$/u.exec(path)
   return match && (match[1] ?? '')
 }
 
@@ -51,57 +51,57 @@ function accountWidgets(userId: string, preset: AccessPreset, saved: { hosted: b
   const { level } = preset
   const fixed = { userId }
   const widgets: Component[] = [
-    { type: 'form', title: '权限等级', action: 'access.account.level', fixed, initial: { level: String(level) },
+    { type: 'form', tab: '基本', title: '权限等级', action: 'access.account.level', fixed, initial: { level: String(level) },
       submitLabel: '保存等级', fields: [
         field('level', '等级', { kind: 'select', source: 'access.levels.options', required: true, hint: '只能选择低于自己的等级。' }),
         ...saved.tokens && level < adminLevel ? [field('acknowledged', `我已了解：此账号的 ${saved.tokens} 个访问令牌会立即获得管理员权限`, {
           kind: 'boolean', default: false, visibleWhen: { key: 'level', equals: String(adminLevel) }, hint: raiseWarning })] : [],
       ] },
-    { type: 'form', title: '重置登录密码', action: 'access.account.reset-password', fixed,
+    { type: 'form', tab: '基本', dialog: true, title: '重置登录密码', action: 'access.account.reset-password', fixed,
       submitLabel: '重置密码', fields: [password], ...saved.tokens ? { text: '重置后，此账号的访问令牌全部失效。' } : {} },
-    ...level >= 2 ? tokenAccountWidgets(userId, level) : [],
   ]
+  const tokens = level >= 2 ? tokenAccountWidgets(userId, level) : []
   const unused = grantsUnused(preset)
-  const hosted: Component = { type: 'table', title: '已授权的游戏账号', query: 'access.hosted.list', queryInput: fixed,
+  const hosted: Component = { type: 'table', tab: '游戏账号', title: '已授权的游戏账号', query: 'access.hosted.list', queryInput: fixed,
     columns: [{ key: 'name', label: '托管' }, { key: 'accountName', label: '游戏账号' },
       { key: 'editable', label: '修改设置', ...unused ? {} : { toggle: 'access.hosted.editable' } },
       { key: 'runNow', label: '立即运行', ...unused ? {} : { toggle: 'access.hosted.run-now' } }],
     rowActions: [{ id: 'access.hosted.revoke', label: '回收账号授权' }] }
   if (unused) {
-    widgets.push({ type: 'text', title: '游戏账号授权', text: saved.hosted
+    widgets.push({ type: 'text', tab: '游戏账号', title: '游戏账号授权', text: saved.hosted
       ? `${unused}下列授权是以前保存的，现在不起作用，账号为 2 级且等级设置关闭「可访问全部游戏账号」时恢复生效。` : unused })
     if (saved.hosted) widgets.push(hosted)
   } else widgets.push(
-    hosted,
-    { type: 'form', title: '授权游戏账号', action: 'access.hosted.grant', fixed, submitLabel: '添加账号授权', fields: [
+    { type: 'form', tab: '游戏账号', dialog: true, title: '授权游戏账号', action: 'access.hosted.grant', fixed, submitLabel: '添加账号授权', fields: [
       field('scriptId', '托管', { kind: 'select', source: 'access.hosted.options', required: true }),
       field('accountId', '游戏账号', { kind: 'select', source: 'access.hosted.account-options', sourceBy: 'scriptId', required: true }),
       field('editable', '允许修改设置', { kind: 'boolean', default: true, hint: '包括登录凭证、专项配置、计划和单独通知。运行设备、前后脚本等宿主设置不会开放。' }),
       field('runNow', '允许立即运行', { kind: 'boolean', default: false }),
     ] },
+    hosted,
   )
   if (level === 1) {
-    widgets.push({ type: 'choices', title: '可见页面', items: [{ label: '游客访问设置', href: guestPath }] })
-    return widgets
+    widgets.push({ type: 'choices', tab: '页面', title: '可见页面', items: [{ label: '游客访问设置', href: homeTab('游客') }] })
+    return [...widgets, ...tokens]
   }
-  const routes: Component = { type: 'table', title: '单独设置的页面', query: 'access.routes.list', queryInput: fixed,
+  const routes: Component = { type: 'table', tab: '页面', title: '单独设置的页面', query: 'access.routes.list', queryInput: fixed,
     columns: columns(['title', '页面'], ['path', '地址'], ['access', '设置']), rowActions: [{ id: 'access.routes.reset', label: '恢复默认' }] }
   if (level >= adminLevel) {
-    widgets.push({ type: 'text', title: '可见页面',
+    widgets.push({ type: 'text', tab: '页面', title: '可见页面',
       text: saved.routes ? `${fixedPages}下列设置是等级较低时保存的，现在不起作用，降到 2 级或 3 级后恢复生效。` : fixedPages })
     if (saved.routes) widgets.push(routes)
-    return widgets
+    return [...widgets, ...tokens]
   }
   widgets.push(
-    routes,
-    { type: 'form', title: '放行或隐藏页面', action: 'access.routes.set', fixed, submitLabel: '保存页面设置', fields: [
+    { type: 'form', tab: '页面', dialog: true, title: '放行或隐藏页面', action: 'access.routes.set', fixed, submitLabel: '保存页面设置', fields: [
       field('access', '设置', { kind: 'select', required: true, default: 'opened', options: [
         { value: 'opened', label: '放行', description: '等级不足也能打开' }, { value: 'hidden', label: '隐藏', description: '等级足够也看不到' }] }),
       field('routeId', '页面', { kind: 'select', source: 'access.routes.options', sourceBy: 'access', sourceInputs: ['userId'], required: true,
         hint: '页面中的数据和操作仍按等级与游戏账号授权显示。' }),
     ] },
+    routes,
   )
-  return widgets
+  return [...widgets, ...tokens]
 }
 
 function presetWidget(preset: AccessPreset): Component {
@@ -274,20 +274,50 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     },
     'access.routes.reset': (input: Input, actor?: AccessPrincipal) => access.setRouteGrant(manageable(input, actor), text(input, 'routeId', '页面'), undefined),
   }
+  // Read on every request: the forms open with what is saved now.
+  const homeComponents = (): Component[] => {
+    const guest = access.guestSettings()
+    const options = guestRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` }))
+    for (const id of guest.routes) if (!options.some(option => option.value === id)) {
+      options.push({ value: id, label: id === guestQueueRoute ? '队列（当前不可用）' : `当前不可用（${id}）` })
+    }
+    return [
+      { type: 'form', tab: '账号', dialog: true, title: '创建登录账号', action: 'access.account.create', submitLabel: '创建账号',
+        successHref: `${accountPath}/{id}`, fields: [field('username', '用户名', { required: true }), password] },
+      { type: 'table', tab: '账号', title: '登录账号', query: 'access.accounts', columns: [
+        { key: 'username', label: '用户名' }, { key: 'levelName', label: '等级' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },
+      ], rowActions: [{ label: '管理权限', href: `${accountPath}/{id}` }] },
+      { type: 'table', tab: '等级', title: '权限等级', query: 'access.levels',
+        columns: columns(['level', '等级'], ['name', '名称'], ['permissions', '允许的操作'], ['scope', '账号范围']),
+        rowActions: [{ label: '编辑等级', href: `${presetPath}/{level}` }] },
+      { type: 'form', tab: '页面', dialog: true, title: '修改页面等级', action: 'access.pages.set', submitLabel: '保存页面等级', level: 5,
+        text: '页面里要求更高的操作和设置保持原样，单独放行或隐藏的登录账号不受影响。', fields: [
+          field('routeId', '页面', { kind: 'select', source: 'access.pages.options', required: true }),
+          field('level', '最低等级', { kind: 'select', required: true,
+            options: accessLevels.filter(level => level > 1).map(level => ({ value: String(level), label: levelName(level) })) }),
+        ] },
+      { type: 'table', tab: '页面', title: '已修改的页面', query: 'access.pages.list', level: 5,
+        columns: columns(['title', '页面'], ['path', '地址'], ['level', '当前等级'], ['declared', '默认等级']),
+        rowActions: [{ id: 'access.pages.reset', label: '恢复默认' }] },
+      { type: 'form', tab: '游客', title: '游客页面', action: 'access.guest.save', submitLabel: '保存游客设置',
+        initial: { requireLogin: !guest.enabled, routes: guest.routes }, fields: [
+          field('requireLogin', '要求登录', { kind: 'boolean', hint: '关闭后，未登录访客可以查看所选页面。' }),
+          field('routes', '可查看的页面', { kind: 'multiselect', options, ordered: false, hint: '此列表也用于已登录的 1 级账号。' }),
+        ] },
+      { ...tokenSwitch(auth), tab: '令牌', level: 5, text: 'Agent 和脚本用访问令牌以某个登录账号的身份访问。' },
+      ...recordComponents.map(component => ({ ...component, tab: '记录' })),
+      { type: 'text', tab: '历史归属', title: '旧历史归属',
+        text: '下表按同一托管下的历史名称匹配缺少账号 ID 的记录。确认后，获授权的用户即可查看该组历史和日志。账号曾改名或复用时，请先核对历史记录。' },
+      { type: 'table', tab: '历史归属', title: '待确认的游戏账号', query: 'access.history.candidates',
+        columns: columns(['script', '托管'], ['account', '游戏账号'], ['count', '匹配记录数']),
+        rowActions: [{ href: `${historyPath}/{accountId}`, label: '核对记录' }, { id: 'access.history.confirm', label: '确认归属' }] },
+    ]
+  }
   const page: Page = {
     id: 'access', path: accessPath, title: '账号与权限', icon: 'settings', nav: false, parent: settingsAccessPath,
     parentNavFallback: true,
-    description: '管理登录账号、权限等级和游戏账号授权。', links: [{ href: guestPath, label: '游客访问设置' }, { href: pagesPath, label: '页面等级' }, { href: tokensPath, label: '访问令牌' }, { href: '/my-tokens/records', label: '操作记录' }, { href: historyPath, label: '旧历史归属' }],
-    components: [
-      { type: 'table', title: '登录账号', query: 'access.accounts', columns: [
-        { key: 'username', label: '用户名' }, { key: 'levelName', label: '等级' }, { key: 'enabled', label: '启用', toggle: 'access.account.toggle' },
-      ], rowActions: [{ label: '管理权限', href: `${accountPath}/{id}` }] },
-      { type: 'form', title: '创建登录账号', action: 'access.account.create', submitLabel: '创建账号',
-        successHref: `${accountPath}/{id}`, fields: [field('username', '用户名', { required: true }), password] },
-      { type: 'table', title: '权限等级', query: 'access.levels',
-        columns: columns(['level', '等级'], ['name', '名称'], ['permissions', '允许的操作'], ['scope', '账号范围']),
-        rowActions: [{ label: '编辑等级', href: `${presetPath}/{level}` }] },
-    ],
+    description: '管理登录账号、权限等级和游戏账号授权。',
+    get components() { return homeComponents() },
   }
   registry.scope(ctx, page, queries, actions, { level: 4,
     queries: { 'access.pages.list': 5 }, actions: { 'access.levels.save': 5, 'access.pages.set': 5, 'access.pages.reset': 5,
@@ -354,46 +384,10 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
     if (ownership) {
       const account = gameAccount(ownership[1])
       if (!account) return
-      return { id: 'access-history-account', path, nav: false, parent: historyPath, title: `核对旧历史 · ${account.name}`,
+      return { id: 'access-history-account', path, nav: false, parent: accessPath, title: `核对旧历史 · ${account.name}`,
         components: [{ type: 'table', title: '候选记录', query: 'access.history.records', queryInput: { accountId: account.id },
           columns: columns(['name', '运行名称'], ['started', '开始时间']),
           rowActions: [{ href: '/history/run/{runId}', label: '查看详情' }, { id: 'access.history.confirm', label: '归属此条' }] }] }
-    }
-    if (path === historyPath) {
-      return { id: 'access-history', path, nav: false, parent: accessPath, title: '旧历史归属',
-        description: '下表按同一托管下的历史名称匹配缺少账号 ID 的记录。确认后，获授权的用户即可查看该组历史和日志。账号曾改名或复用时，请先核对历史记录。',
-        components: [{ type: 'table', title: '待确认的游戏账号', query: 'access.history.candidates',
-          columns: columns(['script', '托管'], ['account', '游戏账号'], ['count', '匹配记录数']),
-          rowActions: [{ href: `${historyPath}/{accountId}`, label: '核对记录' }, { id: 'access.history.confirm', label: '确认归属' }] }] }
-    }
-    if (path === pagesPath) {
-      return { id: 'access-pages', path, nav: false, parent: accessPath, title: '页面等级', level: 5,
-        description: '修改打开页面所需的等级。页面里要求更高的操作和设置保持原样，单独放行或隐藏的登录账号不受影响。', components: [
-          { type: 'table', title: '已修改的页面', query: 'access.pages.list',
-            columns: columns(['title', '页面'], ['path', '地址'], ['level', '当前等级'], ['declared', '默认等级']),
-            rowActions: [{ id: 'access.pages.reset', label: '恢复默认' }] },
-          { type: 'form', title: '修改页面等级', action: 'access.pages.set', submitLabel: '保存页面等级', fields: [
-            field('routeId', '页面', { kind: 'select', source: 'access.pages.options', required: true }),
-            field('level', '最低等级', { kind: 'select', required: true,
-              options: accessLevels.filter(level => level > 1).map(level => ({ value: String(level), label: levelName(level) })) }),
-          ] },
-        ] }
-    }
-    if (path === tokensPath) return { id: 'access-tokens', path, nav: false, parent: accessPath, title: '访问令牌', level: 5,
-      description: 'Agent 和脚本用访问令牌以某个登录账号的身份访问。', links: [{ href: ownTokensPath, label: '我的令牌' }], components: [tokenSwitch(auth)] }
-    if (path === guestPath) {
-      const { enabled, routes } = access.guestSettings()
-      const options = guestRoutes().map(({ id, title, path }) => ({ value: id, label: `${title} · ${path}` }))
-      for (const id of routes) if (!options.some(option => option.value === id)) {
-        options.push({ value: id, label: id === guestQueueRoute ? '队列（当前不可用）' : `当前不可用（${id}）` })
-      }
-      return { id: 'access-guest', path, nav: false, parent: accessPath, title: '游客访问设置', components: [{
-        type: 'form', title: '游客页面', action: 'access.guest.save', submitLabel: '保存游客设置',
-        initial: { requireLogin: !enabled, routes }, fields: [
-          field('requireLogin', '要求登录', { kind: 'boolean', hint: '关闭后，未登录访客可以查看所选页面。' }),
-          field('routes', '可查看的页面', { kind: 'multiselect', options, ordered: false, hint: '此列表也用于已登录的 1 级账号。' }),
-        ],
-      }] }
     }
     const match = /^users\/([\w-]+)$/u.exec(subpage)
     const user = match && account(match[1])
@@ -407,6 +401,6 @@ export function registerAccessPages(ctx: Context, history: RunStorageQueries) {
           tokens: auth.tokens.active(user.id).length }) }
   }, { match: path => {
     const subpage = accessSubpage(path)
-    return subpage === null ? undefined : subpage === 'pages' || subpage === 'tokens' || subpage.startsWith('levels/') ? 5 : 4
+    return subpage === null ? undefined : subpage.startsWith('levels/') ? 5 : 4
   } })
 }

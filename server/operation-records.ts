@@ -6,7 +6,7 @@ import type { MasDatabase } from './database.ts'
 import { field, ui } from './features.ts'
 import type { OperationKind } from './operations.ts'
 import { Schema } from './schema.ts'
-import type { Page } from './ui.ts'
+import type { Component, Page } from './ui.ts'
 
 // Who did what (docs/contracts/capabilities.md §2.5). Never what was written: only the names of the fields.
 
@@ -37,6 +37,18 @@ const maxError = 500
 const repeatWindow = 60_000
 const recordsPath = '/my-tokens/records'
 const results: Record<OperationResult, string> = { success: '成功', error: '失败', denied: '已拒绝', confirmation: '等待确认' }
+/** Field keys many actions share; a form's own label comes first. */
+const commonLabels = new Map(Object.entries({ id: '对象', value: '开关', name: '名称', userId: '登录账号', scriptId: '托管', accountId: '游戏账号', enabled: '启用', config: '配置', level: '等级', workspace: '画布', options: '选项' }))
+
+/** Shown on the records page and as a tab of the account management page. */
+export const recordComponents: Component[] = [
+  { type: 'table', title: '最近的操作', query: 'operation-records.list', submitLabel: '筛选',
+    fields: [field('result', '结果', { kind: 'select', options: Object.entries(results).map(([value, label]) => ({ value, label })) })], columns: [
+      { key: 'at', label: '时间' }, { key: 'who', label: '登录账号' }, { key: 'token', label: '访问令牌' }, { key: 'name', label: '操作' },
+      { key: 'target', label: '对象' }, { key: 'fields', label: '涉及的字段' }, { key: 'result', label: '结果' }, { key: 'error', label: '错误' }] },
+  { type: 'form', title: '清空操作记录', action: 'operation-records.clear', submitLabel: '清空', result: true, level: 5, dialog: true,
+    text: '操作记录不会自动清理。', fields: [field('confirmed', '确认清空，不能恢复', { kind: 'boolean', default: false })] },
+]
 
 export class OperationRecords {
   private readonly database: MasDatabase
@@ -83,26 +95,25 @@ export async function registerOperationRecords(ctx: Context, database: MasDataba
   const records = new OperationRecords(database)
   registry.recordWith(ctx, (actor, entry) => records.add(actor, entry))
   const page: Page = { id: 'operation-records', path: recordsPath, title: '操作记录', icon: 'history', level: 2, nav: false, parent: '/my-tokens',
-    description: '网页和访问令牌做过的操作。只记录改了哪些字段，不记录内容。', components: [
-      { type: 'table', title: '最近的操作', query: 'operation-records.list', columns: [
-        { key: 'at', label: '时间' }, { key: 'who', label: '登录账号' }, { key: 'token', label: '访问令牌' }, { key: 'name', label: '操作' },
-        { key: 'target', label: '对象' }, { key: 'fields', label: '涉及的字段' }, { key: 'result', label: '结果' }, { key: 'error', label: '错误' }] },
-      { type: 'form', title: '清空操作记录', action: 'operation-records.clear', submitLabel: '清空', result: true, level: 5,
-        text: '操作记录不会自动清理。', fields: [field('confirmed', '确认清空，不能恢复', { kind: 'boolean', default: false })] },
-    ] }
+    description: '网页和访问令牌做过的操作。只记录改了哪些字段，不记录内容。', components: recordComponents }
   registry.scope(ctx, page, {
     'operation-records.list': async (input, actor) => {
-      const { result, offset = 0, limit = 100 } = input
+      // An unset filter arrives as an empty string.
+      const result = input.result || undefined
+      const { offset = 0, limit = 100 } = input
       if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('分页参数无效')
       if (result !== undefined && !Object.hasOwn(results, String(result))) throw new Error('结果筛选无效')
       const everybody = (actor?.level ?? 5) >= adminLevel
       if (!everybody && !actor?.userId) return []
       const rows = await records.list({ ...!everybody && { userId: actor!.userId }, result: result as OperationResult | undefined, offset, limit })
       const scripts = ctx.get('mas.scripts') as { get(id: string): { name: string } | undefined; getAccount(id: string): { name: string } | undefined } | undefined
-      return rows.map(row => ({ id: row.id, at: new Date(row.at).toLocaleString('zh-CN', { hour12: false }), who: row.username ?? '本机管理员', token: row.token?.name ?? '',
-        operation: row.operation, name: registry.operationSpecs.get(row.operation)?.name ?? row.operation,
+      return rows.map(row => {
+        const form = registry.formLabels(row.operation, { scriptId: row.scriptId })
+        return { id: row.id, at: new Date(row.at).toLocaleString('zh-CN', { hour12: false }), who: row.username ?? '本机管理员', token: row.token?.name ?? '',
+        operation: row.operation, name: registry.operationSpecs.get(row.operation)?.name ?? form.title ?? row.operation,
         target: [row.scriptId && (scripts?.get(row.scriptId)?.name ?? row.scriptId), row.accountId && (scripts?.getAccount(row.accountId)?.name ?? row.accountId)].filter(Boolean).join(' · '),
-        fields: row.fields.join('、'), result: results[row.result] ?? row.result, error: row.error ?? '' }))
+        fields: row.fields.map(key => form.labels.get(key) ?? commonLabels.get(key) ?? key).join('、'), result: results[row.result] ?? row.result, error: row.error ?? '' }
+      })
     },
   }, {
     'operation-records.clear': async input => {

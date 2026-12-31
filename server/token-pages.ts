@@ -56,10 +56,10 @@ const listing = (title: string, queryInput?: Input): Component => ({
 export function tokenAccountWidgets(userId: string, level: AccessLevel): Component[] {
   const warnings = [...everyone, ...level >= operatorLevel ? operators : [], ...level >= adminLevel ? administrators : []]
   return [
-    listing('访问令牌', { userId }),
-    { type: 'text', title: '签发前请了解', text: lines(warnings) },
-    { type: 'form', title: '签发访问令牌', action: 'tokens.issue', fixed: { userId }, submitLabel: '签发令牌', result: true,
+    { type: 'form', tab: '令牌', dialog: true, title: '签发访问令牌', action: 'tokens.issue', fixed: { userId }, submitLabel: '签发令牌', result: true,
       text: '令牌的权限就是这个账号的权限。原文只在签发后显示一次，请立即保存。', fields: issueFields(level >= adminLevel ? acknowledgement() : undefined) },
+    { ...listing('访问令牌', { userId }), tab: '令牌' },
+    { type: 'text', tab: '令牌', collapsed: true, title: '签发前请了解', text: lines(warnings) },
   ]
 }
 
@@ -87,13 +87,13 @@ export function registerTokenPages(ctx: Context, auth: WebAuth, access: AccessSe
     id: 'my-tokens', path: ownTokensPath, title: '访问令牌', icon: 'tokens', level: 2, links: [{ label: '操作记录', href: '/my-tokens/records' }],
     description: '让 Agent 和脚本以你的账号访问。令牌能做的事与你登录后完全相同，权限改变时立即跟着改变。',
     components: [
-      listing('我的令牌'),
-      { type: 'text', title: '签发前请了解', text: lines(everyone) },
-      { type: 'text', title: '管家账号另外注意', level: operatorLevel, text: lines(operators) },
-      { type: 'text', title: '管理员账号另外注意', level: adminLevel, text: lines(administrators) },
-      { type: 'text', title: '超级管理员建议', level: 5, text: owner },
-      { type: 'form', title: '签发访问令牌', action: 'tokens.issue', submitLabel: '签发令牌', result: true,
+      { type: 'form', dialog: true, title: '签发访问令牌', action: 'tokens.issue', submitLabel: '签发令牌', result: true,
         text: '原文只在签发后显示一次，请立即保存。', fields: issueFields(acknowledgement(adminLevel)) },
+      listing('我的令牌'),
+      { type: 'text', collapsed: true, title: '签发前请了解', text: lines(everyone) },
+      { type: 'text', collapsed: true, title: '管家账号另外注意', level: operatorLevel, text: lines(operators) },
+      { type: 'text', collapsed: true, title: '管理员账号另外注意', level: adminLevel, text: lines(administrators) },
+      { type: 'text', collapsed: true, title: '超级管理员建议', level: 5, text: owner },
     ],
   }
   ui(ctx).scope(ctx, page, {
