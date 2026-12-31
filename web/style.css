@@ -629,7 +629,7 @@ h1, h2, p { margin: 0; }
   .topbar, .topbar-actions, .page-heading { gap: 8px; }
   .topbar { flex-wrap: wrap; row-gap: 7px; padding-block: 7px; }
   .topbar-actions { display: contents; }
-  .page-links { flex: 1 1 100%; order: 1; }
+  .page-links { flex: 1 1 100%; flex-wrap: wrap; order: 1; }
   .page-links .el-button { flex: 1 1 auto; }
   .metric-card { flex-basis: 130px; padding: 9px 12px; }
   /* 没有附注的指标在手机上按键值逐行排列，时间和短句不折行。 */
