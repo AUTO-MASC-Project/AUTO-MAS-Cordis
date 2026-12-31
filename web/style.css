@@ -632,6 +632,9 @@ h1, h2, p { margin: 0; }
   .page-links { flex: 1 1 100%; order: 1; }
   .page-links .el-button { flex: 1 1 auto; }
   .metric-card { flex-basis: 130px; padding: 9px 12px; }
+  /* 没有附注的指标在手机上按键值逐行排列，时间和短句不折行。 */
+  .metric-card:not(:has(.metric-detail)) { display: flex; flex-basis: 100%; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .metric-card:not(:has(.metric-detail)) .metric-value { margin: 0; font-size: 14px; text-align: end; }
   .widget-search { width: 130px; }
   .widget-heading, .schema-form, .choice-grid { padding-inline: 14px; }
   .widget:not(.widget-in-dialog) > .schema-form:not(.query-form) > .form-actions { margin-inline: -14px; padding-inline: 14px; }
