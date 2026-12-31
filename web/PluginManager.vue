@@ -16,7 +16,9 @@ import { runtimeName, useVersions, type VersionRow } from './plugin-manager/vers
 
 /** Installed plugins with their versions: switching on and off, details and updates. Settings live on the settings page. */
 type Filter = 'all' | 'updates' | 'problems'
-const collapsedGroupsKey = 'masc.plugin-collapsed-groups'
+const groupChoicesKey = 'masc.plugin-groups-open'
+/** 不常改动的分组默认收起；用户开合过的按用户的选择。 */
+const collapsedByDefault = new Set(['core', 'storage'])
 
 const props = defineProps<{ refresh: number; selectedPlugin?: string; compactTables: boolean }>()
 const emit = defineEmits<{ changed: []; navigate: [href: string]; authChanged: [] }>()
@@ -25,7 +27,7 @@ const plugins = ref<PluginSummary[]>([])
 const customGroups = ref<string[]>([])
 const search = ref('')
 const filter = ref<Filter>('all')
-const collapsed = reactive(new Set(readCollapsedGroups()))
+const groupChoices = reactive<Record<string, boolean>>(readGroupChoices())
 const loading = ref(false)
 const listError = ref('')
 const actionError = ref('')
@@ -65,7 +67,8 @@ const groups = computed(() => {
   const ungrouped = grouped.get('')
   grouped.delete('')
   return [...grouped, ...ungrouped ? [['', ungrouped] as const] : []].filter(([, items]) => !filtered || items.length)
-    .map(([name, items]) => ({ name, title: name ? groupTitles[name] ?? name : '其他', items, open: filtered || !collapsed.has(name) }))
+    .map(([name, items]) => ({ name, title: name ? groupTitles[name] ?? name : '其他', items,
+      open: filtered || (groupChoices[name] ?? (!collapsedByDefault.has(name) || items.some(plugin => statusTone(plugin) === 'error'))) }))
 })
 const menuPlugin = computed(() => plugins.value.find(plugin => plugin.id === menu.value?.id))
 const menuItems = computed(() => {
@@ -96,16 +99,17 @@ function findPlugin(identifier?: string) {
     shortBuiltinPackageName(packageName(plugin)) === identifier)
 }
 
-function readCollapsedGroups(): string[] {
+function readGroupChoices(): Record<string, boolean> {
   try {
-    const saved: unknown = JSON.parse(window.localStorage.getItem(collapsedGroupsKey) ?? '[]')
-    return Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : []
-  } catch { return [] }
+    const saved: unknown = JSON.parse(window.localStorage.getItem(groupChoicesKey) ?? '{}')
+    return saved && typeof saved === 'object' && !Array.isArray(saved)
+      ? Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')) : {}
+  } catch { return {} }
 }
 
-function toggleGroup(name: string) {
-  if (!collapsed.delete(name)) collapsed.add(name)
-  try { window.localStorage.setItem(collapsedGroupsKey, JSON.stringify([...collapsed])) }
+function toggleGroup(name: string, open: boolean) {
+  groupChoices[name] = !open
+  try { window.localStorage.setItem(groupChoicesKey, JSON.stringify(groupChoices)) }
   catch { /* Browsers can disable storage for a session. */ }
 }
 
@@ -281,7 +285,7 @@ onUnmounted(() => { disposed = true; request?.abort() })
     <p v-if="loading && !plugins.length" class="plugin-empty" role="status"><span class="loading-spinner" />正在加载插件…</p>
     <p v-else-if="!groups.length && !listError" class="plugin-empty">{{ search || filter !== 'all' ? '没有匹配的插件。' : '还没有安装插件。' }}</p>
     <section v-for="group in groups" :key="group.name" class="plugin-card" data-mas-surface="panel" :aria-label="group.title">
-      <button type="button" class="plugin-group-toggle" :aria-expanded="group.open" @click="toggleGroup(group.name)">
+      <button type="button" class="plugin-group-toggle" :aria-expanded="group.open" @click="toggleGroup(group.name, group.open)">
         <ArrowDown v-if="group.open" aria-hidden="true" /><ArrowRight v-else aria-hidden="true" />
         <strong>{{ group.title }}</strong><small>{{ group.items.length }}</small>
       </button>
@@ -370,6 +374,10 @@ button.plugin-row-name:hover strong, button.plugin-row-name:focus-visible strong
 .plugin-row-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; min-width: 124px; }
 .plugin-row-actions .el-switch { margin-left: 6px; }
 .plugin-empty { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 40px 16px; color: var(--mas-muted); font-size: 13px; }
+@container (min-width: 1000px) {
+  .plugin-card ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plugin-card li.plugin-row:nth-child(even) { border-left: 1px solid var(--mas-border); }
+}
 @container (max-width: 640px) {
   .plugin-row { flex-wrap: wrap; }
   .plugin-row-name { flex-basis: 100%; }
