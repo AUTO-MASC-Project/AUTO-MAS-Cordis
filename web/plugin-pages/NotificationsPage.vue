@@ -259,7 +259,7 @@ function deliverySummary(counts: Counts) {
   // Most accounts have no recipient of their own, so "not pushed" on every row would only be noise.
   if (mine.value && !Object.values(counts).some(Boolean)) return ''
   const parts = (['sent', 'submitted', 'pending', 'failed', 'skipped'] as const).filter(status => counts[status])
-    .map(status => `${tr(statusLabels[status])} ${counts[status]}`)
+    .map(status => `${tr(status === 'failed' ? '投递失败' : statusLabels[status])} ${counts[status]}`)
   return parts.length ? parts.join(' · ') : tr('未推送')
 }
 
@@ -479,7 +479,8 @@ void loadFilters()
 .inbox-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--mas-primary); }
 .inbox-title { overflow: hidden; color: var(--mas-secondary-text); font-size: 14px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 .unread .inbox-title { color: var(--mas-text); font-weight: 650; }
-.inbox-excerpt { overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-excerpt { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .inbox-tags { display: flex; flex-wrap: wrap; color: var(--muted); font-size: 12px; line-height: 1.5; opacity: .85; }
 .inbox-tags span:not(:last-child)::after { content: '·'; margin: 0 6px; opacity: .7; }
 .inbox-side { display: grid; justify-items: end; align-content: start; gap: 5px; padding-top: 2px; color: var(--muted); font-size: 12px; white-space: nowrap; }

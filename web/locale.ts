@@ -280,6 +280,7 @@ const english: Record<string, string> = {
   '已提交': 'Submitted',
   '已跳过': 'Skipped',
   '失败': 'Failed',
+  '投递失败': 'Delivery failed',
   '共享渠道': 'Shared channel',
   '账号接收方': 'Account recipient',
   '指定渠道': 'Chosen channel',
