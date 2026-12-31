@@ -9,7 +9,7 @@ import { manualScriptQueue, startManualRun } from './manual-run.ts'
 import { owned } from './features.ts'
 import type { QueueExtensions } from './queue-extensions.ts'
 import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queue } from './queue-config.ts'
-import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
+import { Scheduler, type QueueIssue, type QueueResult, type QueueResultRecord, type RunScope } from './scheduler.ts'
 import { accountSelectionId, schedulerTargetId } from './scheduler-target.ts'
 import { adminLevel, type AccessLevel } from './access-policy.ts'
 import { fieldAccess, levelled, mergeFields } from './fields.ts'
@@ -24,6 +24,16 @@ const resultStatuses: Record<string, string> = { success: '成功', error: '失�
 const resultStages: Record<string, string> = { preflight: '预检', start: '启动任务', 'prepare-game': '准备游戏', emulator: '模拟器', game: '游戏',
   'start-script': '启动脚本', 'complete-script': '完成脚本', 'finish-task': '任务收尾', installation: '更新脚本程序' }
 const itemLabel = (name: string, index: number) => `${index + 1}. ${name}`
+
+/** The outcome of a queue's last finished run, for the queue list. */
+function lastRun(record: QueueResultRecord | undefined) {
+  if (!record?.finished || !Array.isArray(record.results)) return {}
+  const statuses = new Set(record.results.map(row => row.status))
+  const succeeded = statuses.has('success')
+  const lastStatus = statuses.has('error') || statuses.has('blocked') ? succeeded ? '部分失败' : '失败'
+    : succeeded ? '成功' : statuses.has('cancelled') ? '已取消' : '跳过'
+  return { lastStatus, lastRunAt: record.finished }
+}
 
 const legacyQueueFields: Field[] = [
   { key: 'name', label: '队列名称', required: true },
@@ -172,14 +182,19 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       { type: 'table', title: '运行中的任务', query: 'runs.active', columns, rowActions: [{ href: '/history/run/{id}', label: '查看' }, { id: 'runs.stop', label: '停止' }] },
       { type: 'logs', title: '实时日志', query: 'runs.logs' },
     ] }, {
-    'queues.list': async () => Promise.all((await database.list('queues')).map(async queue => {
-      const { startup, daily, interval } = queueTriggers(queue)
-      const modes = [startup !== 'never' && (startup === 'daily-first' ? '每日首次启动' : '服务启动时'),
-        daily.enabled && '每周指定时段', interval.enabled && '按间隔'].filter(Boolean)
-      return { id: queue.id, name: queue.name, enabled: queue.enabled !== false, mode: modes.join('、') || '手动',
-        time: daily.enabled ? daily.slots.filter(slot => slot.enabled).map(slot => slot.time).join('，') : undefined,
-        nextInterval: await engine.nextInterval(queue), running: engine.running(queue.id) }
-    })),
+    'queues.list': async () => {
+      const upcoming = await engine.upcoming()
+      return Promise.all((await database.list('queues')).map(async queue => {
+        const { startup, daily, interval } = queueTriggers(queue)
+        const modes = [startup !== 'never' && (startup === 'daily-first' ? '每日首次启动' : '服务启动时'),
+          daily.enabled && '每周指定时段', interval.enabled && '按间隔'].filter(Boolean)
+        return { id: queue.id, name: queue.name, enabled: queue.enabled !== false, mode: modes.join('、') || '手动',
+          time: daily.enabled ? daily.slots.filter(slot => slot.enabled).map(slot => slot.time).join('，') : undefined,
+          count: queueItems(queue).length, next: upcoming.find(entry => entry.queueId === queue.id)?.at,
+          ...lastRun(await database.get('queue-results', queue.id)),
+          nextInterval: await engine.nextInterval(queue), running: engine.running(queue.id) }
+      }))
+    },
     'queues.config': async (input, actor) => {
       const level = actor?.level ?? 5
       // Commands that run on the host are left out below level 4, so the editor does not offer them.
@@ -355,7 +370,9 @@ export async function runPages(ctx: Context, engine: Scheduler) {
   ui.pageRoutes(ctx, path => {
     if (path === '/queues/manage') return { id: 'queue-manager', path, nav: false, parent: '/scheduler', title: '调度队列', description: '管理可反复运行的队列与触发规则。',
       links: [{ label: '新建队列', href: '/queues/new', primary: true }], components: [{ type: 'table', title: '队列列表', query: 'queues.list',
-        columns: [{ key: 'name', label: '队列名称' }, { key: 'mode', label: '触发方式' }, { key: 'time', label: '时刻' }, { key: 'enabled', label: '启用调度', toggle: 'queues.toggle' }],
+        columns: [{ key: 'name', label: '队列名称' }, { key: 'count', label: '托管数' }, { key: 'mode', label: '触发方式' }, { key: 'time', label: '时刻' },
+          { key: 'next', label: '下次触发' }, { key: 'lastStatus', label: '上次结果' }, { key: 'lastRunAt', label: '上次运行' },
+          { key: 'enabled', label: '启用调度', toggle: 'queues.toggle' }],
         rowActions: [{ label: '编辑', href: '/queues/{id}/edit' }, { label: '运行', href: '/queues/new-run/queue/{id}', visibleWhen: { key: 'running', equals: false } }, { id: 'queues.stop', label: '停止队列', visibleWhen: { key: 'running', equals: true } }],
       }] }
     const edit = /^\/queues\/([\w-]+)\/edit$/.exec(path)
@@ -377,7 +394,8 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       id: 'run-target', path, nav: false, parent: '/scheduler', title: '新建任务', description: '先选择要运行的托管或队列，再确定本次账号范围。',
       components: [
         { type: 'choices', title: '按队列运行', items: data.queues.list().map(queue => ({ label: queue.name, href: `/queues/new-run/queue/${queue.id}`, tag: `${queueItems(queue).length} 项` })) },
-        { type: 'choices', title: '按托管运行', items: data.scripts.list().filter(runnable).map(script => ({ label: script.name, href: `/queues/new-run/script/${script.id}` })) },
+        { type: 'choices', title: '按托管运行', items: data.scripts.list().filter(runnable).map(script => ({ label: script.name,
+          icon: (ctx.get('mas.adapters') as AdapterCatalog | undefined)?.get(script.adapter)?.icon, href: `/queues/new-run/script/${script.id}` })) },
       ],
     }
     const target = /^\/queues\/new-run\/(script|queue)\/([\w-]+)$/.exec(path)
@@ -429,12 +447,12 @@ export async function runPages(ctx: Context, engine: Scheduler) {
       : [{ type: 'text', title: queue ? '当前队列没有可用托管' : '当前托管无法执行',
         text: blocked.length ? '请处理下列配置，再确认执行范围。' : '请编辑队列并添加可执行托管。' }]
     if (blocked.length) components.push({ type: 'choices', title: '待处理的托管', items: blocked })
-    if (readyItems.length) components.push({ type: 'table', title: '已保存配置预检', query: 'queues.preflight',
+    if (readyItems.length) components.push({ type: 'table', aside: true, title: '已保存配置预检', query: 'queues.preflight',
       queryInput: { kind, targetId: id, [selectionKey]: readyItems.map(item => item.id) }, columns: [
         { key: 'name', label: '托管' }, { key: 'accountName', label: '账号' }, { key: 'statusLabel', label: '预检' }, { key: 'reason', label: '检查详情' },
       ], rowActions: [{ label: '查看托管', href: '/scripts/{scriptId}', visibleWhen: { key: 'status', equals: 'blocked' } }] })
     // The last result is stored per queue and read by the table's query, which is empty before the first run.
-    if (queue) components.push({ type: 'table', title: '最近一次队列结果', query: 'queues.results',
+    if (queue) components.push({ type: 'table', aside: true, title: '最近一次队列结果', query: 'queues.results',
       queryInput: { id: queue.id }, columns: [
         { key: 'name', label: '托管' }, { key: 'accountName', label: '账号' }, { key: 'status', label: '状态' },
         { key: 'stage', label: '失败阶段' }, { key: 'error', label: '详情' },

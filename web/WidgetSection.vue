@@ -7,7 +7,7 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, react
 import { act, ApiError, errorMessage, query } from './api'
 import FieldInput from './FieldInput.vue'
 import type { Field, FieldValue, RowAction, TableColumn, Widget } from './api'
-import { emptyValue, fieldIssue, fieldKinds, formIssues, visibleFields as shownFields } from '../server/fields'
+import { emptyValue, evaluateCondition, fieldIssue, fieldKinds, formIssues, visibleFields as shownFields } from '../server/fields'
 import { currentValues as selectedScalars, useOptionSources, type FormValue } from './field-options'
 import { desktop } from './desktop'
 import { tr } from './locale'
@@ -210,6 +210,12 @@ function display(value: unknown): string {
   return String(value)
 }
 
+/** A group without descriptions is a row of chips, or of links when its items have nothing but a label. */
+function choiceLayout(items: { description?: string; tag?: string; icon?: string }[]) {
+  if (items.some(item => item.description)) return ''
+  return items.some(item => item.tag || item.icon) ? 'choice-chips' : 'choice-links'
+}
+
 /** 表格单元格：状态列里的运行状态值换成界面文案。 */
 function cellText(key: string, value: unknown) {
   return key === 'status' && typeof value === 'string' && Object.hasOwn(runStatuses, value)
@@ -218,9 +224,9 @@ function cellText(key: string, value: unknown) {
 
 function statusColor(key: string, value: unknown) {
   if (!/status|state|enabled|loaded|running/i.test(key) || value == null || value === '') return undefined
-  if (value === true || /^(active|enabled|success|completed|succeeded|online|loaded|已启用|成功|已完成|在线)$/i.test(String(value))) return 'success'
+  if (value === true || /^(active|enabled|success|completed|succeeded|online|loaded|已启用|成功|已完成|在线|通过)$/i.test(String(value))) return 'success'
   if (/^(failed|error|failure|失败|错误)$/i.test(String(value))) return 'danger'
-  if (/^(running|in.progress|scheduled|paused|运行中|已计划|已暂停)$/i.test(String(value))) return 'warning'
+  if (/^(running|in.progress|scheduled|paused|运行中|已计划|已暂停|部分失败|待处理)$/i.test(String(value))) return 'warning'
   if (/^(queued|pending|等待中|排队中)$/i.test(String(value))) return 'primary'
   return 'info'
 }
@@ -230,8 +236,8 @@ function isToggle(column: TableColumn, row: Row) {
 }
 
 function actionsFor(row: Row) {
-  return (props.widget.rowActions ?? []).filter(action => !action.id || !columns.value.some(column =>
-    column.toggle === action.id && isToggle(column, row)))
+  return (props.widget.rowActions ?? []).filter(action => (!action.visibleWhen || evaluateCondition(action.visibleWhen, key => row[key]))
+    && (!action.id || !columns.value.some(column => column.toggle === action.id && isToggle(column, row))))
 }
 
 function switchLabel(column: TableColumn, row: Row) {
@@ -613,7 +619,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section ref="root" class="widget" :class="`widget-${widget.type}`" :data-mas-surface="widget.type === 'metrics' ? undefined : 'panel'"
+  <section ref="root" class="widget" :class="[`widget-${widget.type}`, { 'widget-in-dialog': inDialog }]" :data-mas-surface="widget.type === 'metrics' ? undefined : 'panel'"
     :aria-label="tr(widget.title)" :aria-busy="loading">
     <header class="widget-heading">
       <h2><Tickets v-if="widget.type === 'logs'" aria-hidden="true" />{{ tr(widget.title) }}</h2>
@@ -708,7 +714,8 @@ onUnmounted(() => {
                 @dragstart="startDrag($event, row)" @dragend="endDrag"><Rank /></span>
             </template>
           </el-table-column>
-          <el-table-column v-for="column in filledColumns" :key="column.key" :prop="column.key" :label="tr(column.label)" min-width="110">
+          <el-table-column v-for="(column, at) in filledColumns" :key="column.key" :prop="column.key" :label="tr(column.label)"
+            :min-width="widget.aside ? at ? 80 : 140 : 110">
             <template #default="{ row, $index }">
               <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
                 :loading="busyAction($index) === column.toggle" :disabled="Boolean(activeRowAction)"
@@ -762,7 +769,7 @@ onUnmounted(() => {
         :placeholder="tr('搜索')" :aria-label="`${tr('搜索')} ${tr(widget.title)}`" />
       <template v-for="group in choiceGroups" :key="group.title">
         <h3 v-if="group.title" class="choice-group">{{ tr(group.title) }}</h3>
-        <div class="choice-grid" :class="{ 'choice-links': group.items.every(item => !item.description && !item.tag) }">
+        <div class="choice-grid" :class="choiceLayout(group.items)">
           <a v-for="item in group.items" :key="item.href" class="choice-card" data-mas-surface="card" :href="item.href">
             <div class="choice-title">
               <span v-if="group.items.some(entry => entry.icon)" class="choice-icon" aria-hidden="true">

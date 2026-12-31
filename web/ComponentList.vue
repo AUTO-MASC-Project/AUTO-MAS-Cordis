@@ -65,6 +65,12 @@ function moveTab(event: KeyboardEvent, position: number) {
   row?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
 }
 
+/** Entries marked `aside` make a second column beside the others. */
+function columns(entries: Entry[]) {
+  const aside = entries.filter(entry => entry.items[0].widget.aside)
+  return aside.length && aside.length < entries.length ? [entries.filter(entry => !aside.includes(entry)), aside] : [entries]
+}
+
 const openKey = ref<string>()
 const openItem = computed(() => items.value.find(item => item.key === openKey.value))
 const openNotices = ref<string[]>([])
@@ -85,7 +91,9 @@ function submitted(widget: Widget) {
         :tabindex="tab === active ? 0 : -1" @click="select(tab)" @keydown="moveTab($event, index)">{{ tr(tab) }}</button>
     </div>
     <div v-show="!group.tab || group.tab === active" :class="group.tab ? 'section-panel' : 'section-common'" :role="group.tab ? 'tabpanel' : undefined">
-      <template v-for="entry in group.entries" :key="entry.key">
+      <div v-for="split in [columns(group.entries)]" :key="split.length" :class="split.length > 1 ? 'widget-columns' : 'widget-flow'">
+      <div v-for="(column, side) in split" :key="side" class="widget-column">
+      <template v-for="entry in column" :key="entry.key">
         <div v-if="entry.kind === 'toolbar'" class="widget-toolbar">
           <el-button v-for="(item, index) in entry.items" :key="item.key" :type="index === 0 ? 'primary' : undefined" @click="openKey = item.key">
             {{ tr(item.widget.title) }}
@@ -106,6 +114,8 @@ function submitted(widget: Widget) {
             @auth-changed="emit('authChanged')" @theme-preview="emit('themePreview', $event)" @theme-saved="emit('themeSaved', $event)" />
         </template>
       </template>
+      </div>
+      </div>
     </div>
   </template>
   <ElDialog v-if="openItem" :model-value="true" :title="tr(openItem.widget.title)" class="widget-dialog" width="min(640px, calc(100vw - 24px))"

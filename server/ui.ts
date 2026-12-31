@@ -117,6 +117,8 @@ export type Component = {
   tab?: string
   /** A form behind a button of its title. */
   dialog?: true
+  /** Beside the other components on wide screens, after them on narrow ones. */
+  aside?: true
   /** A text that starts closed; neighbours share one card. */
   collapsed?: true
   query?: string; action?: string; text?: string; fields?: Field[]; download?: string; downloadAvailableQuery?: string; binaryDownload?: boolean; result?: boolean

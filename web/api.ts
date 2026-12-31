@@ -106,6 +106,7 @@ export interface Widget {
   fields?: Field[]
   rowActions?: RowAction[]
   reorder?: string
+  aside?: true
   queryInput?: Record<string, unknown>
   initial?: Record<string, FieldValue | FieldValue[]>
   schema?: SchemaNode

@@ -432,6 +432,10 @@ h1, h2, p { margin: 0; }
 
 .widget-list { display: grid; gap: 23px; grid-template-columns: minmax(0, 1fr); }
 .section-common:empty { display: none; }
+.widget-flow, .widget-flow > .widget-column { display: contents; }
+.widget-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.widget-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; min-width: 0; }
+@media (min-width: 1200px) { .widget-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .section-common, .section-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .section-tabs { display: flex; gap: 2px; overflow-x: auto; margin-bottom: -7px; border-bottom: 1px solid var(--mas-border); scrollbar-width: thin; }
 .section-tab { flex: none; padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--mas-muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
@@ -530,7 +534,8 @@ h1, h2, p { margin: 0; }
 .form-groups { min-width: 0; }
 .form-index { display: none; }
 .form-groups > [data-section] { scroll-margin-top: calc(var(--mas-topbar-height, 60px) + 10px); }
-.long-form .form-actions { position: sticky; bottom: 0; z-index: 3; margin: 0 -20px -20px; padding: 12px 20px; background: var(--mas-surface); }
+/* The submit button of a form taller than the window stays in view. */
+.widget:not(.widget-in-dialog) > .schema-form:not(.query-form) > .form-actions { position: sticky; bottom: 0; z-index: 3; margin: 0 -20px -20px; padding: 12px 20px; background: var(--mas-surface); }
 @container (min-width: 820px) {
   .long-form .form-layout { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: start; gap: 18px; }
   .long-form .form-index { position: sticky; top: calc(var(--mas-topbar-height, 60px) + 12px); display: grid; gap: 2px; }
@@ -554,6 +559,13 @@ h1, h2, p { margin: 0; }
 .choice-card p { display: -webkit-box; margin: 5px 0 8px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .choice-search { max-width: 280px; margin: 0 20px 12px; }
 .choice-group { margin: 0 20px 8px; color: var(--mas-muted); font-size: 13px; }
+.choice-grid.choice-chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.choice-chips .choice-card { flex-direction: row; align-items: center; gap: 10px; min-width: 180px; max-width: 100%; padding: 8px 12px; }
+.choice-chips .choice-title { flex: 1; width: auto; }
+.choice-chips .choice-title h3 { font-size: 14px; font-weight: 500; }
+.choice-chips .choice-title > svg { display: none; }
+.choice-chips .choice-icon { width: 26px; height: 26px; border-radius: 6px; }
+.choice-chips .choice-tag { margin: 0; }
 .choice-grid.choice-links { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .choice-links .choice-card { padding: 0; border: 0; background: none; }
 .choice-links .choice-card:hover { background: none; text-decoration: underline; }
@@ -687,6 +699,7 @@ h1, h2, p { margin: 0; }
   .metric-card { flex-basis: 130px; padding: 9px 12px; }
   .widget-search { width: 130px; }
   .widget-heading, .schema-form, .choice-grid { padding-inline: 14px; }
+  .widget:not(.widget-in-dialog) > .schema-form:not(.query-form) > .form-actions { margin-inline: -14px; padding-inline: 14px; }
   .form-fields { grid-template-columns: minmax(0, 1fr); }
   .form-actions > .el-button { width: 100%; }
   .query-form .form-actions > .el-button { width: auto; }

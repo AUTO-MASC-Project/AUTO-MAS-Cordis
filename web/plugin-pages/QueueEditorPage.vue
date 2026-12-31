@@ -259,10 +259,12 @@ async function deleteQueue() {
               </div>
               <div class="queue-days" role="group" :aria-label="'第 ' + (index + 1) + ' 项托管指定星期（按各游戏的游戏日）'">
                 <span class="queue-hint">指定星期（按各游戏的游戏日）</span>
-                <label v-for="day in weekdayChoices" :key="day.value">
-                  <input type="checkbox" :checked="(item.weekdays ?? allDays).includes(day.value)" @change="toggleDay(item, day.value, $event)" />
-                  {{ day.label }}
-                </label>
+                <span class="queue-weekdays">
+                  <label v-for="day in weekdayChoices" :key="day.value" :title="day.label">
+                    <input type="checkbox" :aria-label="day.label" :checked="(item.weekdays ?? allDays).includes(day.value)" @change="toggleDay(item, day.value, $event)" />
+                    <span aria-hidden="true">{{ day.label.slice(1) }}</span>
+                  </label>
+                </span>
               </div>
             </div>
             <el-button :icon="Plus" @click="draft.items.push(newItem())">添加托管</el-button>
@@ -279,8 +281,20 @@ async function deleteQueue() {
               </el-select>
             </label>
           </fieldset>
+
+          <label v-if="saved?.desktopEnabled || draft.executionTarget" class="queue-field">
+            <span>执行位置</span>
+            <el-select :model-value="draft.executionTarget ?? 'main'" aria-label="执行位置"
+              @update:model-value="value => { if (draft) draft.executionTarget = value === 'desktop-session' ? value : null }">
+              <el-option label="主桌面" value="main" />
+              <el-option label="Windows 桌面分身" value="desktop-session" :disabled="!saved?.desktopEnabled" />
+            </el-select>
+          </label>
         </div>
         <div class="queue-column">
+          <label class="queue-enabled">
+            <input v-model="draft.enabled" type="checkbox" /> 启用自动调度
+          </label>
           <label class="queue-field">
             <span>触发方式</span>
             <el-select v-model="triggers" multiple aria-label="触发方式" placeholder="仅手动运行">
@@ -311,10 +325,12 @@ async function deleteQueue() {
                 </div>
               </div>
               <div class="queue-days" role="group" :aria-label="'时刻 ' + (index + 1) + ' 执行星期'">
-                <label v-for="day in weekdayChoices" :key="day.value">
-                  <input type="checkbox" :checked="(slot.weekdays ?? allDays).includes(day.value)" @change="toggleDay(slot, day.value, $event)" />
-                  {{ day.label }}
-                </label>
+                <span class="queue-weekdays">
+                  <label v-for="day in weekdayChoices" :key="day.value" :title="day.label">
+                    <input type="checkbox" :aria-label="day.label" :checked="(slot.weekdays ?? allDays).includes(day.value)" @change="toggleDay(slot, day.value, $event)" />
+                    <span aria-hidden="true">{{ day.label.slice(1) }}</span>
+                  </label>
+                </span>
               </div>
             </div>
             <el-button :icon="Plus" @click="draft.triggers.daily.slots.push(newSlot())">添加时刻</el-button>
@@ -337,14 +353,6 @@ async function deleteQueue() {
               <el-button :disabled="saved.running" @click="resetInterval">重置间隔</el-button>
             </div>
           </fieldset>
-          <label v-if="saved?.desktopEnabled || draft.executionTarget" class="queue-field">
-            <span>执行位置</span>
-            <el-select :model-value="draft.executionTarget ?? 'main'" aria-label="执行位置"
-              @update:model-value="value => { if (draft) draft.executionTarget = value === 'desktop-session' ? value : null }">
-              <el-option label="主桌面" value="main" />
-              <el-option label="Windows 桌面分身" value="desktop-session" :disabled="!saved?.desktopEnabled" />
-            </el-select>
-          </label>
           <fieldset v-if="hasScripts" class="queue-fieldset">
             <legend>队列脚本</legend>
             <label class="queue-field">
@@ -375,9 +383,6 @@ async function deleteQueue() {
               <span v-if="field.hint" class="queue-hint">{{ field.hint }}</span>
             </template>
           </fieldset>
-          <label class="queue-enabled">
-            <input v-model="draft.enabled" type="checkbox" /> 启用自动调度
-          </label>
         </div>
       </div>
       <div class="queue-editor-actions">
@@ -403,7 +408,14 @@ async function deleteQueue() {
 .queue-rule-heading > .el-select { flex: 1 1 200px; min-width: 0; }
 .queue-row-actions, .queue-days { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .queue-row-actions > .el-button { margin: 0; }
-.queue-days label, .queue-enabled { display: inline-flex; align-items: center; gap: 4px; }
+.queue-enabled { display: inline-flex; align-items: center; gap: 4px; }
+.queue-weekdays { display: inline-flex; overflow: hidden; border: 1px solid var(--line); border-radius: 7px; }
+.queue-weekdays label { position: relative; display: block; }
+.queue-weekdays input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.queue-weekdays label span { display: grid; place-items: center; width: 34px; height: 30px; font-size: 13px; color: var(--mas-muted); }
+.queue-weekdays label + label span { border-left: 1px solid var(--line); }
+.queue-weekdays input:checked + span { background: var(--mas-selected); color: var(--mas-primary); font-weight: 600; }
+.queue-weekdays input:focus-visible + span { outline: 2px solid var(--mas-primary); outline-offset: -2px; }
 .queue-time { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .queue-time input { min-width: 105px; padding: 5px; color: inherit; background: inherit; border: 1px solid var(--line); border-radius: 4px; }
 .queue-hint { color: var(--muted); }
