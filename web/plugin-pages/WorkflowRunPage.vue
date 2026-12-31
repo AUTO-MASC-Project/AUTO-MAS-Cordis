@@ -109,7 +109,7 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
         </p>
       </section>
 
-      <div class="workflow-node-results">
+      <div class="workflow-node-results" :class="{ 'workflow-run-single': !steps.length }">
         <div class="workflow-threads">
           <section v-for="(thread, index) in run.threads" :key="thread.id" class="management-panel" :aria-label="`${threadName(thread, index)} 的步骤`">
             <header class="management-heading">
@@ -126,7 +126,7 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
                 </button>
               </li>
             </ol>
-            <p v-else class="management-empty">这个线程还没有步骤记录。</p>
+            <p v-else-if="!thread.logs?.length" class="management-empty">这个线程还没有步骤记录。</p>
             <LogViewer v-if="thread.logs?.length" class="workflow-thread-log" :lines="thread.logs" :label="`${threadName(thread, index)} 的日志`" />
           </section>
           <p v-if="!run.threads.length" class="management-empty">这次触发没有启动线程。</p>
@@ -142,7 +142,7 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
           </section>
         </div>
 
-        <section class="management-panel workflow-result-detail" aria-label="步骤详情">
+        <section v-if="steps.length" class="management-panel workflow-result-detail" aria-label="步骤详情">
           <header class="management-heading">
             <h2>{{ inspected?.label ?? '步骤详情' }}</h2>
             <el-button v-if="inspected?.taskId" tag="a" size="small" :href="`/history/run/${encodeURIComponent(inspected.taskId)}`">查看任务记录</el-button>
@@ -170,7 +170,6 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
               <p v-else class="management-empty">{{ logs.loading.value ? '正在读取日志…' : '暂无日志。' }}</p>
             </div>
           </template>
-          <p v-else class="management-empty">尚无步骤记录可查看。</p>
         </section>
       </div>
     </template>
@@ -198,6 +197,9 @@ function waitNote(wait: NonNullable<WorkflowRun['threads'][number]['wait']>) {
 .workflow-result-steps button:focus-visible { outline-offset: -3px; }
 .workflow-result-steps span { min-width: 0; overflow-wrap: anywhere; }
 .workflow-thread-log { --log-view-height: 260px; }
+/* Without step records there is nothing to inspect: the threads and their logs take the page. */
+.workflow-run-single { grid-template-columns: minmax(0, 1fr); }
+.workflow-run-single .workflow-thread-log { --log-view-height: max(320px, calc(100dvh - 330px)); }
 .workflow-variables { display: grid; gap: 9px; margin: 0; padding: 0 18px 16px; font-size: 13px; }
 .workflow-variables div { display: grid; gap: 3px; }
 .workflow-variables code { white-space: pre-wrap; overflow-wrap: anywhere; }
