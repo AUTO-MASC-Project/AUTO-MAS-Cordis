@@ -484,9 +484,9 @@ h1, h2, p { margin: 0; }
   .long-form .form-layout { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: start; gap: 18px; }
   .long-form .form-index { position: sticky; top: calc(var(--mas-topbar-height, 60px) + 12px); display: grid; gap: 2px; }
 }
-.form-index button { padding: 6px 10px; border: 0; border-left: 2px solid var(--mas-border); background: none; color: var(--mas-muted); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.form-index button:hover, .form-index button:focus-visible { border-left-color: var(--mas-primary); background: var(--mas-hover); color: var(--mas-text); }
-.form-index button.form-index-error { border-left-color: var(--el-color-danger); color: var(--el-color-danger); }
+.form-index a { padding: 6px 10px; border-left: 2px solid var(--mas-border); color: var(--mas-muted); font-size: 13px; text-decoration: none; }
+.form-index a:hover, .form-index a:focus-visible { border-left-color: var(--mas-primary); background: var(--mas-hover); color: var(--mas-text); }
+.form-index a.form-index-error { border-left-color: var(--el-color-danger); color: var(--el-color-danger); }
 .schema-form .el-form-item__label { color: var(--mas-secondary-text); font-weight: 600; }
 .choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 12px; padding: 0 20px 20px; }
 .choice-card { display: flex; flex-direction: column; align-items: flex-start; padding: 13px 16px; border: 1px solid var(--mas-border); border-radius: 10px; background: var(--mas-subtle); overflow-wrap: anywhere; transition: border-color .15s ease, background .15s ease; }

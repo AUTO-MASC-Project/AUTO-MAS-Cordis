@@ -649,8 +649,8 @@ onUnmounted(() => {
       <p v-if="widget.type === 'form' && widget.text" class="form-text">{{ tr(widget.text) }}</p>
       <div class="form-layout">
       <nav v-if="sectionIndex.length" class="form-index" :aria-label="tr('分区')">
-        <button v-for="group in sectionIndex" :key="group.id" type="button" :class="{ 'form-index-error': group.fields.some(field => fieldErrors[field.key]) }"
-          @click="showSection(group)">{{ tr(group.title!) }}</button>
+        <a v-for="group in sectionIndex" :key="group.id" :href="`#${group.id}`" :class="{ 'form-index-error': group.fields.some(field => fieldErrors[field.key]) }"
+          @click.prevent="showSection(group)">{{ tr(group.title!) }}</a>
       </nav>
       <div class="form-groups">
       <div v-for="group in fieldGroups" :key="group.id" :class="group.title ? 'form-section' : 'form-section-plain'" :data-section="group.id || undefined"

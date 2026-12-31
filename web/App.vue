@@ -227,6 +227,11 @@ function setRailCollapsed(collapsed: boolean) {
   }
 }
 
+/** 用鼠标从收起的侧栏点进页面后收回浮层，免得它盖住页面左侧；指针离开再回来才展开。键盘操作不受影响。 */
+function closeRailFlyout(event: MouseEvent) {
+  if (railCollapsed.value && event.detail && (event.target as Element).closest('a[href]')) railHoverSuppressed.value = true
+}
+
 function toggleRail() {
   const collapsing = !railCollapsed.value
   railHoverSuppressed.value = collapsing
@@ -833,7 +838,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
   <div v-else class="app-shell" :class="{ 'app-rail-collapsed': railCollapsed }" @click="followLink">
     <button v-if="mobileNav" class="nav-scrim" type="button" aria-label="关闭导航" @click="mobileNav = false" />
     <aside id="main-navigation" class="side-rail" :class="{ 'side-rail-open': mobileNav, 'side-rail-hover-off': railHoverSuppressed }"
-      @mouseleave="railHoverSuppressed = false">
+      @mouseleave="railHoverSuppressed = false" @click="closeRailFlyout">
       <div class="side-rail-header">
         <a class="brand" :href="homePage ? pageHref(homePage) : '/'" aria-label="MASuzuran 首页" title="MASuzuran 首页">
           <ThemeIcon class="brand-icon" :src="asset('brand.avatar')">
