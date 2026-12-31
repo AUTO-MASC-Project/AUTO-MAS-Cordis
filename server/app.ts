@@ -692,7 +692,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         const node = schema ? describeSchema(schema) : pluginSchemas.get(plugin.id)?.schema
         const configurable = !!node && !(node.type === 'object' && !Object.keys(node.dict ?? {}).length)
         return [{ id: plugin.id, title: plugin.label ?? plugin.name, description: plugin.description, configurable,
-          panels: getUI().panels.get(plugin.id) ?? [] }]
+          group: plugin.group, panels: getUI().panels.get(plugin.id) ?? [] }]
       })
     },
     async detail(id: string, level: AccessLevel = 5) {

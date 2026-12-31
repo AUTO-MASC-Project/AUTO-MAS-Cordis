@@ -139,7 +139,7 @@ export interface Page {
   layout?: 'full'
   viewModule?: string
   links?: PageLink[]
-  tabs?: { id: string; label: string; href: string }[]
+  tabs?: { id: string; label: string; href: string; group?: string }[]
   activeTab?: string
   components: Widget[]
 }

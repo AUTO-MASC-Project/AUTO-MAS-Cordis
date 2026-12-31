@@ -161,9 +161,7 @@ export function registerListenerSettings(ctx: Context, config: ListenerSettings,
   const ui = ctx.get('mas.ui') as UiRegistry
   const initial = { ...config.snapshot(), webOrigin: config.snapshot().webOrigin ?? inheritedOrigin ?? '' }
   settings.section(ctx, 'access', { title: '服务与访问', components: [
-    { type: 'table', title: '当前访问地址', query: 'settings.listener.addresses', columns: [
-      { key: 'scope', label: '范围' }, { key: 'url', label: '地址' }, { key: 'note', label: '说明' },
-    ] },
+    { type: 'metrics', title: '当前访问地址', query: 'settings.listener.addresses' },
     { type: 'form', title: 'Runtime 监听配置', action: 'settings.listener.save', initial, submitLabel: '保存监听配置', fields: [
       { key: 'host', label: '监听地址', required: true,
         hint: '127.0.0.1 和 ::1 仅本机可访问。0.0.0.0 监听所有 IPv4 网卡，:: 监听所有 IPv6 网卡。' },
@@ -176,7 +174,8 @@ export function registerListenerSettings(ctx: Context, config: ListenerSettings,
     ] },
   ] })
   ui.scope(ctx, undefined, {
-    'settings.listener.addresses': () => reachableAddresses(config, bound(), inheritedOrigin),
+    'settings.listener.addresses': () => reachableAddresses(config, bound(), inheritedOrigin)
+      .map(row => ({ ...row, label: row.scope, value: row.url, detail: row.note })),
   }, {
     'settings.listener.save': async input => {
       const next = parse({ ...input, webOrigin: input.webOrigin ?? '' })

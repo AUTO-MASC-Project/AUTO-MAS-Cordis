@@ -10,16 +10,13 @@ import PluginContextMenu from './PluginContextMenu.vue'
 import EnvironmentPlan from './plugin-manager/EnvironmentPlan.vue'
 import PluginDetailDialog from './plugin-manager/PluginDetailDialog.vue'
 import PluginLoader from './plugin-manager/PluginLoader.vue'
-import { packageName, pluginTitle, statusLabel, statusTone } from './plugin-manager/presentation'
+import { groupTitles, packageName, pluginTitle, statusLabel, statusTone } from './plugin-manager/presentation'
 import { confirmAction, promptName } from './plugin-manager/prompts'
 import { runtimeName, useVersions, type VersionRow } from './plugin-manager/versions'
 
 /** Installed plugins with their versions: switching on and off, details and updates. Settings live on the settings page. */
 type Filter = 'all' | 'updates' | 'problems'
 const collapsedGroupsKey = 'masc.plugin-collapsed-groups'
-const groupTitles: Record<string, string> = {
-  core: '核心', storage: '存储', adapter: '专项适配', notification: '通知', workspace: '工作区', theme: '主题', external: '外部插件',
-}
 
 const props = defineProps<{ refresh: number; selectedPlugin?: string; compactTables: boolean }>()
 const emit = defineEmits<{ changed: []; navigate: [href: string]; authChanged: [] }>()

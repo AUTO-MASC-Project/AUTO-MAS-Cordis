@@ -912,6 +912,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
       </header>
 
       <main class="main-content" :class="{
+        'main-content-grouped': currentPage?.tabs?.some(tab => tab.group),
         'main-content-history': currentPage?.view === 'builtin:history' || currentPage?.view === 'builtin:history-run',
         'main-content-full': currentPage?.layout === 'full',
       }">
@@ -939,7 +940,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
             </div>
           </section>
           <SettingsTabs v-else-if="currentPage.tabs?.length" class="page-tabs" :tabs="currentPage.tabs" :active="currentPage.activeTab"
-            :label="currentPage.id === 'settings' ? tr('设置分类') : `${currentPage.title}标签`" />
+            :label="currentPage.id === 'settings' ? tr('设置分类') : `${currentPage.title}标签`" @navigate="navigate" />
 
           <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />
 

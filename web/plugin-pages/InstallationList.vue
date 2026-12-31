@@ -7,6 +7,7 @@ import 'element-plus/es/components/message-box/style/css'
 import 'element-plus/es/components/switch/style/css'
 import { act, errorMessage, query } from '../api'
 import { usePageList } from './usePageList'
+import LogViewer from '../LogViewer.vue'
 import './management.css'
 
 type CdkState = { state: 'none' | 'valid' | 'problem'; problem?: string; expiresAt?: number; checkedAt?: number }
@@ -30,6 +31,7 @@ const emit = defineEmits<{ changed: [] }>()
 const { rows, loading, error, load } = usePageList<Entry>(() => 'installations.list', () => props.refresh)
 const keyword = ref('')
 const actionError = ref('')
+const actionResult = ref('')
 const busy = ref('')
 const pendingRemoval = shallowRef<Entry>()
 const removeError = ref('')
@@ -155,6 +157,8 @@ async function run(entry: Entry, action: string, input: Record<string, unknown> 
     const result = await act(action, { id: entry.id, ...input })
     if (typeof result === 'string') ElMessage.success({ message: result, duration: 6000 })
     else if (action === 'installations.update') ElMessage.success('已开始更新')
+    // A program's own action may answer with data to read, such as a project summary.
+    else if (action === 'installations.action' && result && typeof result === 'object' && !('ok' in result)) actionResult.value = JSON.stringify(result, null, 2)
     await load()
     emit('changed')
   } catch (cause) {
@@ -302,6 +306,9 @@ async function discover(kind: Kind) {
     <p v-else-if="!error" class="management-empty">
       {{ loading ? '正在加载…' : keyword.trim() ? '没有符合条件的脚本程序。' : '尚未登记脚本程序。启用专项插件后，可以登记它对应的脚本程序。' }}
     </p>
+    <el-dialog :model-value="!!actionResult" title="操作结果" width="min(760px, calc(100% - 32px))" append-to-body @close="actionResult = ''">
+      <LogViewer class="installation-result" :lines="[actionResult]" format="json" label="操作结果" />
+    </el-dialog>
     <el-dialog v-model="notesOpen" :title="`${notes?.name ?? ''} ${notes?.lastCheck?.latest ?? ''} 更新日志`" width="min(720px, calc(100% - 32px))" append-to-body>
       <pre class="installation-notes">{{ notes?.lastCheck?.releaseNote }}</pre>
     </el-dialog>

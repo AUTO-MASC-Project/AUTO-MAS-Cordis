@@ -507,7 +507,7 @@ function updateDate(value: string) {
 .s-control > input[type='color'],.s-control > input[type='date'],.s-control > input[type='time'],.s-control > input[type='datetime-local'] { width: auto; justify-self: start; }
 .s-input-with-action { display: flex; align-items: center; gap: 6px; }
 .s-control > textarea { min-height: 82px; resize: vertical; }
-.s-control > .el-input-number { width: 100%; }
+.s-control > .el-input-number { width: 100%; max-width: 220px; }
 .s-control > .el-switch,.s-control > .el-button { justify-self: start; }
 .s-stack { display: grid; gap: 10px; }
 .s-intersect { display: grid; gap: 18px; min-width: 0; }

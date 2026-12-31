@@ -126,7 +126,8 @@ export type Component = {
   items?: { label: string; href: string; description?: string; tag?: string; group?: string; access?: UiRule }[]
   columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; confirm?: string; visibleWhen?: FieldCondition }[]
 }
-export type PageTab = { id: string; label: string; href: string }
+/** `group` puts the tabs under headings in a navigation at the side. */
+export type PageTab = { id: string; label: string; href: string; group?: string }
 /** `level` is the lowest level that sees the page, 4 when left out (docs/contracts/access.md). */
 export type Page = { id: string; title: string; level?: AccessLevel; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; parentNavFallback?: true; view?: string; layout?: 'full'; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[]
   /** Path to show instead for this caller, for example the only entry of a list. Ignored when they may not open it. */

@@ -258,8 +258,8 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
           }, admin)
           myNotices(scope, registry, { inbox, service, database })
           const components: Component[] = [{ type: 'choices', title: '通知中心', items: [
-            { label: '通知中心', description: '查看全部通知和逐渠道的投递结果，重发失败的通知。', href: '/notification-center' },
-            { label: '推送规则', description: '选择每种通知推送到哪些渠道、最低级别，以及测试渠道。', href: rulesPath },
+            { label: '全部通知与投递结果', href: '/notification-center' },
+            { label: '推送规则与渠道测试', href: rulesPath },
           ] }]
           registry.panel(scope, 'notification-center', components)
           scope.inject(['mas.settings'], nested => {

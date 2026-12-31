@@ -175,7 +175,6 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
             indices: Schema.array(Schema.string()).description('operation 为 set 时一次设置多个实例') }) },
         'games.read-version': { name: '读取游戏版本', params: textParams({ id: '游戏配置 ID' }) },
       } })
-      // Both sections belong to this plugin, so its detail page shows them as one panel.
       const sections = [...[emulatorSection(emulators), gameSection(environment.games)].map(section => profileSection(ctx, database, section)),
         installationSection(ctx, database, environment.installations)]
       // One page holds all three sections as tabs (`?tab=emulators|games|installations`); editors are sub-routes.
@@ -183,7 +182,7 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
         id: 'environment', path: '/environment', view: 'builtin:environment', title: '运行环境', icon: 'environment',
         description: '管理模拟器、游戏和脚本程序，查看版本并管理脚本程序的更新。', components: sections.flatMap(section => section.components),
       }, {}, {}, { level: profileAccess })
-      ui.panel(ctx, 'environment', sections.flatMap(section => section.components),
+      ui.scope(ctx, undefined,
         Object.assign({}, ...sections.map(section => section.queries)), Object.assign({}, ...sections.map(section => section.actions)),
         { level: profileAccess, forms: Object.assign({}, ...sections.map(section => section.forms)), operations: {
           'emulators.list': { name: '列出模拟器配置' }, 'games.list': { name: '列出游戏配置' }, 'installations.list': { name: '列出脚本程序', description: '已登记的脚本程序、版本和更新状态。' },

@@ -57,7 +57,11 @@ export type InstallationAction = {
   id: string
   label: string
   confirm?: string
-  run(installation: Readonly<Installation>, context: { signal: AbortSignal; log(line: string): void }): Promise<unknown>
+  /**
+   * `hold` keeps the program reserved after the action returns, until the returned function is called, for example
+   * while an editor it opened stays running. A failed action is released anyway.
+   */
+  run(installation: Readonly<Installation>, context: { signal: AbortSignal; log(line: string): void; hold(): () => void }): Promise<unknown>
 }
 
 export type InstallationProvider = {
@@ -608,17 +612,23 @@ export class InstallationRegistry {
     this.tasks.set(installation.id, `正在${declared.label}`)
     this.changed()
     const lines: string[] = []
+    let held = false
+    let done = false
     try {
       const result = await this.track(installation.kind, signal, async aborting => declared.run(installation, { signal: aborting, log: line => {
         lines.push(line)
         this.tasks.set(installation.id, line)
         this.changed()
+      }, hold: () => {
+        held = true
+        return release ?? (() => {})
       } }))
+      done = true
       return result ?? (lines.length ? lines.join('\n') : { ok: true })
     } finally {
       this.tasks.delete(installation.id)
       this.changed()
-      release?.()
+      if (!held || !done) release?.()
     }
   }
 }

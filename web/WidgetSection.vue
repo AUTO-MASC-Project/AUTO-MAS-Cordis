@@ -705,7 +705,7 @@ onUnmounted(() => {
         :placeholder="tr('搜索')" :aria-label="`${tr('搜索')} ${tr(widget.title)}`" />
       <template v-for="group in choiceGroups" :key="group.title">
         <h3 v-if="group.title" class="choice-group">{{ tr(group.title) }}</h3>
-        <div class="choice-grid">
+        <div class="choice-grid" :class="{ 'choice-links': group.items.every(item => !item.description && !item.tag) }">
           <a v-for="item in group.items" :key="item.href" class="choice-card" data-mas-surface="card" :href="item.href">
             <div class="choice-title"><h3>{{ tr(item.label) }}</h3><ArrowRight aria-hidden="true" /></div>
             <p v-if="item.description" :title="item.description">{{ item.description }}</p>

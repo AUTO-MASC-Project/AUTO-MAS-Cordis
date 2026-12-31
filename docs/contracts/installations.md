@@ -58,7 +58,7 @@ type InstallationProvider = {
   install?: InstallationUpdater['install']                                 // 没有 updater 的程序的全新安装，用 releaseInstaller()
   catalog?: readonly CatalogEntry[]                                        // 可从零安装的资源，需要 install 或 updater.install；由安装程序安装的除外
   discover?(signal): Promise<{ name: string; path: string }[]>
-  actions?: readonly InstallationAction[]                                  // 行内的额外操作，如准备 Agent 环境
+  actions?: readonly InstallationAction[]                                  // 行内的额外操作，如准备 Agent 环境、打开程序
 }
 
 type InstallationUpdater = {
@@ -85,6 +85,8 @@ type UpdateContext = {
   work: string                                                             // 仅 update 和 install：空的工作目录，结束后删除
 }
 ```
+
+`actions` 的 `run(installation, { signal, log, hold })` 执行期间占用这个程序。打开编辑器一类返回后程序仍在运行的操作调用 `hold()` 取得释放函数，在程序退出时调用；操作失败时宿主照常释放。只和一个安装目录有关的一次性工具做成这里的操作，不放进插件的设置页。
 
 - 脚本专项应当提供 `updater`，使托管在启动前先检查更新，有更新就先更新。确实没有可查询来源的程序只登记路径，页面上不显示更新设置，并在第 3 节的表格里写明。
 - 发布在 Mirror酱 或 GitHub 的程序直接用 SDK 的 `releaseUpdater()`（`@auto-mas/plugin-sdk/server/environment`），不重写下载和校验：

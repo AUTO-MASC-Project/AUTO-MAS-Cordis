@@ -15,6 +15,8 @@ export interface PluginSettings {
   id: string
   title: string
   description?: string
+  /** The plugin management group, under which the tab is listed. */
+  group?: string
   configurable: boolean
   panels: Component[]
 }
@@ -25,7 +27,7 @@ const tabPath = (id: string) => `${settingsPath}?tab=${id}`
 const showsConfig = (section: SectionContribution, pluginId: string) =>
   section.components.some(component => component.type === 'plugin-config' && component.fixed?.id === pluginId)
 
-type TabContent = { title: string; description?: string; components: Component[] }
+type TabContent = { title: string; description?: string; group: string; components: Component[] }
 
 export class SettingsService {
   private readonly sections = new Map<string, Set<SectionContribution>>()
@@ -39,7 +41,7 @@ export class SettingsService {
     // Plugin pages come and go with their plugins, so the first page is read each time it is asked for.
     this.root = {
       id: 'settings', path: settingsPath, title: '全局设置', icon: 'settings',
-      get tabs() { return [...pages()].map(([id, page]) => ({ id, label: page.title, href: tabPath(id) })) },
+      get tabs() { return [...pages()].map(([id, page]) => ({ id, label: page.title, href: tabPath(id), group: page.group })) },
       get activeTab() { return pages().keys().next().value },
       get description() { return pages().values().next().value?.description ?? settingsDescription },
       get components() { return pages().values().next().value?.components ?? [] },
@@ -105,17 +107,18 @@ export class SettingsService {
   private generated() {
     const used = new Set(this.sections.keys())
     return [...this.sources].flatMap(source => source()).flatMap(plugin => {
-      const components: Component[] = []
-      if (plugin.configurable && !this.shown(section => showsConfig(section, plugin.id))) {
-        components.push({ type: 'plugin-config', title: plugin.title, fixed: { id: plugin.id } })
-      }
-      if (!this.shown(section => section.pluginId === plugin.id)) components.push(...plugin.panels)
+      const panels = this.shown(section => section.pluginId === plugin.id) ? [] : plugin.panels
+      // Panels with page tabs put the configuration in a last tab of its own.
+      const tabbed = panels.some(panel => panel.tab)
+      const config: Component[] = plugin.configurable && !this.shown(section => showsConfig(section, plugin.id))
+        ? [{ type: 'plugin-config', title: plugin.title, fixed: { id: plugin.id }, ...tabbed && { tab: '设置' } }] : []
+      const components = tabbed ? [...panels, ...config] : [...config, ...panels]
       if (!components.length) return []
       const base = `plugin-${plugin.id.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '')}`
       let id = base
       for (let index = 2; used.has(id); index++) id = `${base}-${index}`
       used.add(id)
-      return [{ id, pluginId: plugin.id, title: plugin.title, description: plugin.description, components }]
+      return [{ id, pluginId: plugin.id, title: plugin.title, description: plugin.description, group: plugin.group ?? 'other', components }]
     })
   }
 
@@ -123,7 +126,7 @@ export class SettingsService {
   private pages() {
     const sections = [...this.sections].flatMap(([id, contributions]) => {
       const first = contributions.values().next().value
-      return first ? [{ id, title: first.title, description: first.description, order: first.order ?? 0,
+      return first ? [{ id, title: first.title, description: first.description, order: first.order ?? 0, group: 'general',
         components: [...contributions].flatMap(section => section.components) }] : []
     }).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
     return new Map<string, TabContent>([...sections, ...this.generated()].map(page => [page.id, page]))
