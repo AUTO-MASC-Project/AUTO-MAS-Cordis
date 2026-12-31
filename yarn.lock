@@ -150,7 +150,9 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-network@workspace:packages/plugins/network"
   dependencies:
+    semver: "npm:7.8.6"
     undici: "npm:7.30.5"
+    yaml: "npm:2.8.2"
   peerDependencies:
     "@auto-mas/runtime": ^0.16.0
     cordis: 4.0.0-rc.13
