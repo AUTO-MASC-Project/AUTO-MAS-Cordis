@@ -715,7 +715,7 @@ onUnmounted(() => {
             </template>
           </el-table-column>
           <el-table-column v-for="(column, at) in filledColumns" :key="column.key" :prop="column.key" :label="tr(column.label)"
-            :min-width="widget.aside ? at ? 80 : 140 : 110">
+            :min-width="widget.aside ? at ? 80 : 140 : at ? 110 : 160">
             <template #default="{ row, $index }">
               <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
                 :loading="busyAction($index) === column.toggle" :disabled="Boolean(activeRowAction)"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, Bell, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, Bell, Close, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
 import { ElBadge, ElMessage } from 'element-plus'
 import 'element-plus/es/components/badge/style/css'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
@@ -40,7 +40,6 @@ const navigationPages = computed(() => pages.value.filter(page =>
   (page.nav !== false || page.id === 'settings') && (page.id !== 'my-hosted' || session.level < 3)
   // The notification center already lists what「我的通知」would.
   && (page.id !== 'my-notifications' || !pages.value.some(other => other.id === 'notification-inbox'))))
-const dashboard = computed(() => currentPage.value?.id === 'dashboard')
 const homePage = computed(() => navigationPages.value.find(page => page.id === (session.level < 3 ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
 const legacyPluginForms = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
 const pageWidgets = computed(() => currentPage.value?.components.filter(widget =>
@@ -878,7 +877,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
       <header ref="topbar" class="topbar">
         <div class="page-heading">
           <button class="mobile-menu" type="button" :aria-label="tr('打开导航')" aria-controls="main-navigation" :aria-expanded="mobileNav" @click="mobileNav = true"><Menu /></button>
-          <template v-if="currentPage && !dashboard">
+          <template v-if="currentPage">
             <button v-if="parentPage" class="page-back" type="button" :aria-label="tr('返回')" :title="tr('返回')" @click="goBack"><ArrowLeft aria-hidden="true" /></button>
             <span class="page-icon">
               <ThemeIcon class="theme-icon" :src="headerThemeIcons.page" :fallback-src="headerThemeIcons.nav">
@@ -894,7 +893,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
             <span>{{ trf('以 {name} 预览（只读）', { name: principal?.username ?? '' }) }}</span>
             <el-button size="small" @click="leavePreview">{{ tr('退出预览') }}</el-button>
           </div>
-          <div v-if="!dashboard && pageLinks.length" class="page-links">
+          <div v-if="pageLinks.length" class="page-links">
             <el-button v-for="link in pageLinks" :key="link.href" tag="a" :href="link.href" :type="link.primary ? 'primary' : undefined"
               :icon="link.external ? TopRight : link.primary ? ArrowRight : undefined"
               :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
@@ -921,25 +920,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
         </div>
 
         <template v-else-if="currentPage">
-          <section v-if="dashboard" class="dashboard-hero">
-            <div class="hero-content">
-              <h1 ref="pageTitle" tabindex="-1">{{ tr(currentPage.title) }}</h1>
-              <p v-if="currentPage.description">{{ currentPage.description }}</p>
-              <div v-if="pageLinks.length" class="hero-links">
-                <el-button v-for="link in pageLinks" :key="link.href" tag="a" class="console-action" :href="link.href"
-                  :icon="link.external ? TopRight : ArrowRight"
-                  :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
-                  {{ tr(link.label) }}
-                </el-button>
-              </div>
-            </div>
-            <div class="hero-graphic" aria-hidden="true">
-              <div class="orbit orbit-outer" /><div class="orbit orbit-middle" /><div class="orbit orbit-inner" />
-              <i class="orbit-dot orbit-dot-top" /><i class="orbit-dot orbit-dot-right" /><i class="orbit-dot orbit-dot-bottom" />
-              <div class="orbit-core"><ThemeIcon class="theme-icon" :src="headerThemeIcons.page" :fallback-src="headerThemeIcons.nav"><Connection /></ThemeIcon></div>
-            </div>
-          </section>
-          <SettingsTabs v-else-if="currentPage.tabs?.length" class="page-tabs" :tabs="currentPage.tabs" :active="currentPage.activeTab"
+          <SettingsTabs v-if="currentPage.tabs?.length" class="page-tabs" :tabs="currentPage.tabs" :active="currentPage.activeTab"
             :label="currentPage.id === 'settings' ? tr('设置分类') : `${currentPage.title}标签`" @navigate="navigate" />
 
           <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />
