@@ -26,9 +26,12 @@ const actions = computed(() => props.actions.flatMap(action => {
   }
   return action.id ? [action] : []
 }))
-// More than three buttons would widen the table, so the rest go into a menu.
-const shown = computed(() => actions.value.length > 3 ? actions.value.slice(0, 2) : actions.value)
-const rest = computed(() => actions.value.slice(shown.value.length))
+// More than three buttons would widen the table, so the rest go into a menu, like the actions declared for it.
+const shown = computed(() => {
+  const buttons = actions.value.filter(action => !action.menu)
+  return buttons.length > 3 ? buttons.slice(0, 2) : buttons
+})
+const rest = computed(() => actions.value.filter(action => !shown.value.includes(action)))
 
 function choose(action: RowAction) {
   if (action.href) emit('navigate', action.href)

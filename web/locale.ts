@@ -257,6 +257,7 @@ const english: Record<string, string> = {
   '删除': 'Delete',
   '加载更多': 'Load more',
   '搜索': 'Search',
+  '拖动排序': 'Drag to reorder',
   '标题或正文': 'Title or body',
   '级别': 'Level',
   '来源': 'Source',

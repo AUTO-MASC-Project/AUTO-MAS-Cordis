@@ -21,6 +21,8 @@ export interface FormSection {
 }
 
 export interface RowAction {
+  /** Always behind 「更多」. */
+  menu?: true
   id?: string
   label: string
   href?: string
@@ -103,12 +105,13 @@ export interface Widget {
   columns?: TableColumn[]
   fields?: Field[]
   rowActions?: RowAction[]
+  reorder?: string
   queryInput?: Record<string, unknown>
   initial?: Record<string, FieldValue | FieldValue[]>
   schema?: SchemaNode
   initialValue?: unknown
   fixed?: Record<string, FieldValue | FieldValue[]>
-  items?: { label: string; description?: string; href: string; tag?: string; group?: string }[]
+  items?: { label: string; description?: string; href: string; tag?: string; icon?: string; group?: string }[]
   submitLabel?: string
   successHref?: string
   text?: string

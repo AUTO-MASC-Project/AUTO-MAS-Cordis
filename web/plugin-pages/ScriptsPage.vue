@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, Collection, Search, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, ArrowUp, Collection, Plus, Search, VideoPlay } from '@element-plus/icons-vue'
 import { act, errorMessage, type Page } from '../api'
 import type { AccountTag } from '../../server/adapters'
 import ThemeIcon from '../ThemeIcon.vue'
 import { usePageList } from './usePageList'
+import { formatRunDate } from './historyPresentation'
 import './management.css'
 
-type AccountEntry = { id: string; name: string; enabled: boolean; plan?: string; tags?: AccountTag[] }
+type AccountEntry = { id: string; name: string; enabled: boolean; plan?: string; tags?: AccountTag[]; lastStatus?: string; lastRunAt?: string }
 type ScriptEntry = {
   id: string
   name: string
@@ -65,6 +66,8 @@ const accountHref = (scriptId: string, accountId: string) => `${scriptHref(scrip
 function isParticipating(account: AccountEntry) {
   return account.enabled !== false
 }
+
+const statusTones: Record<string, string> = { 成功: 'success', 失败: 'danger', 运行中: 'warning' }
 
 function isExpanded(group: ScriptGroup) {
   const id = group.script.id
@@ -158,13 +161,12 @@ async function setParticipation(account: AccountEntry, value: unknown) {
             <el-button tag="a" size="small" :href="scriptHref(group.script.id)">打开</el-button>
             <el-button v-if="group.script.canEdit" tag="a" size="small" :href="`${scriptHref(group.script.id)}/edit`">配置</el-button>
             <el-button v-if="group.script.canReconfigure" tag="a" size="small" :href="`${scriptHref(group.script.id)}/reconfigure`">配置执行插件</el-button>
-            <el-button tag="a" size="small" :href="`${scriptHref(group.script.id)}/accounts/new`">添加账号</el-button>
             <el-button v-if="group.state.runnable" tag="a" size="small" type="primary" :icon="VideoPlay"
               :href="`/queues/new-run/script/${encodeURIComponent(group.script.id)}`">运行</el-button>
           </div>
         </header>
         <div v-show="isExpanded(group)" :id="accountsId(group.script.id)" class="script-accounts">
-          <ul v-if="isExpanded(group) && group.accounts.length" class="account-list">
+          <ul v-if="isExpanded(group)" class="account-list">
             <li v-for="account in group.accounts" :key="account.id" class="script-account">
               <div class="account-participation">
                 <el-switch :model-value="isParticipating(account)" :loading="saving.has(account.id)"
@@ -173,7 +175,14 @@ async function setParticipation(account: AccountEntry, value: unknown) {
               <a class="account-edit" :href="accountHref(group.script.id, account.id)" :aria-label="`编辑 ${account.name}`"
                 :aria-describedby="account.tags?.length ? `tags-${account.id}` : undefined">
                 <strong>{{ account.name }}</strong>
-                <span v-if="account.plan" class="account-plan">计划 · {{ account.plan }}</span>
+                <span class="account-meta">
+                  <template v-if="account.lastRunAt">
+                    <span :class="statusTones[account.lastStatus ?? '']">上次{{ account.lastStatus }}</span>
+                    <span>{{ formatRunDate(account.lastRunAt) }}</span>
+                  </template>
+                  <span v-else>尚未运行</span>
+                  <span v-if="account.plan">计划 · {{ account.plan }}</span>
+                </span>
                 <span v-if="account.tags?.length" :id="`tags-${account.id}`" class="account-tags">
                   <el-tag v-for="(tag, index) in account.tags" :key="index" size="small" disable-transitions
                     :type="tag.tone ?? 'info'">{{ tag.text }}</el-tag>
@@ -181,8 +190,10 @@ async function setParticipation(account: AccountEntry, value: unknown) {
               </a>
               <p v-if="accountErrors.has(account.id)" class="account-error" role="alert">{{ accountErrors.get(account.id) }}</p>
             </li>
+            <li class="account-add">
+              <a :href="`${scriptHref(group.script.id)}/accounts/new`"><Plus aria-hidden="true" />添加账号</a>
+            </li>
           </ul>
-          <p v-else-if="isExpanded(group)" class="account-empty">暂无账号</p>
         </div>
       </article>
     </div>
@@ -240,30 +251,55 @@ async function setParticipation(account: AccountEntry, value: unknown) {
 .script-counts { margin-top: 3px; }
 .script-group-actions { justify-content: flex-end; }
 .script-accounts { padding: 0 17px 8px; }
-.account-list { margin: 0; padding: 0; border-top: 1px solid var(--mas-border); list-style: none; }
+.account-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 10px 0 6px;
+  border-top: 1px solid var(--mas-border);
+  list-style: none;
+}
 .script-account {
   position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 2px 8px;
+  align-content: center;
+  gap: 2px 10px;
   min-width: 0;
-  min-height: 41px;
-  padding: 5px 8px 5px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--mas-border);
+  border-radius: 8px;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.script-account + .script-account { border-top: 1px solid var(--mas-border); }
 .script-account:hover, .script-account:focus-within { background: var(--mas-subtle); }
-.account-edit { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 14px; color: inherit; }
+.account-edit { display: grid; gap: 1px; min-width: 0; color: inherit; }
+.account-meta { display: flex; flex-wrap: wrap; gap: 0 8px; color: var(--mas-muted); font-size: 12px; }
+.account-meta .success { color: var(--mas-success); }
+.account-meta .danger { color: var(--mas-danger); }
+.account-meta .warning { color: var(--mas-warning); }
+.account-add a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 46px;
+  border: 1px dashed var(--mas-border);
+  border-radius: 8px;
+  color: var(--mas-primary);
+  font-size: 13px;
+}
+.account-add a:hover { background: var(--mas-subtle); border-color: var(--mas-primary); }
+.account-add svg { width: 14px; height: 14px; }
 .account-edit::after { position: absolute; inset: 0; content: ''; }
 .account-edit:focus-visible::after { outline: 2px solid var(--mas-primary); outline-offset: -2px; }
-.account-plan, .account-empty { color: var(--mas-muted); font-size: 12px; }
-.account-tags { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 6px; padding-block: 3px; }
+.account-tags { display: flex; flex-wrap: wrap; gap: 4px 6px; padding-block: 3px; }
 .account-tags .el-tag { max-width: 100%; height: auto; min-height: 20px; line-height: 1.4; white-space: normal; }
 .account-participation { position: relative; z-index: 1; display: flex; }
 .account-error { grid-column: 1 / -1; color: var(--mas-danger); font-size: 12px; }
-.account-empty { border-top: 1px solid var(--mas-border); padding: 12px 8px; }
 @media (max-width: 900px) {
   .script-group-heading { grid-template-columns: minmax(0, 1fr) auto; }
   .script-group-actions { grid-column: 1 / -1; justify-content: flex-start; padding-left: 40px; }

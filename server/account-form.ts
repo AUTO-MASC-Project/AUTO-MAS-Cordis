@@ -43,8 +43,8 @@ const linkFields: Field[] = [
 const accountSections: FormSection[] = [
   { title: '基本信息' }, { title: '专项配置', description: '这个账号运行的内容，留空时继承托管配置。' },
   { title: '登录凭证', description: '切换账号所需的登录信息。' },
-  { title: '运行设备', description: '留空时继承托管配置。' },
-  { title: '计划表', description: '按游戏日覆盖设置，优先于托管和队列的计划。' },
+  { title: '运行设备', description: '留空时继承托管配置。', collapsed: true },
+  { title: '计划表', description: '按游戏日覆盖设置，优先于托管和队列的计划。', collapsed: true },
   { title: '前后脚本', description: '每次运行前后执行的本机脚本。', collapsed: true },
   { title: '单独通知', description: '把这个账号的通知额外发给它自己的接收方，例如本人的邮箱。', collapsed: true },
 ]

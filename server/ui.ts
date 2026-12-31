@@ -123,8 +123,11 @@ export type Component = {
   queryInput?: Input; initial?: Input; fixed?: Input; submitLabel?: string; successHref?: string; sections?: FormSection[]
   preview?: 'theme'
   schema?: SchemaNode; initialValue?: unknown
-  items?: { label: string; href: string; description?: string; tag?: string; group?: string; access?: UiRule }[]
-  columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; confirm?: string; visibleWhen?: FieldCondition }[]
+  items?: { label: string; href: string; description?: string; tag?: string; icon?: string; group?: string; access?: UiRule }[]
+  /** A row action with `menu` stays behind 「更多」. */
+  columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; confirm?: string; visibleWhen?: FieldCondition; menu?: true }[]
+  /** Action that moves a dragged table row, given `{ id, to }`: row `id` takes the place row `to` has. */
+  reorder?: string
 }
 /** `group` puts the tabs under headings in a navigation at the side. */
 export type PageTab = { id: string; label: string; href: string; group?: string }
@@ -403,6 +406,7 @@ export class UiRegistry {
       if (component.items.length && !result.items.length) return
     }
     if (component.rowActions) result.rowActions = component.rowActions.filter(action => !action.id || this.offersAction(access, action.id, component.queryInput ?? {}))
+    if (component.reorder && !this.offersAction(access, component.reorder, component.queryInput ?? {})) delete result.reorder
     if (component.columns) result.columns = component.columns.map(column => {
       if (!column.toggle || this.offersAction(access, column.toggle, component.queryInput ?? {})) return column
       const { toggle: _toggle, ...plain } = column
@@ -957,7 +961,7 @@ export class UiRegistry {
       ...typeof input.scriptId === 'string' ? this.scripts?.()?.detailComponents(input.scriptId) ?? [] : []]
     let found: Component | undefined
     for (const component of components) {
-      if (component.rowActions?.some(action => action.id === id) || component.columns?.some(column => column.toggle === id)
+      if (component.rowActions?.some(action => action.id === id) || component.columns?.some(column => column.toggle === id) || component.reorder === id
         || component.fields?.some(field => field.actions?.some(action => action.id === id))) return
       if (component.action !== id) continue
       if (component.type !== 'form' || !component.fields) return

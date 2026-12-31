@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Download, Files, Refresh, Search, Tickets } from '@element-plus/icons-vue'
+import { ArrowRight, Collection, Download, Files, Rank, Refresh, Search, Tickets } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElPagination } from 'element-plus'
 import 'element-plus/es/components/message-box/style/css'
 import 'element-plus/es/components/pagination/style/css'
@@ -14,6 +14,7 @@ import { tr } from './locale'
 import { expandHref, internalHref } from './navigation'
 import RowActionButtons from './RowActionButtons.vue'
 import LogViewer from './LogViewer.vue'
+import ThemeIcon from './ThemeIcon.vue'
 import { formatRunDate, runStatuses, type RunStatus } from './plugin-pages/historyPresentation'
 import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
@@ -546,6 +547,55 @@ function busyAction(index: number) {
   return active?.index === index ? active.action : undefined
 }
 
+// Rows are dragged by a handle. A search hides neighbours, so there is no dragging then.
+const reorderable = computed(() => Boolean(props.widget.reorder) && rows.value.length > 1 && !search.value.trim()
+  && rows.value.every(row => typeof row.id === 'string'))
+const dragged = ref<Row>()
+const dropTarget = ref<Row>()
+
+function startDrag(event: DragEvent, row: Row) {
+  if (activeRowAction.value || !event.dataTransfer) return event.preventDefault()
+  dragged.value = row
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('text/plain', String(row.id))
+  const line = (event.target as Element).closest('tr')
+  if (line) event.dataTransfer.setDragImage(line, 20, 20)
+}
+
+function overRow(event: DragEvent) {
+  const line = (event.target as Element).closest?.('tr.el-table__row')
+  if (!dragged.value || !line?.parentElement) return
+  event.preventDefault()
+  dropTarget.value = pageRows.value[[...line.parentElement.children].indexOf(line)]
+}
+
+function endDrag() {
+  dragged.value = undefined
+  dropTarget.value = undefined
+}
+
+async function dropRow(event: DragEvent) {
+  const source = dragged.value
+  const target = dropTarget.value
+  endDrag()
+  if (!source) return
+  event.preventDefault()
+  const { reorder } = props.widget
+  if (!reorder || !target || source.id === target.id || activeRowAction.value) return
+  activeRowAction.value = { action: reorder, index: -1 }
+  try {
+    await invokeAction(reorder, { id: source.id, to: target.id })
+  } finally {
+    activeRowAction.value = undefined
+  }
+}
+
+/** Shows the edge of the hovered row where the dragged one will land. */
+function rowClass({ row }: { row: Row }) {
+  if (!dragged.value || row !== dropTarget.value || row === dragged.value) return ''
+  return pageRows.value.indexOf(row) > pageRows.value.indexOf(dragged.value) ? 'row-drop-after' : 'row-drop-before'
+}
+
 // Compared as text so that edits to fields no source depends on do not query again; each field compares its own inputs.
 const sourceKey = computed(() => JSON.stringify(fieldSources.value.map(field => [field.key, field.source, optionValues(field)])))
 watch([() => props.refresh, () => props.widget.query, () => props.widget.downloadAvailableQuery], refreshData)
@@ -650,7 +700,14 @@ onUnmounted(() => {
     <template v-else-if="widget.type === 'table'">
       <template v-if="rows.length">
         <p v-if="!matchingRows.length" class="widget-empty compact">{{ tr('没有匹配的记录') }}</p>
-        <el-table v-else-if="!compactTables" :data="pageRows" class="data-table" scrollbar-always-on :scrollbar-tabindex="0">
+        <el-table v-else-if="!compactTables" :data="pageRows" class="data-table" scrollbar-always-on :scrollbar-tabindex="0"
+          :row-class-name="rowClass" @dragover="overRow" @drop="dropRow">
+          <el-table-column v-if="reorderable" width="48">
+            <template #default="{ row }">
+              <span class="row-handle" draggable="true" :title="tr('拖动排序')" aria-hidden="true"
+                @dragstart="startDrag($event, row)" @dragend="endDrag"><Rank /></span>
+            </template>
+          </el-table-column>
           <el-table-column v-for="column in filledColumns" :key="column.key" :prop="column.key" :label="tr(column.label)" min-width="110">
             <template #default="{ row, $index }">
               <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
@@ -707,7 +764,12 @@ onUnmounted(() => {
         <h3 v-if="group.title" class="choice-group">{{ tr(group.title) }}</h3>
         <div class="choice-grid" :class="{ 'choice-links': group.items.every(item => !item.description && !item.tag) }">
           <a v-for="item in group.items" :key="item.href" class="choice-card" data-mas-surface="card" :href="item.href">
-            <div class="choice-title"><h3>{{ tr(item.label) }}</h3><ArrowRight aria-hidden="true" /></div>
+            <div class="choice-title">
+              <span v-if="group.items.some(entry => entry.icon)" class="choice-icon" aria-hidden="true">
+                <ThemeIcon :src="item.icon"><Collection /></ThemeIcon>
+              </span>
+              <h3>{{ tr(item.label) }}</h3><ArrowRight aria-hidden="true" />
+            </div>
             <p v-if="item.description" :title="item.description">{{ item.description }}</p>
             <span v-if="item.tag" class="choice-tag">{{ item.tag }}</span>
           </a>

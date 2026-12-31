@@ -657,7 +657,8 @@ export class ScriptManager {
   }
 
   /** Moves a script or account one place up or down among its siblings (accounts of the same script). */
-  async move(collection: 'scripts' | 'accounts', id: string, direction: 'up' | 'down') {
+  /** Moves one step up or down, or to the place a sibling has now. */
+  async move(collection: 'scripts' | 'accounts', id: string, to: 'up' | 'down' | { id: string }) {
     await this.database.transaction(async tx => {
       let rows: Array<Row & { order?: number }>
       if (collection === 'scripts') rows = await tx.list('scripts')
@@ -668,9 +669,10 @@ export class ScriptManager {
       const ordered = sortByOrder(rows)
       const index = ordered.findIndex(row => row.id === id)
       if (index < 0) throw new Error(collection === 'scripts' ? '托管不存在' : '账号不存在')
-      const target = index + (direction === 'up' ? -1 : 1)
+      const target = typeof to === 'object' ? ordered.findIndex(row => row.id === to.id) : index + (to === 'up' ? -1 : 1)
+      if (typeof to === 'object' && target < 0) throw new Error(collection === 'scripts' ? '目标托管不存在' : '目标账号不在同一托管')
       if (target < 0 || target >= ordered.length) return
-      ;[ordered[index], ordered[target]] = [ordered[target], ordered[index]]
+      ordered.splice(target, 0, ...ordered.splice(index, 1))
       // Renumber the whole sibling list so ties and gaps never leave the order ambiguous.
       for (const [place, row] of ordered.entries()) {
         if (row.order === place + 1) continue

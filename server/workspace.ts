@@ -221,10 +221,10 @@ export function workspace(ctx: Context) {
       return Promise.all(sortByOrder(allScripts).map(async script => {
         const spec = adapters.get(script.adapter)
         const accountRows = await Promise.all(sortByOrder(accountsByScript.get(script.id) ?? []).map(async account => {
-          const { id, name, enabled, planId } = account
+          const { id, name, enabled, planId, lastStatus, lastRunAt } = account
           const tags = await accountTags(spec, script, account)
           return { id, name, enabled: enabled !== false, plan: planId ? plans.get(planId) : undefined,
-            ...(tags?.length ? { tags } : {}) }
+            ...(lastRunAt ? { lastStatus: lastStatus ?? '未知', lastRunAt } : {}), ...(tags?.length ? { tags } : {}) }
         }))
         return { ...summary(script, accountRows.length), accountRows }
       }))
@@ -295,6 +295,7 @@ export function workspace(ctx: Context) {
     'accounts.copy': async input => ({ id: (await scripts.copyAccount(required(input, 'id', '账号'))).id }),
     'accounts.move-up': input => scripts.move('accounts', required(input, 'id', '账号'), 'up'),
     'accounts.move-down': input => scripts.move('accounts', required(input, 'id', '账号'), 'down'),
+    'accounts.reorder': input => scripts.move('accounts', required(input, 'id', '账号'), { id: required(input, 'to', '目标账号') }),
     'accounts.toggle': async input => {
       const value = input.value === undefined ? input.enabled : input.value
       if (value !== undefined && typeof value !== 'boolean') throw new Error('参与调度必须为布尔值')
@@ -326,6 +327,7 @@ export function workspace(ctx: Context) {
     'accounts.delete': { name: '删除账号', description: '删除游戏账号的设置和凭据，不能恢复。', params: textParams({ id: '账号 ID' }), effect: 'destructive' },
     'accounts.copy': { name: '复制账号', params: textParams({ id: '账号 ID' }), output: '新账号的 ID' },
     'accounts.move-up': { name: '上移账号', params: textParams({ id: '账号 ID' }) }, 'accounts.move-down': { name: '下移账号', params: textParams({ id: '账号 ID' }) },
+    'accounts.reorder': { name: '调整账号顺序', description: '把一个账号移到同一托管下另一个账号现在的位置。', params: textParams({ id: '要移动的账号 ID', to: '目标位置的账号 ID' }) },
     'scripts.list': { workflow: true, name: '列出托管', category: '宿主数据', description: '列出全部托管的摘要。', output: '托管列表' },
     'accounts.list': { workflow: true, name: '列出账号', category: '宿主数据', description: '列出一个托管下的账号摘要。',
       params: Schema.object({ scriptId: Schema.string().default('').description('托管 ID') }), output: '账号列表' },
@@ -373,7 +375,7 @@ export function workspace(ctx: Context) {
     const unavailable = spec.supports?.()
     const parent = script ? `/scripts/${script.id}` : '/scripts/new'
     return { id: 'script-editor', path, nav: false, parent, title: `配置${spec.title}`, description: spec.description,
-      links: [{ label: '返回', href: parent }, ...script?.planId ? [{ label: '编辑计划', href: `/plans/${script.planId}` }] : [], ...spec.links ?? []],
+      links: [...script?.planId ? [{ label: '编辑计划', href: `/plans/${script.planId}` }] : [], ...spec.links ?? []],
       components: [...migrationNote(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', ...formValues(fields, stored, actor?.level ?? 5, field => ui.hooksFor(field),
           script && { source: 'scripts.secret', input: { id: script.id } }),
@@ -389,8 +391,10 @@ export function workspace(ctx: Context) {
       components: ['通用', '游戏专项'].flatMap(group => {
         const specs = adapters.list().filter(spec => (spec.group ?? '游戏专项') === group)
         if (!specs.length) return []
+        // Titles start with the game, so sorting keeps the adapters of one game together.
+        if (group === '游戏专项') specs.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
         return [{ type: 'choices' as const, title: group === '通用' ? '通用执行器' : '游戏专项', items: specs.map(spec => ({
-          label: spec.title, description: spec.description, tag: spec.supports?.() || spec.group, href: `/scripts/new/${spec.id}`,
+          label: spec.title, description: spec.description, icon: spec.icon, tag: spec.supports?.() || undefined, href: `/scripts/new/${spec.id}`,
         })) }]
       }),
     }
@@ -406,7 +410,7 @@ export function workspace(ctx: Context) {
     if (script.adapter === 'legacy' && route === 'reconfigure') return {
       id: 'script-reconfigure', path, nav: false, parent: base, title: '配置迁移后的托管', description: '选择当前可用的执行插件并核对所需参数。原有账号及关联队列会保留。',
       components: [{ type: 'choices', title: '选择可用执行插件', items: adapters.list().map(spec => ({
-        label: spec.title, description: spec.description, tag: spec.supports?.() || spec.group, href: `${base}/reconfigure/${spec.id}`,
+        label: spec.title, description: spec.description, icon: spec.icon, tag: spec.supports?.() || undefined, href: `${base}/reconfigure/${spec.id}`,
       })) }],
     }
     const newAdapter = /^reconfigure\/([\w-]+)$/.exec(route)
@@ -430,9 +434,9 @@ export function workspace(ctx: Context) {
         ...(runnable ? [{ label: '新建运行', href: `/queues/new-run/script/${id}` }] : []),
         ...(canReconfigure ? [{ label: '配置执行插件', href: `${base}/reconfigure` }] : [])],
       components: [...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
-        rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' },
-          { id: 'accounts.move-up', label: '上移' }, { id: 'accounts.move-down', label: '下移' }, { id: 'accounts.copy', label: '复制' },
-          { id: 'accounts.delete', label: '删除', confirm: '删除该账号？此操作不能撤销。' }],
+        reorder: 'accounts.reorder', rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' },
+          { id: 'accounts.move-up', label: '上移', menu: true }, { id: 'accounts.move-down', label: '下移', menu: true },
+          { id: 'accounts.copy', label: '复制', menu: true }, { id: 'accounts.delete', label: '删除', menu: true, confirm: '删除该账号？此操作不能撤销。' }],
       }, ...specialBehaviour(spec), ...permanentChanges(script, spec)],
     }
   }, { match: path => /^\/scripts\/(?:new|[\w-]+\/reconfigure)(?:\/|$)/u.test(path) ? 4 : path.startsWith('/scripts/') ? 3 : undefined })
