@@ -106,8 +106,10 @@ test('existing role records retain game data refresh and credentials stay privat
   const fetch = globalThis.fetch
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
-    globalThis.fetch = async input => {
+    // 替换要保持到用例结束：插件在请求时才读 globalThis.fetch。只放行本机回环地址，其余都由替身应答。
+    globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof URL ? input.href : typeof input === 'string' ? input : input.url)
+      if (url.hostname === '127.0.0.1') return fetch(input, init)
       outbound.push(url.pathname)
       if (url.hostname === 'api-cloudgame.mihoyo.com' && url.pathname.endsWith('/wallet/wallet/get')) {
         return Response.json({ retcode: 0, message: 'OK', data: { free_time: { free_time: 3660 } } })
@@ -118,7 +120,7 @@ test('existing role records retain game data refresh and credentials stay privat
       }
       throw new Error('Unexpected outbound request in community fixture')
     }
-    try { app = await createApp({ dataDir, token: adminToken }) } finally { globalThis.fetch = fetch }
+    app = await createApp({ dataDir, token: adminToken })
     await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
@@ -167,6 +169,7 @@ test('existing role records retain game data refresh and credentials stay privat
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   } finally {
     await app?.close()
+    globalThis.fetch = fetch
     const path = await realpath(dataDir)
     if (dirname(path) === temp && basename(path).startsWith('mas-community-browser-')) await rm(path, { recursive: true, force: true })
   }
@@ -179,8 +182,9 @@ test('QR login generates an in-page QR code, polls to confirmation, and seals th
   const fetch = globalThis.fetch
   let app: Awaited<ReturnType<typeof createApp>> | undefined
   try {
-    globalThis.fetch = async (input) => {
+    globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof URL ? input.href : typeof input === 'string' ? input : input.url)
+      if (url.hostname === '127.0.0.1') return fetch(input, init)
       if (url.pathname === '/account/ma-cn-passport/app/createQRLogin') {
         return Response.json({
           retcode: 0,
@@ -215,7 +219,7 @@ test('QR login generates an in-page QR code, polls to confirmation, and seals th
       }
       throw new Error(`Unexpected outbound request: ${url.href}`)
     }
-    try { app = await createApp({ dataDir, token: adminToken }) } finally { globalThis.fetch = fetch }
+    app = await createApp({ dataDir, token: adminToken })
     await listenLocally(app.server)
     const bound = app.server.address()
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
@@ -252,6 +256,7 @@ test('QR login generates an in-page QR code, polls to confirmation, and seals th
     expect(allPayloads).not.toContain('e2e-qr-ticket')
   } finally {
     await app?.close()
+    globalThis.fetch = fetch
     const path = await realpath(dataDir)
     if (dirname(path) === temp && basename(path).startsWith('mas-community-qr-browser-')) await rm(path, { recursive: true, force: true })
   }
