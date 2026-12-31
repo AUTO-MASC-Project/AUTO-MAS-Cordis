@@ -48,7 +48,7 @@ test('settings contributions and plugin panels follow their owners', async () =>
     assert.equal(settings.path, '/settings')
     assert.equal(settings.parent, undefined)
     assert.equal(settings.activeTab, 'appearance')
-    assert.deepEqual(settings.tabs?.[0], { id: 'appearance', label: '外观与语言', href: '/settings?tab=appearance' })
+    assert.deepEqual(settings.tabs?.[0], { id: 'appearance', label: '外观与语言', href: '/settings?tab=appearance', group: 'general' })
     assert(settings.tabs?.some(tab => tab.id === 'notifications' && tab.href === '/settings?tab=notifications'))
     assert(settings.components.some(component => component.action === 'theme.appearance.save'))
     assert(!settings.components.some(component => component.action === 'notifications.add'))
@@ -81,7 +81,7 @@ test('settings contributions and plugin panels follow their owners', async () =>
       assert(navigation.some(entry => entry.id === id && entry.nav !== false), id)
     }
     for (const [id, name] of [
-      ['devices', 'devices.capabilities'], ['maafw-projects', 'maafw.inspect'],
+      ['devices', 'devices.capabilities'], ['maafw-projects', 'maafw.environment.probe-native'],
       ['data-management', 'backup.restore'],
     ]) {
       assert(!navigation.some(entry => entry.id === id && entry.nav !== false), id)

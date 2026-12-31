@@ -60,7 +60,7 @@ test('隐藏或提高等级的页面连同它的操作一起关闭', { timeout: 
   await app.admin.must('access.routes.reset', { userId: keeper.id, routeId: 'page:queues' })
   assert.equal((await keeper.query('queues.list')).status, 200)
 
-  await app.admin.must('access.pages.set', { routeId: 'page:queues', level: 4 })
+  await app.admin.must('access.pages.set', { routeId: 'page:queues', level: '4' })
   assert.equal((await keeper.query('queues.list')).status, 403)
   await app.admin.must('access.pages.reset', { routeId: 'page:queues' })
 
@@ -70,7 +70,7 @@ test('隐藏或提高等级的页面连同它的操作一起关闭', { timeout: 
   assert.equal((await user.query('queues.list')).status, 403)
   // 共用的操作不跟随页面。
   const manager = await app.account('manager', 4)
-  await app.admin.must('access.pages.set', { routeId: 'page:plugins', level: 5 })
+  await app.admin.must('access.pages.set', { routeId: 'page:plugins', level: '5' })
   assert.equal((await manager.query('plugins.list')).status, 403)
   assert.equal((await manager.query('plugins.detail', { id: 'scheduler' })).status, 200)
 })

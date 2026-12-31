@@ -74,7 +74,7 @@ test('settings opens the first panel and keeps tab changes in browser history', 
   const tabsBox = (await tabs.boundingBox())!
   const panelBox = (await appearancePanel.boundingBox())!
   expect(headingBox.y + headingBox.height).toBeLessThanOrEqual(tabsBox.y)
-  expect(tabsBox.y + tabsBox.height).toBeLessThanOrEqual(panelBox.y)
+  expect(tabsBox.x + tabsBox.width).toBeLessThanOrEqual(panelBox.x)
 
   await notifications.click()
   await expect(page).toHaveURL(`${address}/settings?tab=notifications`)
@@ -102,7 +102,7 @@ test('settings opens the first panel and keeps tab changes in browser history', 
   await expect(appearancePanel).toBeVisible()
 
   await page.setViewportSize({ width: 390, height: 850 })
-  await notifications.click()
+  await page.getByRole('combobox', { name: '设置分类' }).selectOption({ label: '通知' })
   await expect(notificationPanel).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
@@ -362,8 +362,9 @@ test('a plan canvas overrides fields per game day, saves and previews the coming
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`${address}/plans`)
   const main = page.getByRole('main')
-  const card = main.getByRole('region', { name: '通用脚本' }).getByRole('listitem')
+  const card = main.getByRole('listitem')
     .filter({ has: page.getByRole('heading', { name: '浏览器任务计划' }) })
+  await expect(card).toContainText('通用脚本')
   await expect(card).toContainText('按星期')
   await expect(card).toContainText('未绑定')
   await card.getByRole('link').click()
