@@ -40,7 +40,7 @@
     "abi": 1
   },
   "peerDependencies": {
-    "@auto-mas/runtime": "^0.15.0",
+    "@auto-mas/runtime": "^0.16.0",
     "cordis": "4.0.0-rc.13",
     "schemastery": "~3.18.0"
   },
