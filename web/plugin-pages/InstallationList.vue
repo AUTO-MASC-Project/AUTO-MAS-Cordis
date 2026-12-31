@@ -79,15 +79,17 @@ function formatTime(at?: number) {
   return at ? new Date(at).toLocaleString() : ''
 }
 
+/** 标题栏里的一行状态，费用说明放在悬停提示里。 */
 const cdkText = computed(() => {
   const state = mirror.value
   if (!state) return ''
-  if (!state.enabled) return 'Mirror酱插件未启用，脚本程序只能从 GitHub 更新。'
-  if (!state.hasGlobalCdk) return '未填写全局 CDK。可以查询版本，下载更新改用 GitHub 或各程序单独填写的 CDK。'
-  if (state.state === 'valid') return `全局 CDK 可用${state.expiresAt ? `，到期时间 ${formatTime(state.expiresAt)}` : ''}。`
+  if (!state.enabled) return '插件未启用，只能从 GitHub 更新'
+  if (!state.hasGlobalCdk) return '未填写全局 CDK'
+  if (state.state === 'valid') return `全局 CDK 可用${state.expiresAt ? `，${formatTime(state.expiresAt)} 到期` : ''}`
   if (state.state === 'problem') return `全局 CDK 不可用：${state.problem ?? '未知原因'}`
-  return '已填写全局 CDK，尚未验证。'
+  return '全局 CDK 尚未验证'
 })
+const cdkHint = '查询版本和验证 CDK 不消耗下载次数，只有实际下载更新包时计一次。未填写全局 CDK 时，下载更新改用 GitHub 或各程序单独填写的 CDK。'
 
 async function verifyCdk() {
   if (verifying.value) return
@@ -225,22 +227,16 @@ async function discover(kind: Kind) {
         <el-button v-for="kind in discoverable" :key="kind.kind" :loading="busy === `discover:${kind.kind}`" :disabled="!!busy" @click="discover(kind)">
           发现{{ kind.label }}
         </el-button>
+        <div v-if="mirror" class="installation-mirror" :class="{ 'installation-mirror-problem': mirror.state === 'problem' }" :title="cdkHint">
+          <span><strong>Mirror酱</strong> · {{ cdkText }}</span>
+          <el-button v-if="mirror.enabled && mirror.hasGlobalCdk" link type="primary" size="small" :loading="verifying" @click="verifyCdk">验证 CDK</el-button>
+          <el-button tag="a" link type="primary" size="small" href="/settings?tab=plugin-mirrorchyan">设置 CDK</el-button>
+          <el-button tag="a" link type="primary" size="small" :href="mirror.site" target="_blank" rel="noopener noreferrer" :icon="TopRight">获取 CDK</el-button>
+        </div>
       </div>
       <el-input v-if="rows.length" v-model="keyword" :prefix-icon="Search" clearable aria-label="筛选脚本程序" placeholder="搜索名称、类型或路径" />
     </header>
     <el-alert v-if="actionError || error" :title="actionError || error" type="error" :closable="false" class="management-error" />
-    <div v-if="mirror" class="installation-mirror" :class="{ 'installation-mirror-problem': mirror.state === 'problem' }">
-      <div>
-        <strong>Mirror酱</strong>
-        <p>{{ cdkText }}</p>
-        <p class="installation-mirror-hint">查询版本和验证 CDK 不消耗下载次数，只有实际下载更新包时计一次。</p>
-      </div>
-      <div class="management-actions">
-        <el-button v-if="mirror.enabled && mirror.hasGlobalCdk" size="small" :loading="verifying" @click="verifyCdk">验证 CDK</el-button>
-        <el-button tag="a" size="small" href="/settings?tab=plugin-mirrorchyan">设置 CDK</el-button>
-        <el-button tag="a" size="small" :href="mirror.site" target="_blank" rel="noopener noreferrer" :icon="TopRight">获取 CDK</el-button>
-      </div>
-    </div>
     <ul v-if="pending.length" class="installation-list installation-pending" aria-label="正在安装">
       <li v-for="item in pending" :key="item.id" class="installation-row">
         <div class="installation-lead">
@@ -276,19 +272,15 @@ async function discover(kind: Kind) {
             <p>{{ entry.kindLabel }}{{ entry.version ? ` · 版本 ${entry.version}` : ' · 版本未知' }}{{ entry.scripts ? ` · ${entry.scripts} 个托管使用` : '' }}</p>
           </div>
         </div>
-        <dl class="installation-facts">
-          <dt>路径</dt>
-          <dd class="installation-path">{{ entry.path }}</dd>
-          <dt>更新</dt>
-          <dd>
-            <span v-if="entry.progress" class="installation-progress">{{ entry.progress }}</span>
-            <template v-else>
-              {{ updateText(entry) }}
-              <small :class="{ 'installation-available': entry.lastCheck?.available, 'installation-failed': entry.lastCheck?.error }">{{ checkText(entry) }}</small>
-              <small v-if="cdkWarning(entry)" class="installation-failed">{{ cdkWarning(entry) }}</small>
-            </template>
-          </dd>
-        </dl>
+        <p class="installation-path installation-entry-path">{{ entry.path }}</p>
+        <div class="installation-update">
+          <span v-if="entry.progress" class="installation-progress">{{ entry.progress }}</span>
+          <template v-else>
+            {{ updateText(entry) }}
+            <small :class="{ 'installation-available': entry.lastCheck?.available, 'installation-failed': entry.lastCheck?.error }">{{ checkText(entry) }}</small>
+            <small v-if="cdkWarning(entry)" class="installation-failed">{{ cdkWarning(entry) }}</small>
+          </template>
+        </div>
         <ElSwitch class="installation-switch" :model-value="entry.enabled" :aria-label="`启用 ${entry.name}`" :disabled="!!busy"
           @change="value => typeof value === 'boolean' && toggle(entry, value)" />
         <div class="management-actions installation-actions">
@@ -330,7 +322,7 @@ async function discover(kind: Kind) {
 .installation-row {
   display: grid;
   /* Programs can offer many actions; their column wraps instead of squeezing the name and path. */
-  grid-template-columns: minmax(180px, 1fr) minmax(0, 1.4fr) auto fit-content(300px);
+  grid-template-columns: minmax(170px, .9fr) minmax(0, 1.3fr) minmax(110px, .6fr) auto fit-content(300px);
   align-items: center;
   gap: 16px;
   min-height: 76px;
@@ -338,31 +330,31 @@ async function discover(kind: Kind) {
   border-top: 1px solid var(--line);
 }
 .installation-lead { display: flex; align-items: center; gap: 11px; min-width: 0; }
-.installation-identification, .installation-facts { min-width: 0; overflow-wrap: anywhere; }
+.installation-identification, .installation-facts, .installation-entry-path, .installation-update { min-width: 0; overflow-wrap: anywhere; }
+.installation-entry-path, .installation-update { margin: 0; font-size: 12px; }
 .installation-identification h3 { margin: 0 0 4px; font-size: 14px; line-height: 1.4; }
-.installation-identification p, .installation-facts dt, .installation-facts small { color: var(--muted); font-size: 12px; }
+.installation-identification p, .installation-facts dt, .installation-facts small, .installation-update small { color: var(--muted); font-size: 12px; }
 .installation-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 0; }
 .installation-facts dd { margin: 0; font-size: 12px; }
-.installation-facts small { display: block; }
+.installation-facts small, .installation-update small { display: block; }
+.installation-pending .installation-facts { grid-column: 2 / 4; }
 .installation-path { font-family: 'Cascadia Mono', Consolas, monospace; }
 .installation-progress { color: var(--el-color-primary); }
-.installation-facts small.installation-available { color: var(--el-color-success); }
-.installation-facts small.installation-failed { color: var(--el-color-danger); }
+.installation-update small.installation-available { color: var(--el-color-success); }
+.installation-facts small.installation-failed, .installation-update small.installation-failed { color: var(--el-color-danger); }
 .installation-actions { flex-wrap: wrap; justify-content: flex-end; }
 .installation-remove-error { margin-top: 12px; }
 .installation-failed { color: var(--el-color-danger); }
-.installation-mirror {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  margin: 0 18px 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px;
-}
-.installation-mirror p { margin: 4px 0 0; font-size: 12px; }
-.installation-mirror-hint { color: var(--muted); }
-.installation-mirror-problem { border-color: var(--el-color-danger-light-5); }
+.installation-mirror { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-left: 6px; color: var(--muted); font-size: 12px; }
+.installation-mirror .el-button { margin: 0; }
+.installation-mirror-problem { color: var(--el-color-danger); }
 .installation-pending .installation-row { background: var(--el-fill-color-lighter); }
 .installation-notes { max-height: 60vh; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; }
 @media (max-width: 900px) {
   .installation-row { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 13px; }
-  .installation-facts { grid-column: 1 / -1; grid-row: 2; }
+  .installation-facts, .installation-pending .installation-facts { grid-column: 1 / -1; grid-row: 2; }
+  .installation-entry-path, .installation-update { grid-column: 1 / -1; }
+  .installation-switch { grid-column: 2; grid-row: 1; }
   .installation-actions { grid-column: 1 / -1; justify-content: flex-start; }
 }
 </style>
