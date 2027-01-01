@@ -17,7 +17,7 @@ npm start
 
 `npm start`、`npm run dev` 和 `npm run dev:server` 默认共用 `~/.cordis-mas`。同一数据目录由一个后端独占，切换启动方式时先退出旧后端。需要同时运行两套配置时，用 `MAS_DATA_DIR` 显式指定另一份数据目录。旧版开发数据可通过指定 `~/.cordis-mas-dev` 继续访问。
 
-「插件管理」中的「插件热重载」（`hmr`） 在 `npm run dev` 和 `npm run dev:server` 下默认启用，在 `npm start` 下默认停用。手动启停只影响当前启动模式。HMR 的监听、重载和异常提示使用与 Loader 相同的 Cordis 控制台日志格式，WebUI 监听地址由 `webui` 日志输出。
+「插件管理」中的「插件热重载」（`hmr`） 在 `npm run dev` 和 `npm run dev:server` 下默认启用，在 `npm start` 下默认停用。手动启停只影响当前启动模式。HMR 的监听、重载和异常提示使用与 Loader 相同的 Cordis 控制台日志格式，WebUI 监听地址由 `webui` 日志输出。终端默认显示 `info` 及以上的日志，加 `--log-level debug` 可看到全部细节，例如 `npm run dev -- --log-level debug`。
 
 保存 `server/` 下发行版插件或开发数据目录 `plugins/` 下的本地、市场插件及其模块依赖，Cordis 会重新应用受影响的组件并保留已保存的配置。监听支持 JavaScript、Node.js 可直接运行的 TypeScript 和 JSON。任务或插件配置变更进行中时，重载会延后。开发本地插件时，可在 `plugins/` 下直接维护源码并登记入口。宿主启动代码及原生扩展的变更需要重启。市场包更换登记入口时需要重新安装该包。 [Cordis HMR 机制](https://github.com/cordiverse/cordis/releases/tag/v4.0.0-rc.13)
 

@@ -24,6 +24,7 @@ description: 修改契约或中间件（契约中心）时使用：通知中心�
 | 选项源 | [options.md](../../../docs/contracts/options.md) | `server/option-sources.ts` |
 | 运行上报 | [adapter-contract.md](../../../docs/contracts/run-reporting.md) | `server/adapter-contract.ts`、`execution.ts` |
 | 网络访问 | [network.md](../../../docs/contracts/network.md) | `server/network.ts`、`network-service.ts`、`packages/plugins/network` |
+| 日志 | [logging.md](../../../docs/contracts/logging.md) | `server/logging.ts`、`lifecycle-logs.ts`、`external/plugin-logger` |
 | 工作流节点 | [workflow-node-contract.md](../../../docs/contracts/workflow-nodes.md) | `server/workflow-*.ts`、`blockly*.ts`、`packages/plugins/workflow` |
 
 总纲见 [contracts/README.md](../../../docs/contracts/README.md)。

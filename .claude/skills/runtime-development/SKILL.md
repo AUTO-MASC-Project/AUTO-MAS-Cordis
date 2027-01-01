@@ -27,7 +27,7 @@ description: 修改 Runtime 装配（server/）、@auto-mas/runtime、@auto-mas/
 - 默认 SQLite。换数据库要让用户确认覆盖、可还原，并备份密钥。升级前备份。
 - Runtime 在线更新先预检，回滚不回滚数据。启动协议不兼容时提升协议号，并验证 Desktop 和命令行。
 - 默认只监听 `127.0.0.1:5141`。对外暴露必须先开认证，走反向代理和 HTTPS。
-- 系统日志只展示最近 1000 行并打码凭据。只装可信插件。
+- 系统日志只展示最近 1000 行并打码凭据。Runtime 里不用 `console`，用 `ctx.logger` 按[日志契约](../../../docs/contracts/logging.md)的等级写；启动 Cordis 之前的消息除外。只装可信插件。
 
 ## Desktop
 

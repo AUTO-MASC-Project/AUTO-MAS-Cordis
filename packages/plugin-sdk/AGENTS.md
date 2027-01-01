@@ -17,6 +17,8 @@
 - 权限用 `level` 声明，不声明就只有管理员可见。
 - 页面和表单优先用声明式组件。
 - 持久化用 `mas.database`，文件用 `mas.files`。不要假定数据库类型或数据目录位置。
+- 日志用 `ctx.logger('插件 ID')`：失败要用户处理 `error`，已降级或会重试 `warn`，关键节点 `info`，排查细节 `debug`。错误用 `errorText`（`@auto-mas/plugin-sdk/server/logging`）转文字。捕获错误后继续执行的至少记一条。
+- 专项自己的话用 `runLogger(options)` 写，`options.log` 只转交脚本程序的原始输出。
 - 密码、令牌不写进日志、事件和仓库。
 - 只在某个系统可用的功能（如 Windows 子会话）要探测、标明并写进 README。
 

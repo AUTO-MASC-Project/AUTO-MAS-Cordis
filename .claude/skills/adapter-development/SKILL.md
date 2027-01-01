@@ -7,7 +7,7 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 
 专项适配是独立插件仓（契约插件层），插件通用规则见 `masuzuran-development`。
 
-动手前读相关契约，规则以契约为准：[运行上报](../../../docs/contracts/run-reporting.md)、[隔离](../../../docs/contracts/isolation.md)、[界面](../../../docs/contracts/ui.md)、[目标](../../../docs/contracts/targets.md)、[选项](../../../docs/contracts/options.md)、[计划表](../../../docs/contracts/plans.md)、[脚本程序](../../../docs/contracts/installations.md)、[凭据](../../../docs/contracts/credentials.md)、[通知](../../../docs/contracts/notifications.md)。接口类型在 [`server/adapters.ts`](../../../server/adapters.ts)。
+动手前读相关契约，规则以契约为准：[运行上报](../../../docs/contracts/run-reporting.md)、[隔离](../../../docs/contracts/isolation.md)、[界面](../../../docs/contracts/ui.md)、[目标](../../../docs/contracts/targets.md)、[选项](../../../docs/contracts/options.md)、[计划表](../../../docs/contracts/plans.md)、[脚本程序](../../../docs/contracts/installations.md)、[凭据](../../../docs/contracts/credentials.md)、[通知](../../../docs/contracts/notifications.md)、[日志](../../../docs/contracts/logging.md)。接口类型在 [`server/adapters.ts`](../../../server/adapters.ts)。
 
 ## Runtime 和中间件已经做了的，不要再做
 
@@ -57,6 +57,8 @@ description: 开发或修复专项适配插件（MAA、BAAH、BetterGI、M7A、S
 ## 上报、凭据与通知
 
 - 用 `options.task`、`options.result`、`observeLog`、`options.notice` 上报。事件里不放账号、令牌和私人路径。要判失败就抛异常。
+- 专项自己的话用 `runLogger(options)` 按等级写，同时进运行历史和系统日志；`options.log` 只转交脚本原始输出和要被解析的标记行。等级和「哪些中间件已经记了」见[日志契约](../../../docs/contracts/logging.md)。
+- 捕获错误后继续运行、用户的设置没有生效，都要记 `warn` 并写明原因。
 - 日志解析只保留一种 `parseTaskLog` 签名，旧历史不按日志重放。
 - 凭据只在需要时 `options.credentials.reveal()`。交给脚本要声明，优先写文件，不走命令行。
 - 通知只上报事件，种类先在目录里声明，不绕过 `mas.notifications`。

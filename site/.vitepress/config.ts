@@ -91,6 +91,7 @@ const develop: DefaultTheme.SidebarItem[] = [
     { text: 'C10 访问令牌', link: '/develop/contracts/tokens' },
     { text: 'C11 能力清单', link: '/develop/contracts/capabilities' },
     { text: 'C12 网络访问', link: '/develop/contracts/network' },
+    { text: 'C13 日志', link: '/develop/contracts/logging' },
     { text: '工作流节点', link: '/develop/contracts/workflow-nodes' },
     { text: '依赖声明', link: '/develop/contracts/dependencies' },
   ] },

@@ -77,7 +77,20 @@ const response = await net.fetch('https://example.com/data.json', {
 ## 日志
 
 ```ts
-ctx.logger('example').info('加载了 %d 个配置', count)
+import { errorText } from '@auto-mas/plugin-sdk/server/logging'
+
+const logger = ctx.logger('example')
+logger.info('加载了 %d 个配置', count)
+logger.warn('同步失败，10 分钟后重试：%s', errorText(error))
 ```
 
-日志显示在「系统日志」。常见的凭据会被遮盖，但认不出所有写法，不要把密码写进日志。
+日志显示在终端和「系统日志」。按影响选等级：
+
+| 等级 | 用途 |
+| --- | --- |
+| `error` | 操作失败，需要用户处理 |
+| `warn` | 出了问题，但已经降级或会重试 |
+| `info` | 用户关心的关键节点 |
+| `debug` | 排查问题才需要的细节，终端默认不显示 |
+
+常见的凭据会被遮盖，但认不出所有写法，不要把密码写进日志。专项适配用 `options.logger`，见[日志契约](./contracts/logging)。

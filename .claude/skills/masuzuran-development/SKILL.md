@@ -33,6 +33,7 @@ description: 开发或修复 MASuzuran 的普通插件时使用：新增插件�
 - 数据通过 `mas.database` 访问，默认是 SQLite，不要假定具体数据库。模型名加插件 ID 前缀，事务提交后再执行副作用。
 - 访问互联网用 `mas.network`，不直接调用 `fetch`、`ws`，不自设代理选项。做不到的声明例外，见[网络访问契约](../../../docs/contracts/network.md)。
 - 文件用 `mas.files`。通知、模拟器、主题、脚本程序等优先复用现有扩展机制。
+- 后台做的事用 `ctx.logger('插件 ID')` 按等级记日志：失败要用户处理 `error`，已降级或会重试 `warn`，关键节点 `info`，排查细节 `debug`。错误用 SDK 的 `errorText` 转文字。中间件已经记的不重复，见[日志契约](../../../docs/contracts/logging.md)。
 - 插件配置是给用户和管理员的同一份数据：不建副本、审批状态或两套表单。
 
 ## 平台差异

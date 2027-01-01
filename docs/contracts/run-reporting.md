@@ -10,6 +10,7 @@
 | 运行结果 | 说出“整体做完了没有” | 保存到运行记录，历史展示 | `options.result` |
 | 日志观察 | 运行中边读日志边累计（掉落、剩余理智等），结束时交出摘要 | 逐行喂日志，结束时取摘要并存为运行结果 | `AdapterSpec.observeLog` |
 | 运行中通知 | 在 `AdapterSpec.notices` 声明种类，运行中按 key 发出 | 脱敏、加前缀、去重限量，存进收件箱后按规则分发 | `options.notice` |
+| 运行日志 | 专项自己的话按等级写，脚本原始输出原样转交 | 写进运行历史，专项自己的话同时写进系统日志 | `options.logger`、`options.log`，见[日志契约](logging.md) |
 | 通知 | 不直接参与 | 读取运行记录和队列结果，存进收件箱后按规则分发 | 无，由结果自动驱动 |
 
 模拟器、ADB 设备和游戏由宿主按专项的 `AdapterSpec.targets` 声明准备，结果通过 `options.target` 交给专项，见[启动目标契约](targets.md)。
@@ -104,7 +105,7 @@ type NativeObservation = {
 - 同一行可能既出现在进程输出里又写进日志文件，要计数时只认一种 `source`。
 - `failed` 为真时立即停止进程。`complete` 为真后，进程默认等它自己退出。声明 `closeOnCompletion` 时到时停止，数字是宽限毫秒数，`true` 等于 1500。
 - 启动的只是启动器、真正干活的是另一个进程时，用 `linger` 报告它是否还在运行，宿主继续跟随日志直到完成、失败或它退出。
-- 启动前调用 `closeRunningPrograms(programs, { signal, log, executionTarget: script.executionTarget })`，关闭上次留下的或用户自己打开的同一个脚本程序，让脚本从刚打开的状态开始。必须在写脚本配置之前调用，否则旧进程退出时可能覆盖写入的内容。
+- 启动前调用 `closeRunningPrograms(programs, { signal, logger, executionTarget: script.executionTarget })`，关闭上次留下的或用户自己打开的同一个脚本程序，让脚本从刚打开的状态开始。必须在写脚本配置之前调用，否则旧进程退出时可能覆盖写入的内容。
   - `programs` 是绝对路径，列出会读写同一份配置的全部程序（界面、后端、内置 Python）。只结束路径完全相同的进程，以及它启动的、程序也在同一目录里的子进程；它启动的模拟器和游戏不受影响。
   - 只处理本轮所在会话的进程。另一个会话（主桌面或桌面分身）里开着同一个程序时报错，因为两边共用一份配置。
   - 读不到路径的同名进程无法确认，15 秒内没有退出的进程无法关闭，这两种情况都报错，不启动第二个实例。

@@ -76,7 +76,7 @@ export default definePlugin({
 
 插件配置页按组展示插件名和运行状态，详情显示组件提供的服务和依赖。官方插件可按短名称或完整 npm 包名搜索，例如 `adapter-maa` 和 `@auto-mas/auto-mas-plugin-adapter-maa`。Cordis 插件导出 Schemastery `Config` 或 `schema` 后，控制台会根据声明渲染配置并把提交交给后端校验。第三方插件可以先点「读取配置声明」，载入模块并填写必填配置，再启用插件。启用中的插件保存后由 Cordis 重新应用配置。插件也可用 `UiRegistry.schemaForm(ctx, action, schema, handler)` 把同一套声明用于功能页的表单。
 
-插件载入或启动出错时，错误消息记进系统日志（来源 `plugins`），4 级及以上账号在插件详情里也能看到，下次成功启动后清掉。只取消息，不带调用栈；配置里的密钥和带账号的链接会打码。打码认不出所有写法，抛错时不要把凭据拼进消息。控制台进程的输出只列装卸记录，不含错误内容。
+插件载入或启动出错时，错误消息记进系统日志（来源 `plugins`），4 级及以上账号在插件详情里也能看到，下次成功启动后清掉。只取消息，不带调用栈；配置里的密钥和带账号的链接会打码。打码认不出所有写法，抛错时不要把凭据拼进消息。终端输出与系统日志内容相同。写日志的等级和方法见[日志契约](contracts/logging.md)。
 
 ```ts
 import { Schema } from '@auto-mas/plugin-sdk/server/schema'

@@ -198,7 +198,8 @@ type PluginContext = {
     scope(ctx: PluginContext, page: CounterPage, queries: Record<string, CounterHandler>, actions: Record<string, CounterHandler>,
       access?: { level?: 1 | 2 | 3 | 4 | 5 }): void
   }
-  logger(name: string): { info(message: string): void }
+  /** 第一个参数是格式串，变量用 %s、%d 传入。 */
+  logger(name: string): Record<'error' | 'warn' | 'info' | 'debug', (format: string, ...args: unknown[]) => void>
 }
 
 export default {
@@ -206,6 +207,8 @@ export default {
   inject: ['mas.ui'],
   apply(ctx: PluginContext) {
     const ui = ctx.get('mas.ui')
+    // error：要用户处理；warn：已降级或会重试；info：关键节点；debug：排查细节，终端默认不显示。
+    const logger = ctx.logger(${json(id)})
     let count = 0
     ui.client(ctx, ${json(id)}, {
       ownerPage: ${json(id)}, // 浏览器模块跟随所属页面的等级
@@ -222,9 +225,13 @@ export default {
     }, {
       [${json(id + '.count')}]: () => ({ count }),
     }, {
-      [${json(id + '.increment')}]: () => ({ count: ++count }),
+      [${json(id + '.increment')}]: () => {
+        count++
+        logger.debug('计数增加到 %d', count)
+        return { count }
+      },
     }, { level: 4 }) // 页面、查询和动作的最低等级。改为 2 后，拥有游戏账号授权的用户也能看到和操作。
-    ctx.logger(${json(id)}).info('插件已加载')
+    logger.info('插件已加载')
   },
 }
 `,
