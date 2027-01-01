@@ -134,6 +134,7 @@ export function createEnvironmentFeature(files?: MasFiles): Feature {
           const secrets = ctx.get('mas.field-secrets') as FieldSecrets | undefined
           return secrets?.reveal(installation.update.cdk, { kind: 'installation', id: installation.id }, 'cdk')
         },
+        logger: ctx.logger('environment'),
         claim(installation) {
           const runner = ctx.get('mas.runner') as Runner | undefined
           return runner?.claim([`installation:${installation.id}`, `path:${environment.installations.root(installation)}`], '脚本程序正在被运行中的任务使用')

@@ -5,6 +5,7 @@ import { contractLimits, normalizeNotice } from '../adapter-contract.ts'
 import type { Account, Script } from '../execution.ts'
 import { isSealed, type FieldSecrets } from '../field-secrets.ts'
 import type { DatabaseMirror, MasDatabase } from '../database.ts'
+import { errorText, type SystemLogger } from '../logging.ts'
 import type { Field } from '../ui.ts'
 import { entryFailed, type Delivery, type InboxEntry, type NotificationInbox } from './inbox.ts'
 import { renderNotice, type ChannelCapabilities, type OutgoingNotification, type RenderSource } from './render.ts'
@@ -110,6 +111,7 @@ export type NotificationServiceOptions = {
   /** Reveals account recipients; without it secret recipients are not delivered. */
   secrets?: () => FieldSecrets | undefined
   changed?: (concerns?: ChangeScope) => void
+  logger?: SystemLogger
 }
 
 /** The notification center (docs/contracts/notifications.md §2.8). */
@@ -127,6 +129,7 @@ export class NotificationService {
   /** The last notice being stored per kind with a cooldown, so two equal notices at once cannot both miss each other. */
   private readonly cooling = new Map<string, Promise<unknown>>()
   readonly inbox: NotificationInbox
+  private readonly logger?: SystemLogger
 
   /** Reads the rules and channel status into memory. Call `dispose` when the service stops. */
   static async create(options: NotificationServiceOptions) {
@@ -146,6 +149,7 @@ export class NotificationService {
     this.lastDeliveries = lastDeliveries
     this.inbox = options.inbox
     this.secrets = options.secrets ?? (() => undefined)
+    this.logger = options.logger
     this.changed = options.changed ?? (() => {})
     hostAccess.set(this, { emit: (notice, emitOptions) => this.emitNotice(notice, emitOptions, true),
       sendTo: (channel, notice, recipient) => this.sendNotice(channel, notice, recipient) })
@@ -547,7 +551,7 @@ export class NotificationService {
 
   /** The channel status is informational: a failed write does not change the delivery outcome. */
   private async recordDelivery(row: LastDelivery) {
-    await this.database.put(results, row).catch(error => console.error('无法保存通知渠道状态', error))
+    await this.database.put(results, row).catch(error => this.logger?.warn('无法保存通知渠道 %s 的状态：%s', row.id, errorText(error)))
   }
 
   private deliver(entry: ChannelEntry, message: OutgoingNotification, recipient?: string) {
@@ -560,6 +564,7 @@ export class NotificationService {
         // Once `send` resolves the message is out: its outcome is recorded even if the channel stops right after.
         const result = await channel.send(message, { signal: AbortSignal.any([stopped.signal, AbortSignal.timeout(timeoutMs)]), ...recipient ? { recipient } : {} })
         if (result !== 'skipped') {
+          this.logger?.debug('「%s」%s一条通知', channel.label, result === 'sent' ? '已发送' : '已提交')
           await this.recordDelivery({ id: channel.id, time: new Date().toISOString(), status: result === 'sent' ? '已发送' : '已提交' })
           this.changed()
         }
@@ -567,6 +572,7 @@ export class NotificationService {
       } catch (error) {
         const message = stopped.signal.aborted ? '通知渠道已停用' : deliveryError(error)
         if (!stopped.signal.aborted) {
+          this.logger?.warn('「%s」发送失败：%s', channel.label, message)
           await this.recordDelivery({ id: channel.id, time: new Date().toISOString(), status: '发送失败', error: message })
           this.changed()
         }

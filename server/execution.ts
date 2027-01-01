@@ -14,11 +14,12 @@ import type { PlanTrace } from './plans.ts'
 import { runUserScript } from './user-scripts.ts'
 import type { MasDatabase } from './database.ts'
 import type { Row, RunStorageQueries } from './storage.ts'
-import { runPhases, type PreparedTargets, type RunOptions, type RunResult, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
+import { runPhases, runStageLabels, runStageStatusLabels, type PreparedTargets, type RunOptions, type RunResult, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
 import type { TargetPlan } from './environment/games.ts'
 import type { InstallationSnapshot } from './environment/installations.ts'
 import type { WorkflowContext } from './workflow-model.ts'
 import { parseNoticeKind } from './notifications/types.ts'
+import { createRunLogger, errorText, mapRunLogger } from './logging.ts'
 
 export type Script = Row & {
   name: string
@@ -205,6 +206,7 @@ export const runProcess: Adapter = async (script, options) => {
     shell: false,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  options.logger?.debug(`启动程序 ${script.command}，参数 ${script.args?.length ?? 0} 个${script.cwd ? `，工作目录 ${script.cwd}` : ''}`)
   const stop = () => stopProcess(child)
   signal.addEventListener('abort', stop, { once: true })
   if (signal.aborted) stop()
@@ -216,6 +218,7 @@ export const runProcess: Adapter = async (script, options) => {
       })
       child.once('error', reject)
       child.once('close', (code, interruptedBy) => {
+        options.logger?.debug(`程序 ${script.command} 已退出（${code ?? interruptedBy}）`)
         if (signal.aborted) reject(signal.reason)
         else if (code === 0) resolve()
         else reject(new Error(`进程结束 (${code ?? interruptedBy})`))
@@ -234,6 +237,14 @@ function canonicalPath(path: string) {
 
 /** `path:` keys compare by canonical path, so one directory is one key however it is written. */
 const resourceKey = (key: string) => key.startsWith('path:') ? `path:${canonicalPath(key.slice(5))}` : key
+
+/** 「2 分 5 秒」，一小时以上写到分。 */
+export function duration(ms: number) {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  const minutes = Math.floor(seconds / 60)
+  if (minutes >= 60) return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`
+  return minutes ? `${minutes} 分 ${seconds % 60} 秒` : `${seconds} 秒`
+}
 
 export type RunPause = { queueId: string; runId: string; phase: 'pausing' | 'paused' | 'finishing' }
 
@@ -264,6 +275,8 @@ export class Runner {
     this.lifecycle = lifecycle
   }
 
+  private get system() { return this.lifecycle.logger?.('execution') }
+
   private interrupted(run: Run, script?: Script): Run {
     const finished = new Date().toISOString()
     const stages = [...(run.stages ?? [])]
@@ -291,6 +304,7 @@ export class Runner {
     await this.database.transaction(async tx => {
       const runs = await tx.list('runs', { where: { status: 'running' } })
       for (const run of runs) await tx.put('runs', this.interrupted(run, await tx.get('scripts', run.scriptId)))
+      if (runs.length) this.system?.warn('上次退出时有 %d 个任务没有结束，已记为中断', runs.length)
     })
   }
 
@@ -395,11 +409,11 @@ export class Runner {
         await database.put('runs', run)
         release()
         this.changed(run)
-        try { this.finished(run) } catch (error) { console.error('运行结束事件处理失败', error) }
+        try { this.finished(run) } catch (error) { this.system?.error('运行结束事件处理失败：%s', errorText(error)) }
       }
       return run
     }).finally(release)
-    void done.catch(error => console.error('运行记录保存失败', error))
+    void done.catch(error => this.system?.error('%s 的运行记录保存失败：%s', script.name, errorText(error)))
     this.active.set(run.id, { controller, done, snapshot: run })
     return { run, done, ready }
   }
@@ -413,6 +427,10 @@ export class Runner {
       if (run.logs.length > (this.options.logLineLimit ?? 4000)) run.logs.shift()
       this.changed(run)
     }
+    const system = this.lifecycle.logger?.(original.adapter)
+    /** Lines that the timeline and the run's own record already show only go to the system log. */
+    const announced = createRunLogger({ system, label: run.name })
+    const logger = createRunLogger({ line: log, system, label: run.name })
     const report = (stage: RunStageEvent['stage'], status: RunStageEvent['status'], message?: string, taskLabel?: string,
       extra: Pick<RunStageEvent, 'taskId' | 'progress' | 'detail'> = {}) => {
       const event = Object.freeze({ runId: run.id, scriptId: run.scriptId, adapter: original.adapter,
@@ -421,17 +439,23 @@ export class Runner {
         ...(extra.progress ? { progress: extra.progress } : {}), ...(extra.detail ? { detail: extra.detail } : {}),
         ...(run.workflow ? { workflow: run.workflow } : {}) })
       stages.push(event)
+      if (stage === 'adapter-task') {
+        const text = `任务「${taskLabel}」${runStageStatusLabels[status]}${message ? `：${message}` : ''}`
+        if (status === 'failed') announced.warn(text)
+        else if (status === 'completed' || status === 'skipped') announced.info(text)
+        else announced.debug(text)
+      } else announced.debug(`${runStageLabels[stage]}：${runStageStatusLabels[status]}${message ? `，${message}` : ''}`)
       const announce = () => {
         this.changed(run)
-        try { this.lifecycle.stage?.(event) } catch (error) { log(`运行事件处理失败: ${String(error)}`) }
+        try { this.lifecycle.stage?.(event) } catch (error) { logger.warn(`运行事件处理失败：${errorText(error)}`) }
       }
       const snapshot = structuredClone(run)
       writing = writing.then(async () => {
         await database.put('runs', snapshot)
         announce()
-      }).catch(error => console.error('运行阶段保存失败', error))
+      }).catch(error => this.system?.error('%s 的运行阶段保存失败：%s', run.name, errorText(error)))
     }
-    const options: RunOptions = { signal, log, report }
+    const options: RunOptions = { signal, log, logger, report }
     let targets: PreparedTargets | undefined
     const progress: { phase: RunPhase } = { phase: 'prepare-game' }
     let invoked = false
@@ -447,7 +471,7 @@ export class Runner {
       report('complete-script', 'started')
     }
     let observer: ReturnType<NonNullable<ReturnType<NonNullable<RunnerLifecycle['logObserver']>>>> | undefined
-    try { observer = this.lifecycle.logObserver?.(original.adapter)?.(original) } catch (error) { log(`专项日志观察器不可用：${String(error)}`) }
+    try { observer = this.lifecycle.logObserver?.(original.adapter)?.(original) } catch (error) { logger.warn(`专项日志观察器不可用：${errorText(error)}`) }
     const notices = new Set<string>()
     let userBeforeRan = false
     let userScript: ((path: string | undefined, label: string, signal: AbortSignal) => Promise<void>) | undefined
@@ -461,6 +485,7 @@ export class Runner {
       progress.phase = 'complete-script'
       if (!logDriven) openComplete()
     }
+    announced.info('开始运行')
     try {
       report(progress.phase, 'started')
       signal.throwIfAborted()
@@ -477,7 +502,8 @@ export class Runner {
       this.changed(run)
       const policy = runPolicy(original, this.lifecycle.runDefaults?.(original.adapter))
       let lastActivity = Date.now()
-      const adapterOptions: RunOptions = { ...options, target: targets?.target ?? { kind: 'other' }, started, log: line => {
+      const active = (text: string) => { lastActivity = Date.now(); return text }
+      const adapterOptions: RunOptions = { ...options, target: targets?.target ?? { kind: 'other' }, started, logger: mapRunLogger(logger, active), log: line => {
         lastActivity = Date.now()
         log(line)
         if (logDriven) tasks.line(line)
@@ -495,11 +521,11 @@ export class Runner {
           notices.add(dedup)
           this.lifecycle.notice?.({ ...notice, key, kind: notice.key, source, runId: run.id, name: run.name, scriptId: run.scriptId, accountId: run.accountId,
             adapter: original.adapter, at: new Date().toISOString() })
-        } catch (error) { log(`运行中通知无效，已忽略：${error instanceof Error ? error.message : String(error)}`) }
+        } catch (error) { logger.warn(`运行中通知无效，已忽略：${errorText(error)}`) }
       }, task: event => {
         if (!acceptsStart) return
         lastActivity = Date.now()
-        try { tasks.push(event) } catch (error) { log(`专项事件无效，已忽略：${error instanceof Error ? error.message : String(error)}`) }
+        try { tasks.push(event) } catch (error) { logger.warn(`专项事件无效，已忽略：${errorText(error)}`) }
       }, result: value => {
         run.result = normalizeRunResult(value)
       }, output: value => {
@@ -511,7 +537,7 @@ export class Runner {
       userScript = async (path, label, signal) => {
         const failure = await runUserScript(path, label, { signal, log })
         if (!failure) return
-        log(failure)
+        logger.warn(failure)
         adapterOptions.notice?.({ key: 'host:user-script', instance: label, level: 'error', title: `${run.name} ${label}失败`.slice(0, contractLimits.noticeTitle), body: failure.slice(0, contractLimits.noticeBody) })
       }
       userBeforeRan = true
@@ -538,7 +564,7 @@ export class Runner {
           const failure = stalled.signal.aborted && !signal.aborted ? stalled.signal.reason : error
           if (signal.aborted || attempt >= policy.attempts || (failure as { retryable?: unknown } | undefined)?.retryable === false) throw failure
           const message = failure instanceof Error ? failure.message : String(failure)
-          log(`第 ${attempt}/${policy.attempts} 次尝试失败：${message}，准备重试`)
+          logger.warn(`第 ${attempt}/${policy.attempts} 次尝试失败：${message}，准备重试`)
           tasks.interrupt('failed', message)
         } finally { clearInterval(watch) }
       }
@@ -581,7 +607,8 @@ export class Runner {
       }
       if (failures.length) {
         const message = failures.join('。')
-        log(`运行收尾失败: ${message}`)
+        // When this decides the outcome, the closing line in the system log says it.
+        createRunLogger({ line: log, system: outcome === 'success' ? undefined : system, label: run.name }).error(`运行收尾失败：${message}`)
         report('finish-task', 'failed', message)
         if (outcome === 'success' || hold?.state.runId === run.id) {
           outcome = 'error'
@@ -592,9 +619,15 @@ export class Runner {
         try {
           const summary = observer.finish(outcome)
           if (summary) run.result = normalizeRunResult(summary)
-        } catch (error) { log(`专项摘要无效，已忽略：${error instanceof Error ? error.message : String(error)}`) }
+        } catch (error) { logger.warn(`专项摘要无效，已忽略：${errorText(error)}`) }
       }
       run.status = outcome
+      const took = `用时 ${duration(Date.now() - Date.parse(run.started))}`
+      const summary = run.result?.summary ? `：${run.result.summary}` : ''
+      if (outcome === 'error') announced.error(`运行失败，${took}：${run.error}`)
+      else if (outcome === 'cancelled') announced.info(`运行已取消，${took}`)
+      else if (run.result && run.result.outcome !== 'completed') announced.warn(`运行结束，但${run.result.outcome === 'failed' ? '专项报告失败' : '有内容未完成'}，${took}${summary}`)
+      else announced.info(`运行成功，${took}${summary}`)
       await writing
     }
   }

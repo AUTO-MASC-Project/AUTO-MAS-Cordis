@@ -3,6 +3,7 @@ import type { AdapterCatalog } from '../adapters.ts'
 import { createBlocklyProjects, createPublishedNodes } from '../blockly.ts'
 import { database as databaseOf, runner, ui } from '../features.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
+import { errorText } from '../logging.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import { WorkflowEngine } from '../workflow-engine.ts'
@@ -28,7 +29,8 @@ export default function createFeature({ publish }: FeatureRuntime): Feature {
     component: { Config: workflowConfig, inject: ['mas.ui', 'mas.database', 'mas.runner', 'mas.adapters', 'mas.scripts'],
       provide: ['mas.workflow', 'mas.workflow-nodes'], async apply(ctx: Context, config: ReturnType<typeof workflowConfig>) {
         const database = databaseOf(ctx)
-        const warn = (error: unknown) => ctx.logger('workflow').warn(error)
+        const logger = ctx.logger('workflow')
+        const warn = (error: unknown) => logger.warn('工作流内部出错：%s', errorText(error))
         // Other plugins contribute nodes and triggers here from an optional scope, so neither side depends on the other.
         let ready = false
         const nodes = new WorkflowNodeRegistry(() => {
@@ -37,7 +39,7 @@ export default function createFeature({ publish }: FeatureRuntime): Feature {
         })
         nodes.setNoticePolicy(config.notices)
         const published = createPublishedNodes(database)
-        const engine = new WorkflowEngine(database, runner(ctx), ctx.get('mas.scripts') as ScriptManager, { changed: publish, warn, registry: nodes,
+        const engine = new WorkflowEngine(database, runner(ctx), ctx.get('mas.scripts') as ScriptManager, { changed: publish, warn, logger, registry: nodes,
           // The engine interprets published custom nodes itself, so calling one depends on no other plugin.
           library: () => published })
         // 初始化会恢复并启动未结束的运行。关闭动作先登记，启动途中停用时这些运行也一并中止。

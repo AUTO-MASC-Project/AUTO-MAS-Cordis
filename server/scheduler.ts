@@ -2,7 +2,8 @@ import type { Initiator } from './access.ts'
 import type { MasDatabase } from './database.ts'
 import { limitReached, runPolicy } from './run-policy.ts'
 import { runUserScript } from './user-scripts.ts'
-import type { Runner, Script } from './execution.ts'
+import { duration, type Runner, type Script } from './execution.ts'
+import { errorText, type SystemLogger } from './logging.ts'
 import { localTimePattern, queueItems, queueTriggers, runsOnWeekday, type DailySlot, type Queue, type QueueItem } from './queue-config.ts'
 import { defaultGameClock, gameDay, type GameDay } from './game-clock.ts'
 import { weekdayLabel } from './plans.ts'
@@ -20,6 +21,8 @@ export type RunScope = {
   initiator?: Initiator
 }
 export type QueueRunTrigger = 'manual' | 'startup' | 'daily' | 'interval'
+const triggerLabels: Record<QueueRunTrigger, string> = { manual: '手动', startup: '启动时触发', daily: '定时触发', interval: '间隔触发' }
+const resultLabels = { success: '成功', error: '失败', cancelled: '取消', skipped: '跳过' }
 type DispatchContext = { now: Date; triggers: QueueRunTrigger[] }
 type TickContext = { now: Date; previous?: Date; today: string; yesterday: string; startup: boolean }
 
@@ -112,10 +115,14 @@ export class Scheduler {
   private readonly queueFinished?: (event: QueueFinished) => void
   private readonly schedulerIdle?: (event: SchedulerIdle) => void
   private readonly scriptFailed?: (event: QueueScriptFailure) => void
+  private readonly logger?: SystemLogger
+  /** The last failure logged per queue: a check that keeps failing every second is logged once. */
+  private readonly failures = new Map<string, string>()
 
   constructor(database: MasDatabase, runner: Runner, scripts: ScriptManager, options: { startupQueues?: 'enabled' | 'skip'; excludedStartupQueues?: string[]; changed?: () => void;
     validateTarget?: (script: Script) => void; deferStartup?: Scheduler['deferStartup']; queueFinished?: (event: QueueFinished) => void;
-    schedulerIdle?: (event: SchedulerIdle) => void; scriptFailed?: (event: QueueScriptFailure) => void } = {}) {
+    schedulerIdle?: (event: SchedulerIdle) => void; scriptFailed?: (event: QueueScriptFailure) => void; logger?: SystemLogger } = {}) {
+    this.logger = options.logger
     this.queueFinished = options.queueFinished
     this.schedulerIdle = options.schedulerIdle
     this.scriptFailed = options.scriptFailed
@@ -335,11 +342,15 @@ export class Scheduler {
       if (blocked.length) throw new QueuePreflightError(blocked)
     })
     const queueScript = async (path: string | undefined, label: string) => {
-      const failure = await runUserScript(path, label, { signal: controller.signal.aborted ? new AbortController().signal : controller.signal, log: () => {} })
-        .catch(() => undefined)
+      const failure = await runUserScript(path, label, { signal: controller.signal.aborted ? new AbortController().signal : controller.signal,
+        log: line => this.logger?.debug('队列「%s」%s', queue.name, line) }).catch(() => undefined)
+      if (failure) this.logger?.warn('队列「%s」%s', queue.name, failure)
       if (failure) this.scriptFailed?.({ queueId: queue.id, queueName: queue.name, label, message: failure })
     }
     const execute = checked.then(async () => {
+      const skipped = results.filter(result => result.status === 'skipped')
+      this.logger?.info('队列「%s」开始：%s，%d 项%s', queue.name, triggers.map(trigger => triggerLabels[trigger]).join('、'), tasks.length, skipped.length ? `，另跳过 ${skipped.length} 项` : '')
+      for (const result of skipped) this.logger?.debug('队列「%s」跳过 %s：%s', queue.name, result.name ?? result.scriptId, result.error)
       await queueScript(queue.scriptBefore, '队列任务前脚本')
       for (const { script, result } of tasks) {
         if (admitted && !this.idleForManualStart(queue.id)) {
@@ -367,6 +378,7 @@ export class Scheduler {
           if (cleanupFailure) break
         } catch (error) {
           admitted?.reject(error)
+          if (!controller.signal.aborted) this.logger?.warn('队列「%s」未能运行 %s：%s', queue.name, script.name, errorText(error))
           Object.assign(result, { status: controller.signal.aborted ? 'cancelled' : 'skipped',
             error: error instanceof Error ? error.message : String(error), stage: 'start' })
         }
@@ -389,15 +401,25 @@ export class Scheduler {
     this.changed()
     void execute.catch(error => {
       admitted?.reject(error)
-      console.error('Queue failed:', error)
+      this.logger?.error('队列「%s」执行失败：%s', queue.name, errorText(error))
     })
     return admitted?.promise ?? checked
+  }
+
+  private checkFailed(queue: Pick<Queue, 'id' | 'name'>, error: unknown) {
+    const reason = errorText(error)
+    if (this.failures.get(queue.id) === reason) return
+    this.failures.set(queue.id, reason)
+    this.logger?.error('队列「%s」的定时检查失败：%s', queue.name, reason)
   }
 
   private recordProgress(queue: Pick<Queue, 'id' | 'name'>, progress: QueueProgress) {
     for (const result of progress.results) {
       if (result.status === 'pending') result.status = 'cancelled'
     }
+    const counts = Object.entries(resultLabels).map(([status, label]) => [label, progress.results.filter(result => result.status === status).length] as const).filter(([, count]) => count)
+    const failed = progress.results.some(result => result.status === 'error')
+    this.logger?.[failed ? 'warn' : 'info']('队列「%s」结束：%s，用时 %s', queue.name, counts.map(([label, count]) => `${label} ${count}`).join('，') || '没有执行任何托管', duration(Date.now() - Date.parse(progress.started)))
     return this.saveAndAnnounce(queue, { id: queue.id, ...progress, finished: new Date().toISOString() })
   }
 
@@ -406,7 +428,7 @@ export class Scheduler {
     try {
       this.queueFinished?.({ queueId: queue.id, queueName: queue.name, started: result.started, finished: result.finished ?? new Date().toISOString(),
         triggers: result.triggers, rows: structuredClone(result.results) })
-    } catch (error) { console.error('队列结束事件处理失败', error) }
+    } catch (error) { this.logger?.error('队列「%s」的结束事件处理失败：%s', queue.name, errorText(error)) }
   }
 
   /** Progress of a queue that is running now. Stored results of finished queues are read with `readProgress`. */
@@ -441,6 +463,7 @@ export class Scheduler {
   }
 
   private blockedResult(queue: Queue, started: string, triggers: QueueRunTrigger[], error: QueuePreflightError): QueueResultRecord {
+    this.logger?.warn('队列「%s」没有运行（%s）：%s', queue.name, triggers.map(trigger => triggerLabels[trigger]).join('、'), errorText(error))
     return { id: queue.id, started, finished: new Date().toISOString(), triggers, results: error.blocked.map(row => ({
       itemId: row.itemId, scriptId: row.scriptId, accountId: row.accountId, status: 'blocked', stage: 'preflight', error: row.reason,
     })) }
@@ -476,6 +499,7 @@ export class Scheduler {
     const queue = this.active.get(id)
     if (!queue) throw new Error('队列当前未在运行')
     queue.controller.abort()
+    this.logger?.info('队列已收到停止请求，等待当前任务收尾')
     this.changed()
   }
 
@@ -557,10 +581,11 @@ export class Scheduler {
       await this.saveProgress({ id: queue.id, started: context.now.toISOString(), finished: new Date().toISOString(),
         triggers: context.triggers, results: queueItems(queue).map(item => ({ itemId: item.id, scriptId: item.scriptId,
           status: 'blocked', stage: 'preflight', error: reason })) })
+      this.logger?.warn('队列「%s」没有运行（启动时触发）：%s', queue.name, reason)
       this.changed()
     }
     const fail = (reason: string) => {
-      if (this.pendingStartups.delete(queue.id)) void recordFailure(reason).catch(error => console.error('Schedule skipped:', error))
+      if (this.pendingStartups.delete(queue.id)) void recordFailure(reason).catch(error => this.checkFailed(queue, error))
     }
     const resume = async () => {
       if (!this.pendingStartups.delete(queue.id) || this.closing || this.unavailable(queue.id)) return
@@ -573,7 +598,7 @@ export class Scheduler {
       try { this.dispatch(current, {}, { now, triggers: context.triggers }) }
       catch (error) { await recordFailure(error instanceof Error ? error.message : String(error)) }
     }
-    const cancel = this.deferStartup?.(queue, () => { void resume().catch(error => console.error('Schedule skipped:', error)) }, fail)
+    const cancel = this.deferStartup?.(queue, () => { void resume().catch(error => this.checkFailed(queue, error)) }, fail)
     if (!cancel) return false
     this.pendingStartups.set(queue.id, cancel)
     return true
@@ -642,6 +667,7 @@ export class Scheduler {
             }
           })
         } finally { this.reserving.delete(id) }
+        this.failures.delete(id)
         if (!due || this.closing || this.runner.startsPaused) continue
         const { queue, triggers } = due
         if (triggers.includes('startup')) this.reservedStartups.add(id)
@@ -660,7 +686,7 @@ export class Scheduler {
         }
       } catch (error) {
         shouldRetry = true
-        if (!isScheduleConflict(error)) console.error('Schedule skipped:', error)
+        if (!isScheduleConflict(error)) this.checkFailed(snapshot, error)
       }
     }
     if (!shouldRetry) {

@@ -6,6 +6,7 @@ import { adapterTargets, desktopSessionIssue, type AdapterCatalog } from '../ada
 import type { DesktopSession } from '../desktop-session.ts'
 import { Runner, type Run } from '../execution.ts'
 import { defaultGameClock, gameDay, type GameDay } from '../game-clock.ts'
+import { errorText, runLogger } from '../logging.ts'
 import { applyRun } from '../run-policy.ts'
 import type { MasDatabase } from '../database.ts'
 import { definePlugin, text, ui } from '../features.ts'
@@ -32,7 +33,7 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
       if (!target) throw new Error('请先启用 Windows 桌面分身插件')
       return target
     }
-    const logEventFailure = (error: unknown) => ctx.logger('execution').warn(error)
+    const logEventFailure = (error: unknown) => ctx.logger('execution').warn('处理运行事件失败：%s', errorText(error))
     const database = ctx.get('mas.database') as MasDatabase
     // The account row carries today's counter, remaining days and last verdict, so the host keeps them current.
     const recordAccount = async (run: Run) => {
@@ -54,6 +55,7 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
       void recordAccount(run).catch(logEventFailure)
       void ctx.parallel('mas/run-finished', run).catch(logEventFailure)
     }, config, {
+      logger: source => ctx.logger(source),
       startsPaused: isReloading,
       taskLogParser: id => adapters.get(id)?.parseTaskLog,
       logObserver: id => adapters.get(id)?.observeLog,
@@ -84,7 +86,7 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
         const leases: (() => Promise<void>)[] = []
         const release = async () => {
           for (const close of leases.splice(0).reverse()) {
-            try { await close() } catch (error) { options.log(`主机资源释放失败：${String(error)}`) }
+            try { await close() } catch (error) { runLogger(options).warn(`主机资源释放失败：${errorText(error)}`) }
           }
         }
         try {
@@ -104,7 +106,7 @@ export default function createFeature({ publish, isReloading, historyQueries }: 
         return adapter(script, { ...options, launchProcess: (input, config) => session.launchProcess(input, config) })
       },
       async before(script, options) {
-        for (const warning of await scripts.plans.expired(script)) options.log(warning)
+        for (const warning of await scripts.plans.expired(script)) runLogger(options).warn(warning)
         await ctx.serial('mas/before-script', structuredClone(script), options)
       },
       after: (script, options, outcome) => ctx.serial('mas/after-script', structuredClone(script), options, outcome),

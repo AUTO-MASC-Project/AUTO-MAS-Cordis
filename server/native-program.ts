@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, win32 } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { StringDecoder } from 'node:string_decoder'
 import { runProcess, type Script } from './execution.ts'
+import { errorText, runLogger, type RunLogger } from './logging.ts'
 import { NonRetryableError, type RunOptions } from './run-lifecycle.ts'
 import type { Input } from './ui.ts'
 
@@ -143,7 +144,7 @@ export async function runningPrograms(programs: readonly string[], { signal, exe
  * Closes a script program left open, so the run starts it fresh. Call it before writing the script's config: the old
  * process may write its own on exit. `programs` are absolute paths of everything that uses that config.
  */
-export async function closeRunningPrograms(programs: readonly string[], { signal, log, executionTarget }: { signal: AbortSignal; log(line: string): void; executionTarget?: RunPlace }) {
+export async function closeRunningPrograms(programs: readonly string[], { signal, executionTarget, ...output }: { signal: AbortSignal; log?(line: string): void; logger?: RunLogger; executionTarget?: RunPlace }) {
   const deadline = Date.now() + 15_000
   let announced = false
   for (;;) {
@@ -155,7 +156,7 @@ export async function closeRunningPrograms(programs: readonly string[], { signal
     const unreadable = running.filter(row => row.unreadable)
     if (unreadable.length) throw new NonRetryableError(`${names(unreadable)} 已在运行，但无法确认是否为同一程序。请先关闭它，或以管理员身份运行 MASuzuran`)
     if (Date.now() >= deadline) throw new Error(`无法关闭正在运行的 ${names(running)}。请手动关闭；若它以管理员身份运行，MASuzuran 也需要以管理员身份运行`)
-    if (!announced) log(`${names(running)} 已在运行，先关闭再重新打开`)
+    if (!announced) runLogger(output).info(`${names(running)} 已在运行，先关闭再重新打开`)
     announced = true
     // Without /T: the emulator or game it started keeps running.
     await new Promise<void>(resolve => execFile('taskkill.exe', ['/F', ...running.flatMap(row => ['/PID', String(row.pid)])],
@@ -252,8 +253,14 @@ export async function runObservedProcess(script: Script, options: RunOptions, fi
   const consume = (line: string, source: 'process' | 'file') => {
     options.log(line)
     observation.consume(line, source)
-    if (observation.complete) completedAt ??= Date.now()
-    if (observation.failed && !completion.signal.aborted) completion.abort(new Error('上游任务已失败'))
+    if (observation.complete && completedAt === undefined) {
+      completedAt = Date.now()
+      options.logger?.debug('脚本日志报告任务完成')
+    }
+    if (observation.failed && !completion.signal.aborted) {
+      options.logger?.debug('脚本日志报告任务失败，停止脚本程序')
+      completion.abort(new Error('上游任务已失败'))
+    }
   }
   const scan = await followLogs(files, line => consume(line, 'file'))
   let pending: Promise<void> | undefined
@@ -262,6 +269,7 @@ export async function runObservedProcess(script: Script, options: RunOptions, fi
     if (pending || logError) return
     pending = scan().then(() => {
       if (grace !== undefined && completedAt !== undefined && Date.now() - completedAt >= grace && !completion.signal.aborted) {
+        options.logger?.debug('任务完成后脚本程序没有自行退出，将其停止')
         completion.abort(new Error('上游任务已结束'))
       }
     }).catch(error => { logError = error }).finally(() => { pending = undefined })
@@ -274,6 +282,7 @@ export async function runObservedProcess(script: Script, options: RunOptions, fi
     }
   } catch (error) {
     processError = error
+    if (processError !== completion.signal.reason && !options.signal.aborted) options.logger?.debug(`脚本程序异常结束：${errorText(error)}`)
   } finally {
     clearInterval(interval)
     await pending

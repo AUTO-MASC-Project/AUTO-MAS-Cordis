@@ -3,6 +3,7 @@ import { open, stat } from 'node:fs/promises'
 import type { Adapter, Script } from './execution.ts'
 import type { RunOptions } from './run-lifecycle.ts'
 import { optionalText } from './adapters.ts'
+import { runLogger } from './logging.ts'
 
 /** Extra abilities of the general script that need a file or process outside the one it launches. */
 export type GeneralExtras = { configPath?: string; logPath?: string; trackProcess?: string }
@@ -29,7 +30,7 @@ async function withAccountConfig(target: string, source: string, options: RunOpt
   if (!(await exists(source))) throw new Error(`账号配置不存在：${source}`)
   if (!options.files) throw new Error('当前宿主未提供托管文件会话，无法换入账号配置')
   await options.files.swap(target, source)
-  options.log(`已载入账号配置：${source}`)
+  runLogger(options).info(`已载入账号配置：${source}`)
   await run()
 }
 
@@ -80,12 +81,12 @@ function killProcess(name: string) {
 
 /** After the launched program exits, wait for a named process it left behind, and end it if the run is cancelled. */
 async function trackUntilGone(name: string, options: RunOptions) {
-  options.log(`等待进程「${name}」结束`)
+  runLogger(options).info(`等待进程「${name}」结束`)
   while (await processRunning(name)) {
     if (options.signal.aborted) { killProcess(name); options.signal.throwIfAborted() }
     await new Promise(resolve => setTimeout(resolve, 2000))
   }
-  options.log(`进程「${name}」已结束`)
+  runLogger(options).info(`进程「${name}」已结束`)
 }
 
 export async function withGeneralExtras(script: Script, options: RunOptions, dispatch: Adapter): Promise<void> {

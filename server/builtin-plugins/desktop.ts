@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
 import type { DesktopHost, DesktopNativeAction } from '../desktop-host.ts'
 import { ui, type Feature, type FeatureRuntime } from '../features.ts'
+import { errorText } from '../logging.ts'
 import { Schema } from '../schema.ts'
 
 const Config = Schema.object({
@@ -63,9 +64,9 @@ async function registerTrayActions(ctx: Context, host: DesktopHost, owner: strin
     if (!active) return
     void execute(id).catch(async error => {
       if (!active) return
-      ctx.logger('desktop').warn(error)
+      ctx.logger('desktop').warn('托盘操作失败：%s', errorText(error))
       await message('托盘操作失败', error instanceof Error ? error.message : String(error))
-    }).catch(error => ctx.logger('desktop').warn(error))
+    }).catch(error => ctx.logger('desktop').warn('无法显示托盘操作的结果：%s', errorText(error)))
   })
   try {
     await setTrayActions.call(host, owner, trayItems)
@@ -87,12 +88,12 @@ export default function createFeature({ dataDir, desktopHost }: FeatureRuntime):
             let unregister: (() => void) | undefined
             if (status.trayActions) {
               try { unregister = await registerTrayActions(ctx, desktopHost, owner, dataDir) }
-              catch (error) { ctx.logger('desktop').warn(error) }
+              catch (error) { ctx.logger('desktop').warn('无法登记托盘操作：%s', errorText(error)) }
             }
             return async () => {
               unregister?.()
               try { await desktopHost.release(owner) }
-              catch (error) { ctx.logger('desktop').warn(error) }
+              catch (error) { ctx.logger('desktop').warn('无法还原桌面客户端设置：%s', errorText(error)) }
             }
           })
           ctx.on('internal/update', async (next: ReturnType<typeof Config>) => {

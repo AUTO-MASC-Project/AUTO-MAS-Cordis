@@ -5,6 +5,7 @@ import { desktopSessionIssue, type AdapterCatalog } from '../adapters.ts'
 import { database as databaseOf, runner, ui } from '../features.ts'
 import { QueueExtensions } from '../queue-extensions.ts'
 import { runPages } from '../run-pages.ts'
+import { errorText } from '../logging.ts'
 import { Scheduler } from '../scheduler.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
@@ -26,8 +27,9 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const database = databaseOf(ctx)
     ctx.provide('mas.queue-extensions', new QueueExtensions(database))
-    const warn = (error: unknown) => ctx.logger('scheduler').warn(error)
-    const engine = new Scheduler(database, runner(ctx), scripts, { ...config, changed: () => publish({ level: 2, routeId: guestQueueRoute }),
+    const logger = ctx.logger('scheduler')
+    const warn = (error: unknown) => logger.warn('处理调度事件失败：%s', errorText(error))
+    const engine = new Scheduler(database, runner(ctx), scripts, { ...config, logger, changed: () => publish({ level: 2, routeId: guestQueueRoute }),
       queueFinished: event => { void ctx.parallel('mas/queue-finished', event).catch(warn) },
       schedulerIdle: event => { void ctx.parallel('mas/scheduler-idle', event).catch(warn) },
       scriptFailed: event => { void ctx.parallel('mas/queue-script-failed', event).catch(warn) },

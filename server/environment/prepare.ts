@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path'
 import { adapterTargets, optionalText, targetSupport, textList, type AdapterTargets } from '../adapters.ts'
 import type { Script } from '../execution.ts'
 import type { MasFiles } from '../files.ts'
+import { errorText, runLogger, type RunLogger } from '../logging.ts'
 import type { PreparedTargets, RunOutcome, RunTarget, TargetProcess, TargetRunOptions } from '../run-lifecycle.ts'
 import { Android, androidActivity, androidPackage, launcherIntent } from './android.ts'
 import { adbEnvironment, waitReady } from './connection.ts'
@@ -42,11 +43,11 @@ function borrowable<T extends { windowHandle?: number }>(rows: T[]): T | undefin
 const restartSeconds = 15
 
 /** Ends every running process of the program and waits until they are gone, so the run starts from a fresh one. */
-async function closeRunning(runtime: EnvironmentHost, executable: string, name: string, signal: AbortSignal, log: (line: string) => void) {
+async function closeRunning(runtime: EnvironmentHost, executable: string, name: string, signal: AbortSignal, logger: RunLogger) {
   const rows = await runtime.desktop(executable, signal)
   if (!rows.length) return
   if (!runtime.terminate) throw new Error('当前主机无法结束游戏进程')
-  log(`游戏 ${name} 已在运行，关闭后重新打开`)
+  logger.info(`游戏 ${name} 已在运行，关闭后重新打开`)
   for (const row of rows) await runtime.terminate(row.pid, signal)
   const deadline = Date.now() + restartSeconds * 1000
   while ((await runtime.desktop(executable, signal)).length) {
@@ -95,13 +96,14 @@ async function updateInstallation(parts: EnvironmentParts, script: Script, optio
   const registry = parts.installations
   const installation = snapshot && registry?.get(snapshot.id)
   if (!snapshot || !registry || !installation || !installation.update.beforeRun || installation.update.source === 'none') return
+  const logger = runLogger(options)
   options.report?.('installation', 'started')
   const signal = timed(options.signal, 30 * 60)
   try {
-    const result = await registry.update(installation.id, { signal, log: options.log, claimed: true })
+    const result = await registry.update(installation.id, { signal, log: options.log, logger, claimed: true })
     if (result.updated && result.to && !Object.isFrozen(snapshot)) snapshot.version = result.to
     const message = result.updated ? `已更新到 ${result.to}` : result.reason ?? '已是最新版本'
-    if (!result.updated) options.log(`脚本程序 ${installation.name}：${message}`)
+    if (!result.updated) logger.info(`脚本程序 ${installation.name}：${message}`)
     options.report?.('installation', 'completed', message)
   } catch (error) {
     if (options.signal.aborted) {
@@ -109,7 +111,7 @@ async function updateInstallation(parts: EnvironmentParts, script: Script, optio
       throw options.signal.reason
     }
     const message = signal.aborted ? '更新超时' : error instanceof Error ? error.message : String(error)
-    options.log(`脚本程序 ${installation.name} 更新失败，沿用当前版本继续运行：${message}`)
+    logger.warn(`脚本程序 ${installation.name} 更新失败，沿用当前版本继续运行：${message}`)
     options.report?.('installation', 'failed', message)
   }
 }
@@ -117,6 +119,7 @@ async function updateInstallation(parts: EnvironmentParts, script: Script, optio
 /** Starts the planned emulator and game or goes on with running ones, and closes them by the plan's policy when the run ends. */
 export async function prepareEnvironment(parts: EnvironmentParts, script: Script, options: TargetRunOptions, declaration?: AdapterTargets): Promise<PreparedTargets> {
   const targets = declaration ?? adapterTargets(undefined)
+  const logger = runLogger(options)
   await updateInstallation(parts, script, options)
   const plan = planOf(script)
   const emulator = plan.kind === 'emulator' ? plan.emulator : undefined
@@ -152,7 +155,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       : rows.filter(row => desktop.owned.has(row.pid) || plan.close === 'always' && row.pid === desktop.borrowed)
     if (grace > 0 && tracked(await listed()).length) {
       const deadline = Date.now() + grace * 1000
-      options.log(`等待游戏自行退出，最多 ${grace} 秒`)
+      logger.info(`等待游戏自行退出，最多 ${grace} 秒`)
       while (Date.now() < deadline && tracked(await listed()).length) await runtime.pause(1000, signal)
     }
     const errors = await failures(desktop.launched.splice(0).reverse().map(process => process.close))
@@ -162,7 +165,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       : rows.filter(row => desktop.owned.has(row.pid))
     if (victims.length && !runtime.terminate) errors.push(new Error('当前主机无法结束游戏进程'))
     else errors.push(...await failures(victims.map(row => () => runtime.terminate!(row.pid, signal))))
-    if (victims.length) options.log(`已关闭游戏 ${game.name}`)
+    if (victims.length) logger.info(`已关闭游戏 ${game.name}`)
     return errors
   }
   const close = (outcome: RunOutcome = 'error') => release ??= (async () => {
@@ -187,13 +190,13 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       const result = await operation(signal)
       signal.throwIfAborted()
       const handed = delegated?.()
-      if (!handed) options.log(`${label}已就绪 · ${profile.name}`)
+      if (!handed) logger.info(`${label}已就绪 · ${profile.name}`)
       options.report?.(name, handed ? 'delegated' : 'completed', handed)
       return result
     } catch (error) {
       const cause = options.signal.aborted ? options.signal.reason : signal.aborted ? new Error(`${label}就绪超时`) : error
       const message = cause instanceof Error ? cause.message : String(cause)
-      options.log(`${label}${options.signal.aborted ? '已取消' : '准备失败'} · ${profile.name}：${message}`)
+      logger[options.signal.aborted ? 'info' : 'warn'](`${label}${options.signal.aborted ? '已取消' : '准备失败'} · ${profile.name}：${message}`)
       options.report?.(name, options.signal.aborted ? 'cancelled' : 'failed', message)
       throw cause
     }
@@ -220,9 +223,9 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       if (initial === 'absent' && android.address === emulator.address && emulator.command) {
         process = await runtime.start(emulator.command, emulator.args ?? [], await workingDirectory(parts, 'emulators', emulator), signal)
         if (plan.close !== 'never') undo.push(process.close)
-        options.log(`已启动模拟器 ${emulator.name}`)
+        logger.info(`已启动模拟器 ${emulator.name}`)
       } else if (initial !== 'absent') {
-        options.log(`正在使用现有模拟器 ${emulator.name}`)
+        logger.info(`正在使用现有模拟器 ${emulator.name}`)
         const command = android.address === emulator.address ? emulator.command : undefined
         // Without a program of its own the address may be a real device, which is never closed.
         if (plan.close === 'always' && command && runtime.terminate) undo.push(async () => {
@@ -259,7 +262,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       if (plan.launch === 'script') {
         // The script starts the game; only processes that appear during the run count as started.
         if (executable && ['win32', 'linux'].includes(runtime.platform)) {
-          if (plan.running === 'restart') await closeRunning(runtime, executable, game.name, signal, options.log)
+          if (plan.running === 'restart') await closeRunning(runtime, executable, game.name, signal, logger)
           desktop.before = new Set((await runtime.desktop(executable, signal)).map(row => row.pid))
         }
         return
@@ -272,10 +275,10 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       if (link && (runtime.platform !== 'win32' || !runtime.openUrl)) throw new Error(`通过${link === 'Starward' ? ' Starward ' : link}启动游戏仅适用于 Windows`)
       if (game.launcher === 'url' && !executable) throw new Error('请在游戏配置中填写游戏进程')
       if (!link && (!game.command || !isAbsolute(game.command))) throw new Error('请为桌面游戏选择绝对可执行文件路径')
-      if (plan.running === 'restart') await closeRunning(runtime, executable!, game.name, signal, options.log)
+      if (plan.running === 'restart') await closeRunning(runtime, executable!, game.name, signal, logger)
       const running = borrowable(await runtime.desktop(executable!, signal))
       if (running) {
-        options.log(`正在使用现有游戏 ${game.name}`)
+        logger.info(`正在使用现有游戏 ${game.name}`)
         desktop.borrowed = running.pid
         gameProcess = { pid: running.pid, windowHandle: waitWindow && !running.windowHandle ? await windowOf(running.pid) : running.windowHandle || undefined, started: false }
         return
@@ -284,7 +287,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
         await targets.beforeLaunch?.(plan, { ...options, signal, executionTarget: script.executionTarget })
         desktop.before = new Set()
         await runtime.openUrl!(game.launcher === 'url' ? launchUrl(game.url).url : starwardLaunchUri(game.gameBiz, game.installPath), signal)
-        options.log(`已请求${link === 'Starward' ? ' Starward ' : '通过启动链接'}启动游戏 · ${game.name}`)
+        logger.info(`已请求${link === 'Starward' ? ' Starward ' : '通过启动链接'}启动游戏 · ${game.name}`)
         desktop.settled = true
         if (!waitWindow && game.launcher === 'starward') return
         const found = await waitReady(async () => {
@@ -302,7 +305,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
       const launcher = !!game.windowExecutable && desktopKey(game.windowExecutable) !== desktopKey(game.command!)
       const process = await runtime.start(game.command!, args, await workingDirectory(parts, 'games', game), signal)
       desktop.launched.push(process)
-      options.log(`已启动桌面游戏 ${game.name}`)
+      logger.info(`已启动桌面游戏 ${game.name}`)
       desktop.settled = true
       if (launcher) {
         // The launcher may exit once it has started the game; the game is the new process of `windowExecutable`.
@@ -332,14 +335,14 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
     })
     const settle = Number(game?.settleSeconds)
     if (desktop.settled && settle > 0) {
-      options.log(`等待游戏就绪 ${Math.min(settle, 300)} 秒`)
+      logger.info(`等待游戏就绪 ${Math.min(settle, 300)} 秒`)
       await runtime.pause(Math.min(settle, 300) * 1000, options.signal)
     }
     const env = adbEnvironment(target.adbServerPort)
     const prepared = env ? { ...script, env: { ...script.env, ...env } } : script
     return { script: prepared, target: runTarget(plan, target, { args, process: gameProcess, session, appStarted, identity: game && parts.games.identity(game) }), close }
   } catch (error) {
-    try { await close('error') } catch (cleanup) { options.log(`目标清理失败：${cleanup instanceof Error ? cleanup.message : String(cleanup)}`) }
+    try { await close('error') } catch (cleanup) { logger.warn(`模拟器或游戏清理失败：${errorText(cleanup)}`) }
     if (!reachedGame) options.report?.('game', 'skipped', '模拟器准备未完成')
     throw error
   }
@@ -348,6 +351,7 @@ export async function prepareEnvironment(parts: EnvironmentParts, script: Script
 /** Starts the Android app unless it already runs, and returns whether this run started it. */
 async function prepareAndroidGame(game: GameProfile, target: Connection, emulatorReady: boolean, runtime: EnvironmentHost,
   signal: AbortSignal, undo: Cleanup[], options: TargetRunOptions, close: TargetPlan['close']): Promise<boolean> {
+  const logger = runLogger(options)
   const pkg = androidPackage(game.packageName)
   const activity = pkg ? androidActivity(game.activity) : undefined
   const android = new Android(target, runtime)
@@ -358,10 +362,10 @@ async function prepareAndroidGame(game: GameProfile, target: Connection, emulato
   const stopAny = async () => {
     const result = await android.run(['shell', 'am', 'force-stop', '--user', user ?? 'current', pkg], AbortSignal.timeout(8000))
     if (result.code) throw new Error('无法停止安卓游戏')
-    options.log(`已关闭游戏 ${game.name}`)
+    logger.info(`已关闭游戏 ${game.name}`)
   }
   if ((await android.pids(pkg, signal)).length) {
-    options.log(`正在使用现有游戏 ${game.name}`)
+    logger.info(`正在使用现有游戏 ${game.name}`)
     if (close === 'always') undo.push(stopAny)
     return false
   }
@@ -377,7 +381,7 @@ async function prepareAndroidGame(game: GameProfile, target: Connection, emulato
     throw new Error(diagnostic ? `安卓游戏启动失败：${diagnostic.trim().slice(0, 240)}` : `安卓游戏启动失败，请核对启动活动 ${component}`)
   }
   const borrowed = /Activity not started/i.test(output)
-  options.log(`${borrowed ? '正在使用现有游戏' : '已请求启动游戏'} ${game.name}`)
+  logger.info(`${borrowed ? '正在使用现有游戏' : '已请求启动游戏'} ${game.name}`)
   let ownedIdentity = ''
   if (close === 'always') undo.push(stopAny)
   else if (!borrowed && close !== 'never') undo.push(async () => {
@@ -395,7 +399,7 @@ async function prepareAndroidGame(game: GameProfile, target: Connection, emulato
     return values.length ? values : undefined
   }, signal, runtime)
   if (!borrowed && !immediate.length) ownedIdentity = await android.identity(pids, AbortSignal.timeout(5000))
-  if (close === 'started' && !borrowed && (!user || !ownedIdentity)) options.log('设备未提供可核验的游戏进程或用户标识，收尾时将保留该进程')
+  if (close === 'started' && !borrowed && (!user || !ownedIdentity)) logger.warn('设备未提供可核验的游戏进程或用户标识，收尾时将保留该进程')
   return !borrowed
 }
 

@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { cp, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { runLogger, type RunLogger } from '../logging.ts'
 import { compareMirrorVersions, type MirrorChannel, type MirrorChyan, type MirrorResource } from '../mirrorchyan.ts'
 import type { NetworkClient } from '../network.ts'
 import { downloadVerified } from '../verified-download.ts'
@@ -37,6 +38,8 @@ export type UpdateCheck = {
 export type UpdateContext = {
   signal: AbortSignal
   log(line: string): void
+  /** Lines with a level, read with `runLogger(context)`; they show as progress like those of `log`. */
+  logger?: RunLogger
   /** Version the provider's `inspect` read just now, or the stored one. */
   current?: string
   /** Installation directory; for file providers the directory of the file. */
@@ -76,6 +79,8 @@ export type InstallArtifact = {
 export type InstallContext = {
   signal: AbortSignal
   log(line: string): void
+  /** Lines with a level, read with `runLogger(context)`; they show as progress like those of `log`. */
+  logger?: RunLogger
   /** Empty working directory of this update, removed afterwards. */
   work: string
   /** Installs an archive the default way: extract, then replace or patch the installation directory with rollback. */
@@ -101,7 +106,7 @@ export type ReleaseUpdaterOptions = {
   /** Replaces the default archive installation, for installers or special layouts. */
   install?(installation: Readonly<Installation>, artifact: InstallArtifact, context: InstallContext): Promise<void>
   /** Steps after the program itself is updated, such as resource updates. Also runs when the program is current. */
-  afterUpdate?(installation: Readonly<Installation>, context: { signal: AbortSignal; log(line: string): void }): Promise<void>
+  afterUpdate?(installation: Readonly<Installation>, context: { signal: AbortSignal; log(line: string): void; logger?: RunLogger }): Promise<void>
 }
 
 type Plan = {
@@ -120,7 +125,8 @@ type Resources = { mirrorchyan?: MirrorResource; github?: GithubResource }
  */
 async function planRelease(installation: Readonly<Installation>, resources: Resources, compareVersions: ((remote: string, current: string) => number) | undefined,
   context: UpdateContext, intent: 'check' | 'download'): Promise<Plan> {
-  const { current, signal, log } = context
+  const { current, signal } = context
+  const logger = runLogger(context)
   const { source, channel } = installation.update
   if (source === 'none') return { check: { current, available: false, source, reason: '未设置更新源' } }
   const order = (latest: string) => {
@@ -163,7 +169,7 @@ async function planRelease(installation: Readonly<Installation>, resources: Reso
   }
   if (!cdk) {
     if (resources.github) {
-      log('未填写 Mirror酱 CDK，改用 GitHub')
+      logger.info('未填写 Mirror酱 CDK，改用 GitHub')
       return github('未填写 CDK', { state: 'none' })
     }
     return { check: { current, latest: probe.version, available, source: 'mirrorchyan', cdkProblem: '未填写 CDK', cdk: { state: 'none' }, ...answered, reason: '需要 Mirror酱 CDK 才能下载' } }
@@ -173,7 +179,7 @@ async function planRelease(installation: Readonly<Installation>, resources: Reso
   if (!download) {
     const problem = answer.cdk.problem ?? 'Mirror酱未返回下载地址'
     if (resources.github) {
-      log(`Mirror酱无法下载（${problem}），改用 GitHub`)
+      logger.warn(`Mirror酱无法下载（${problem}），改用 GitHub`)
       return github(problem, answer.cdk)
     }
     return { check: { current, latest: answer.version, available, source: 'mirrorchyan', cdkProblem: problem, cdk: answer.cdk, ...answered, reason: `需要可用的 Mirror酱 CDK（${problem}）` } }
@@ -194,7 +200,7 @@ const sourceName = (source: UpdateSource) => source === 'mirrorchyan' ? 'Mirror�
 export async function downloadRelease(installation: Readonly<Installation>, entry: CatalogEntry, context: UpdateWorkContext, compareVersions?: ReleaseUpdaterOptions['compareVersions']) {
   const { check, fetch, full } = await planRelease(installation, entry, compareVersions, { ...context, current: undefined }, 'download')
   if (!fetch) throw new Error(check.reason ?? '没有可下载的安装包')
-  context.log(`正在下载 ${entry.label} ${check.latest}（${sourceName(check.source)}）`)
+  runLogger(context).info(`正在下载 ${entry.label} ${check.latest}（${sourceName(check.source)}）`)
   let artifact = await fetch(context.work)
   if (artifact.type === 'incremental') {
     if (!full) throw new Error('Mirror酱只返回了增量包，无法全新安装')
@@ -207,14 +213,15 @@ export async function downloadRelease(installation: Readonly<Installation>, entr
 export function releaseInstaller(options: Pick<ReleaseUpdaterOptions, 'requires' | 'afterUpdate' | 'compareVersions'> = {}): NonNullable<InstallationUpdater['install']> {
   return async (installation, entry, context) => {
     const { signal, log, work } = context
+    const logger = runLogger(context)
     const { check, artifact } = await downloadRelease(installation, entry, context, options.compareVersions)
-    log('正在解压')
+    logger.debug('正在解压')
     const content = await contentRoot(await extractArchive(artifact.file, join(work, 'content')))
     await requireEntries(content, options.requires)
-    log('正在写入安装目录')
+    logger.debug('正在写入安装目录')
     // The host created the directory, so its entries are copied one by one; nothing in it is overwritten.
     for (const name of await readdir(content)) await cp(join(content, name), join(installation.path, name), { recursive: true, force: false, errorOnExist: true })
-    await options.afterUpdate?.(installation, { signal, log })
+    await options.afterUpdate?.(installation, { signal, log, logger })
     return { ...check, latest: artifact.version }
   }
 }
@@ -230,12 +237,13 @@ export function releaseUpdater(options: ReleaseUpdaterOptions): InstallationUpda
     async check(installation, context) { return (await plan(installation, context, 'check')).check },
     async update(installation, context) {
       const { signal, log, work } = context
+      const logger = runLogger(context)
       const { check, fetch, full } = await plan(installation, context, 'download')
       if (!check.available || !fetch) {
-        if (!check.available) await options.afterUpdate?.(installation, { signal, log })
+        if (!check.available) await options.afterUpdate?.(installation, { signal, log, logger })
         return { ...check, updated: false }
       }
-      log(`正在下载 ${installation.name} ${check.latest}（${sourceName(check.source)}）`)
+      logger.info(`正在下载 ${installation.name} ${check.latest}（${sourceName(check.source)}）`)
       const extract = (file: string) => extractArchive(file, join(work, `content-${randomUUID()}`))
       const archive = async (file: string, type: 'full' | 'incremental') => {
         const extracted = await extract(file)
@@ -245,18 +253,18 @@ export function releaseUpdater(options: ReleaseUpdaterOptions): InstallationUpda
         await installArchive({ target: context.root, content, type, preserve: options.preserve })
       }
       const apply = async (artifact: InstallArtifact) => {
-        if (options.install) await options.install(installation, artifact, { signal, log, work, installArchive: archive, extract })
+        if (options.install) await options.install(installation, artifact, { signal, log, logger, work, installArchive: archive, extract })
         else await archive(artifact.file, artifact.type)
       }
       let artifact = await fetch(work)
       try { await apply(artifact) }
       catch (error) {
         if (artifact.type !== 'incremental' || !full) throw error
-        log(`增量包无法应用，改用完整包：${error instanceof Error ? error.message : String(error)}`)
+        logger.warn(`增量包无法应用，改用完整包：${error instanceof Error ? error.message : String(error)}`)
         artifact = await full(work)
         await apply(artifact)
       }
-      await options.afterUpdate?.(installation, { signal, log })
+      await options.afterUpdate?.(installation, { signal, log, logger })
       return { ...check, latest: artifact.version, updated: true }
     },
     install: releaseInstaller(options),

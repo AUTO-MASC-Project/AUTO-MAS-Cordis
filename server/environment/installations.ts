@@ -11,6 +11,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { optionalText } from '../adapters.ts'
 import type { SealedField } from '../field-secrets.ts'
 import type { MasFiles } from '../files.ts'
+import { createRunLogger, errorText, mapRunLogger, runLogger, type RunLogger, type SystemLogger } from '../logging.ts'
 import type { MirrorChannel, MirrorChyan, MirrorResource } from '../mirrorchyan.ts'
 import type { NetworkClient } from '../network.ts'
 import type { DatabaseMirror, MasDatabase, Row } from '../database.ts'
@@ -61,7 +62,7 @@ export type InstallationAction = {
    * `hold` keeps the program reserved after the action returns, until the returned function is called, for example
    * while an editor it opened stays running. A failed action is released anyway.
    */
-  run(installation: Readonly<Installation>, context: { signal: AbortSignal; log(line: string): void; hold(): () => void }): Promise<unknown>
+  run(installation: Readonly<Installation>, context: { signal: AbortSignal; log(line: string): void; logger?: RunLogger; hold(): () => void }): Promise<unknown>
 }
 
 export type InstallationProvider = {
@@ -158,6 +159,8 @@ export type InstallationServices = {
   revealCdk(installation: Installation): Promise<string | undefined>
   /** Holds the installation's resources against runs while it is updated by hand. */
   claim?(installation: Installation): () => void
+  /** System log for work that belongs to no run. */
+  logger?: SystemLogger
 }
 
 export class InstallationRegistry {
@@ -176,6 +179,7 @@ export class InstallationRegistry {
   /** 进行中的安装、更新和维护动作。提供它的插件或运行环境停用时中止。 */
   private readonly running = new Set<{ kind: string; controller: AbortController; done: Promise<unknown> }>()
   private readonly changed: () => void
+  private readonly logger: RunLogger
 
   /** Loads the installations for synchronous reads. Call `dispose` when done. */
   static async open(database: MasDatabase, services: InstallationServices, options: { files?: MasFiles; host?: EnvironmentHost; changed?: () => void } = {}) {
@@ -187,6 +191,7 @@ export class InstallationRegistry {
     this.database = database
     this.rows = rows
     this.services = services
+    this.logger = createRunLogger({ system: services.logger })
     this.files = options.files
     this.host = options.host ?? defaultHost
     this.changed = options.changed ?? (() => {})
@@ -327,7 +332,10 @@ export class InstallationRegistry {
         await this.host.openProgram(wait.program, signal)
         // The directory is known when MASuzuran extracted the program itself.
         if (state.path && this.waits.has(id)) await this.finishInstall(id, state.path)
-      } catch (error) { problem = error instanceof Error ? error.message : String(error) }
+      } catch (error) {
+        problem = error instanceof Error ? error.message : String(error)
+        this.logger.warn(`${state.name} 的安装程序没有完成：${errorText(error)}`)
+      }
       if (this.installs.get(id) !== state) return
       state.waiting = { note: state.waiting.note, open: false, problem }
       this.changed()
@@ -423,25 +431,26 @@ export class InstallationRegistry {
    * wrote; the failure also stays listed in `pendingInstalls` until dismissed. An entry with `setup` opens its window and
    * returns `waiting`; `finishInstall` registers it.
    */
-  async install(request: InstallRequest, options: { signal: AbortSignal; log(line: string): void }) {
+  async install(request: InstallRequest, options: { signal: AbortSignal; log?(line: string): void; logger?: RunLogger }) {
     const { provider, entry, run, existing } = await this.installable(request)
     const { directory } = request
     const name = optionalText(request.name) || entry.label
     const state: PendingInstall = { id: request.id, name, kind: request.kind, path: directory, progress: '正在查询版本' }
     this.installs.set(request.id, state)
     this.changed()
-    const report = options.log
-    const log = (line: string) => {
+    const progress = (line: string) => {
       state.progress = line
       this.changed()
-      report(line)
+      return line
     }
+    const log = (line: string) => { options.log?.(progress(line)) }
+    const logger = mapRunLogger(runLogger(options), progress)
     const draft: Installation = { id: request.id, name, kind: request.kind, path: directory, enabled: true, update: request.update }
     let work: string | undefined
     let created = false
     try {
       work = await this.workDirectory(directory ? dirname(directory) : tmpdir())
-      const context = { ...this.context(draft, options.signal, log), work }
+      const context = { ...this.context(draft, options.signal, log, logger), work }
       const wait = (program: string, check: UpdateCheck) => {
         state.progress = undefined
         state.waiting = { note: entry.setup!.note, open: false }
@@ -468,13 +477,14 @@ export class InstallationRegistry {
       })
       const result = await this.put(request, provider, check, detected, name)
       this.installs.delete(request.id)
-      log(`${name} ${result.version ?? ''} 已安装到 ${directory}`)
+      logger.info(`${name} ${result.version ?? ''} 已安装到 ${directory}`)
       return result
     } catch (error) {
       if (created) await rm(directory, { recursive: true, force: true }).catch(() => {})
       if (created && existing) await mkdir(directory, { recursive: true }).catch(() => {})
       state.progress = undefined
       state.error = error instanceof Error ? error.message : String(error)
+      runLogger(options).error(`${name} 安装失败：${errorText(error)}`)
       throw error
     } finally {
       this.changed()
@@ -489,7 +499,7 @@ export class InstallationRegistry {
   async startInstall(request: InstallRequest) {
     await this.installable(request)
     const release = request.directory ? this.services.claim?.({ id: request.id, name: request.name ?? '', kind: request.kind, path: request.directory, enabled: true, update: request.update }) : undefined
-    void this.track(request.kind, AbortSignal.timeout(2 * 60 * 60_000), signal => this.install(request, { signal, log: () => {} }))
+    void this.track(request.kind, AbortSignal.timeout(2 * 60 * 60_000), signal => this.install(request, { signal, logger: this.logger }))
       .catch(error => {
         // The directory may have been taken since the check above, before the install was listed.
         if (this.installs.has(request.id)) return
@@ -507,9 +517,9 @@ export class InstallationRegistry {
     return work
   }
 
-  private context(installation: Installation, signal: AbortSignal, log: (line: string) => void, current?: string): UpdateContext {
+  private context(installation: Installation, signal: AbortSignal, log: (line: string) => void, logger: RunLogger, current?: string): UpdateContext {
     const mirrorchyan = this.services.mirrorchyan()
-    return { signal, log, current, root: this.root(installation), mirrorchyan, network: this.services.network(),
+    return { signal, log, logger, current, root: this.root(installation), mirrorchyan, network: this.services.network(),
       cdk: async () => optionalText(await this.services.revealCdk(installation)) || mirrorchyan?.resolveCdk() }
   }
 
@@ -530,13 +540,14 @@ export class InstallationRegistry {
     const installation = this.require(id)
     try {
       const { updater, current } = await this.updaterOf(installation, signal)
-      const check: UpdateCheck = updater ? await updater.check(installation, this.context(installation, signal, () => {}, current))
+      const check: UpdateCheck = updater ? await updater.check(installation, this.context(installation, signal, () => {}, this.logger, current))
         : { current, available: false, source: 'none', reason: '未设置更新源' }
       await this.record(id, checkOf(check), check.current)
       return resultOf(check, false)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       await this.record(id, { at: Date.now(), source: installation.update.source, error: message })
+      this.logger.warn(`${installation.name} 检查更新失败：${errorText(error)}`)
       throw error
     }
   }
@@ -551,32 +562,32 @@ export class InstallationRegistry {
    * Checks and installs an update. `claimed` is set when the caller already holds the installation's resources (a run).
    * Throws on failure; the previous version stays installed.
    */
-  async update(id: string, options: { signal: AbortSignal; log(line: string): void; claimed?: boolean }): Promise<UpdateResult> {
+  async update(id: string, options: { signal: AbortSignal; log?(line: string): void; logger?: RunLogger; claimed?: boolean }): Promise<UpdateResult> {
     const installation = this.require(id)
     if (this.tasks.has(installation.id)) throw new Error('该脚本程序正在更新')
     const release = options.claimed ? undefined : this.services.claim?.(installation)
-    const report = options.log
-    const log = (line: string) => {
+    const progress = (line: string) => {
       this.tasks.set(installation.id, line)
       this.changed()
-      report(line)
+      return line
     }
+    const log = (line: string) => { options.log?.(progress(line)) }
+    const logger = mapRunLogger(runLogger(options), progress)
     this.tasks.set(installation.id, '正在检查更新')
     this.changed()
-    options = { ...options, log }
     let work: string | undefined
     try {
       const { provider, updater, current } = await this.updaterOf(installation, options.signal)
       if (!updater) return { updated: false, from: current, available: false, source: 'none', reason: '未设置更新源' }
       work = await this.workDirectory(dirname(this.root(installation)))
-      const { updated, ...check } = await updater.update(installation, { ...this.context(installation, options.signal, options.log, current), work })
+      const { updated, ...check } = await updater.update(installation, { ...this.context(installation, options.signal, log, logger, current), work })
       if (!updated) {
         await this.record(installation.id, checkOf(check), check.current)
         return resultOf(check, false)
       }
       const version = (await provider.inspect(installation.path, options.signal).catch(() => undefined))?.version ?? check.latest
       await this.record(installation.id, { ...checkOf(check), available: false, note: undefined }, version)
-      options.log(`${installation.name} 已更新到 ${version ?? '新版本'}`)
+      logger.info(`${installation.name} 已更新到 ${version ?? '新版本'}`)
       return { ...resultOf(check, true), to: version }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -597,8 +608,9 @@ export class InstallationRegistry {
     if (this.tasks.has(installation.id)) throw new Error('该脚本程序正在更新')
     // Claimed here so that an installation a run is using fails the request rather than the background task.
     const release = this.services.claim?.(installation)
-    void this.track(installation.kind, AbortSignal.timeout(2 * 60 * 60_000), signal => this.update(installation.id, { signal, log: () => {}, claimed: true }))
-      .catch(() => {}).finally(() => release?.())
+    void this.track(installation.kind, AbortSignal.timeout(2 * 60 * 60_000), signal => this.update(installation.id, { signal, logger: this.logger, claimed: true }))
+      .then(result => { if (!result.updated) this.logger.info(`${installation.name} 没有更新：${result.reason ?? '已是最新版本'}`) },
+        error => this.logger.warn(`${installation.name} 更新失败，保留当前版本：${errorText(error)}`)).finally(() => release?.())
     return { started: true }
   }
 
@@ -612,19 +624,25 @@ export class InstallationRegistry {
     this.tasks.set(installation.id, `正在${declared.label}`)
     this.changed()
     const lines: string[] = []
+    const show = (line: string) => {
+      lines.push(line)
+      this.tasks.set(installation.id, line)
+      this.changed()
+      return line
+    }
     let held = false
     let done = false
     try {
-      const result = await this.track(installation.kind, signal, async aborting => declared.run(installation, { signal: aborting, log: line => {
-        lines.push(line)
-        this.tasks.set(installation.id, line)
-        this.changed()
-      }, hold: () => {
+      const result = await this.track(installation.kind, signal, async aborting => declared.run(installation, { signal: aborting, log: show, logger: mapRunLogger(this.logger, show), hold: () => {
         held = true
         return release ?? (() => {})
       } }))
       done = true
+      this.logger.info(`${installation.name}：${declared.label}完成`)
       return result ?? (lines.length ? lines.join('\n') : { ok: true })
+    } catch (error) {
+      this.logger.warn(`${installation.name}：${declared.label}失败：${errorText(error)}`)
+      throw error
     } finally {
       this.tasks.delete(installation.id)
       this.changed()

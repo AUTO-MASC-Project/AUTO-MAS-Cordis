@@ -1,4 +1,5 @@
 import { waitReady, sameAdbEndpoint, type EmulatorConnection } from './connection.ts'
+import { runLogger } from '../logging.ts'
 import type { EmulatorInstance, EmulatorPrepareContext } from './emulators.ts'
 
 /** Instance control for drivers whose manager starts and stops numbered instances. */
@@ -30,16 +31,17 @@ function sameInstance(first: EmulatorInstance | undefined, second: EmulatorInsta
  */
 export async function prepareManagedInstance(context: EmulatorPrepareContext, control: InstanceControl): Promise<EmulatorConnection> {
   const { profile, index, host, signal, undo, options, close } = context
+  const logger = runLogger(options)
   const initial = await control.status(index, signal)
   let owned: EmulatorInstance | undefined
   if (initial.running) {
-    options.log(`正在使用现有模拟器实例 ${initial.name}`)
+    logger.info(`正在使用现有模拟器实例 ${initial.name}`)
     if (close === 'always') undo.push(async () => {
       const cleanup = AbortSignal.timeout(40000)
       if (!(await control.status(index, cleanup)).running) return
       await control.stop(index, cleanup)
       await waitReady(async () => (await control.status(index, cleanup)).running ? undefined : true, cleanup, host)
-      options.log(`已关闭模拟器实例 ${initial.name}`)
+      logger.info(`已关闭模拟器实例 ${initial.name}`)
     })
   } else {
     signal.throwIfAborted()
@@ -52,7 +54,7 @@ export async function prepareManagedInstance(context: EmulatorPrepareContext, co
       const current = await control.status(index, cleanup)
       if (!current.running) return
       if (close !== 'always' && !sameInstance(owned, current)) {
-        options.log(`未确认模拟器实例 ${current.name} 属于本轮运行，已保留现有实例`)
+        logger.warn(`未确认模拟器实例 ${current.name} 属于本轮运行，已保留现有实例`)
         return
       }
       await control.stop(index, cleanup)
@@ -60,10 +62,11 @@ export async function prepareManagedInstance(context: EmulatorPrepareContext, co
         const left = await control.status(index, cleanup)
         return left.running && sameInstance(current, left) ? undefined : true
       }, cleanup, host)
+      logger.info(`已关闭模拟器实例 ${current.name}`)
     })
     const acquired = await control.status(index, AbortSignal.timeout(5000))
     if (acquired.running && acquired.pid) owned = acquired
-    options.log(`已请求启动模拟器实例 ${initial.name}`)
+    logger.info(`已请求启动模拟器实例 ${initial.name}`)
   }
   return waitReady(async () => {
     const current = await control.status(index, signal)

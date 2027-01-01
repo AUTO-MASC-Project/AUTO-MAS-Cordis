@@ -15,6 +15,7 @@ import type { Environment } from './environment/index.ts'
 import type { InstallationSnapshot } from './environment/installations.ts'
 import type { MirrorChyan } from './mirrorchyan.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
+import { createRunLogger, errorText, mapRunLogger, runLogger, type RunLogger } from './logging.ts'
 import { checkFields, fieldAccess, levelled } from './fields.ts'
 import { adminLevel, defaultLevel, type AccessLevel } from './access-policy.ts'
 import type { OptionSourceSpec } from './option-sources.ts'
@@ -309,11 +310,11 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
       const runner = ctx.get('mas.runner') as Runner
       const managed = ctx.get('mas.managed-files') as ManagedFilesService
       const secrets = ctx.get('mas.field-secrets') as FieldSecrets
-      const logger = ctx.logger(spec.id)
+      const system = ctx.logger(spec.id)
       const state: AdapterState = {}
       ctx.effect(() => {
         const deregister = catalog.register(options?.icon ? { ...spec, get icon() { return state.icon ?? spec.icon } } : spec)
-        if (spec.isolation.mode === 'managed') void managed.recover(spec.id, spec.isolation.idle, line => logger.info(line)).catch(error => logger.warn(error))
+        if (spec.isolation.mode === 'managed') void managed.recover(spec.id, spec.isolation.idle, createRunLogger({ system })).catch(error => system.error('检查上次中断运行改动的配置失败：%s', errorText(error)))
         const removeRunner = runner.register(spec.id, async (script, input) => {
           const unavailable = spec.supports?.()
           if (unavailable) throw new Error(unavailable)
@@ -322,21 +323,22 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
             const environment = ctx.get('mas.environment') as Environment | undefined
             return environment ? environment.installations.cdk(script.installation?.id) : (ctx.get('mas.mirrorchyan') as MirrorChyan | undefined)?.resolveCdk()
           })
+          const logger = options.logger
           const today = planLine(spec, script)
-          if (today) options.log(today)
+          if (today) logger[script.plan?.warnings?.length ? 'warn' : 'info'](today)
           try {
             if (spec.isolation.mode !== 'managed') return await spec.run(script, options)
-            const remaining = await managed.recover(spec.id, spec.isolation.idle, options.log)
+            const remaining = await managed.recover(spec.id, spec.isolation.idle, logger)
             if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}。确认不需要还原时，可在「设置 → 数据管理」中放弃`)
             const files = await managed.open(spec.id, spec.exceptions)
             try {
               return await spec.run(script, { ...options, files })
             } finally {
               const report = await files.restore()
-              for (const item of report.kept) options.log(`脚本在运行中改动了 ${item.file}${item.path ? ` 的 ${item.path.join('.')}` : ''}，保留脚本的值`)
+              for (const item of report.kept) logger.info(`脚本在运行中改动了 ${item.file}${item.path ? ` 的 ${item.path.join('.')}` : ''}，保留脚本的值`)
               if (report.failed.length) {
                 const text = report.failed.map(item => `${item.file}：${item.error}`).join('\n')
-                options.log(`配置未能还原，将在下次启动或运行前重试：\n${text}`)
+                logger.error(`配置未能还原，将在下次启动或运行前重试：\n${text}`)
                 // A host notice: it goes to the unwrapped `notice`, which accepts `host:` kinds.
                 input.notice?.({ key: 'host:managed-files-restore', level: 'error', title: '脚本配置未能还原', body: redactor.text(text).slice(0, 2000) })
               }
@@ -390,7 +392,8 @@ export function maskedError(error: unknown, redactor: Pick<Redactor, 'text'>): u
 
 /** Gives the run its sealed fields and masks every revealed value in what the run reports. */
 function withCredentials(spec: Pick<AdapterSpec, 'id' | 'notices'>, script: Script, options: RunOptions, secrets: FieldSecrets, redactor: Redactor,
-  cdk: () => string | undefined | Promise<string | undefined>): RunOptions {
+  cdk: () => string | undefined | Promise<string | undefined>): RunOptions & { logger: RunLogger } {
+  const logger = mapRunLogger(runLogger(options), text => redactor.text(text))
   const account = (script.accountConfig ?? {}) as Input
   const config = (script.adapterConfig ?? {}) as Input
   const credentials: RunCredentials = {
@@ -415,7 +418,7 @@ function withCredentials(spec: Pick<AdapterSpec, 'id' | 'notices'>, script: Scri
     const key = typeof value?.key === 'string' ? value.key : ''
     const declaration = declared.get(key)
     if (!declaration) {
-      options.log(redactor.text(`运行中通知未声明，已忽略：${key.slice(0, 100)}`))
+      logger.warn(`运行中通知未声明，已忽略：${key.slice(0, 100)}`)
       return
     }
     // A mask can be longer than the value it hides, so the masked text is cut to the limits again.
@@ -433,7 +436,7 @@ function withCredentials(spec: Pick<AdapterSpec, 'id' | 'notices'>, script: Scri
         item?.kind === 'text' && typeof item.text === 'string' ? { ...item, text: redactor.text(item.text) } : item) } : {} })
   }
   return {
-    ...options, credentials,
+    ...options, credentials, logger,
     log: line => options.log(redactor.text(line)),
     ...options.task ? { task: event => options.task!(redactor.deep(event)) } : {},
     ...options.result ? { result: report => options.result!(redactor.deep(report)) } : {},

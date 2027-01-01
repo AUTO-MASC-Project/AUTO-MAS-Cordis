@@ -2,6 +2,7 @@ import type { TargetClose } from './adapters.ts'
 import type { GameIdentity } from './environment/game-catalog.ts'
 import type { Adapter, Script } from './execution.ts'
 import type { RunCredentials } from './field-secrets.ts'
+import type { RunLogger, SystemLogger } from './logging.ts'
 import type { ManagedFiles } from './managed-files.ts'
 import type { RunPolicy } from './run-policy.ts'
 import type { WorkflowContext } from './workflow-model.ts'
@@ -40,7 +41,10 @@ export type RunStageEvent = {
 
 export type RunOptions = {
   signal: AbortSignal
+  /** The script's own output. It only goes to the run history. */
   log: (line: string) => void
+  /** What MASuzuran itself has to say, with a level: goes to the run history and the system log (docs/contracts/logging.md). Read it with `runLogger(options)`. */
+  logger?: RunLogger
   report?: ReportStage
   started?: (message?: string) => void
   output?: (value: unknown) => void
@@ -81,13 +85,15 @@ export type RunTarget =
       process?: TargetProcess; session?: Record<string, unknown> }
 
 export type PreparedTargets = { script: Script; target: RunTarget; close: (outcome: RunOutcome) => Promise<void> }
-export type TargetRunOptions = Pick<RunOptions, 'signal' | 'log' | 'report'> & {
+export type TargetRunOptions = Pick<RunOptions, 'signal' | 'log' | 'logger' | 'report'> & {
   claimAdb?: (address: string, serverPort?: number) => void
   /** Set for `beforeLaunch` when the game starts inside the Windows desktop session. */
   executionTarget?: 'desktop-session'
 }
 
 export type RunnerLifecycle = {
+  /** The system log of a source: an adapter ID, or `execution` for the runner itself. */
+  logger?: (source: string) => SystemLogger
   taskLogParser?: (adapter: string) => TaskLogParser | undefined
   /** Defaults for attempts and idle minutes when the script leaves them unset. */
   runDefaults?: (adapter: string) => Partial<RunPolicy> | undefined

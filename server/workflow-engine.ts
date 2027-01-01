@@ -1,3 +1,4 @@
+import { errorText, type LogLevel, type SystemLogger } from './logging.ts'
 import type { Initiator } from './access.ts'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -21,7 +22,7 @@ export type WorkflowNodeLibrary = {
 }
 
 type WorkflowEngineOptions = {
-  changed: () => void; warn: (error: unknown) => void; library?: () => WorkflowNodeLibrary | undefined
+  changed: () => void; warn: (error: unknown) => void; logger?: SystemLogger; library?: () => WorkflowNodeLibrary | undefined
   registry?: WorkflowNodeRegistry
   /** A wake-up later than this counts as overdue. */
   overdueToleranceMs?: number
@@ -51,6 +52,10 @@ type Outcome = { id: string; status: 'started' | 'queued' | 'skipped' }
 class LimitError extends Error {}
 
 const timestamp = () => new Date().toISOString()
+const endings: Partial<Record<WorkflowRun['status'], { level: LogLevel; text: string }>> = {
+  success: { level: 'info', text: '运行成功' }, cancelled: { level: 'info', text: '已取消' }, waiting: { level: 'info', text: '等待下次启动后继续' },
+  error: { level: 'error', text: '运行失败' }, blocked: { level: 'error', text: '未能开始' }, interrupted: { level: 'warn', text: '被中断' },
+}
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 /** Turns a finished script run into the value a workflow stores. Old log lines are dropped first when it would exceed the value limit. */
@@ -457,6 +462,7 @@ export class WorkflowEngine {
       if (manual) throw new Error(workflow.options?.retrigger === 'queue' ? '此工作流正在运行，排队已满' : '此工作流正在运行')
       await this.db.put('workflow-runs', { ...run, status: 'skipped', finished: run.started, threads: [],
         error: workflow.options?.retrigger === 'queue' ? '排队的触发已达上限' : '已有同一工作流正在运行' })
+      this.options.logger?.info('工作流「%s」跳过这次触发：%s', workflow.name, workflow.options?.retrigger === 'queue' ? '排队的触发已达上限' : '已有同一工作流正在运行')
       this.options.changed()
       return { id: run.id, status: 'skipped' }
     }
@@ -490,6 +496,7 @@ export class WorkflowEngine {
   private launch(run: WorkflowRun, resumed: boolean) {
     const live: Live = { run, workflow: run.definition, controller: new AbortController(), waiters: new Map(), done: Promise.resolve() }
     this.active.set(run.workflowId, live)
+    this.options.logger?.info(resumed ? '工作流「%s」继续运行' : '工作流「%s」开始运行', run.name)
     live.done = (async () => {
       try {
         if (!resumed) {
@@ -510,6 +517,8 @@ export class WorkflowEngine {
         this.options.warn(error)
       }
       this.finish(live)
+      const ending = endings[run.status]
+      if (ending) this.options.logger?.[ending.level]('工作流「%s」%s%s', run.name, ending.text, run.error ? `：${errorText(run.error)}` : '')
       // The outcome can be read from here on, so the workflow is free from here on: a trigger reacting to it must not be skipped as a rerun.
       this.active.delete(run.workflowId)
       this.settling.set(run.id, live)

@@ -5,6 +5,7 @@ import type { Run } from '../execution.ts'
 import type { FieldSecrets } from '../field-secrets.ts'
 import { database as databaseOf, definePlugin, owned, ui, type Feature, type FeatureRuntime } from '../features.ts'
 import type { MasDatabase } from '../database.ts'
+import { errorText } from '../logging.ts'
 import { runEventNotice, runNotice, queueNotice, scriptFailureNotice } from '../notifications/digest.ts'
 import { listFilter, listParams, optionalText, readChange, readParams, requiredId } from '../notifications/inbox-input.ts'
 import { NotificationInbox } from '../notifications/inbox.ts'
@@ -84,8 +85,8 @@ export default function createFeature({ publish, dataDir }: FeatureRuntime): Fea
         const inbox = new NotificationInbox(database, join(dataDir, 'notifications'))
         await owned(ctx, () => inbox.define(), undefine => undefine())
         const logger = ctx.logger('notification-center')
-        const warn = (error: unknown) => logger.warn(error)
-        const service = await owned(ctx, () => NotificationService.create({ database, inbox, changed: publish,
+        const warn = (error: unknown) => logger.warn('处理通知失败：%s', errorText(error))
+        const service = await owned(ctx, () => NotificationService.create({ database, inbox, logger, changed: publish,
           secrets: () => ctx.get('mas.field-secrets') as FieldSecrets | undefined }), opened => opened.dispose())
         ctx.provide('mas.notifications', service)
         service.catalog(ctx, 'host', hostKinds, { label: '宿主' })
