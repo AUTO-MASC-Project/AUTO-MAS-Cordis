@@ -15,7 +15,7 @@ import type { Environment } from './environment/index.ts'
 import type { InstallationSnapshot } from './environment/installations.ts'
 import type { MirrorChyan } from './mirrorchyan.ts'
 import { NonRetryableError } from './run-lifecycle.ts'
-import { createRunLogger, errorText, mapRunLogger, runLogger, type RunLogger } from './logging.ts'
+import { errorText, mapRunLogger, runLogger, type RunLogger } from './logging.ts'
 import { checkFields, fieldAccess, levelled } from './fields.ts'
 import { adminLevel, defaultLevel, type AccessLevel } from './access-policy.ts'
 import type { OptionSourceSpec } from './option-sources.ts'
@@ -314,7 +314,7 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
       const state: AdapterState = {}
       ctx.effect(() => {
         const deregister = catalog.register(options?.icon ? { ...spec, get icon() { return state.icon ?? spec.icon } } : spec)
-        if (spec.isolation.mode === 'managed') void managed.recover(spec.id, spec.isolation.idle, createRunLogger({ system })).catch(error => system.error('检查上次中断运行改动的配置失败：%s', errorText(error)))
+        if (spec.isolation.mode === 'managed') void managed.recover(spec.id, spec.isolation.idle, (line, level = 'info') => system[level]('%s', line)).catch(error => system.error('检查上次中断运行改动的配置失败：%s', errorText(error)))
         const removeRunner = runner.register(spec.id, async (script, input) => {
           const unavailable = spec.supports?.()
           if (unavailable) throw new Error(unavailable)
@@ -328,7 +328,7 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
           if (today) logger[script.plan?.warnings?.length ? 'warn' : 'info'](today)
           try {
             if (spec.isolation.mode !== 'managed') return await spec.run(script, options)
-            const remaining = await managed.recover(spec.id, spec.isolation.idle, logger)
+            const remaining = await managed.recover(spec.id, spec.isolation.idle, (line, level = 'info') => logger[level](line))
             if (remaining.length) throw new NonRetryableError(`上次运行改动的配置尚未还原，请先处理：${remaining.join('；')}。确认不需要还原时，可在「设置 → 数据管理」中放弃`)
             const files = await managed.open(spec.id, spec.exceptions)
             try {

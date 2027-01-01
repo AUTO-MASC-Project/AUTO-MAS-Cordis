@@ -3,7 +3,7 @@ import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { applyEdits, modify, parse as parseJsonc, type ParseError } from 'jsonc-parser'
 import { isScalar, parseDocument, stringify } from 'yaml'
-import { createRunLogger, type RunLogger } from './logging.ts'
+import type { LogLevel } from './logging.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 
 /**
@@ -265,7 +265,7 @@ export class ManagedFilesService {
    * Undoes journals an earlier run of `adapter` left behind. Journals of sessions still open in this process are skipped.
    * Returns why journals remain; a run must not start while any remain, or it would record managed values as originals.
    */
-  recover(adapter: string, idle?: IdleCheck, logger: Pick<RunLogger, 'info' | 'error'> = createRunLogger({})) {
+  recover(adapter: string, idle?: IdleCheck, log: (line: string, level: Extract<LogLevel, 'info' | 'error'>) => void = () => {}) {
     return this.serial(adapter, async () => {
       const directory = this.directory(adapter)
       const remaining: string[] = []
@@ -282,16 +282,16 @@ export class ManagedFilesService {
           const report = await undo(journal.operations)
           if (report.failed.length) {
             const reason = report.failed.map(item => `${item.file}（${item.error}）`).join('；')
-            logger.error(`还原上次中断运行改动的配置失败：${reason}`)
+            log(`还原上次中断运行改动的配置失败：${reason}`, 'error')
             remaining.push(reason)
             continue
           }
           await rm(join(directory, name), { force: true })
           await rm(join(directory, id), { recursive: true, force: true })
-          logger.info(`已还原上次中断运行改动的配置（${report.restored} 项）`)
+          log(`已还原上次中断运行改动的配置（${report.restored} 项）`, 'info')
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
-          logger.error(`还原上次中断运行改动的配置失败：${reason}`)
+          log(`还原上次中断运行改动的配置失败：${reason}`, 'error')
           remaining.push(reason)
         }
       }
