@@ -63,7 +63,7 @@ export async function createBuiltinLoader(runtime: FeatureRuntime, options: { ho
     } else if (compiled || (id !== 'hmr' && !Object.hasOwn(builtinSources, id))) {
       for (const root of resolvePlugin(id)) {
         try { installed.set(id, describeRelease(root, id)); break }
-        catch (error) { warn(`已安装插件 ${id} 不可用。${(error as Error).message}`) }
+        catch (error) { if (!options.overrides.has(id)) warn(`已安装插件 ${id} 不可用。${(error as Error).message}`) }
       }
     }
   }

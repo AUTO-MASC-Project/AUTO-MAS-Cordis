@@ -69,6 +69,10 @@
       "types": "./dist/types/packages/plugin-sdk/src/server/lifecycle-logs.d.ts",
       "import": "./dist/server/lifecycle-logs.js"
     },
+    "./server/logging": {
+      "types": "./dist/types/packages/plugin-sdk/src/server/logging.d.ts",
+      "import": "./dist/server/logging.js"
+    },
     "./server/mirrorchyan": {
       "types": "./dist/types/packages/plugin-sdk/src/server/mirrorchyan.d.ts",
       "import": "./dist/server/mirrorchyan.js"

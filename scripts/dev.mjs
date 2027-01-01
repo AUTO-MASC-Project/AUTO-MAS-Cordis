@@ -4,8 +4,11 @@ import { fileURLToPath } from 'node:url'
 const host = '127.0.0.1'
 const args = process.argv.slice(2)
 const workspaceFlag = '--plugin-workspace'
+// 后端的参数不能交给 Vite。
+const levelAt = args.findIndex(arg => arg === '--log-level' || arg.startsWith('--log-level='))
+const levelArgs = levelAt < 0 ? [] : args.splice(levelAt, args[levelAt].includes('=') ? 1 : 2)
 const viteCli = fileURLToPath(new URL('./bin/vite.js', import.meta.resolve('vite/package.json')))
-const backend = fork(fileURLToPath(new URL('../server/main.ts', import.meta.url)), ['--hmr', ...args.filter(arg => arg === workspaceFlag)], {
+const backend = fork(fileURLToPath(new URL('../server/main.ts', import.meta.url)), ['--hmr', ...levelArgs, ...args.filter(arg => arg === workspaceFlag)], {
   env: { ...process.env, MAS_HEADLESS: '0' },
   execArgv: ['--expose-internals', '--experimental-transform-types', '--disable-warning=ExperimentalWarning'],
   stdio: ['ignore', 'inherit', 'inherit', 'ipc'],

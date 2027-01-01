@@ -451,6 +451,19 @@ export function secretAt(root: SchemaNode, value: unknown, path: readonly (strin
   return typeof value === 'string' && value ? value : undefined
 }
 
+/** 配置里声明为密钥的文字，用于日志打码。 */
+export function secretValues(root: SchemaNode, value: unknown): string[] {
+  const refs = indexNodes(root)
+  const collect = (input: SchemaNode[], item: unknown, inside: boolean): string[] => {
+    const nodes = expand(input, item, refs)
+    const hidden = inside || nodes.some(node => secret(node.meta))
+    if (typeof item === 'string') return hidden ? [item] : []
+    if (Array.isArray(item)) return item.flatMap((child, index) => collect(at(nodes, index), child, hidden))
+    return plain(item) ? entries(item).flatMap(([key, child]) => collect(at(nodes, key), child, hidden)) : []
+  }
+  return collect([root], value, false)
+}
+
 export function publicConfig(node: SchemaNode, value: unknown): unknown {
   return expose([node], value, indexNodes(node))
 }

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createApp } from './app.ts'
 import { processDesktopHost } from './desktop-host.ts'
 import { desktopStartup } from './desktop-startup.ts'
+import { logLevelArgument } from './logging.ts'
 import { isLoopback, listenRuntime, listenerOrigin, loadListenerSettings } from './runtime-listener.ts'
 
 const desktopHost = processDesktopHost()
@@ -16,6 +17,7 @@ delete process.env.MAS_API_TOKEN
 delete process.env.ELECTRON_RUN_AS_NODE
 
 const hmr = !process.versions.electron && process.argv.includes('--hmr')
+const logLevel = logLevelArgument(process.argv)
 const fromSource = import.meta.url.endsWith('.ts')
 const pluginWorkspace = fromSource && process.argv.includes('--plugin-workspace')
 if (pluginWorkspace && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES === undefined) {
@@ -86,6 +88,7 @@ async function start() {
     hmrCapable: !process.versions.electron && process.execArgv.includes('--expose-internals'),
     loaderLogs: !process.versions.electron,
     logWebAddress: true,
+    logLevel,
     headless: process.env.MAS_HEADLESS === '1',
     remote,
   })

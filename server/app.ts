@@ -33,13 +33,14 @@ import type { PluginSettings, SettingsService } from './settings.ts'
 import { confirmationOf } from './confirmations.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
-import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, schemaForLevel, schemaLevel, schemaLevels, secretAt, type SchemaNode, type Schema } from './schema.ts'
+import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, schemaForLevel, schemaLevel, schemaLevels, secretAt, secretValues, type SchemaNode, type Schema } from './schema.ts'
 import { WebAuth, type AuthIdentity } from './auth.ts'
 import type { AccessPrincipal, AccessService, ChangeScope } from './access.ts'
 import { adminLevel, type AccessLevel } from './access-policy.ts'
 import { registerAccess } from './access-plugin.ts'
 import { httpsOrigins, isLoopback, loadListenerSettings, registerListenerSettings, type ListenerSettings } from './runtime-listener.ts'
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
+import { logLevels, protectSecrets, type LogLevel } from './logging.ts'
 import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl, watchWorkspacePluginModules } from './plugin-hmr.ts'
 import { listWorkspacePlugins, officialWorkspaceOverrides, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
 import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, mirrorPluginDisplay, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences,
@@ -90,7 +91,7 @@ function declaredServices(component?: Pick<Component, 'provide' | 'inject'> & { 
 }
 
 type AppOptions = { dataDir: string; workspaceRoot?: string; webDir?: string; webOrigin?: string; token?: string; desktopToken?: string; remote?: boolean; headless?: boolean;
-  hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean; desktopHost?: DesktopHost;
+  hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean; logLevel?: LogLevel; desktopHost?: DesktopHost;
   restartRuntime?: () => void; listenerSource?: string; primaryServer?: Server;
   startupSignal?: AbortSignal; storageProgress?: (status: StorageStatus) => void;
   listenerSettings?: ListenerSettings; onStorageLocked?: () => Promise<void> }
@@ -149,7 +150,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   }
   const hmrCapable = options.hmrCapable ?? options.hmr ?? false
   if (options.loaderLogs || options.logWebAddress || hmrCapable) {
-    await context.use(LoaderConsoleExporter, options.loaderLogs ? {} : { levels: { loader: -1 } })
+    await context.use(LoaderConsoleExporter, { levels: { default: logLevels.indexOf(options.logLevel ?? 'info'), ...options.loaderLogs ? {} : { loader: -1 } } })
   }
   const ws = new WebSocketServer({ noServer: true, maxPayload: 16384 })
   const socketRequests = new WeakMap<WebSocket, { request: IncomingMessage; actor: AccessPrincipal }>()
@@ -388,7 +389,15 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
   }
   async function decryptConfig(id: string, secret?: EncryptedCredential): Promise<unknown> {
-    return secret && JSON.parse(await vault.reveal(id, secret))
+    const config: unknown = secret && JSON.parse(await vault.reveal(id, secret))
+    protectConfig(id, config)
+    return config
+  }
+  /** 插件启动失败时 Cordis 会直接记录原始错误，里面可能引用配置里的密钥，所以在插件拿到配置前登记。 */
+  function protectConfig(id: string, config: unknown) {
+    const schema = schemas.get(id)
+    const node = schema ? describeSchema(schema) : pluginSchemas.get(id)?.schema
+    if (node) protectSecrets(secretValues(node, config))
   }
   async function pluginModule(source: string) {
     if (npmProject && source.startsWith('npm:')) {
@@ -782,6 +791,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         if (!editable || !shown) throw new Error('没有权限修改此插件的配置')
         const next = mergeConfig(editable, current, draft)
         parseConfig(schema, next)
+        protectConfig(id, next)
         const secret = await vault.seal(id, JSON.stringify(next ?? null))
         await applyPluginConfig(id, entryId, current, next, () => database.put('plugin-config', { id, secret }))
         return publicConfig(shown, next)

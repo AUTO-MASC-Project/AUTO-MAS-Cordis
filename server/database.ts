@@ -1,3 +1,4 @@
+import { errorText } from './logging.ts'
 import type { Schema } from './schema.ts'
 import { checkReference } from './storage-references.ts'
 // Import each MasTables augmentation directly here so TypeScript retains it in the SDK's database.d.ts.
@@ -315,7 +316,7 @@ export class MasDatabase extends DatabaseView {
     this.connection = connection
     subscribe(changes => {
       for (const listener of [...this.listeners]) {
-        try { listener(changes) } catch (error) { console.error('数据库变更监听失败', error) }
+        try { listener(changes) } catch (error) { console.error(`数据库变更监听失败：${errorText(error)}`) }
       }
     })
   }
