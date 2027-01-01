@@ -43,7 +43,7 @@ description: 开发或修复 MASuzuran 的普通插件时使用：新增插件�
 ## 依赖与版本
 
 - 兼容范围写在 `peerDependencies["@auto-mas/runtime"]`（可标 optional 以便独立开发）。用到新接口时，下限取首次提供它的版本。
-- SDK、Cordis、Schemastery 同时写 `peerDependencies` 和 `devDependencies`。SDK 当前范围是 `~0.6.0`。
+- SDK、Cordis、Schemastery 同时写 `peerDependencies` 和 `devDependencies`。SDK 当前范围是 `~0.6.1`。
 - 普通运行库写 `dependencies`，可选原生模块写 `optionalDependencies`。不用 `autoMas.hostDependencies`，不打包 `node_modules`，不依赖宿主提升到顶层的包。
 - 安装必须过严格 peer 校验，不用 `--legacy-peer-deps`。
 - 改清单后同步锁文件。版本号只在用户授权时提升，发版走 `plugin-release`。

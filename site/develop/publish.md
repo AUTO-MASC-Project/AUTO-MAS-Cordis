@@ -20,7 +20,7 @@
   "keywords": ["auto-mas-plugin"],
   "engines": { "node": ">=24" },
   "peerDependencies": {
-    "@auto-mas/plugin-sdk": "~0.6.0",
+    "@auto-mas/plugin-sdk": "~0.6.1",
     "@auto-mas/runtime": "^0.16.0"
   },
   "devDependencies": {
