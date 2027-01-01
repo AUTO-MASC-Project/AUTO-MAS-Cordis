@@ -1,0 +1,66 @@
+/* 配色取自项目头像：雨夜的窗、绣球花和台灯。 */
+:root {
+  --suzuran-night: #1c2b4d;
+  --suzuran-hydrangea: #4b57c9;
+  --suzuran-lamp: #ffd98a;
+
+  --vp-font-family-base: 'Segoe UI', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --vp-font-family-mono: 'Cascadia Code', Consolas, 'SF Mono', Menlo, monospace;
+
+  --vp-c-brand-1: #4450b8;
+  --vp-c-brand-2: #4b57c9;
+  --vp-c-brand-3: #4b57c9;
+  --vp-c-brand-soft: rgba(75, 87, 201, 0.12);
+
+  --vp-c-text-1: #1b2540;
+  --vp-c-text-2: #4d5874;
+  --vp-c-bg-alt: #f3f5fb;
+  --vp-sidebar-bg-color: #f3f5fb;
+  --vp-layout-max-width: 1480px;
+}
+
+.dark {
+  --vp-c-brand-1: #aeb6ff;
+  --vp-c-brand-2: #8f99f2;
+  --vp-c-brand-3: #5d69d6;
+  --vp-c-brand-soft: rgba(143, 153, 242, 0.16);
+
+  --vp-c-bg: #131c31;
+  --vp-c-bg-alt: #0f1728;
+  --vp-c-bg-elv: #1a2540;
+  --vp-c-bg-soft: #1a2540;
+  --vp-c-text-1: #e6eaf6;
+  --vp-c-text-2: #aab4cd;
+  --vp-c-divider: #2a3655;
+  --vp-c-gutter: #0b1220;
+  --vp-sidebar-bg-color: #0f1728;
+  --vp-code-block-bg: #0f1728;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  text-wrap: balance;
+}
+
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.8;
+}
+
+.vp-doc td,
+.vp-doc th {
+  line-height: 1.65;
+}
+
+.vp-doc td:first-child {
+  min-width: 7em;
+}
+
+.vp-doc p > img:only-child {
+  display: block;
+  width: 100%;
+  margin: 24px 0;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+}

@@ -1,6 +1,6 @@
 # MASuzuran 文档
 
-按要做的事选文档。协作约定见 [AGENTS.md](../AGENTS.md)。
+按要做的事选文档。协作约定见 [AGENTS.md](../AGENTS.md)。面向用户和插件开发者的文档站在 [site/](../site/README.md)，其中的契约和参考页直接引用本目录。
 
 | 文档 | 内容 |
 | --- | --- |
